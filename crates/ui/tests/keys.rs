@@ -505,7 +505,12 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
         "browser, a row selected",
         Owner::of(&h.ui, &h.ctx),
         &[
-            ("Space (preview)", Some(Key::Space), NONE, KABL),
+            (
+                "Space (preview, host stopped)",
+                Some(Key::Space),
+                NONE,
+                KABL,
+            ),
             ("Enter (load)", Some(Key::Enter), NONE, KABL),
             ("Down", Some(Key::ArrowDown), NONE, KABL),
             ("Up", Some(Key::ArrowUp), NONE, KABL),
@@ -516,7 +521,21 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
         ],
     );
 
-    // A text field has focus: every key is kabl's, shortcuts and note keys included.
+    // The host plays: there is no preview, so Space goes to its transport (to stop it).
+    h.ui.host_playing = true;
+    h.frame();
+    check(
+        "browser, a row selected, host playing",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Space (host transport)", Some(Key::Space), NONE, HOST),
+            ("Enter (load)", Some(Key::Enter), NONE, KABL),
+            ("Down", Some(Key::ArrowDown), NONE, KABL),
+        ],
+    );
+
+    // A text field has focus: every key is kabl's, shortcuts and note keys included, also
+    // while the host plays.
     h.click("search");
     assert!(
         h.ctx.egui_wants_keyboard_input(),
@@ -556,5 +575,53 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Escape", Some(Key::Escape), NONE, KABL),
             ("Space", Some(Key::Space), NONE, HOST),
         ],
+    );
+
+    // A lesson without the Start card: nothing of kabl's takes Escape.
+    use kabl_ui::lessons;
+    let mut h = H::new();
+    h.ui.keys.computer = false;
+    let plain = lessons::all().iter().position(|l| !l.card).unwrap();
+    lessons::start(&mut h.editor, &mut h.ui, plain);
+    h.frame();
+    h.frame();
+    assert!(h.ui.lessons.active.is_some(), "the lesson runs");
+    // Opening the lesson's sound leaves a toast, which Escape dismisses; this row is about
+    // the lesson alone.
+    h.ui.toasts.clear();
+    h.frame();
+    check(
+        "a lesson without a card",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Escape (no card)", Some(Key::Escape), NONE, HOST)],
+    );
+
+    // Lesson 00's Start card: Escape skips it. Once it is gone, Escape is the host's again.
+    let card = lessons::all().iter().position(|l| l.card).unwrap();
+    lessons::start(&mut h.editor, &mut h.ui, card);
+    h.frame();
+    h.frame();
+    assert!(h.ui.hits.contains_key("start-card"), "the Start card shows");
+    check(
+        "lesson 00, card shown",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Escape (skips the card)", Some(Key::Escape), NONE, KABL)],
+    );
+    h.press(Key::Escape);
+    assert!(h.ui.lessons.active.is_none(), "Escape skipped the card");
+    check(
+        "lesson 00, card dismissed",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Escape (card gone)", Some(Key::Escape), NONE, HOST)],
+    );
+
+    // Keyboard navigation is the host's in the plugin: Tab with nothing focused.
+    let mut h = H::new();
+    h.ui.keys.computer = false;
+    h.frame();
+    check(
+        "nothing focused",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Tab (nothing focused)", Some(Key::Tab), NONE, HOST)],
     );
 }

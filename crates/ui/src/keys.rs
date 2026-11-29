@@ -284,15 +284,18 @@ pub struct Owner {
     add_menu: bool,
     /// The browser list takes Up and Down.
     browser_list: bool,
-    /// A browser row is selected: Space previews it, Enter loads it.
+    /// A browser row is selected: Enter loads it.
     browser_row: bool,
+    /// A browser row is selected and the host is stopped: Space previews it. While the host
+    /// plays there is no preview, so Space goes to its transport.
+    preview: bool,
     /// The design page is open: it takes the arrows, Delete and its own undo.
     design: bool,
     /// The rack's undo and redo are live.
     undo: bool,
     /// A menu with a Remove row is open and no widget has focus: Delete removes.
     remove: bool,
-    /// Something Escape closes or cancels is open: a dialog, menu, toast, drag, lesson card,
+    /// Something Escape closes or cancels is open: a dialog, menu, toast, drag, Start card,
     /// dock, panel or the design page.
     escape: bool,
     /// No browser dialog is open: Ctrl+S saves.
@@ -318,9 +321,14 @@ impl Owner {
             || ui_state.learn.is_some()
             || ui_state.knob_setup.is_some()
             || ui_state.explain.is_open()
-            || ui_state.lessons.active.is_some()
+            || ui_state
+                .lessons
+                .active
+                .as_ref()
+                .is_some_and(|a| crate::lessons::all()[a.lesson].card)
             || ui_state.tables.module.is_some()
             || ui_state.renaming.is_some();
+        let browser_row = browser_list && ui_state.browser.selected.is_some();
         Owner {
             text,
             focused,
@@ -330,7 +338,8 @@ impl Owner {
                 && !ui_state.browser_open
                 && !ui_state.perform_open,
             browser_list,
-            browser_row: browser_list && ui_state.browser.selected.is_some(),
+            browser_row,
+            preview: browser_row && !ui_state.host_playing,
             design,
             undo: !dialog && ui_state.moving.is_none(),
             remove: ui_state.remove_row && !focused,
@@ -371,7 +380,7 @@ impl Owner {
             _ if note && self.notes => true,
             Key::A => self.add_menu,
             Key::Escape => self.escape,
-            Key::Space => self.browser_row,
+            Key::Space => self.preview,
             Key::Enter => self.browser_row,
             Key::ArrowUp | Key::ArrowDown => self.browser_list || self.design,
             Key::ArrowLeft | Key::ArrowRight => self.design,

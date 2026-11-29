@@ -1624,10 +1624,11 @@ fn preview_keys(ui_state: &mut UiState, ui: &egui::Ui, open: &mut Option<String>
     let Some(sel) = ui_state.browser.selected.clone().filter(|_| free) else {
         return;
     };
-    if ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space)) {
-        if ui_state.host_playing {
-            // The host's transport runs: no preview.
-        } else if ui_state.browser.clips.busy(&sel) {
+    // While the host's transport runs there is no preview, and Space is left for the host.
+    if !ui_state.host_playing
+        && ui.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Space))
+    {
+        if ui_state.browser.clips.busy(&sel) {
             ui_state.browser.clips.stop();
         } else {
             ui_state.browser.clips.stop();
