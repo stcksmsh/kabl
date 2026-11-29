@@ -916,15 +916,7 @@ pub fn factory_entries(bank: &Path) -> Vec<FactoryEntry> {
             .flatten()
             .take(128)
         {
-            let version = file.file_name().to_str().and_then(|f| {
-                let digits = f.strip_prefix('v')?.strip_suffix(".json")?;
-                // `v01` would alias `v1`.
-                digits
-                    .parse::<u32>()
-                    .ok()
-                    .filter(|v| *v > 0 && v.to_string() == digits)
-            });
-            if let Some(version) = version {
+            if let Some(version) = file.file_name().to_str().and_then(version_file) {
                 out.push(FactoryEntry {
                     path: file.path(),
                     definition: Definition {
@@ -954,6 +946,181 @@ pub fn read_factory(entry: &FactoryEntry) -> Result<Package, String> {
         ));
     }
     Ok(pkg)
+}
+/// The version a `v<N>.json` file name gives, if it is one.
+fn version_file(f: &str) -> Option<u32> {
+    let digits = f.strip_prefix('v')?.strip_suffix(".json")?;
+    // `v01` would alias `v1`.
+    digits
+        .parse::<u32>()
+        .ok()
+        .filter(|v| *v > 0 && v.to_string() == digits)
+}
+
+/// One definition in the composite library: every readable version of one id.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Listed {
+    pub id: String,
+    pub factory: bool,
+    /// Newest first.
+    pub versions: Vec<(u32, std::path::PathBuf)>,
+    /// Name, description, exposed controls and module kinds of the newest version.
+    pub name: String,
+    pub help: String,
+    pub controls: Vec<String>,
+    pub kinds: Vec<String>,
+}
+impl Listed {
+    /// Every word of `query` is in the name, the description or a module kind inside, as
+    /// `library::Entry::matches` does for sounds.
+    pub fn matches(&self, query: &str) -> bool {
+        let hay = format!("{} {} {}", self.name, self.help, self.kinds.join(" ")).to_lowercase();
+        query
+            .to_lowercase()
+            .split_whitespace()
+            .all(|w| hay.contains(w))
+    }
+}
+/// The composite library: the factory bank's definitions, then the user's, and the files that
+/// could not be read (path, why).
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Shelf {
+    pub defs: Vec<Listed>,
+    pub unreadable: Vec<(std::path::PathBuf, String)>,
+}
+fn add_listed(out: &mut Shelf, factory: bool, path: std::path::PathBuf, pkg: Package) {
+    let root = &pkg.patch.composites[&pkg.root];
+    let Definition { id, version } = root.definition.clone();
+    let fresh = Listed {
+        id: id.clone(),
+        factory,
+        versions: vec![(version, path)],
+        name: root.name.clone(),
+        help: root.help.clone(),
+        controls: root.controls.values().map(|e| e.label.clone()).collect(),
+        kinds: pkg
+            .patch
+            .modules
+            .values()
+            .map(|m| m.kind.clone())
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect(),
+    };
+    match out.defs.iter_mut().find(|d| d.id == id) {
+        Some(d) => {
+            let newest = version > d.versions[0].0;
+            d.versions.push(fresh.versions[0].clone());
+            d.versions.sort_by_key(|a| std::cmp::Reverse(a.0));
+            if newest {
+                *d = Listed {
+                    versions: std::mem::take(&mut d.versions),
+                    ..fresh
+                };
+            }
+        }
+        None => out.defs.push(fresh),
+    }
+}
+/// Lists the factory bank (when given) and `<user root>/composites`. A user file must be an
+/// `<id>/v<N>.json` whose root definition is that id and version, like a factory file.
+pub fn shelf(bank: Option<&Path>, user_root: &Path) -> Shelf {
+    let mut out = Shelf::default();
+    for entry in bank.map(factory_entries).unwrap_or_default() {
+        match read_factory(&entry) {
+            Ok(pkg) => add_listed(&mut out, true, entry.path, pkg),
+            Err(e) => out.unreadable.push((entry.path, e)),
+        }
+    }
+    let factory = out.defs.len();
+    for path in entries(user_root) {
+        let id = path
+            .parent()
+            .and_then(|d| d.file_name())
+            .and_then(|d| d.to_str())
+            .unwrap_or_default()
+            .to_string();
+        let version = path
+            .file_name()
+            .and_then(|f| f.to_str())
+            .and_then(version_file);
+        let read = match version {
+            None => Err("not a v<N>.json version file".to_string()),
+            Some(_) if id.starts_with(FACTORY_PREFIX) => {
+                Err("a factory id in the user library".to_string())
+            }
+            Some(version) => read_factory(&FactoryEntry {
+                path: path.clone(),
+                definition: Definition { id, version },
+            }),
+        };
+        match read {
+            Ok(pkg) => add_listed(&mut out, false, path, pkg),
+            Err(e) => out.unreadable.push((path, e)),
+        }
+    }
+    out.defs[factory..]
+        .sort_by(|a, b| (a.name.to_lowercase(), &a.id).cmp(&(b.name.to_lowercase(), &b.id)));
+    out
+}
+/// The user definition `id` and the user shelf it is on, for rename and delete.
+fn user_definition(root: &Path, id: &str) -> Result<(Listed, Shelf), String> {
+    if id.starts_with(FACTORY_PREFIX) {
+        return Err(format!("{id} is a read-only factory definition"));
+    }
+    let all = shelf(None, root);
+    let def = all
+        .defs
+        .iter()
+        .find(|d| d.id == id)
+        .cloned()
+        .ok_or_else(|| format!("{id} is no longer in Your composites"))?;
+    Ok((def, all))
+}
+/// Renames user definition `id`: the root composite's name in each of its version files, and
+/// nothing else; the id stays. Another user definition with that name (case aside) refuses it.
+pub fn rename_definition(root: &Path, id: &str, name: &str) -> Result<(), String> {
+    let name = name.trim();
+    if name.is_empty() {
+        return Err("Give the composite a name.".into());
+    }
+    let (def, all) = user_definition(root, id)?;
+    if all
+        .defs
+        .iter()
+        .any(|d| d.id != id && d.name.trim().to_lowercase() == name.to_lowercase())
+    {
+        return Err(format!("\"{name}\" is already in Your composites."));
+    }
+    for (_, path) in &def.versions {
+        let mut pkg = crate::panels::read_package(path)?;
+        pkg.patch.composites.get_mut(&pkg.root).unwrap().name = name.to_string();
+        let bytes = serde_json::to_vec_pretty(&pkg).map_err(|e| e.to_string())?;
+        decode(&bytes)?;
+        // Written beside the file and renamed over it, so a failed write leaves the old one.
+        let stage = path.with_extension("json.rename.tmp");
+        std::fs::write(&stage, &bytes)
+            .and_then(|()| std::fs::rename(&stage, path))
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&stage);
+                format!("{}: {e}", path.display())
+            })?;
+    }
+    Ok(())
+}
+/// Deletes every version file of user definition `id`, and its folder once empty. Instances
+/// already in patches embed their own snapshot (D09) and stay as they are. Returns how many
+/// files went.
+pub fn delete_definition(root: &Path, id: &str) -> Result<usize, String> {
+    let (def, _) = user_definition(root, id)?;
+    for (_, path) in &def.versions {
+        std::fs::remove_file(path).map_err(|e| format!("{}: {e}", path.display()))?;
+    }
+    if let Some(dir) = def.versions[0].1.parent() {
+        // Fails while an unreadable file is left there; that file stays listed.
+        let _ = std::fs::remove_dir(dir);
+    }
+    Ok(def.versions.len())
 }
 pub fn direction(p: &PatchState, t: &PortRef) -> Option<PortDirection> {
     match t {
@@ -1308,6 +1475,7 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                                 Ok(path) => format!("Published {}. Existing songs/instances unchanged.", path.display()),
                                 Err(e) => e,
                             });
+                            view.browser.composites = None;
                         }
                     }).header_response
                 });
@@ -1328,34 +1496,12 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                 let result=crate::panels::read_package(Path::new(&view.panels.path)).and_then(|pkg|insert(editor,&pkg));
                 view.last_message=Some(match result {Ok(id)=>format!("Imported independent instance #{id}"),Err(e)=>e});
             }
-            ui.separator(); ui.label("Insert a library version as an independent embedded instance");
-            let factory = find_factory_bank().map(|bank| factory_entries(&bank)).unwrap_or_default();
-            if !factory.is_empty() {
-                ui.label("Factory (read-only)");
-                for entry in factory {
-                    let Definition { id, version } = &entry.definition;
-                    let r = ui.button(format!("{id} v{version}"));
-                    view.record(format!("composite:factory:{id}:v{version}"), r.rect);
-                    if r.clicked() {
-                        let result = read_factory(&entry).and_then(|p| insert(editor, &p));
-                        view.last_message = Some(match result {
-                            Ok(id) => format!("Inserted instance #{id}; it keeps this version even if the factory bank changes."),
-                            Err(e) => e,
-                        });
-                    }
-                }
-                ui.label("Your library");
-            }
-            let root = view.library.as_ref().map(|l| l.user_root.clone()).unwrap_or_else(crate::library::default_user_root);
-            for path in entries(&root) {
-                let label = path.strip_prefix(&root).unwrap_or(&path).display().to_string();
-                if ui.button(label).clicked() {
-                    let result = crate::panels::read_package(&path).and_then(|p| insert(editor, &p));
-                    view.last_message = Some(match result {
-                        Ok(id) => format!("Inserted instance #{id}; external cables and controller mappings omitted."),
-                        Err(e) => e,
-                    });
-                }
+            ui.separator();
+            // Library versions are found and inserted in one place, the Sounds browser.
+            let r = ui.button("Insert from the library (Sounds → Composites)");
+            view.record("composite:library".into(), r.rect);
+            if r.clicked() {
+                crate::browser::show_composites(view);
             }
         });
     view.composites.panel = open;

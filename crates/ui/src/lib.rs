@@ -697,6 +697,11 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// The composite selected in the rack, if any.
+    pub fn selected_composite(&self) -> Option<kabl_core::CompositeId> {
+        self.selected_composite
+    }
+
     pub fn record(&mut self, key: String, rect: Rect) {
         self.frame_hits.insert(key, rect);
     }

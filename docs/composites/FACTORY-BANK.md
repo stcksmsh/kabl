@@ -22,8 +22,8 @@ a read-only home next to the factory sounds.
 
 - `composites::publish` refuses a definition whose id starts with `kabl.`: an inserted factory
   instance cannot be published as a new factory version, wherever the user library is.
-- The library has no delete or rename for definitions, user or factory. The UI never writes to
-  the bank.
+- Factory definitions have no rename or delete; the UI never writes to the bank. User
+  definitions can be renamed and deleted (see Insert, rename and delete below).
 - An inserted instance is an ordinary embedded snapshot (D09). It can be edited in the patch;
   its definition stays `kabl.<name>` vN, and it never changes when the bank does. A patch that
   embeds `kabl.space` v1 keeps v1 when the bank later ships v2.
@@ -40,16 +40,31 @@ The first that exists of:
 `packaging/linux/package.sh` copies `composites/` to `share/kabl/factory-composites` next to
 `share/kabl/patches`, and `install.sh` installs and uninstalls it the same way. The name is not
 `share/kabl/composites` because, installed under `~/.local`, that folder is the user's
-composite library (`<user root>/composites`). With no bank, or an empty one, Insert shows the user library only and
-reports nothing.
+composite library (`<user root>/composites`). With no bank, or an empty one, the Composites
+section's Factory group says the bank wasn't found and the user library lists as usual.
 
-## Insert
+## Insert, rename and delete
 
-Composites (side rail) → "Insert a library version as an independent embedded instance". When
-the bank has definitions, a "Factory (read-only)" list comes first, one button per version
-labelled `kabl.<name> vN`, then "Your library", listed by path under the user root. Two
-versions of one id are both listed. A user library folder that happens to be named like a
-factory id stays under "Your library", labelled by its path; neither list hides the other.
+Composites are found and inserted in one place: Sounds → Composites → "All composites" (the
+side rail's "Insert from the library" button opens it). The list has a "Factory" group, then
+"Your composites" (`<user root>/composites/<id>/v<N>.json`), one row per definition id with
+its newest version; the browser search matches the name, the description and the module kinds
+inside. The selected composite shows its name, description, exposed controls and a version
+picker (newest first, every version reachable); Insert adds an independent embedded instance
+of that version to the open patch with `composites::insert` and returns to the rack with it
+selected. Publishing (the composite's tools in the rack) lists the new version at once.
+
+A user file is listed like a factory file: its root definition must match its folder and file
+name. A file that does not (a malformed file, a stray name, a folder named like a factory id)
+is listed under "Unreadable" with its path and the reason; nothing is hidden.
+
+User definitions only:
+
+- **Rename** rewrites the root composite's `name` in each version file and nothing else; the id
+  stays. A name another user composite already has (case aside) is refused.
+- **Delete** asks first, then removes every version file and the folder once it is empty.
+  Instances already in patches, the open one included, keep working and saving: each embeds
+  its own snapshot (D09).
 
 ## Adding a definition
 
@@ -60,5 +75,5 @@ factory id stays under "Your library", labelled by its path; neither list hides 
    version.
 3. In the copy, set the root composite's `definition` to `{"id": "kabl.<name>", "version": N}`.
    The root is the composite named by the package's `root` field.
-4. Run `cargo test -p kabl-ui --test composites_factory`, and open Composites in the app to
-   check that it inserts.
+4. Run `cargo test -p kabl-ui --test composites_factory`, and open Sounds → Composites in the
+   app to check that it lists and inserts.

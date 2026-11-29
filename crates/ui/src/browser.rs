@@ -110,6 +110,18 @@ pub enum Dialog {
         entries: Vec<crate::code_notice::CodeEntry>,
         then: Pending,
     },
+    /// Rename the user composite definition `id` (its display name; the id stays).
+    RenameComposite {
+        id: String,
+        name: String,
+        error: Option<String>,
+    },
+    /// Delete the user composite definition `id` (all its versions) after a confirmation.
+    DeleteComposite {
+        id: String,
+        name: String,
+        error: Option<String>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -119,6 +131,8 @@ pub enum Filter {
     Recent,
     Factory,
     User,
+    /// The composite library (factory, then Your composites) instead of sounds.
+    Composites,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -221,6 +235,13 @@ pub struct Browser {
     io: Option<IoTask>,
     /// Macro names and positions per sound id, read from the sound's files on first sight.
     macros: HashMap<String, Vec<(String, f32)>>,
+    /// The composite library as last read; `None` reads it again (opening the section,
+    /// publish, rename, delete).
+    pub composites: Option<crate::composites::Shelf>,
+    /// The selected composite definition id, or an unreadable file's path.
+    pub composite: Option<String>,
+    /// The version picked for the selected composite; `None` is the newest.
+    pub composite_version: Option<u32>,
 }
 
 #[derive(Clone)]
@@ -285,8 +306,82 @@ impl Default for Browser {
             io_delay_ms: 0,
             io: None,
             macros: HashMap::new(),
+            composites: None,
+            composite: None,
+            composite_version: None,
         }
     }
+}
+
+/// Opens the Sounds scene on its Composites section, read afresh.
+pub fn show_composites(ui: &mut UiState) {
+    ui.browser_open = true;
+    ui.browser.filter = Filter::Composites;
+    ui.browser.composites = None;
+}
+
+/// The composite library: the factory bank and `<user root>/composites`, read when not cached.
+pub fn composite_shelf(ui: &mut UiState) -> &crate::composites::Shelf {
+    let root = user_root(ui);
+    ui.browser.composites.get_or_insert_with(|| {
+        crate::composites::shelf(crate::composites::find_factory_bank().as_deref(), &root)
+    })
+}
+
+/// The user library root, where publish puts composites.
+fn user_root(ui: &UiState) -> std::path::PathBuf {
+    ui.library
+        .as_ref()
+        .map_or_else(crate::library::default_user_root, |l| l.user_root.clone())
+}
+
+/// Why Insert is unavailable, if it is.
+pub fn insert_blocked(ui: &UiState) -> Option<&'static str> {
+    if ui.doc.is_none() {
+        Some("Open or start a sound first: a composite goes into the open patch.")
+    } else if io_busy(ui) {
+        Some("Wait for the sound being read or saved.")
+    } else {
+        None
+    }
+}
+
+/// Inserts `version` of library definition `id` into the open patch (`composites::insert`),
+/// then shows the rack with the new instance selected.
+pub fn insert_composite(
+    editor: &mut PatchEditor,
+    ui: &mut UiState,
+    id: &str,
+    version: u32,
+) -> Result<kabl_core::CompositeId, String> {
+    if let Some(why) = insert_blocked(ui) {
+        return Err(why.into());
+    }
+    let path = composite_shelf(ui)
+        .defs
+        .iter()
+        .find(|d| d.id == id)
+        .and_then(|d| d.versions.iter().find(|v| v.0 == version))
+        .map(|v| v.1.clone())
+        .ok_or_else(|| format!("{id} v{version} is no longer in the library"))?;
+    let entry = crate::composites::FactoryEntry {
+        path,
+        definition: kabl_core::Definition {
+            id: id.into(),
+            version,
+        },
+    };
+    let cid = crate::composites::read_factory(&entry)
+        .and_then(|pkg| crate::composites::insert(editor, &pkg))?;
+    ui.browser_open = false;
+    ui.perform_open = false;
+    ui.selected_module = None;
+    ui.selected_composite = Some(cid);
+    message(
+        ui,
+        format!("Inserted {id} v{version} as instance #{cid}; it keeps this version when the library changes."),
+    );
+    Ok(cid)
 }
 
 pub fn io_busy(ui: &UiState) -> bool {
@@ -1521,7 +1616,9 @@ fn follow_selection(ui_state: &mut UiState) {
 
 /// Space plays or stops the selected sound's preview; Enter loads it.
 fn preview_keys(ui_state: &mut UiState, ui: &egui::Ui, open: &mut Option<String>) {
+    // The composite section has no sound selection to play or load.
     let free = ui_state.browser.dialog.is_none()
+        && ui_state.browser.filter != Filter::Composites
         && !ui.ctx().egui_wants_keyboard_input()
         && ui.memory(|m| m.focused().is_none());
     let Some(sel) = ui_state.browser.selected.clone().filter(|_| free) else {
@@ -1789,10 +1886,12 @@ fn nav_column(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::U
 
 /// The library filters and the category list, each with the number of sounds it holds.
 fn nav_rows(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
+    let composites = composite_shelf(ui_state).defs.len();
     let Some(lib) = ui_state.library.as_ref() else {
         return;
     };
     let count = |f: Filter| match f {
+        Filter::Composites => composites,
         Filter::All => lib.entries.len(),
         Filter::Favorites => lib.prefs.favorites.len(),
         Filter::Recent => lib.prefs.recents.len(),
@@ -1813,6 +1912,7 @@ fn nav_rows(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
         (Filter::Factory, "factory", "Factory"),
         (Filter::User, "user", "My sounds"),
         (Filter::Favorites, "favorites", "Favourites"),
+        (Filter::Composites, "composites", "Composites"),
     ]
     .map(|(f, k, l)| (f, k, l, count(f)));
     let cats: Vec<(&str, usize)> = SHELVES
@@ -1836,6 +1936,7 @@ fn nav_rows(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
         hit(ui_state, &format!("filter:{key}"), &r);
         if r.clicked() {
             ui_state.browser.filter = f;
+            ui_state.browser.composites = None;
         }
     }
     ui.add_space(13.0);
@@ -1879,6 +1980,9 @@ fn nav_foot(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui,
 
 /// Search and the list of sounds; a double-click on a row sets `open`.
 fn list_column(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, open: &mut Option<String>) {
+    if ui_state.browser.filter == Filter::Composites {
+        return composite_list(ui_state, ui, st);
+    }
     // "Search 64 sounds": the sounds of the library filter being shown.
     let in_filter = ui_state.library.as_ref().map_or(0, |lib| {
         let of = |o: Origin| lib.entries.iter().filter(|e| e.origin == o).count();
@@ -1888,6 +1992,7 @@ fn list_column(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, open: &mut
             Filter::Favorites => lib.prefs.favorites.len(),
             Filter::Factory => of(Origin::Factory),
             Filter::User => of(Origin::User),
+            Filter::Composites => 0,
         }
     });
     let r = kit::field(
@@ -1941,6 +2046,7 @@ fn list_column(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, open: &mut
                 Filter::Favorites => lib.prefs.favorites.contains(&e.id),
                 Filter::Factory => e.origin == Origin::Factory,
                 Filter::User => e.origin == Origin::User,
+                Filter::Composites => false,
             }
     };
     // Recent lists in recency order, including sounds that have gone missing.
@@ -2203,102 +2309,110 @@ fn detail_column(
                 .selected
                 .clone()
                 .and_then(|id| ui_state.library.as_ref().unwrap().get(&id).cloned());
-            match &selected {
-                Some(e) => {
-                    let kicker = format!(
-                        "{} · {}",
-                        if e.meta.category.is_empty() {
-                            "Uncategorized"
-                        } else {
-                            &e.meta.category
-                        },
-                        match e.origin {
-                            Origin::Factory => "Factory",
-                            Origin::User => "Your Sounds",
+            if ui_state.browser.filter == Filter::Composites {
+                composite_detail(editor, ui_state, ui, st);
+            } else {
+                match &selected {
+                    Some(e) => {
+                        let kicker = format!(
+                            "{} · {}",
+                            if e.meta.category.is_empty() {
+                                "Uncategorized"
+                            } else {
+                                &e.meta.category
+                            },
+                            match e.origin {
+                                Origin::Factory => "Factory",
+                                Origin::User => "Your Sounds",
+                            }
+                        );
+                        kit::section(ui, st, kicker);
+                        let r =
+                            kit::label_truncated(ui, st, Role::Display, Tone::Text, &e.meta.name);
+                        ui_state.record(format!("card:{}", e.id), r.rect);
+                        if !e.meta.description.is_empty() {
+                            kit::paragraph(ui, st, Role::Body, Tone::Text2, &e.meta.description);
                         }
-                    );
-                    kit::section(ui, st, kicker);
-                    let r = kit::label_truncated(ui, st, Role::Display, Tone::Text, &e.meta.name);
-                    ui_state.record(format!("card:{}", e.id), r.rect);
-                    if !e.meta.description.is_empty() {
-                        kit::paragraph(ui, st, Role::Body, Tone::Text2, &e.meta.description);
-                    }
-                    preview_well(ui_state, ui, st, &e.id);
-                    kit::gap(ui, st, 1);
-                    let compact = ui.available_width() < 330.0;
-                    let mut one = 1;
-                    let macros = macros_cached(&mut ui_state.browser, e, &mut one).to_vec();
-                    if !macros.is_empty() {
+                        preview_well(ui_state, ui, st, &e.id);
                         kit::gap(ui, st, 1);
-                        kit::section(ui, st, "Macros");
-                        for chunk in macros.chunks(4) {
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 0.0;
-                                let w = ui.available_width() / 4.0;
-                                for (name, v) in chunk {
-                                    macro_knob(ui, st, name, *v, w, compact);
-                                }
-                            });
-                        }
-                    }
-                    kit::gap(ui, st, 1);
-                    let r = ui
-                        .add(
-                            kit::Button::new(st, "Load sound")
-                                .primary()
-                                .min_width(ui.available_width()),
-                        )
-                        .tip(st, "Load into the rack");
-                    hit(ui_state, "open", &r);
-                    // The mockup's key hint, right-aligned in the button.
-                    ui.painter().text(
-                        pos2(r.rect.right() - 12.0, r.rect.center().y),
-                        egui::Align2::RIGHT_CENTER,
-                        "Enter",
-                        st.font(Role::Caption),
-                        st.roles.on_accent.gamma_multiply(0.7),
-                    );
-                    if r.clicked() {
-                        *open = Some(e.id.clone());
-                    }
-                    let r = ui
-                        .add(kit::Button::new(st, "Open in rack").min_width(ui.available_width()))
-                        .tip(st, "Load into the rack and show the rack");
-                    hit(ui_state, "open-rack", &r);
-                    if r.clicked() {
-                        *open = Some(e.id.clone());
-                        ui_state.browser_open = false;
-                    }
-                    // Quiet facts below the buttons.
-                    kit::gap(ui, st, 1);
-                    ui.horizontal(|ui| {
-                        badge(ui, st, &e.meta);
-                        if e.origin == Origin::User {
-                            let r = ui.add(kit::Button::new(st, "Rename").small().ghost());
-                            hit(ui_state, "rename", &r);
-                            if r.clicked() {
-                                ui_state.browser.dialog = Some(Dialog::Rename {
-                                    id: e.id.clone(),
-                                    name: e.meta.name.clone(),
-                                    error: None,
+                        let compact = ui.available_width() < 330.0;
+                        let mut one = 1;
+                        let macros = macros_cached(&mut ui_state.browser, e, &mut one).to_vec();
+                        if !macros.is_empty() {
+                            kit::gap(ui, st, 1);
+                            kit::section(ui, st, "Macros");
+                            for chunk in macros.chunks(4) {
+                                ui.horizontal(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 0.0;
+                                    let w = ui.available_width() / 4.0;
+                                    for (name, v) in chunk {
+                                        macro_knob(ui, st, name, *v, w, compact);
+                                    }
                                 });
                             }
                         }
-                    });
-                    if !e.meta.tags.is_empty() {
-                        let tags = format!("tags: {}", e.meta.tags.join(", "));
-                        kit::label_truncated(ui, st, Role::Caption, Tone::Text3, &tags)
-                            .tip(st, &tags);
+                        kit::gap(ui, st, 1);
+                        let r = ui
+                            .add(
+                                kit::Button::new(st, "Load sound")
+                                    .primary()
+                                    .min_width(ui.available_width()),
+                            )
+                            .tip(st, "Load into the rack");
+                        hit(ui_state, "open", &r);
+                        // The mockup's key hint, right-aligned in the button.
+                        ui.painter().text(
+                            pos2(r.rect.right() - 12.0, r.rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "Enter",
+                            st.font(Role::Caption),
+                            st.roles.on_accent.gamma_multiply(0.7),
+                        );
+                        if r.clicked() {
+                            *open = Some(e.id.clone());
+                        }
+                        let r = ui
+                            .add(
+                                kit::Button::new(st, "Open in rack")
+                                    .min_width(ui.available_width()),
+                            )
+                            .tip(st, "Load into the rack and show the rack");
+                        hit(ui_state, "open-rack", &r);
+                        if r.clicked() {
+                            *open = Some(e.id.clone());
+                            ui_state.browser_open = false;
+                        }
+                        // Quiet facts below the buttons.
+                        kit::gap(ui, st, 1);
+                        ui.horizontal(|ui| {
+                            badge(ui, st, &e.meta);
+                            if e.origin == Origin::User {
+                                let r = ui.add(kit::Button::new(st, "Rename").small().ghost());
+                                hit(ui_state, "rename", &r);
+                                if r.clicked() {
+                                    ui_state.browser.dialog = Some(Dialog::Rename {
+                                        id: e.id.clone(),
+                                        name: e.meta.name.clone(),
+                                        error: None,
+                                    });
+                                }
+                            }
+                        });
+                        if !e.meta.tags.is_empty() {
+                            let tags = format!("tags: {}", e.meta.tags.join(", "));
+                            kit::label_truncated(ui, st, Role::Caption, Tone::Text3, &tags)
+                                .tip(st, &tags);
+                        }
                     }
-                }
-                None => {
-                    kit::paragraph(
-                        ui,
-                        st,
-                        Role::Body,
-                        Tone::Text3,
-                        "Click a sound to see it; Load sound (or double-click) loads it.",
-                    );
+                    None => {
+                        kit::paragraph(
+                            ui,
+                            st,
+                            Role::Body,
+                            Tone::Text3,
+                            "Click a sound to see it; Load sound (or double-click) loads it.",
+                        );
+                    }
                 }
             }
             // The sound in the rack, when it can be played (a note, a chord, Start/Stop): the
@@ -2408,6 +2522,252 @@ fn detail_column(
             }
         });
     ui_state.record("browser-body".into(), body.inner_rect);
+}
+
+/// Search and the composite library: Factory, then Your composites, then unreadable files.
+fn composite_list(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
+    let shelf = composite_shelf(ui_state).clone();
+    let r = kit::field(
+        ui,
+        st,
+        &mut ui_state.browser.query,
+        &format!("Search {} composites", shelf.defs.len()),
+        Some(Ic::Search),
+        None,
+    );
+    hit(ui_state, "search", &r);
+    kit::gap(ui, st, 1);
+    let query = ui_state.browser.query.clone();
+    egui::ScrollArea::vertical()
+        .id_salt("kabl-browser-composites")
+        .auto_shrink([false, false])
+        .show_owned(ui, |ui| {
+            for (factory, title, key) in [
+                (true, "Factory", "composites:factory"),
+                (false, "Your composites", "composites:user"),
+            ] {
+                kit::gap(ui, st, 1);
+                let r = kit::section(ui, st, title);
+                hit(ui_state, key, &r);
+                let defs: Vec<_> = shelf
+                    .defs
+                    .iter()
+                    .filter(|d| d.factory == factory && d.matches(&query))
+                    .collect();
+                if defs.is_empty() {
+                    let hint = if !query.trim().is_empty() {
+                        "No composite matches the search."
+                    } else if factory {
+                        "The factory composite bank wasn't found."
+                    } else {
+                        "None yet: in the rack, open a composite's tools and choose \
+                         \u{201c}Publish a new immutable version\u{201d}."
+                    };
+                    kit::paragraph(ui, st, Role::Body, Tone::Text3, hint);
+                }
+                for d in defs {
+                    let on = ui_state.browser.composite.as_deref() == Some(d.id.as_str());
+                    let r = composite_row(ui, st, d, on);
+                    ui_state.record(format!("composite:{}", d.id), r.rect);
+                    if r.clicked() {
+                        ui_state.browser.composite = Some(d.id.clone());
+                        ui_state.browser.composite_version = None;
+                    }
+                }
+            }
+            if !shelf.unreadable.is_empty() {
+                kit::gap(ui, st, 1);
+                kit::section(ui, st, "Unreadable");
+                for (path, e) in &shelf.unreadable {
+                    let r = kit::paragraph(
+                        ui,
+                        st,
+                        Role::Caption,
+                        Tone::Warn,
+                        format!("{}: {e}", path.display()),
+                    );
+                    ui_state.record(format!("composite-unreadable:{}", path.display()), r.rect);
+                }
+            }
+        });
+}
+
+/// A composite row: the name, then the newest version, its control count and module kinds.
+fn composite_row(
+    ui: &mut egui::Ui,
+    st: &Style,
+    d: &crate::composites::Listed,
+    on: bool,
+) -> egui::Response {
+    let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 46.0), Sense::click());
+    let hover = ui.ctx().animate_bool_with_time(
+        r.id.with("hover"),
+        r.hovered(),
+        Style::secs(st.motion.hover),
+    );
+    kit::row_bg(ui, st, rect, on, hover);
+    let p = ui.painter_at(rect);
+    p.text(
+        pos2(rect.left() + 12.0, rect.top() + 14.0),
+        egui::Align2::LEFT_CENTER,
+        &d.name,
+        st.font(Role::Body),
+        kit::tone(st, Tone::Text),
+    );
+    let facts = format!(
+        "v{} · {} controls · {}",
+        d.versions[0].0,
+        d.controls.len(),
+        d.kinds.join(", ")
+    );
+    p.text(
+        pos2(rect.left() + 12.0, rect.top() + 32.0),
+        egui::Align2::LEFT_CENTER,
+        facts,
+        st.font(Role::Caption),
+        kit::tone(st, Tone::Text3),
+    );
+    r
+}
+
+/// The selected composite: name, description, exposed controls, the version to insert,
+/// Insert, and Rename and Delete for a user definition.
+fn composite_detail(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut egui::Ui,
+    st: &Style,
+) {
+    let sel = ui_state.browser.composite.clone();
+    let Some(d) = sel.and_then(|id| {
+        composite_shelf(ui_state)
+            .defs
+            .iter()
+            .find(|d| d.id == id)
+            .cloned()
+    }) else {
+        kit::paragraph(
+            ui,
+            st,
+            Role::Body,
+            Tone::Text3,
+            "Click a composite to see it; Insert puts a copy into the open patch.",
+        );
+        return;
+    };
+    let version = ui_state
+        .browser
+        .composite_version
+        .filter(|v| d.versions.iter().any(|x| x.0 == *v))
+        .unwrap_or(d.versions[0].0);
+    kit::section(
+        ui,
+        st,
+        if d.factory {
+            "Composite · Factory"
+        } else {
+            "Composite · Your composites"
+        },
+    );
+    let r = kit::label_truncated(ui, st, Role::Display, Tone::Text, &d.name);
+    ui_state.record(format!("composite-card:{}", d.id), r.rect);
+    if !d.help.is_empty() {
+        kit::paragraph(ui, st, Role::Body, Tone::Text2, &d.help);
+    }
+    kit::gap(ui, st, 1);
+    kit::section(ui, st, "Controls");
+    let controls = if d.controls.is_empty() {
+        "No exposed controls.".to_string()
+    } else {
+        d.controls.join(" · ")
+    };
+    let r = kit::paragraph(ui, st, Role::Body, Tone::Text2, controls);
+    hit(ui_state, "composite-controls", &r);
+    kit::gap(ui, st, 1);
+    kit::section(ui, st, "Version");
+    ui.horizontal_wrapped(|ui| {
+        for (v, _) in &d.versions {
+            let b = kit::Button::new(st, format!("v{v}")).small();
+            let r = ui.add(if *v == version { b.primary() } else { b });
+            ui_state.record(format!("composite-version:v{v}"), r.rect);
+            if r.clicked() {
+                ui_state.browser.composite_version = Some(*v);
+            }
+        }
+    });
+    if version != d.versions[0].0 {
+        kit::paragraph(
+            ui,
+            st,
+            Role::Caption,
+            Tone::Text3,
+            format!(
+                "Name and controls above are v{}'s; Insert uses v{version}.",
+                d.versions[0].0
+            ),
+        );
+    }
+    kit::gap(ui, st, 1);
+    let blocked = insert_blocked(ui_state);
+    let r = ui
+        .add_enabled(
+            blocked.is_none(),
+            kit::Button::new(st, format!("Insert v{version}"))
+                .primary()
+                .min_width(ui.available_width()),
+        )
+        .tip(
+            st,
+            "Insert an independent copy into the open patch and show the rack",
+        );
+    hit(ui_state, "composite-insert", &r);
+    if let Some(why) = blocked {
+        kit::paragraph(ui, st, Role::Caption, Tone::Text3, why);
+    }
+    if r.clicked() {
+        if let Err(e) = insert_composite(editor, ui_state, &d.id, version) {
+            message(ui_state, e);
+        }
+    }
+    if !d.factory {
+        ui.horizontal(|ui| {
+            let r = ui.add(kit::Button::new(st, "Rename").small().ghost());
+            hit(ui_state, "composite-rename", &r);
+            if r.clicked() {
+                ui_state.browser.dialog = Some(Dialog::RenameComposite {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                    error: None,
+                });
+            }
+            let r = ui.add(
+                kit::Button::new(st, "Delete")
+                    .small()
+                    .ghost()
+                    .tone(Tone::Bad),
+            );
+            hit(ui_state, "composite-delete", &r);
+            if r.clicked() {
+                ui_state.browser.dialog = Some(Dialog::DeleteComposite {
+                    id: d.id.clone(),
+                    name: d.name.clone(),
+                    error: None,
+                });
+            }
+        });
+    }
+    kit::paragraph(
+        ui,
+        st,
+        Role::Caption,
+        Tone::Text3,
+        format!(
+            "{} · {} version(s) · inside: {}",
+            d.id,
+            d.versions.len(),
+            d.kinds.join(", ")
+        ),
+    );
 }
 
 /// Notes and chords for keyboard sounds, Start/Stop for pieces: always the sound in the rack
@@ -2628,6 +2988,22 @@ fn dialog_button(
     let r = ui.add(b);
     hits.push((key, r.rect));
     r.clicked()
+}
+
+/// A footer of one action and Cancel: (action clicked, Cancel clicked).
+fn action_or_cancel(
+    ui: &mut egui::Ui,
+    st: &Style,
+    hits: &mut Vec<(&'static str, Rect)>,
+    key: &'static str,
+    label: &str,
+    look: Look,
+) -> (bool, bool) {
+    let ok = dialog_button(ui, st, hits, key, label, look);
+    (
+        ok,
+        dialog_button(ui, st, hits, "dlg:cancel", "Cancel", Look::Plain),
+    )
 }
 
 /// The open dialog, if any (modal). Escape cancels it.
@@ -2987,6 +3363,143 @@ pub fn dialogs(editor: &mut PatchEditor, ui_state: &mut UiState, ctx: &egui::Con
                 })
             } else {
                 Some(Dialog::Rename { id, name, error })
+            }
+        }
+        Dialog::RenameComposite {
+            id,
+            mut name,
+            error,
+        } => {
+            let mut enter = false;
+            let (mut bh, mut fh) = (Vec::new(), Vec::new());
+            let (mut ok, mut cancel) = (false, false);
+            let closed = g4::modal_framed(
+                ctx,
+                st,
+                "dlg-rename-composite",
+                Size::S,
+                "Rename composite",
+                |ui| {
+                    if let Some(e) = &error {
+                        g4::banner(ui, st, Sev::Bad, "Not renamed", Some(e));
+                        kit::gap(ui, st, 2);
+                    }
+                    let r = kit::field(ui, st, &mut name, "", None, None);
+                    bh.push(("dlg:name", r.rect));
+                    first_focus(ui, &r);
+                    if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                        enter = true;
+                    }
+                    kit::paragraph(
+                        ui,
+                        st,
+                        Role::Caption,
+                        Tone::Text3,
+                        "Changes the name shown in the library. Instances already in patches \
+                         keep their own name.",
+                    );
+                },
+                |_| {},
+                |ui| {
+                    (ok, cancel) =
+                        action_or_cancel(ui, st, &mut fh, "dlg:save", "Rename", Look::Primary);
+                },
+            );
+            for (k, r) in bh.into_iter().chain(fh) {
+                ui_state.record(k.into(), r);
+            }
+            if cancel || closed {
+                None
+            } else if ok || enter {
+                let root = user_root(ui_state);
+                match crate::composites::rename_definition(&root, &id, &name) {
+                    Ok(()) => {
+                        ui_state.browser.composites = None;
+                        message(ui_state, format!("renamed to \"{}\"", name.trim()));
+                        None
+                    }
+                    Err(e) => Some(Dialog::RenameComposite {
+                        id,
+                        name,
+                        error: Some(e),
+                    }),
+                }
+            } else {
+                Some(Dialog::RenameComposite { id, name, error })
+            }
+        }
+        Dialog::DeleteComposite { id, name, error } => {
+            let embedded = editor
+                .state()
+                .composites
+                .values()
+                .any(|c| c.definition.id == id);
+            let mut fh = Vec::new();
+            let (mut ok, mut cancel) = (false, false);
+            let closed = g4::modal_framed(
+                ctx,
+                st,
+                "dlg-delete-composite",
+                Size::S,
+                "Delete composite?",
+                |ui| {
+                    if let Some(e) = &error {
+                        g4::banner(ui, st, Sev::Bad, "Not deleted", Some(e));
+                        kit::gap(ui, st, 2);
+                    }
+                    kit::paragraph(
+                        ui,
+                        st,
+                        Role::Body,
+                        Tone::Text,
+                        format!(
+                            "\u{201c}{name}\u{201d} and all its versions are removed from Your \
+                             composites."
+                        ),
+                    );
+                    kit::paragraph(
+                        ui,
+                        st,
+                        Role::Body,
+                        Tone::Text2,
+                        if embedded {
+                            "The open patch has an instance of it. That instance, and any in \
+                             other patches, keeps working and saving: each patch embeds its \
+                             own copy."
+                        } else {
+                            "Instances already in patches keep working and saving: each patch \
+                             embeds its own copy."
+                        },
+                    );
+                },
+                |_| {},
+                |ui| {
+                    (ok, cancel) =
+                        action_or_cancel(ui, st, &mut fh, "dlg:delete", "Delete", Look::Danger);
+                },
+            );
+            for (k, r) in fh {
+                ui_state.record(k.into(), r);
+            }
+            if cancel || closed {
+                None
+            } else if ok {
+                let root = user_root(ui_state);
+                match crate::composites::delete_definition(&root, &id) {
+                    Ok(_) => {
+                        ui_state.browser.composites = None;
+                        ui_state.browser.composite = None;
+                        message(ui_state, format!("deleted \"{name}\" from Your composites"));
+                        None
+                    }
+                    Err(e) => Some(Dialog::DeleteComposite {
+                        id,
+                        name,
+                        error: Some(e),
+                    }),
+                }
+            } else {
+                Some(Dialog::DeleteComposite { id, name, error })
             }
         }
         Dialog::Restore => {
