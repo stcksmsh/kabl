@@ -548,8 +548,34 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Space", Some(Key::Space), NONE, KABL),
             ("W", Some(Key::W), NONE, KABL),
             ("Ctrl+A", Some(Key::A), CMD, KABL),
-            ("Tab", Some(Key::Tab), NONE, KABL),
+            ("Tab (a focused text field)", Some(Key::Tab), NONE, KABL),
             ("a key egui cannot name", None, NONE, KABL),
+        ],
+    );
+
+    // Tab, kept by the field, moves focus on to the next widget: a button. A focused button
+    // keeps nothing: Tab, Space and Enter go to the host.
+    h.press(Key::Tab);
+    let id = h.ctx.memory(|m| m.focused()).expect("a widget has focus");
+    let sense = h.ctx.read_response(id).expect("it is drawn").sense;
+    assert!(
+        !h.ctx.text_edit_focused() && sense.senses_click() && !sense.senses_drag(),
+        "a button has focus, not a field or a knob: {sense:?}"
+    );
+    check(
+        "a focused button",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Enter (focused button)", Some(Key::Enter), NONE, HOST),
+            ("Space (focused button)", Some(Key::Space), NONE, HOST),
+            (
+                "Tab (focus on a non-text widget)",
+                Some(Key::Tab),
+                NONE,
+                HOST,
+            ),
+            ("Down (focused button)", Some(Key::ArrowDown), NONE, HOST),
+            ("W", Some(Key::W), NONE, HOST),
         ],
     );
 
@@ -623,5 +649,21 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
         "nothing focused",
         Owner::of(&h.ui, &h.ctx),
         &[("Tab (nothing focused)", Some(Key::Tab), NONE, HOST)],
+    );
+
+    // The Composites section has no preview, load or list keys, even with a sound selected.
+    h.ui.browser.selected = Some("factory:init-keyboard".into());
+    kabl_ui::browser::show_composites(&mut h.ui);
+    h.frame();
+    h.frame();
+    assert!(h.ui.browser.selected.is_some());
+    check(
+        "browser, Composites",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Space (no preview)", Some(Key::Space), NONE, HOST),
+            ("Enter (no load)", Some(Key::Enter), NONE, HOST),
+            ("Down (no list keys)", Some(Key::ArrowDown), NONE, HOST),
+        ],
     );
 }
