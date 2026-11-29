@@ -10,7 +10,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
 - Nothing in flight (11-29). Resumed after pause.
 - Done 11-29: #291 composite breadth audit merged (docs/composites/BREADTH.md); #290 W8c key policy merged dfaadc39 (review minor).
-- W8c follow-up (small slice): Escape kept for every active lesson, only lesson 00 card consumes it (keys.rs:133, add card flag); plus Kosta answers: nav (Tab / focused-button Space/Enter in plugin: A host / B kabl, rec A), space (browser Space while host plays: A host / B kabl, rec A).
+- W8c follow-up (small slice): Escape kept for every active lesson, only lesson 00 card consumes it (keys.rs:133, add card flag); plus Space to host while host plays with browser open (Kosta space A). Nav A = no change.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
@@ -28,6 +28,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance pass on rc.2; rc.3 re-check before v1.0.0 (proposed).
 
 ## Decisions (Kosta)
+- 11-29: plugin Tab / focused-button Space+Enter go to the host (no keyboard nav in plugin, nav A); browser Space while host plays goes to host (space A); CI5 scheduled (one exposure drives several targets + display range/unit) before Stereo Sum.
 - 11-28: composite breadth is IN 1.0: first understand which blocks recur across many patches (breadth audit, `claude/composite-breadth`, brief .claude/tmp/coord1127/brief-breadth.md, dispatched), then build those composites, make the library searchable/saveable (rename, delete, search; placement insert-only vs browser section: asked), then migrate factory patches per generator with golden hashes unchanged.
 - 11-27: plugin key policy: kabl keeps its keys (note keys, Z/X, its shortcuts in the current view, text fields) while focused; every other key goes to the host only (W8c). Merge #289 first.
 - 11-27: MIDI built-in maps only from sourced research (P maker / S Spectrasonics); unsourced models excluded.
