@@ -1934,10 +1934,18 @@ fn nav_rows(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
     for (f, key, label, n) in filters {
         let r = nav_row(ui, st, label, n, ui_state.browser.filter == f);
         hit(ui_state, &format!("filter:{key}"), &r);
-        if r.clicked() {
-            ui_state.browser.filter = f;
-            ui_state.browser.composites = None;
+        if r.clicked() && ui_state.browser.filter != f {
+            if f == Filter::Composites {
+                // Re-read on entry: the folder may have changed outside kabl.
+                show_composites(ui_state);
+            } else {
+                ui_state.browser.filter = f;
+            }
         }
+    }
+    // Categories are shelves of sounds; composites have none.
+    if ui_state.browser.filter == Filter::Composites {
+        return;
     }
     ui.add_space(13.0);
     let head = kicker(ui, st, "Category");
@@ -2310,7 +2318,8 @@ fn detail_column(
                 .clone()
                 .and_then(|id| ui_state.library.as_ref().unwrap().get(&id).cloned());
             if ui_state.browser.filter == Filter::Composites {
-                composite_detail(editor, ui_state, ui, st);
+                // The rack's play controls and the patch folder are about sounds.
+                return composite_detail(editor, ui_state, ui, st);
             } else {
                 match &selected {
                     Some(e) => {
@@ -2620,13 +2629,14 @@ fn composite_row(
         d.controls.len(),
         d.kinds.join(", ")
     );
-    p.text(
-        pos2(rect.left() + 12.0, rect.top() + 32.0),
-        egui::Align2::LEFT_CENTER,
-        facts,
-        st.font(Role::Caption),
-        kit::tone(st, Tone::Text3),
-    );
+    let ink = kit::tone(st, Tone::Text3);
+    let line = crate::jack_label(&p, &facts, st.font(Role::Caption), ink, rect.width() - 24.0);
+    let elided = line.elided;
+    let at = pos2(rect.left() + 12.0, rect.top() + 32.0 - line.size().y / 2.0);
+    p.galley(at, line, ink);
+    if elided {
+        return r.on_hover_text(facts);
+    }
     r
 }
 

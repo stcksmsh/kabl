@@ -45,8 +45,8 @@ section's Factory group says the bank wasn't found and the user library lists as
 
 ## Insert, rename and delete
 
-Composites are found and inserted in one place: Sounds → Composites → "All composites" (the
-side rail's "Insert from the library" button opens it). The list has a "Factory" group, then
+Composites are found and inserted in one place: Sounds → Library → Composites (the side
+rail's "Insert from the library" button opens it). The list has a "Factory" group, then
 "Your composites" (`<user root>/composites/<id>/v<N>.json`), one row per definition id with
 its newest version; the browser search matches the name, the description and the module kinds
 inside. The selected composite shows its name, description, exposed controls and a version
@@ -75,5 +75,5 @@ User definitions only:
    version.
 3. In the copy, set the root composite's `definition` to `{"id": "kabl.<name>", "version": N}`.
    The root is the composite named by the package's `root` field.
-4. Run `cargo test -p kabl-ui --test composites_factory`, and open Sounds → Composites in the
-   app to check that it lists and inserts.
+4. Run `cargo test -p kabl-ui --test composites_factory`, and open Sounds → Library →
+   Composites in the app to check that it lists and inserts.

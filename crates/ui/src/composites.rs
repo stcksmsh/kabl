@@ -1092,19 +1092,46 @@ pub fn rename_definition(root: &Path, id: &str, name: &str) -> Result<(), String
     {
         return Err(format!("\"{name}\" is already in Your composites."));
     }
-    for (_, path) in &def.versions {
+    // Every version is written beside its file first; only when all are written are they
+    // renamed over the originals, so a failed write leaves every version as it was.
+    let staged: Vec<_> = def
+        .versions
+        .iter()
+        .map(|(v, path)| (*v, path, path.with_extension("json.rename.tmp")))
+        .collect();
+    let write = staged.iter().try_for_each(|(_, path, stage)| {
         let mut pkg = crate::panels::read_package(path)?;
         pkg.patch.composites.get_mut(&pkg.root).unwrap().name = name.to_string();
         let bytes = serde_json::to_vec_pretty(&pkg).map_err(|e| e.to_string())?;
         decode(&bytes)?;
-        // Written beside the file and renamed over it, so a failed write leaves the old one.
-        let stage = path.with_extension("json.rename.tmp");
-        std::fs::write(&stage, &bytes)
-            .and_then(|()| std::fs::rename(&stage, path))
-            .map_err(|e| {
-                let _ = std::fs::remove_file(&stage);
-                format!("{}: {e}", path.display())
-            })?;
+        std::fs::write(stage, &bytes).map_err(|e| format!("{}: {e}", stage.display()))
+    });
+    let unstage = || {
+        for (_, _, stage) in &staged {
+            // A stage never written, or already renamed, is not there to remove.
+            let _ = std::fs::remove_file(stage);
+        }
+    };
+    if let Err(e) = write {
+        unstage();
+        return Err(format!("Not renamed; every version is unchanged. {e}"));
+    }
+    let mut done = Vec::new();
+    for (v, path, stage) in &staged {
+        if let Err(e) = std::fs::rename(stage, path) {
+            unstage();
+            let done: Vec<_> = done.iter().map(|v| format!("v{v}")).collect();
+            return Err(format!(
+                "{}: {e}. Renamed so far: {}; the other versions keep the old name.",
+                path.display(),
+                if done.is_empty() {
+                    "none".into()
+                } else {
+                    done.join(", ")
+                }
+            ));
+        }
+        done.push(*v);
     }
     Ok(())
 }

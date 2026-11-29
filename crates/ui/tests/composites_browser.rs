@@ -345,14 +345,78 @@ fn rename_changes_only_the_display_name_and_refuses_a_taken_name() {
     assert!(h.has(&format!("composite:{other}")));
 }
 
+/// Factory `kabl.sequenced-part` v1 copied into the user library as `id`, as publish would
+/// write it: a part that plays by itself once clocked.
+fn user_part(root: &Path, id: &str) {
+    let bank = composites::find_factory_bank().unwrap();
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|e| e.definition.id == "kabl.sequenced-part" && e.definition.version == 1)
+        .unwrap();
+    let mut pkg = composites::read_factory(&entry).unwrap();
+    let c = pkg.patch.composites.get_mut(&pkg.root).unwrap();
+    c.definition.id = id.into();
+    c.name = "Pocket Part".into();
+    let dir = root.join("composites").join(id);
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("v1.json"), serde_json::to_vec(&pkg).unwrap()).unwrap();
+}
+
+/// One second of the patch's output, both channels.
+fn render(p: &kabl_core::PatchState) -> Vec<f32> {
+    let mut engine = kabl_engine::compile::compile(p, 48000.0, 8).unwrap();
+    let mut audio = Vec::new();
+    while audio.len() < 2 * 48000 {
+        engine.process_block();
+        audio.extend(engine.left().iter().chain(engine.right()).copied());
+    }
+    audio
+}
+
 #[test]
 fn delete_removes_the_files_and_the_embedded_instance_still_plays_and_saves() {
     let mut h = H::new();
-    let id = publish(h.root(), "Pocket Voice");
+    let id = "kabl-1-1-1";
+    user_part(h.root(), id);
+    // Only a clock and an output: the instance is the one thing that can sound.
+    let mut e = PatchEditor::new();
+    let clock = e.add_module("clock", kabl_core::Vec2 { x: 24.0, y: 20.0 });
+    e.set_param(clock, "bpm", 120.0);
+    let out = e.add_module("out", kabl_core::Vec2 { x: 1100.0, y: 20.0 });
+    h.editor = e;
+    h.frame();
     h.open_section();
     h.click(&format!("composite:{id}"));
     h.click("composite-insert");
     let inserted = h.ui.selected_composite().unwrap();
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&inserted]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .unwrap()
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| kabl_core::PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (c, r, o) = (
+        port(&h.editor, "Clock"),
+        port(&h.editor, "Reset"),
+        port(&h.editor, "Out"),
+    );
+    h.editor.connect(jack(clock, "gate"), c);
+    h.editor.connect(jack(clock, "reset"), r);
+    let loud = |a: &[f32]| a.iter().any(|v| v.abs() > 0.001);
+    assert!(
+        !loud(&render(h.editor.state())),
+        "silent until the instance is wired"
+    );
+    h.editor.connect(o, jack(out, "in"));
+    assert!(loud(&render(h.editor.state())), "the instance plays");
+
     kabl_ui::browser::show_composites(&mut h.ui);
     h.frame();
     h.frame();
@@ -364,17 +428,10 @@ fn delete_removes_the_files_and_the_embedded_instance_still_plays_and_saves() {
     ));
     h.click("dlg:delete");
     assert!(h.ui.browser.dialog.is_none());
-    assert!(files(h.root(), &id).is_empty(), "definition files removed");
+    assert!(files(h.root(), id).is_empty(), "definition files removed");
     assert!(!h.has(&format!("composite:{id}")));
     assert_eq!(h.editor.state().composites[&inserted].definition.id, id);
-    let mut engine = kabl_engine::compile::compile(h.editor.state(), 48000.0, 8).unwrap();
-    engine.note_on(0, 0.0, 0.8);
-    let mut audio = Vec::new();
-    for _ in 0..400 {
-        engine.process_block();
-        audio.extend(engine.left().iter().chain(engine.right()).copied());
-    }
-    assert!(audio.iter().any(|v: &f32| v.abs() > 0.001), "still plays");
+    assert!(loud(&render(h.editor.state())), "still plays");
     let dir = tempfile::tempdir().unwrap();
     kabl_core::save(dir.path(), h.editor.log()).unwrap();
     let back = kabl_core::load(dir.path()).unwrap();
@@ -410,4 +467,55 @@ fn malformed_user_file_is_listed_as_unreadable() {
     h.open_section();
     assert!(h.has(&format!("composite-unreadable:{}", bad.display())));
     assert!(h.has("composites:factory"), "the rest still lists");
+}
+
+#[test]
+fn rename_that_cannot_write_one_version_leaves_every_version_unchanged() {
+    let h = H::new();
+    let id = publish(h.root(), "Pocket Voice");
+    let v1 = files(h.root(), &id)[0].clone();
+    let mut pkg = composites::decode(&std::fs::read(&v1).unwrap()).unwrap();
+    pkg.patch
+        .composites
+        .get_mut(&pkg.root)
+        .unwrap()
+        .definition
+        .version = 2;
+    let v2 = v1.with_file_name("v2.json");
+    std::fs::write(&v2, serde_json::to_vec(&pkg).unwrap()).unwrap();
+    // v2 is written first (newest first); v1's stage cannot be, as a folder sits in its place.
+    std::fs::create_dir(v1.with_extension("json.rename.tmp")).unwrap();
+    let before = [std::fs::read(&v1).unwrap(), std::fs::read(&v2).unwrap()];
+    let err = composites::rename_definition(h.root(), &id, "Night Voice").unwrap_err();
+    assert!(err.contains("every version is unchanged"), "{err}");
+    assert_eq!(
+        [std::fs::read(&v1).unwrap(), std::fs::read(&v2).unwrap()],
+        before
+    );
+    assert!(
+        !v2.with_extension("json.rename.tmp").exists(),
+        "the written stage is removed"
+    );
+}
+
+#[test]
+fn composites_section_hides_sound_parts_and_reads_the_folder_on_entry() {
+    let mut h = H::new();
+    h.open_section();
+    assert!(!h.has("category"), "no sound categories");
+    assert!(!h.has("folder-header"), "no patch folder");
+    // Written outside the browser while the section is open: the cached list holds across
+    // frames and a click on the row already selected.
+    let id = publish(h.root(), "Pocket Voice");
+    h.frame();
+    h.frame();
+    h.click("filter:composites");
+    assert!(
+        !h.has(&format!("composite:{id}")),
+        "not re-read every frame"
+    );
+    h.click("filter:all");
+    assert!(h.has("category") && h.has("folder-header"));
+    h.click("filter:composites");
+    assert!(h.has(&format!("composite:{id}")), "re-read on entry");
 }

@@ -6552,8 +6552,9 @@ fn control_face_text(label: &str, kind: &str, param: &kabl_modules::ParamInfo) -
     }
 }
 /// A macro's name over its jack, on one line and ellipsized to `max_w`: names can be any
-/// length, and neighbouring jacks' names must not run into each other.
-fn jack_label(
+/// length, and neighbouring jacks' names must not run into each other. Also any other line of
+/// text that must stay on one line.
+pub(crate) fn jack_label(
     p: &egui::Painter,
     name: &str,
     font: egui::FontId,
