@@ -61,3 +61,47 @@ impl<K: Eq + Hash> KeyRoute<K> {
         self.to_host.clear();
     }
 }
+
+/// The Windows keyboard hook's decisions, from the raw message values, kept here so they are
+/// tested on every platform. The hook and the window procedure call these and nothing else.
+pub mod win32 {
+    use super::{KeyMessage, KeyRoute};
+    use crate::EventStatus;
+
+    pub const WM_KILLFOCUS: u32 = 0x0008;
+    pub const WM_KEYDOWN: u32 = 0x0100;
+    pub const WM_KEYUP: u32 = 0x0101;
+    pub const WM_CHAR: u32 = 0x0102;
+    pub const WM_SYSKEYDOWN: u32 = 0x0104;
+    pub const WM_SYSKEYUP: u32 = 0x0105;
+    pub const WM_SYSCHAR: u32 = 0x0106;
+
+    /// Which key message `message` is, or `None` for one the hook leaves alone. Bit 30 of a
+    /// key-down's lParam is set when the key was already down: an auto-repeat.
+    pub fn key_message(message: u32, lparam: isize) -> Option<KeyMessage> {
+        let repeat = lparam & 0x4000_0000 != 0;
+        match message {
+            WM_KEYDOWN | WM_SYSKEYDOWN if repeat => Some(KeyMessage::Repeat),
+            WM_KEYDOWN | WM_SYSKEYDOWN => Some(KeyMessage::Down),
+            WM_KEYUP | WM_SYSKEYUP => Some(KeyMessage::Up),
+            WM_CHAR | WM_SYSCHAR => Some(KeyMessage::Char),
+            _ => None,
+        }
+    }
+
+    /// Whether the hook passes a key message (virtual-key code `wparam`) on to the host, given
+    /// the status the window's handler returned for it: a new press goes when it was ignored.
+    pub fn to_host(
+        route: &mut KeyRoute<u8>, kind: KeyMessage, wparam: usize, status: Option<EventStatus>,
+    ) -> bool {
+        route.to_host(kind, wparam as u8, || status == Some(EventStatus::Ignored))
+    }
+
+    /// The route's part in a message the window procedure gets: losing focus forgets held keys,
+    /// so a key-up that arrives later is not forwarded to the host.
+    pub fn window_message(route: &mut KeyRoute<u8>, message: u32) {
+        if message == WM_KILLFOCUS {
+            route.clear();
+        }
+    }
+}

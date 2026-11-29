@@ -280,7 +280,7 @@ pub struct Owner {
     focused: bool,
     /// The computer keys play notes (`input`'s `free`).
     notes: bool,
-    /// A opens the add-module menu (computer keys off).
+    /// A opens the add-module menu (computer keys off, in the rack, whose toolbar has it).
     add_menu: bool,
     /// The browser list takes Up and Down.
     browser_list: bool,
@@ -290,8 +290,11 @@ pub struct Owner {
     design: bool,
     /// The rack's undo and redo are live.
     undo: bool,
-    /// A menu is open: Delete removes the module of its module menu.
-    popup: bool,
+    /// A menu with a Remove row is open and no widget has focus: Delete removes.
+    remove: bool,
+    /// Something Escape closes or cancels is open: a dialog, menu, toast, drag, lesson card,
+    /// dock, panel or the design page.
+    escape: bool,
     /// No browser dialog is open: Ctrl+S saves.
     save: bool,
 }
@@ -303,16 +306,35 @@ impl Owner {
         let popup = egui::Popup::is_any_open(ctx);
         let focused = ctx.memory(|m| m.focused().is_some());
         let browser_list = ui_state.browser_open && !dialog && !focused;
+        let design = ui_state.panels.page.is_some();
+        let escape = dialog
+            || popup
+            || design
+            || ui_state.toasts.iter().any(|t| t.leaving.is_none())
+            || ui_state.moving.is_some()
+            || ui_state.drag.is_some()
+            || ctx.dragged_id().is_some()
+            || ui_state.choose.is_some()
+            || ui_state.learn.is_some()
+            || ui_state.knob_setup.is_some()
+            || ui_state.explain.is_open()
+            || ui_state.lessons.active.is_some()
+            || ui_state.tables.module.is_some()
+            || ui_state.renaming.is_some();
         Owner {
             text,
             focused,
             notes: ui_state.keys.computer && !dialog && !text && !popup,
-            add_menu: !ui_state.keys.computer && !text,
+            add_menu: !ui_state.keys.computer
+                && !text
+                && !ui_state.browser_open
+                && !ui_state.perform_open,
             browser_list,
             browser_row: browser_list && ui_state.browser.selected.is_some(),
-            design: ui_state.panels.page.is_some(),
+            design,
             undo: !dialog && ui_state.moving.is_none(),
-            popup,
+            remove: ui_state.remove_row && !focused,
+            escape,
             save: !dialog,
         }
     }
@@ -348,13 +370,12 @@ impl Owner {
         match key {
             _ if note && self.notes => true,
             Key::A => self.add_menu,
-            // Dialogs, menus, toasts, drags, lessons and the dock all close or cancel on it.
-            Key::Escape => true,
+            Key::Escape => self.escape,
             Key::Space => self.browser_row,
             Key::Enter => self.browser_row,
             Key::ArrowUp | Key::ArrowDown => self.browser_list || self.design,
             Key::ArrowLeft | Key::ArrowRight => self.design,
-            Key::Delete => self.design || self.popup,
+            Key::Delete => self.design || self.remove,
             _ => false,
         }
     }

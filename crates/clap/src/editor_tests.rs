@@ -124,6 +124,46 @@ fn a_press_goes_one_way_and_its_repeats_and_key_up_follow_it() {
     assert!(!route.to_host(Up, SPACE, host));
 }
 
+/// The Windows keyboard hook's own decisions, from raw messages: bit 30 of lParam makes a
+/// key-down a repeat that follows its press, and `WM_KILLFOCUS` forgets held keys.
+#[test]
+fn the_windows_hook_follows_each_press_from_the_raw_messages() {
+    use nice_plug_egui::baseview::key_route::win32::{self, *};
+    use nice_plug_egui::baseview::key_route::KeyRoute;
+    use nice_plug_egui::baseview::EventStatus::{Captured, Ignored};
+
+    const SPACE: usize = 0x20;
+    const REPEAT: isize = 0x4000_0001;
+    let mut route = KeyRoute::default();
+    let mut hook = |message: u32, lparam: isize, status| {
+        let kind = win32::key_message(message, lparam).expect("a key message");
+        win32::to_host(&mut route, kind, SPACE, Some(status))
+    };
+    // Ignored on its first key-down, Space goes to the host; its repeats and key-up follow,
+    // even once the window would keep the key.
+    assert!(hook(WM_KEYDOWN, 1, Ignored));
+    assert!(hook(WM_KEYDOWN, REPEAT, Captured));
+    assert!(hook(WM_SYSKEYDOWN, REPEAT, Captured));
+    assert!(hook(WM_KEYUP, 0xC000_0001, Captured));
+    // And the reverse.
+    assert!(!hook(WM_KEYDOWN, 1, Captured));
+    assert!(!hook(WM_KEYDOWN, REPEAT, Ignored));
+    assert!(!hook(WM_KEYUP, 0xC000_0001, Ignored));
+    assert!(
+        !hook(WM_CHAR, 1, Ignored),
+        "characters stay with the window"
+    );
+    assert_eq!(win32::key_message(0x0200, 0), None, "not a key message");
+
+    // The window loses focus with Space (host) held: its later key-up is not forwarded.
+    let mut route = KeyRoute::default();
+    let kind = win32::key_message(WM_KEYDOWN, 1).unwrap();
+    assert!(win32::to_host(&mut route, kind, SPACE, Some(Ignored)));
+    win32::window_message(&mut route, WM_KILLFOCUS);
+    let up = win32::key_message(WM_KEYUP, 0xC000_0001).unwrap();
+    assert!(!win32::to_host(&mut route, up, SPACE, Some(Ignored)));
+}
+
 /// The plugin window's key path, as on Windows: kabl's `Owner` (from its last frame) decides
 /// each new press in egui-baseview (`key_to_host`), which only hands egui the keys kabl keeps
 /// and tells the keyboard hook the others are ignored; the hook's `KeyRoute` then retargets
@@ -132,7 +172,7 @@ fn a_press_goes_one_way_and_its_repeats_and_key_up_follow_it() {
 fn kabl_keys_reach_only_kabl_and_host_keys_only_the_host() {
     use kabl_ui::keys::Owner;
     use kabl_ui::UiState;
-    use nice_plug_egui::baseview::key_route::{KeyMessage, KeyRoute};
+    use nice_plug_egui::baseview::key_route::{win32, KeyMessage, KeyRoute};
     use nice_plug_egui::baseview::EventStatus;
     use nice_plug_egui::key_to_host;
     use nice_plug_egui::keyboard_types::{Code, Key, KeyState, KeyboardEvent};
@@ -165,10 +205,16 @@ fn kabl_keys_reach_only_kabl_and_host_keys_only_the_host() {
             } else {
                 EventStatus::Captured
             };
+            // The hook, from the raw message the window got.
+            let (raw, lparam) = match message {
+                KeyMessage::Down => (win32::WM_KEYDOWN, 1),
+                KeyMessage::Repeat => (win32::WM_KEYDOWN, 0x4000_0001),
+                KeyMessage::Up => (win32::WM_KEYUP, 0xC000_0001),
+                KeyMessage::Char => (win32::WM_CHAR, 1),
+            };
+            let kind = win32::key_message(raw, lparam).expect("a key message");
             let vk = key.to_ascii_uppercase().as_bytes()[0];
-            let to_host = self
-                .hook
-                .to_host(message, vk, || status == EventStatus::Ignored);
+            let to_host = win32::to_host(&mut self.hook, kind, vk.into(), Some(status));
             // Delivered to egui exactly when the hook keeps it from the host.
             assert_eq!(to_host, status == EventStatus::Ignored, "{key} {message:?}");
             if to_host {
@@ -179,7 +225,7 @@ fn kabl_keys_reach_only_kabl_and_host_keys_only_the_host() {
         }
         fn focus_lost(&mut self) {
             self.app.clear();
-            self.hook.clear();
+            win32::window_message(&mut self.hook, win32::WM_KILLFOCUS);
         }
     }
     use KeyMessage::{Down, Repeat, Up};

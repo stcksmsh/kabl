@@ -362,6 +362,7 @@ unsafe fn wnd_proc_inner(
     window: HWnd, msg: u32, wparam: WPARAM, lparam: LPARAM, window_bv: &BaseviewWindow,
 ) -> Option<LRESULT> {
     let window_state = &window_bv.window_state;
+    super::hook::window_message(msg);
     match msg {
         WM_MOUSEMOVE => {
             if window_state.mouse_was_outside_window.get() {
@@ -517,7 +518,6 @@ unsafe fn wnd_proc_inner(
             None
         }
         WM_KILLFOCUS => {
-            super::hook::clear_key_route();
             window_state.handle_event(Event::Window(WindowEvent::Unfocused));
 
             None

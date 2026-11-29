@@ -401,7 +401,7 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Ctrl+A", Some(Key::A), CMD, HOST),
             ("Space", Some(Key::Space), NONE, HOST),
             ("Q (not a note)", Some(Key::Q), NONE, HOST),
-            ("Escape", Some(Key::Escape), NONE, KABL),
+            ("Escape (nothing to close)", Some(Key::Escape), NONE, HOST),
         ],
     );
 
@@ -430,8 +430,55 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Ctrl+Space", Some(Key::Space), CMD, HOST),
             ("F5", Some(Key::F5), NONE, HOST),
             ("a key egui cannot name", None, NONE, HOST),
+            ("Escape (nothing to close)", Some(Key::Escape), NONE, HOST),
         ],
     );
+
+    // A menu without a Remove row (settings): Escape closes it, Delete is the host's.
+    h.click("view-menu");
+    assert!(egui::Popup::is_any_open(&h.ctx), "settings menu open");
+    check(
+        "settings menu open",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Escape (closes the menu)", Some(Key::Escape), NONE, KABL),
+            ("Delete (nothing to remove)", Some(Key::Delete), NONE, HOST),
+        ],
+    );
+    h.press(Key::Escape);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "settings menu closed");
+
+    // The module menu: Delete removes the module.
+    let module =
+        h.ui.hits
+            .keys()
+            .find(|k| k.starts_with("module:"))
+            .expect("a module on the rack")
+            .clone();
+    let p = h.ui.hits[&module].min + egui::vec2(24.0, 22.0);
+    h.events.push(Event::PointerMoved(p));
+    h.frame();
+    for pressed in [true, false] {
+        h.events.push(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Secondary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        h.frame();
+    }
+    h.frame();
+    assert!(h.ui.hits.contains_key("menu:remove"), "module menu open");
+    check(
+        "module menu open",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Delete (remove module)", Some(Key::Delete), NONE, KABL),
+            ("Escape (closes the menu)", Some(Key::Escape), NONE, KABL),
+        ],
+    );
+    h.press(Key::Escape);
+    assert!(!egui::Popup::is_any_open(&h.ctx), "module menu closed");
 
     // A focused knob takes the arrows; Space stays the host's.
     h.focus_a_knob();
@@ -464,6 +511,8 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Up", Some(Key::ArrowUp), NONE, KABL),
             ("Shift+Space", Some(Key::Space), SHIFT, HOST),
             ("W", Some(Key::W), NONE, HOST),
+            ("A (no add-module menu in Sounds)", Some(Key::A), NONE, HOST),
+            ("Escape (nothing to close)", Some(Key::Escape), NONE, HOST),
         ],
     );
 
