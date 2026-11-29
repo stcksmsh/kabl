@@ -1,4 +1,4 @@
-# State 2026-11-27 (6)
+# State 2026-11-29 (7)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -6,16 +6,15 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Done
 - Up to 11-27 morning: see git history (state #272, #278). Highlights: W6 VST3 #264, W7 #267, W8 editor #274, CB2-CB5 #268 #271 #273 #275, L5 #269, faces slices 1-7.
 - 11-27 day: state #278, cable-param controls #277 (Env Amt knob on Analog Voice), W9 Windows installer #276 (Inno Setup + zip; CI install/launch/upgrade/uninstall; kabl.exe not shipped), faces slice 8 engine morph #279 (ca337fe5), W9b #280 (4dba6cba: windows_subsystem; notices union linux+windows-msvc), state #281, W9c icon #282 (c5b18da0: embed-resource, kabl.ico in exe + installer), faces slice 9 snapshots #283 (2d87517b; captures + recall WAV sent to Kosta, copies in .claude/tmp/cap283/), faces slice 10 whole blocks + Pin to Perform #284 (57ca23fe; review minor: new too_many_arguments allows on draw_transport, face_menu; captures sent), faces slice 11 compact face #286 (merged 11-27; minors: chip-overlap check unreachable given footer band, kept per FACES §6.3; cables of covered modules draw over an expanded face, shown to Kosta). Faces slices 1-11 complete. MIDI M1 knob profiles #287 (merged 11-27, review clean after one minor round), MIDI M2 built-in knob maps #288 (merged 11-27; 25 families from research, P/S per model in PR body; Alesis only V49 mkII; Linux port names unconfirmed). W8b Windows editor #289 (merged 9855c726: DPI -> host resizeView/request_resize once, refusal not repeated; unused keys retargeted to host; review minor, both minors folded into W8c).
-
+ 11-28/29: composite breadth audit #291 (docs/composites/BREADTH.md: recommends Tone Stage, Amp Env, Stereo Sum, Dual Osc; coverage 47.6% -> 56.9%), W8c key policy #290 (dfaadc39), composites in the Sounds browser #292 (82de199a: Library -> Composites row, search name/description/module kinds, Insert from browser = only insert UI (side rail links there), rename/delete user composites, unreadable files listed; review clean after one minor round).
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- Nothing in flight (11-29). Resumed after pause.
-- Done 11-29: #291 composite breadth audit merged (docs/composites/BREADTH.md); #290 W8c key policy merged dfaadc39 (review minor).
-- W8c follow-up (small slice): Escape kept for every active lesson, only lesson 00 card consumes it (keys.rs:133, add card flag); plus Space to host while host plays with browser open (Kosta space A). Nav A = no change.
+- Nothing in flight (11-29, after #292 merge). Safe to clear.
+- NEXT DISPATCH: W8d key follow-ups, brief READY .claude/tmp/coord1127/brief-w8d.md (lesson Escape only with card; browser Space to host while host plays; pin nav A rows) -> `nonslop slice new`, dispatch opus.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
 ## Next
-1. Composites (Kosta 11-29: build all four Tone Stage, Amp Env, Stereo Sum, Dual Osc; search as browser section). Order: browser composites section (search, insert, save, rename, delete) -> four composites one PR each (Stereo Sum after CI5 if yes) -> migrate factory patches per generator, golden hashes unchanged. CI5 asked (explained), awaiting answer.
+1. Composites (Kosta 11-29: build all four; browser section DONE #292). Order: CI5 (ROADMAP CI5: presentation mapping on Exposure, one control -> several targets, display range/unit/curve via param_editor, never clamps stored values; may be an on-disk Exposure change -> check, ask Kosta if format changes) -> Tone Stage, Amp Env, Dual Osc, Stereo Sum (one PR each; BREADTH.md §2-3 for wiring, exposures, patches) -> migrate factory patches per generator (BREADTH §3 counts; ROADMAP CM1/CM2 proofs: structural identity, golden hashes unchanged, cues/MIDI/automation unchanged), lessons stay flat. W8d and CI5 have disjoint files but ONE builder at a time unless Kosta says "parallel ok" (asked 11-29).
 2. L6 lessons 6 + 8: brief READY .claude/tmp/coord1127/brief-l6.md -> `nonslop slice new`, dispatch opus. Then L7+L8 as one slice (write brief from ROADMAP L7/L8 + firstrun-learning-design §4-5; D5: lessons 4+5 around composites).
 3. Windows: W10 release job (+ VST logo guidelines check), W11a standalone ASIO (required for 1.0), WA Kosta VM pass (list in PR #276 body / packaging/windows/README.md).
 4. Before v1.0.0: rc.3 from master + short re-check (proposed, Kosta to confirm).
