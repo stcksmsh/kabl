@@ -268,6 +268,8 @@ pub struct UiState {
     unplug: Option<CableId>,
     /// Knob body / ring / lane-dot drag in progress.
     pub(crate) drag: Option<routing::DragGrab>,
+    /// This frame drew a menu's Remove row, which takes Delete (`keys::Owner`).
+    pub(crate) remove_row: bool,
     pub(crate) base_text: String,
     pub(crate) base_text_for: Option<(ModuleId, String)>,
     /// Screen rects of interactive targets drawn last frame (`knob:4.attack_ms`,
@@ -563,6 +565,7 @@ impl Default for UiState {
             port_drag: None,
             unplug: None,
             drag: None,
+            remove_row: false,
             base_text: String::new(),
             base_text_for: None,
             hits: Default::default(),
@@ -1186,6 +1189,7 @@ pub fn show_with(
     status_right: impl FnOnce(&mut egui::Ui, &mut UiState),
 ) {
     wheel::begin(ui.ctx());
+    ui_state.remove_row = false;
     theme::ensure_fonts(ui.ctx());
     let ready = theme::fonts_ready(ui.ctx());
     let reduced = ui_state.reduced_motion();
@@ -3634,6 +3638,7 @@ fn menu_row(
 /// A menu's Remove row (danger tone, "Del" hint): true on a click, or on Delete while the
 /// menu is open.
 fn remove_row(ui: &mut egui::Ui, ui_state: &mut UiState, key: &str, label: &str) -> bool {
+    ui_state.remove_row = true;
     let st = ui_state.style.clone();
     let r = menu_row(
         ui,

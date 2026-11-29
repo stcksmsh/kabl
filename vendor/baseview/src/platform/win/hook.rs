@@ -11,13 +11,12 @@ use windows_sys::Win32::{
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::WindowsAndMessaging::{
         CallNextHookEx, GetParent, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, HHOOK, MSG, PM_REMOVE,
-        WH_GETMESSAGE, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
-        WM_USER,
+        WH_GETMESSAGE, WM_USER,
     },
 };
 
 use super::*;
-use crate::key_route::{KeyMessage, KeyRoute};
+use crate::key_route::{win32, KeyRoute};
 use crate::platform::win::window::KEY_EVENT_STATUS;
 use crate::wrappers::win32::window::wnd_proc;
 
@@ -27,8 +26,15 @@ use crate::wrappers::win32::window::wnd_proc;
 static HOOK_STATE: LazyLock<RwLock<KeyboardHookState>> = LazyLock::new(RwLock::default);
 
 thread_local! {
-    // The hook runs on the thread that installed it, so the routing is per thread too.
-    static KEY_ROUTE: RefCell<KeyRoute> = RefCell::new(KeyRoute::default());
+    // The hook runs on the thread that installed it, so the routing is per thread too. Keyed by
+    // virtual-key code.
+    static KEY_ROUTE: RefCell<KeyRoute<u8>> = RefCell::new(KeyRoute::default());
+}
+
+/// Lets the route see a message the window procedure gets (it forgets held keys when a
+/// baseview window loses focus: their key-ups go to the window that has focus now).
+pub(crate) fn window_message(message: u32) {
+    KEY_ROUTE.with_borrow_mut(|route| win32::window_message(route, message));
 }
 
 pub(crate) struct KeyboardHookHandle(HWNDWrapper);
@@ -132,11 +138,8 @@ unsafe fn offer_message_to_baseview(msg: *mut MSG) -> bool {
     let msg = &mut *msg;
 
     // if this isn't a keyboard message, ignore it
-    let kind = match msg.message {
-        WM_KEYDOWN | WM_SYSKEYDOWN => KeyMessage::Down,
-        WM_KEYUP | WM_SYSKEYUP => KeyMessage::Up,
-        WM_CHAR | WM_SYSCHAR => KeyMessage::Char,
-        _ => return false,
+    let Some(kind) = win32::key_message(msg.message, msg.lParam) else {
+        return false;
     };
 
     if !HOOK_STATE.read().unwrap().open_windows.contains(&HWNDWrapper(msg.hwnd)) {
@@ -147,7 +150,7 @@ unsafe fn offer_message_to_baseview(msg: *mut MSG) -> bool {
     let _ = wnd_proc::<BaseviewWindow>(msg.hwnd, msg.message, msg.wParam, msg.lParam);
     let status = KEY_EVENT_STATUS.take();
 
-    if KEY_ROUTE.with_borrow_mut(|route| route.to_host(kind, msg.wParam as u8, status)) {
+    if KEY_ROUTE.with_borrow_mut(|route| win32::to_host(route, kind, msg.wParam, status)) {
         // A window without a parent has no host to pass to.
         let parent = GetParent(msg.hwnd);
         if !parent.is_null() {
