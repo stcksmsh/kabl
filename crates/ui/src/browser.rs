@@ -2990,20 +2990,35 @@ fn dialog_button(
     r.clicked()
 }
 
-/// A footer of one action and Cancel: (action clicked, Cancel clicked).
-fn action_or_cancel(
-    ui: &mut egui::Ui,
+/// A small modal whose footer is one action (`key`, `label`, `look`) and Cancel; `body` records
+/// its own hit rects in the list it gets. Returns (action clicked, Cancel clicked or closed).
+fn action_modal(
+    ctx: &egui::Context,
     st: &Style,
-    hits: &mut Vec<(&'static str, Rect)>,
-    key: &'static str,
-    label: &str,
-    look: Look,
+    ui_state: &mut UiState,
+    (id, title): (&str, &str),
+    body: impl FnOnce(&mut egui::Ui, &mut Vec<(&'static str, Rect)>),
+    (key, label, look): (&'static str, &str, Look),
 ) -> (bool, bool) {
-    let ok = dialog_button(ui, st, hits, key, label, look);
-    (
-        ok,
-        dialog_button(ui, st, hits, "dlg:cancel", "Cancel", Look::Plain),
-    )
+    let (mut bh, mut fh) = (Vec::new(), Vec::new());
+    let (mut ok, mut cancel) = (false, false);
+    let closed = g4::modal_framed(
+        ctx,
+        st,
+        id,
+        Size::S,
+        title,
+        |ui| body(ui, &mut bh),
+        |_| {},
+        |ui| {
+            ok = dialog_button(ui, st, &mut fh, key, label, look);
+            cancel = dialog_button(ui, st, &mut fh, "dlg:cancel", "Cancel", Look::Plain);
+        },
+    );
+    for (k, r) in bh.into_iter().chain(fh) {
+        ui_state.record(k.into(), r);
+    }
+    (ok, cancel || closed)
 }
 
 /// The open dialog, if any (modal). Escape cancels it.
@@ -3371,21 +3386,18 @@ pub fn dialogs(editor: &mut PatchEditor, ui_state: &mut UiState, ctx: &egui::Con
             error,
         } => {
             let mut enter = false;
-            let (mut bh, mut fh) = (Vec::new(), Vec::new());
-            let (mut ok, mut cancel) = (false, false);
-            let closed = g4::modal_framed(
+            let (ok, dismissed) = action_modal(
                 ctx,
                 st,
-                "dlg-rename-composite",
-                Size::S,
-                "Rename composite",
-                |ui| {
+                ui_state,
+                ("dlg-rename-composite", "Rename composite"),
+                |ui, hits| {
                     if let Some(e) = &error {
                         g4::banner(ui, st, Sev::Bad, "Not renamed", Some(e));
                         kit::gap(ui, st, 2);
                     }
                     let r = kit::field(ui, st, &mut name, "", None, None);
-                    bh.push(("dlg:name", r.rect));
+                    hits.push(("dlg:name", r.rect));
                     first_focus(ui, &r);
                     if r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                         enter = true;
@@ -3399,33 +3411,29 @@ pub fn dialogs(editor: &mut PatchEditor, ui_state: &mut UiState, ctx: &egui::Con
                          keep their own name.",
                     );
                 },
-                |_| {},
-                |ui| {
-                    (ok, cancel) =
-                        action_or_cancel(ui, st, &mut fh, "dlg:save", "Rename", Look::Primary);
-                },
+                ("dlg:save", "Rename", Look::Primary),
             );
-            for (k, r) in bh.into_iter().chain(fh) {
-                ui_state.record(k.into(), r);
-            }
-            if cancel || closed {
-                None
+            // Ok(true): the dialog is done; Ok(false): it stays; Err: it stays with the reason.
+            let done = if dismissed {
+                Ok(true)
             } else if ok || enter {
                 let root = user_root(ui_state);
-                match crate::composites::rename_definition(&root, &id, &name) {
-                    Ok(()) => {
-                        ui_state.browser.composites = None;
-                        message(ui_state, format!("renamed to \"{}\"", name.trim()));
-                        None
-                    }
-                    Err(e) => Some(Dialog::RenameComposite {
-                        id,
-                        name,
-                        error: Some(e),
-                    }),
-                }
+                crate::composites::rename_definition(&root, &id, &name).map(|()| {
+                    ui_state.browser.composites = None;
+                    message(ui_state, format!("renamed to \"{}\"", name.trim()));
+                    true
+                })
             } else {
-                Some(Dialog::RenameComposite { id, name, error })
+                Ok(false)
+            };
+            match done {
+                Ok(true) => None,
+                Ok(false) => Some(Dialog::RenameComposite { id, name, error }),
+                Err(e) => Some(Dialog::RenameComposite {
+                    id,
+                    name,
+                    error: Some(e),
+                }),
             }
         }
         Dialog::DeleteComposite { id, name, error } => {
@@ -3434,15 +3442,12 @@ pub fn dialogs(editor: &mut PatchEditor, ui_state: &mut UiState, ctx: &egui::Con
                 .composites
                 .values()
                 .any(|c| c.definition.id == id);
-            let mut fh = Vec::new();
-            let (mut ok, mut cancel) = (false, false);
-            let closed = g4::modal_framed(
+            let (ok, dismissed) = action_modal(
                 ctx,
                 st,
-                "dlg-delete-composite",
-                Size::S,
-                "Delete composite?",
-                |ui| {
+                ui_state,
+                ("dlg-delete-composite", "Delete composite?"),
+                |ui, _| {
                     if let Some(e) = &error {
                         g4::banner(ui, st, Sev::Bad, "Not deleted", Some(e));
                         kit::gap(ui, st, 2);
@@ -3472,34 +3477,29 @@ pub fn dialogs(editor: &mut PatchEditor, ui_state: &mut UiState, ctx: &egui::Con
                         },
                     );
                 },
-                |_| {},
-                |ui| {
-                    (ok, cancel) =
-                        action_or_cancel(ui, st, &mut fh, "dlg:delete", "Delete", Look::Danger);
-                },
+                ("dlg:delete", "Delete", Look::Danger),
             );
-            for (k, r) in fh {
-                ui_state.record(k.into(), r);
-            }
-            if cancel || closed {
-                None
+            let done = if dismissed {
+                Ok(true)
             } else if ok {
                 let root = user_root(ui_state);
-                match crate::composites::delete_definition(&root, &id) {
-                    Ok(_) => {
-                        ui_state.browser.composites = None;
-                        ui_state.browser.composite = None;
-                        message(ui_state, format!("deleted \"{name}\" from Your composites"));
-                        None
-                    }
-                    Err(e) => Some(Dialog::DeleteComposite {
-                        id,
-                        name,
-                        error: Some(e),
-                    }),
-                }
+                crate::composites::delete_definition(&root, &id).map(|_| {
+                    ui_state.browser.composites = None;
+                    ui_state.browser.composite = None;
+                    message(ui_state, format!("deleted \"{name}\" from Your composites"));
+                    true
+                })
             } else {
-                Some(Dialog::DeleteComposite { id, name, error })
+                Ok(false)
+            };
+            match done {
+                Ok(true) => None,
+                Ok(false) => Some(Dialog::DeleteComposite { id, name, error }),
+                Err(e) => Some(Dialog::DeleteComposite {
+                    id,
+                    name,
+                    error: Some(e),
+                }),
             }
         }
         Dialog::Restore => {
