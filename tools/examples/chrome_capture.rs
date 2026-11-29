@@ -15,8 +15,12 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 91] = [
+const SCENES: [&str; 95] = [
     "rack",
+    "composites",
+    "composites-search",
+    "dlg-rename-composite",
+    "dlg-delete-composite",
     "perform",
     "sounds",
     "sounds-preview",
@@ -401,6 +405,47 @@ impl App {
         doc.meta.category = "Bass".into();
         ui.doc = Some(doc);
         ui.browser_open = j.scene == "sounds" || j.scene == "sounds-preview";
+        if j.scene.contains("composite") {
+            // Two of the user's own composites: copies of factory Space and Glue Bus under user
+            // ids and names, as publish would write them.
+            let bank = kabl_ui::composites::find_factory_bank().expect("factory composites");
+            for (name, id, title) in [
+                ("space", "kabl-1-1-1", "Wide Room"),
+                ("glue-bus", "kabl-1-1-2", "Drum Glue"),
+            ] {
+                let entry = kabl_ui::composites::factory_entries(&bank)
+                    .into_iter()
+                    .find(|e| e.definition.id == format!("kabl.{name}"))
+                    .unwrap();
+                let mut pkg = kabl_ui::composites::read_factory(&entry).unwrap();
+                let root = pkg.patch.composites.get_mut(&pkg.root).unwrap();
+                root.definition.id = id.into();
+                root.name = title.into();
+                let dir = self._user.path().join("composites").join(id);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("v1.json"), serde_json::to_vec(&pkg).unwrap()).unwrap();
+            }
+            kabl_ui::browser::show_composites(&mut ui);
+            ui.browser.composite = Some("kabl-1-1-1".into());
+            if j.scene == "composites-search" {
+                ui.browser.query = "delay".into();
+                ui.browser.composite = Some("kabl.space".into());
+            }
+            let dialog = match j.scene {
+                "dlg-rename-composite" => Some(kabl_ui::browser::Dialog::RenameComposite {
+                    id: "kabl-1-1-1".into(),
+                    name: "Wide Room".into(),
+                    error: None,
+                }),
+                "dlg-delete-composite" => Some(kabl_ui::browser::Dialog::DeleteComposite {
+                    id: "kabl-1-1-1".into(),
+                    name: "Wide Room".into(),
+                    error: None,
+                }),
+                _ => None,
+            };
+            ui.browser.dialog = dialog;
+        }
         // Lesson 00 on the Start card, one scene per step, over the start patch as a fresh
         // profile opens it; Stop pressed; and no audio output.
         if let Some(step) = match j.scene {
