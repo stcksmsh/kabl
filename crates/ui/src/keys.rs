@@ -313,8 +313,7 @@ impl Owner {
         // Only a widget known not to be a text field (a button, a knob) gives keys back: focus
         // on a widget egui has no response for yet could be one that takes typing.
         let text = busy
-            && (ctx.text_edit_focused()
-                || focus.and_then(|id| ctx.read_response(id)).is_none());
+            && (ctx.text_edit_focused() || focus.and_then(|id| ctx.read_response(id)).is_none());
         let focused = focus.is_some();
         let adjust = focus
             .and_then(|id| ctx.read_response(id))
