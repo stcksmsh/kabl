@@ -11,7 +11,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-30: CI5 mapping #294 (merged 3b009ebc: `Exposure::mapping`, schema 11, package schema 4 when mapped; snapshot values rescaled when the first target is removed; review clean after one must-fix round). Open for Kosta: range ends not printed, slider track faint (captures sent).
  11-30: Tone Stage #295 (merged; drive always included, 9 drive-less instances stay flat; review clean). Disk: kabl-target cleared twice (Kosta OK); .cargo/config.toml now debug line-tables-only + incremental off (Kosta chose 11-30): cache ~7.5 GB vs ~100 GB.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- Amp Env composite (`claude/amp-env`, brief .claude/tmp/coord1127/brief-amp-env.md, pattern = Tone Stage #295): opus builder dispatched 11-30. On resume: `nonslop status`, continue from pushed branch. Then Dual Osc, Stereo Sum (same pattern; Stereo Sum uses CI5 two-target controls).
+- Amp Env composite #296 (`claude/amp-env`, head e7d0d20d at save, brief .claude/tmp/coord1127/brief-amp-env.md, pattern = Tone Stage #295): builder pushed + opened draft, was still running local tests in background at clear (may be dead; worktree .claude/worktrees/agent-a1fa0ccf9ccc2b2c6). CI was running. On resume: `nonslop status`; if worktree DIRTY/UNPUSHED resume a builder on the branch; else `gh pr checks 296`, `nonslop slice verify claude/amp-env`, review (sonnet ok, like #295), merge. Then Dual Osc, Stereo Sum (same pattern; Stereo Sum uses CI5 two-target controls).
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
@@ -24,6 +24,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Waiting on owner
 - Plug in KeyLab Essential mk3 (User 1): coordinator reads port name (aconnect -l) and knob CCs (aseqdump) to confirm the #288 built-in map.
+- CI5 #294 slider: range ends not printed, track faint (captures sent 11-30); fix or accept?
+- Delete leftover scratch .claude/worktrees/agent-a4badcf88d0bb0813/.claude/tmp/ci5d (builder rm was denied).
 - Morning review list: .claude/tmp/coord1126/kosta-review.md (captures, composite interface questions, VST3 id notation, validator allowlist, legacy input passthrough, lesson deviations).
 - #277 knob label "Env Amt" (labels must be unique vs port "Env Amount"): question in ANALOG-VOICE.md. Captures: .claude/tmp/coord1126/cap277/.
 - R4 acceptance pass on rc.2; rc.3 re-check before v1.0.0 (proposed).
