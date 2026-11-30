@@ -1,4 +1,4 @@
-# State 2026-11-30 (9)
+# State 2026-11-30 (10)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -11,8 +11,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-30: CI5 mapping #294 (merged 3b009ebc: `Exposure::mapping`, schema 11, package schema 4 when mapped; snapshot values rescaled when the first target is removed; review clean after one must-fix round). Open for Kosta: range ends not printed, slider track faint (captures sent).
  11-30: Tone Stage #295 (merged; drive always included, 9 drive-less instances stay flat; review clean). Disk: kabl-target cleared twice (Kosta OK); .cargo/config.toml now debug line-tables-only + incremental off (Kosta chose 11-30): cache ~7.5 GB vs ~100 GB.
  11-30: Amp Env #296 (merged d2099560; review clean; defaults 5 ms / 400 ms / 0.6 / 300 ms).
+ 11-30: Dual Osc #297 (merged 9fe35365; review clean; multi-target controls via generator workaround: wrap with first targets, restore mapped controls with composites::set; Unison only in More controls; open taste: empty band mid-face).
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- Dual Osc (`claude/dual-osc`, brief .claude/tmp/coord1127/brief-dual-osc.md, pattern = #295/#296, uses CI5 mapping for two-target controls): builder dispatched 11-30 (opus). On resume: `nonslop status`, continue from pushed branch. Then Stereo Sum.
+- Stereo Sum (`claude/stereo-sum`, brief .claude/tmp/coord1127/brief-stereo-sum.md): builder dispatched 11-30 (opus). On resume: `nonslop status`, continue from pushed branch. After it: factory patch migration per generator (Next 1).
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
