@@ -1,8 +1,9 @@
 //! What the factory composite generators (`drum_kit_composite`, `sequenced_part_composite`,
 //! `glue_bus_composite`, `analog_voice_composite`, `tone_stage_composite`, `amp_env_composite`,
-//! `dual_osc_composite`) share: exposure helpers, inserting a definition from the bank, and the
-//! offline WAV render. Included with `#[path]`, so the tests that include a generator compile
-//! only the helpers. `scene.rs` beside it is `chrome_capture`'s rack of each card.
+//! `dual_osc_composite`, `stereo_sum_composite`) share: exposure helpers, inserting a definition
+//! from the bank, and the offline WAV render. Included with `#[path]`, so the tests that include a
+//! generator compile only the helpers. `scene.rs` beside it is `chrome_capture`'s rack of each
+//! card.
 use kabl_core::{Exposure, ModuleId, PortRef};
 
 pub(crate) fn jack(id: ModuleId, port: &str) -> PortRef {

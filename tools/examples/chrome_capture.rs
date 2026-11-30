@@ -15,7 +15,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 104] = [
+const SCENES: [&str; 107] = [
     "rack",
     "composites",
     "composites-search",
@@ -114,6 +114,9 @@ const SCENES: [&str; 104] = [
     "dual-osc-rack",
     "dual-osc-face",
     "dual-osc-design",
+    "stereo-sum-rack",
+    "stereo-sum-face",
+    "stereo-sum-design",
     "face-compact",
     "face-compact-open",
     "design-page-fold",
@@ -298,6 +301,49 @@ fn dual_osc_patch() -> PatchEditor {
     e
 }
 
+/// A saw into a reverb into the factory Stereo Sum's In (the return) and the same saw on its Dry
+/// In, its Out into the output: the card right after a reverb with a dry part, as in the
+/// factory patches.
+fn stereo_sum_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let saw = e.add_module("osc.va", Vec2 { x: 24.0, y: 20.0 });
+    e.set_param(saw, "waveform", 2.0);
+    e.set_param(saw, "base_hz", 110.0);
+    let verb = e.add_module("reverb", Vec2 { x: 24.0, y: 420.0 });
+    let out = e.add_module("out", Vec2 { x: 760.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.stereo-sum" && f.definition.version == 1)
+        .expect("kabl.stereo-sum v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 330.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Stereo Sum")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (i, d, o) = (port(&e, "In"), port(&e, "Dry In"), port(&e, "Out"));
+    e.connect(jack(saw, "out"), jack(verb, "in"));
+    e.connect(jack(verb, "out"), i);
+    composites::connect(&mut e, &Default::default(), jack(saw, "out"), d);
+    e.connect(o, jack(out, "in"));
+    e
+}
+
 /// The Perform mockup as a patch: a clock, four macros (Bite, Wash, Drive, Space on CC 20 to 23,
 /// each moving two controls), three sequencers (Bass, Drums, Lead) and eight scenes, so the
 /// capture compares like for like. `KABL_CAPTURE_FEW=1` captures the small cue-macros sound
@@ -477,6 +523,7 @@ impl App {
             Err(_) if j.scene.starts_with("tone-stage") => tone_stage_patch(),
             Err(_) if j.scene.starts_with("amp-env") => amp_env_patch(),
             Err(_) if j.scene.starts_with("dual-osc") => dual_osc_patch(),
+            Err(_) if j.scene.starts_with("stereo-sum") => stereo_sum_patch(),
             Err(_) if j.scene.starts_with("sequenced-part-sub") => {
                 factory_patch("sequenced-part-sub")
             }
@@ -1829,9 +1876,9 @@ impl eframe::App for App {
             };
             self.ui.pan = egui::vec2(-860.0, -240.0) * self.ui.zoom;
         }
-        // The Drum Kit, Sequenced Part, Glue Bus, Analog Voice, Tone Stage, Amp Env and Dual Osc
-        // faces at zoom 1, at the top left; their design pages. Glue Bus is the last card of its
-        // scene.
+        // The Drum Kit, Sequenced Part, Glue Bus, Analog Voice, Tone Stage, Amp Env, Dual Osc and
+        // Stereo Sum faces at zoom 1, at the top left; their design pages. Glue Bus is the last
+        // card of its scene.
         let glue = scene.starts_with("glue-bus");
         let factory = scene.starts_with("drum-kit")
             || scene.starts_with("sequenced-part")
@@ -1839,7 +1886,8 @@ impl eframe::App for App {
             || scene.starts_with("analog-voice")
             || scene.starts_with("tone-stage")
             || scene.starts_with("amp-env")
-            || scene.starts_with("dual-osc");
+            || scene.starts_with("dual-osc")
+            || scene.starts_with("stereo-sum");
         if self.f == 6 && factory && scene.ends_with("-face") {
             self.ui.zoom = 1.0;
             self.ui.drawer_open = false;

@@ -100,7 +100,8 @@ these values are one candidate):
 the drive, and the 9 drive-less instances stay flat (`docs/composites/TONE-STAGE.md`); no
 patch uses it yet. Amp Env is built as `kabl.amp-env` v1, with Env Out
 (`docs/composites/AMP-ENV.md`); no patch uses it yet. Dual Osc is built as `kabl.dual-osc` v1
-(`docs/composites/DUAL-OSC.md`); no patch uses it yet. Why these four:
+(`docs/composites/DUAL-OSC.md`); no patch uses it yet. Stereo Sum is built as
+`kabl.stereo-sum` v1 (`docs/composites/STEREO-SUM.md`); no patch uses it yet. Why these four:
 
 - They have the widest reach outside the six (36, 26, 23 and 45 patches), so they are the
   blocks still flat after the six are in.
