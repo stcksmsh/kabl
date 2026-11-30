@@ -521,9 +521,14 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
                      (exponential: one sign) and one scale per target"
                 ));
             }
-            if m.unit.chars().count() > MAX_UNIT || m.unit.chars().any(char::is_control) {
+            if m.unit.chars().count() > MAX_UNIT {
                 return Err(format!(
                     "Composite {id}: control {key} unit must be at most {MAX_UNIT} characters"
+                ));
+            }
+            if m.unit.chars().any(char::is_control) {
+                return Err(format!(
+                    "Composite {id}: control {key} unit cannot contain control characters"
                 ));
             }
             if !e.targets().all(|t| matches!(t, PortRef::Param { .. })) {

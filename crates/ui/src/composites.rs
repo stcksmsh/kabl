@@ -560,7 +560,9 @@ fn snapshot(p: &PatchState, root: CompositeId) -> Result<Package, String> {
     // Like the patch format, a package moves to its next schema only when it uses what an older
     // reader refuses, so that reader says "unsupported" rather than "invalid public binding".
     let uses = |f: fn(&Composite) -> bool| snapshot.composites.values().any(f);
-    let schema = if uses(kabl_core::composite::needs_faces) {
+    let schema = if uses(kabl_core::composite::maps_controls) {
+        4
+    } else if uses(kabl_core::composite::needs_faces) {
         3
     } else if uses(|c| {
         kabl_core::composite::binds_cable_param(c) || kabl_core::composite::fans_in(c)
@@ -592,9 +594,17 @@ pub fn decode(bytes: &[u8]) -> Result<Package, String> {
     if bytes.is_empty() || bytes.len() > MAX_BYTES {
         return Err("Composite package size limit".into());
     }
+    // The schema first: a newer package may carry fields this reader would fail to parse.
+    #[derive(Deserialize)]
+    struct Head {
+        schema: u32,
+    }
+    let head: Head = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+    if !(1..=4).contains(&head.schema) {
+        return Err("Unsupported or incomplete composite package".into());
+    }
     let pkg: Package = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if !(1..=3).contains(&pkg.schema)
-        || !pkg.patch.composites.contains_key(&pkg.root)
+    if !pkg.patch.composites.contains_key(&pkg.root)
         || pkg.patch.composites[&pkg.root].parent.is_some()
         || kabl_core::composite::descendants(&pkg.patch, pkg.root).len()
             != pkg.patch.composites.len()
@@ -1751,15 +1761,46 @@ mod tests {
     }
 
     #[test]
-    fn decode_accepts_package_schema_3_and_refuses_4() {
+    fn decode_accepts_package_schema_3_and_refuses_5() {
         let (p, _) = faceless();
         let mut pkg = package(&p, 1).unwrap();
         assert_eq!(pkg.schema, 3);
         let back = decode(&serde_json::to_vec(&pkg).unwrap()).unwrap();
         assert_eq!((back.schema, back.patch), (3, pkg.patch.clone()));
-        pkg.schema = 4;
+        pkg.schema = 5;
         let err = decode(&serde_json::to_vec(&pkg).unwrap()).unwrap_err();
         assert!(err.contains("Unsupported"), "{err}");
+        // A newer package's unknown fields are "unsupported" too, not a parse error.
+        let mut json = serde_json::to_value(&pkg).unwrap();
+        json["patch"]["future"] = serde_json::Value::Bool(true);
+        let err = decode(&serde_json::to_vec(&json).unwrap()).unwrap_err();
+        assert!(err.contains("Unsupported"), "{err}");
+    }
+
+    /// A mapped control moves the package to schema 4; without one it stays where it was.
+    #[test]
+    fn a_package_with_a_mapped_control_is_schema_4() {
+        use kabl_core::composite::{Curve, Mapping, Scale};
+        let (p, _) = faceless();
+        assert_eq!(exported(&p), 3);
+        let mut mapped = p.clone();
+        let e = mapped
+            .composites
+            .values_mut()
+            .flat_map(|c| c.controls.values_mut())
+            .find(|e| matches!(e.target, PortRef::Param { .. }) && e.also.is_empty())
+            .unwrap();
+        let scale = |lo, hi| Scale {
+            lo,
+            hi,
+            curve: Curve::Linear,
+        };
+        e.mapping = Some(Mapping {
+            display: scale(0.0, 100.0),
+            unit: "%".into(),
+            scales: vec![scale(0.0, 1.0)],
+        });
+        assert_eq!(exported(&mapped), 4);
     }
 
     /// The exported package keeps a snapshot clock inside the composite and drops one outside.

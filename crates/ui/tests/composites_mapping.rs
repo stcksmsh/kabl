@@ -117,3 +117,31 @@ fn a_recall_moves_the_other_targets_with_the_first() {
     assert!(editor.undo());
     assert_eq!(editor.state(), &before);
 }
+
+/// Deleting the filter leaves decay as the control's target: a snapshot taken at cutoff
+/// 650 Hz (a quarter) recalls decay to a quarter of its scale, not to 650 ms.
+#[test]
+fn a_recall_after_the_first_target_is_deleted_keeps_its_position() {
+    let (mut editor, id) = fixture();
+    let key = *editor.state().composites[&id]
+        .controls
+        .iter()
+        .find(|(_, e)| e.mapping.is_some())
+        .unwrap()
+        .0;
+    let mut c = editor.state().composites[&id].clone();
+    let snap = c.next_interface;
+    c.next_interface += 1;
+    c.snapshots.push(Snapshot {
+        id: snap,
+        name: "Dark".into(),
+        values: [(key, 650.0)].into(),
+        morph_beats: 0.0,
+        clock: None,
+    });
+    composites::set(&mut editor, id, c).unwrap();
+    editor.remove_module(FILTER);
+    let mut ui = UiState::default();
+    assert!(snapshots::recall(&mut editor, &mut ui, id, snap));
+    assert!((value(&editor, ENV, "decay_ms") - 325.0).abs() < 1e-3);
+}

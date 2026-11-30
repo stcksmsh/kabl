@@ -453,18 +453,16 @@ pub(crate) fn face_route_knob(
 /// `e`: it reads and writes through the mapping, so a drag moves every target, one undo step
 /// per gesture, and the readout is the mapped value with its unit. A stored value outside the
 /// mapping draws pinned at the end and is only written once the control moves.
-#[allow(clippy::too_many_arguments)]
 pub(crate) fn face_mapped(
     editor: &mut PatchEditor,
     ui_state: &mut UiState,
     ui: &mut egui::Ui,
     painter: &egui::Painter,
     e: &kabl_core::Exposure,
-    rect: egui::Rect,
-    knob: Option<(egui::Pos2, f32)>,
+    (rect, knob): (egui::Rect, Option<(egui::Pos2, f32)>),
     look: crate::routing::Look,
-    vertical: bool,
 ) {
+    let vertical = ui_state.vertical_sliders;
     let (Some(m), Some((shown, t))) = (&e.mapping, crate::perform::mapped_shown(editor.state(), e))
     else {
         return;

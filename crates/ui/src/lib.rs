@@ -6432,10 +6432,7 @@ fn draw_authored_face(
                         th.panel,
                     );
                 }
-                let vertical = view.vertical_sliders;
-                panels::face_mapped(
-                    editor, view, &mut local, &painter, e, rect, knob, look, vertical,
-                );
+                panels::face_mapped(editor, view, &mut local, &painter, e, (rect, knob), look);
                 view.record(format!("composite:{id}:control:{key}"), screen);
                 face_label(
                     &painter,

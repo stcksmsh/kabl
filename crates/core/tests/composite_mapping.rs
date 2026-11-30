@@ -218,9 +218,6 @@ fn the_schema_10_fixture_is_what_the_writer_makes_without_a_mapping() {
     let (dir, text) = save(&log);
     assert!(!text.contains("mapping"), "{text}");
     let fixture = Path::new(env!("CARGO_MANIFEST_DIR")).join(SCHEMA_10);
-    if std::env::var_os("KABL_WRITE_FIXTURES").is_some() {
-        format::save(&fixture, &log).unwrap();
-    }
     for file in ["meta.toml", "log.jsonl"] {
         assert_eq!(
             std::fs::read(fixture.join(file)).unwrap(),
@@ -298,7 +295,18 @@ fn a_mapping_needs_one_scale_per_param_target() {
         .unwrap()
         .unit = "much too long".into();
     let err = composite::validate(log_with(c).state()).unwrap_err();
-    assert!(err.contains("unit"), "{err}");
+    assert!(err.contains("at most"), "{err}");
+
+    let mut c = composite(vec![amount()]);
+    c.controls
+        .get_mut(&1)
+        .unwrap()
+        .mapping
+        .as_mut()
+        .unwrap()
+        .unit = "d\nB".into();
+    let err = composite::validate(log_with(c).state()).unwrap_err();
+    assert!(err.contains("control characters"), "{err}");
 }
 
 #[test]
@@ -356,4 +364,28 @@ fn removing_a_target_keeps_the_mapping_for_the_rest() {
     composite::validate(log.state()).unwrap();
     assert!(log.undo());
     assert_eq!(log.state(), &before);
+}
+
+/// A snapshot holds the first target's value; when that target goes, the value is carried to
+/// the new first target at the same position, and undo puts it back.
+#[test]
+fn removing_the_first_target_carries_snapshot_values_to_the_next() {
+    let mut c = composite(vec![amount()]);
+    c.snapshots.push(Snapshot {
+        id: 2,
+        name: "Half".into(),
+        values: BTreeMap::from([(1, 6.0)]),
+        morph_beats: 0.0,
+        clock: None,
+    });
+    c.next_interface = 3;
+    let mut log = log_with(c);
+    let before = log.state().clone();
+    log.append(Op::RemoveModule { id: COMP }, 0, Source::User);
+    // 6 dB is 50 % of 0-12 dB; 50 % of 0.5-8 s exponential is 2 s.
+    let v = log.state().composites[&1].snapshots[0].values[&1];
+    assert!((v - 2.0).abs() < 1e-5, "{v}");
+    assert!(log.undo());
+    assert_eq!(log.state(), &before);
+    assert_eq!(log.state().composites[&1].snapshots[0].values[&1], 6.0);
 }
