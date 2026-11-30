@@ -15,7 +15,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 95] = [
+const SCENES: [&str; 98] = [
     "rack",
     "composites",
     "composites-search",
@@ -105,6 +105,9 @@ const SCENES: [&str; 95] = [
     "analog-voice-face",
     "analog-voice-design",
     "analog-voice-design-env",
+    "tone-stage-rack",
+    "tone-stage-face",
+    "tone-stage-design",
     "face-compact",
     "face-compact-open",
     "design-page-fold",
@@ -168,6 +171,45 @@ use scene::factory_patch;
 
 fn patches() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../patches")
+}
+
+/// A 110 Hz saw into the factory Tone Stage into the output, left to right along one row, so
+/// the cables run into In at the face's left and out of Out at its right.
+fn tone_stage_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let osc = e.add_module("osc.va", Vec2 { x: 24.0, y: 20.0 });
+    e.set_param(osc, "waveform", 2.0);
+    e.set_param(osc, "base_hz", 110.0);
+    let out = e.add_module("out", Vec2 { x: 650.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.tone-stage" && f.definition.version == 1)
+        .expect("kabl.tone-stage v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 210.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Tone Stage")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (i, o) = (port(&e, "In"), port(&e, "Out"));
+    e.connect(jack(osc, "out"), i);
+    e.connect(o, jack(out, "in"));
+    e
 }
 
 /// The Perform mockup as a patch: a clock, four macros (Bite, Wash, Drive, Space on CC 20 to 23,
@@ -346,6 +388,7 @@ impl App {
             Err(_) if j.scene.starts_with("drum-kit") => factory_patch("drum-kit"),
             Err(_) if j.scene.starts_with("glue-bus") => factory_patch("glue-bus"),
             Err(_) if j.scene.starts_with("analog-voice") => factory_patch("analog-voice"),
+            Err(_) if j.scene.starts_with("tone-stage") => tone_stage_patch(),
             Err(_) if j.scene.starts_with("sequenced-part-sub") => {
                 factory_patch("sequenced-part-sub")
             }
@@ -1698,13 +1741,14 @@ impl eframe::App for App {
             };
             self.ui.pan = egui::vec2(-860.0, -240.0) * self.ui.zoom;
         }
-        // The Drum Kit, Sequenced Part, Glue Bus and Analog Voice faces at zoom 1, at the top
-        // left; their design pages. Glue Bus is the last card of its scene.
+        // The Drum Kit, Sequenced Part, Glue Bus, Analog Voice and Tone Stage faces at zoom 1,
+        // at the top left; their design pages. Glue Bus is the last card of its scene.
         let glue = scene.starts_with("glue-bus");
         let factory = scene.starts_with("drum-kit")
             || scene.starts_with("sequenced-part")
             || glue
-            || scene.starts_with("analog-voice");
+            || scene.starts_with("analog-voice")
+            || scene.starts_with("tone-stage");
         if self.f == 6 && factory && scene.ends_with("-face") {
             self.ui.zoom = 1.0;
             self.ui.drawer_open = false;

@@ -11,5 +11,6 @@ Read-only factory composite definitions, one file per version: `<name>/v<N>.json
 | `kabl.sequenced-part-sub` v1 | the same with a sub-oscillator under the voice | `docs/composites/SEQUENCED-PART.md` |
 | `kabl.glue-bus` v1 | drive, tone filter and trim into a compressor, then a second compressor the kick ducks | `docs/composites/GLUE-BUS.md` |
 | `kabl.analog-voice` v1 | two oscillators, drive, a ladder filter its envelope sweeps, an enveloped VCA and a level trim | `docs/composites/ANALOG-VOICE.md` |
+| `kabl.tone-stage` v1 | drive into a ladder tone filter into a trim, a colour insert for any source | `docs/composites/TONE-STAGE.md` |
 
 All are prototypes until approved.
