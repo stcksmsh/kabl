@@ -96,7 +96,9 @@ these values are one candidate):
 
 ## 3. Recommended set for 1.0: four composites
 
-**Tone Stage, Stereo Sum, Dual Osc, Amp Env.** Why these four:
+**Tone Stage, Stereo Sum, Dual Osc, Amp Env.** Tone Stage is built as `kabl.tone-stage` v1, with
+the drive, and the 9 drive-less instances stay flat (`docs/composites/TONE-STAGE.md`); no
+patch uses it yet. Why these four:
 
 - They have the widest reach outside the six (36, 26, 23 and 45 patches), so they are the
   blocks still flat after the six are in.
