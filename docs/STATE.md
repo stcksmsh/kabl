@@ -9,7 +9,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-28/29: composite breadth audit #291 (docs/composites/BREADTH.md: recommends Tone Stage, Amp Env, Stereo Sum, Dual Osc; coverage 47.6% -> 56.9%), W8c key policy #290 (dfaadc39), composites in the Sounds browser #292 (82de199a: Library -> Composites row, search name/description/module kinds, Insert from browser = only insert UI (side rail links there), rename/delete user composites, unreadable files listed; review clean after one minor round).
  11-30: W8d keys #293 (merged, head fe19a66c: focus counts as text unless egui drew it as a non-text widget; review minor: Composites-filter key handoff was a bonus fix, accepted).
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CI5 presentation mapping (`claude/ci5-mapping`, brief .claude/tmp/coord1127/brief-ci5.md: optional Exposure fields + schema 11, older files open, no clamp): opus builder dispatched 11-30. On resume: `nonslop status`, continue from pushed branch.
+- CI5 presentation mapping (`claude/ci5-mapping`, brief .claude/tmp/coord1127/brief-ci5.md: optional Exposure fields + schema 11, older files open, no clamp): PR #294 head caa2643c, code + core/ui tests done; BLOCKED on full disk (107 MB; coordinator rm of kabl-target denied, asked Kosta). After space: builder runs workspace tests + golden, re-runs clippy/ui tests (last perform.rs bool edit untested), makes 2 captures (Stage composite: compressor id 1 + reverb id 2, control Amount 0-100 %, makeup 0-12 dB lin, decay 0.5-8 s exp; before 3 dB/1 s, after 9 dB/4 s), then verify, review, CI.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
