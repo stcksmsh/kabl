@@ -9,8 +9,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-28/29: composite breadth audit #291 (docs/composites/BREADTH.md: recommends Tone Stage, Amp Env, Stereo Sum, Dual Osc; coverage 47.6% -> 56.9%), W8c key policy #290 (dfaadc39), composites in the Sounds browser #292 (82de199a: Library -> Composites row, search name/description/module kinds, Insert from browser = only insert UI (side rail links there), rename/delete user composites, unreadable files listed; review clean after one minor round).
  11-30: W8d keys #293 (merged, head fe19a66c: focus counts as text unless egui drew it as a non-text widget; review minor: Composites-filter key handoff was a bonus fix, accepted).
  11-30: CI5 mapping #294 (merged 3b009ebc: `Exposure::mapping`, schema 11, package schema 4 when mapped; snapshot values rescaled when the first target is removed; review clean after one must-fix round). Open for Kosta: range ends not printed, slider track faint (captures sent).
+ 11-30: Tone Stage #295 (merged; drive always included, 9 drive-less instances stay flat; review clean). Disk: kabl-target cleared twice (Kosta OK); .cargo/config.toml now debug line-tables-only + incremental off (Kosta chose 11-30): cache ~7.5 GB vs ~100 GB.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- Tone Stage composite (`claude/tone-stage`, brief .claude/tmp/coord1127/brief-tone-stage.md; one definition WITH drive, 9 drive-less instances stay flat): opus builder dispatched 11-30. On resume: `nonslop status`, continue from pushed branch.
+- Amp Env composite (`claude/amp-env`, brief .claude/tmp/coord1127/brief-amp-env.md, pattern = Tone Stage #295): opus builder dispatched 11-30. On resume: `nonslop status`, continue from pushed branch. Then Dual Osc, Stereo Sum (same pattern; Stereo Sum uses CI5 two-target controls).
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
