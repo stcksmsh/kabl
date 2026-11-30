@@ -505,7 +505,12 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
         "browser, a row selected",
         Owner::of(&h.ui, &h.ctx),
         &[
-            ("Space (preview)", Some(Key::Space), NONE, KABL),
+            (
+                "Space (preview, host stopped)",
+                Some(Key::Space),
+                NONE,
+                KABL,
+            ),
             ("Enter (load)", Some(Key::Enter), NONE, KABL),
             ("Down", Some(Key::ArrowDown), NONE, KABL),
             ("Up", Some(Key::ArrowUp), NONE, KABL),
@@ -516,7 +521,21 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
         ],
     );
 
-    // A text field has focus: every key is kabl's, shortcuts and note keys included.
+    // The host plays: there is no preview, so Space goes to its transport (to stop it).
+    h.ui.host_playing = true;
+    h.frame();
+    check(
+        "browser, a row selected, host playing",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Space (host transport)", Some(Key::Space), NONE, HOST),
+            ("Enter (load)", Some(Key::Enter), NONE, KABL),
+            ("Down", Some(Key::ArrowDown), NONE, KABL),
+        ],
+    );
+
+    // A text field has focus: every key is kabl's, shortcuts and note keys included, also
+    // while the host plays.
     h.click("search");
     assert!(
         h.ctx.egui_wants_keyboard_input(),
@@ -529,8 +548,34 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Space", Some(Key::Space), NONE, KABL),
             ("W", Some(Key::W), NONE, KABL),
             ("Ctrl+A", Some(Key::A), CMD, KABL),
-            ("Tab", Some(Key::Tab), NONE, KABL),
+            ("Tab (a focused text field)", Some(Key::Tab), NONE, KABL),
             ("a key egui cannot name", None, NONE, KABL),
+        ],
+    );
+
+    // Tab, kept by the field, moves focus on to the next widget: a button. A focused button
+    // keeps nothing: Tab, Space and Enter go to the host.
+    h.press(Key::Tab);
+    let id = h.ctx.memory(|m| m.focused()).expect("a widget has focus");
+    let sense = h.ctx.read_response(id).expect("it is drawn").sense;
+    assert!(
+        !h.ctx.text_edit_focused() && sense.senses_click() && !sense.senses_drag(),
+        "a button has focus, not a field or a knob: {sense:?}"
+    );
+    check(
+        "a focused button",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Enter (focused button)", Some(Key::Enter), NONE, HOST),
+            ("Space (focused button)", Some(Key::Space), NONE, HOST),
+            (
+                "Tab (focus on a non-text widget)",
+                Some(Key::Tab),
+                NONE,
+                HOST,
+            ),
+            ("Down (focused button)", Some(Key::ArrowDown), NONE, HOST),
+            ("W", Some(Key::W), NONE, HOST),
         ],
     );
 
@@ -555,6 +600,70 @@ fn kabl_keeps_its_keys_and_the_host_gets_the_rest() {
             ("Delete", Some(Key::Delete), NONE, KABL),
             ("Escape", Some(Key::Escape), NONE, KABL),
             ("Space", Some(Key::Space), NONE, HOST),
+        ],
+    );
+
+    // A lesson without the Start card: nothing of kabl's takes Escape.
+    use kabl_ui::lessons;
+    let mut h = H::new();
+    h.ui.keys.computer = false;
+    let plain = lessons::all().iter().position(|l| !l.card).unwrap();
+    lessons::start(&mut h.editor, &mut h.ui, plain);
+    h.frame();
+    h.frame();
+    assert!(h.ui.lessons.active.is_some(), "the lesson runs");
+    // Opening the lesson's sound leaves a toast, which Escape dismisses; this row is about
+    // the lesson alone.
+    h.ui.toasts.clear();
+    h.frame();
+    check(
+        "a lesson without a card",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Escape (no card)", Some(Key::Escape), NONE, HOST)],
+    );
+
+    // Lesson 00's Start card: Escape skips it. Once it is gone, Escape is the host's again.
+    let card = lessons::all().iter().position(|l| l.card).unwrap();
+    lessons::start(&mut h.editor, &mut h.ui, card);
+    h.frame();
+    h.frame();
+    assert!(h.ui.hits.contains_key("start-card"), "the Start card shows");
+    check(
+        "lesson 00, card shown",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Escape (skips the card)", Some(Key::Escape), NONE, KABL)],
+    );
+    h.press(Key::Escape);
+    assert!(h.ui.lessons.active.is_none(), "Escape skipped the card");
+    check(
+        "lesson 00, card dismissed",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Escape (card gone)", Some(Key::Escape), NONE, HOST)],
+    );
+
+    // Keyboard navigation is the host's in the plugin: Tab with nothing focused.
+    let mut h = H::new();
+    h.ui.keys.computer = false;
+    h.frame();
+    check(
+        "nothing focused",
+        Owner::of(&h.ui, &h.ctx),
+        &[("Tab (nothing focused)", Some(Key::Tab), NONE, HOST)],
+    );
+
+    // The Composites section has no preview, load or list keys, even with a sound selected.
+    h.ui.browser.selected = Some("factory:init-keyboard".into());
+    kabl_ui::browser::show_composites(&mut h.ui);
+    h.frame();
+    h.frame();
+    assert!(h.ui.browser.selected.is_some());
+    check(
+        "browser, Composites",
+        Owner::of(&h.ui, &h.ctx),
+        &[
+            ("Space (no preview)", Some(Key::Space), NONE, HOST),
+            ("Enter (no load)", Some(Key::Enter), NONE, HOST),
+            ("Down (no list keys)", Some(Key::ArrowDown), NONE, HOST),
         ],
     );
 }

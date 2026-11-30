@@ -912,6 +912,55 @@ fn play_switches_toggles_and_stops_when_the_browser_closes() {
     assert!(silent(&t));
 }
 
+/// One frame with Space pressed; whether the press is still in the input after kabl's frame,
+/// that is, whether it was left for the host.
+fn space_left_for_the_host(t: &mut H) -> bool {
+    t.events.push(Event::Key {
+        key: Key::Space,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: Modifiers::NONE,
+    });
+    let raw = RawInput {
+        screen_rect: Some(Rect::from_min_size(Pos2::ZERO, t.size)),
+        events: std::mem::take(&mut t.events),
+        time: Some(t.t),
+        focused: t.focused,
+        ..Default::default()
+    };
+    t.t += 1.0 / 60.0;
+    t.ctx.begin_pass(raw);
+    let mut root = egui::Ui::new(
+        t.ctx.clone(),
+        egui::Id::new("root"),
+        egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, t.size)),
+    );
+    show(&mut t.editor, &mut t.ui, &mut root);
+    let left = t.ctx.input(|i| i.key_pressed(Key::Space));
+    drop(t.ctx.end_pass());
+    left
+}
+
+/// While the host plays there is no preview, and Space is not consumed: it reaches the host's
+/// transport. Stopped, Space on the selected row previews again.
+#[test]
+fn space_goes_to_the_host_while_it_plays() {
+    let mut t = H::new(1440.0, 900.0).with_output();
+    t.click(&format!("sound:{PAD}"));
+    assert_eq!(t.ui.browser.selected.as_deref(), Some(PAD));
+    t.ui.host_playing = true;
+    t.frame();
+    assert!(space_left_for_the_host(&mut t), "Space was consumed");
+    t.frame();
+    assert!(silent(&t), "no preview while the host plays");
+    t.ui.host_playing = false;
+    t.frame();
+    assert!(!space_left_for_the_host(&mut t), "Space previews");
+    t.frame();
+    assert!(t.ui.browser.clips.busy(PAD));
+}
+
 #[test]
 fn losing_window_focus_stops_a_preview() {
     let mut t = H::new(1440.0, 900.0);
