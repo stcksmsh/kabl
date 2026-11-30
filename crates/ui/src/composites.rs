@@ -179,6 +179,7 @@ fn expose(
             label: label.unwrap_or_else(|| binding_label(&target)),
             target,
             also: fresh,
+            mapping: None,
         },
     );
     Ok(())
@@ -1620,6 +1621,7 @@ mod tests {
                     param: "cutoff_hz".into(),
                 },
                 also: Vec::new(),
+                mapping: None,
             },
         );
         child.next_interface = 5;

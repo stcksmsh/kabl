@@ -332,7 +332,8 @@ impl PatchState {
                 self.labels.remove(id);
                 for c in self.composites.values_mut() {
                     c.members.remove(id);
-                    c.controls.retain(|_, e| e.target.module_id() != Some(*id));
+                    c.controls
+                        .retain(|_, e| e.retain_targets(|t| t.module_id() != Some(*id)));
                     c.ports
                         .retain(|_, e| e.retain_targets(|t| t.module_id() != Some(*id)));
                     if let Some(panel) = &mut c.panel {

@@ -1,0 +1,6 @@
+{"seq":0,"t_ms":0,"op":{"AddModule":{"id":1,"kind":"compressor","pos":{"x":0.0,"y":0.0}}},"inverse":{"RemoveModule":{"id":1}},"source":"User"}
+{"seq":1,"t_ms":0,"op":{"AddModule":{"id":2,"kind":"reverb","pos":{"x":0.0,"y":0.0}}},"inverse":{"RemoveModule":{"id":2}},"source":"User"}
+{"seq":2,"t_ms":0,"op":{"AddModule":{"id":3,"kind":"clock","pos":{"x":0.0,"y":0.0}}},"inverse":{"RemoveModule":{"id":3}},"source":"User"}
+{"seq":3,"t_ms":0,"op":{"SetParam":{"target":{"Module":{"id":1,"param":"makeup_db"}},"value":-2.0}},"inverse":{"UnsetParam":{"target":{"Module":{"id":1,"param":"makeup_db"}}}},"source":"User"}
+{"seq":4,"t_ms":0,"op":{"SetParam":{"target":{"Module":{"id":2,"param":"decay_s"}},"value":0.25}},"inverse":{"UnsetParam":{"target":{"Module":{"id":2,"param":"decay_s"}}}},"source":"User"}
+{"seq":5,"t_ms":0,"op":{"SetComposite":{"id":1,"value":{"name":"Stage","help":"","definition":{"id":"test.stage","version":1},"parent":null,"members":[1,2],"pos":{"x":0.0,"y":0.0},"ports":{},"controls":{"1":{"label":"Amount","target":{"Param":{"id":1,"param":"makeup_db"}}}},"next_interface":3,"snapshots":[{"id":2,"name":"Loud","values":{"1":6.0},"morph_beats":0.0,"clock":3}]}}},"inverse":{"SetComposite":{"id":1,"value":null}},"source":"User"}

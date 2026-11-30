@@ -20,18 +20,88 @@ pub struct Exposure {
     /// inside targets is one public port. Empty for a control and for a one-target port.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub also: Vec<PortRef>,
+    /// A control's presentation (schema v11): the range and unit the player sees, and the
+    /// range each target covers over it. A control with several targets needs one. It
+    /// scales what a move writes and never touches a stored value on its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mapping: Option<Mapping>,
 }
+
+/// How a value runs from one end of a range to the other as the control turns.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Curve {
+    #[default]
+    Linear,
+    /// Equal turns multiply the value: both ends nonzero and of one sign.
+    Exponential,
+}
+
+/// A range traversed by a control position from 0 (`lo`) to 1 (`hi`).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Scale {
+    pub lo: f32,
+    pub hi: f32,
+    #[serde(default)]
+    pub curve: Curve,
+}
+impl Scale {
+    /// The value at position `t`; outside 0..1 it extends the curve.
+    pub fn at(&self, t: f32) -> f32 {
+        match self.curve {
+            Curve::Linear => self.lo + (self.hi - self.lo) * t,
+            Curve::Exponential => self.lo * (self.hi / self.lo).powf(t),
+        }
+    }
+    /// The position of `v`, outside 0..1 when `v` is outside the range; NaN when an
+    /// exponential range cannot reach it (zero or the other sign).
+    pub fn position(&self, v: f32) -> f32 {
+        match self.curve {
+            Curve::Linear => (v - self.lo) / (self.hi - self.lo),
+            Curve::Exponential => (v / self.lo).ln() / (self.hi / self.lo).ln(),
+        }
+    }
+    fn valid(&self) -> bool {
+        self.lo.is_finite()
+            && self.hi.is_finite()
+            && self.lo != self.hi
+            && (self.curve == Curve::Linear || self.lo * self.hi > 0.0)
+    }
+}
+
+/// The longest mapping unit, in characters.
+pub const MAX_UNIT: usize = 8;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Mapping {
+    /// The range the player sees and turns through.
+    pub display: Scale,
+    /// Shown after the value, such as `dB` or `%`. Free text.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub unit: String,
+    /// One per target, `target` then `also`: the values it takes across `display`.
+    pub scales: Vec<Scale>,
+}
+
 impl Exposure {
     /// `target` then `also`.
     pub fn targets(&self) -> impl Iterator<Item = &PortRef> {
         std::iter::once(&self.target).chain(&self.also)
     }
-    /// Keeps the targets `keep` accepts, the first of them as `target`. False when none is
-    /// left, and the caller drops the exposure.
+    /// Keeps the targets `keep` accepts, the first of them as `target`, and their scales. False
+    /// when none is left, and the caller drops the exposure.
     pub fn retain_targets(&mut self, mut keep: impl FnMut(&PortRef) -> bool) -> bool {
+        let kept: Vec<bool> = self.targets().map(&mut keep).collect();
+        if let Some(m) = &mut self.mapping {
+            let mut k = kept.iter();
+            m.scales.retain(|_| k.next().copied().unwrap_or(false));
+        }
+        let mut k = kept.iter();
         let mut left = std::iter::once(self.target.clone())
             .chain(std::mem::take(&mut self.also))
-            .filter(|t| keep(t));
+            .filter(|_| k.next().copied().unwrap_or(false));
         let Some(first) = left.next() else {
             return false;
         };
@@ -39,6 +109,38 @@ impl Exposure {
         self.also = left.collect();
         true
     }
+    /// The value the player sees for the first target's stored value `v`, unclamped: a value
+    /// outside the target's scale shows outside the display range. None without a mapping.
+    pub fn shown(&self, v: f32) -> Option<f32> {
+        let m = self.mapping.as_ref()?;
+        Some(m.display.at(m.scales.first()?.position(v)))
+    }
+    /// What moving the control to display value `shown` writes: each param target with its
+    /// own scaled value. None without a mapping.
+    pub fn moved_to(&self, shown: f32) -> Option<Vec<(crate::ParamTarget, f32)>> {
+        let m = self.mapping.as_ref()?;
+        let t = m.display.position(shown);
+        Some(
+            self.targets()
+                .zip(&m.scales)
+                .filter_map(|(target, s)| match target {
+                    PortRef::Param { id, param } => Some((
+                        crate::ParamTarget::Module {
+                            id: *id,
+                            param: param.clone(),
+                        },
+                        s.at(t),
+                    )),
+                    _ => None,
+                })
+                .collect(),
+        )
+    }
+}
+
+/// Whether the composite has a mapped control, which only schema v11 readers accept.
+pub fn maps_controls(c: &Composite) -> bool {
+    c.controls.values().any(|e| e.mapping.is_some())
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -401,9 +503,34 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
         }
         if c.controls
             .values()
-            .any(|e| !e.target.is_route() || !e.also.is_empty())
+            .any(|e| !e.target.is_route() || (!e.also.is_empty() && e.mapping.is_none()))
         {
             return Err(format!("Composite {id}: control must bind a parameter"));
+        }
+        for (&key, e) in c.controls.iter().chain(&c.ports) {
+            let Some(m) = &e.mapping else { continue };
+            if !c.controls.contains_key(&key) {
+                return Err(format!("Composite {id}: port {key} cannot have a mapping"));
+            }
+            if !m.display.valid()
+                || m.scales.len() != e.targets().count()
+                || !m.scales.iter().all(Scale::valid)
+            {
+                return Err(format!(
+                    "Composite {id}: control {key} mapping needs finite ranges with distinct ends \
+                     (exponential: one sign) and one scale per target"
+                ));
+            }
+            if m.unit.chars().count() > MAX_UNIT || m.unit.chars().any(char::is_control) {
+                return Err(format!(
+                    "Composite {id}: control {key} unit must be at most {MAX_UNIT} characters"
+                ));
+            }
+            if !e.targets().all(|t| matches!(t, PortRef::Param { .. })) {
+                return Err(format!(
+                    "Composite {id}: control {key} mapping drives module parameters only"
+                ));
+            }
         }
     }
     Ok(())
