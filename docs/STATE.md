@@ -1,4 +1,4 @@
-# State 2026-11-30 (11)
+# State 2026-11-30 (12) PAUSED by Kosta
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -14,7 +14,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-30: Dual Osc #297 (merged 9fe35365; review clean; multi-target controls via generator workaround: wrap with first targets, restore mapped controls with composites::set; Unison only in More controls; open taste: empty band mid-face).
  11-30: Stereo Sum #298 (merged c4ba01a2; review clean; Dry In mono fan-in; defaults return 1 dry 0.6). All four BREADTH composites done. UI follow-ups: "IN" badge on fan-in jack labels crowds face labels (Pitch, Dry In); "No artwork" footer overlaps cables on faces.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CM1a Lichen migration (`claude/cm1-lichen`, brief .claude/tmp/coord1127/brief-cm1-lichen.md; validation case + proof harness, docs/composites/MIGRATION.md): builder dispatched 11-30 (opus). Then CM1 laundromat, balcony, corner-store, willow; CP1 captures for Kosta; CM2 per generator.
+- PAUSED (Kosta 11-30). CM1a Lichen migration (`claude/cm1-lichen`, brief .claude/tmp/coord1127/brief-cm1-lichen.md, `nonslop slice` record open; validation case + proof harness): builder stopped mid-slice; coordinator committed its WIP as 1eeacd2e (pushed, no PR; worktree .claude/worktrees/agent-a02f43c7113dd0a5d clean). Done: generator changes in presets_piece.rs + composite_gen/migrate.rs, piece.rs, regenerated lichen, migration_lichen.rs. Not done/unverified: render_hash before/after, clips PCM, cue/recall proof, MIGRATION.md, PR. On resume: dispatch a builder with the same brief + "continue from pushed claude/cm1-lichen 1eeacd2e; WIP unverified, check it first". Then CM1 laundromat, balcony, corner-store, willow; CP1 captures for Kosta; CM2 per generator.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
