@@ -92,6 +92,11 @@ pub fn check(state: &kabl_core::PatchState, c: &Composite, panel: &Panel) -> Res
             if matches!(e.target, PortRef::CableParam { .. }) && p.kind != Kind::Knob {
                 return Err(format!("Binding {id}: a route's amount is drawn as a knob"));
             }
+            if e.mapping.is_some() && !matches!(p.kind, Kind::Knob | Kind::Slider) {
+                return Err(format!(
+                    "Binding {id}: a mapped control is drawn as a knob or a slider"
+                ));
+            }
             let stepped = target.taper == Taper::Stepped;
             let options = (target.max - target.min).round() as usize + 1;
             match p.kind {
@@ -444,6 +449,146 @@ pub(crate) fn face_route_knob(
         painter.add(egui::Shape::galley(rect.min, g, ink));
     }
 }
+/// A composite face knob (`Some(center, r)`) or slider (`rect`, `None`) on mapped control
+/// `e`: it reads and writes through the mapping, so a drag moves every target, one undo step
+/// per gesture, and the readout is the mapped value with its unit. A stored value outside the
+/// mapping draws pinned at the end and is only written once the control moves.
+pub(crate) fn face_mapped(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut egui::Ui,
+    painter: &egui::Painter,
+    e: &kabl_core::Exposure,
+    (rect, knob): (egui::Rect, Option<(egui::Pos2, f32)>),
+    look: crate::routing::Look,
+) {
+    let vertical = ui_state.vertical_sliders;
+    let (Some(m), Some((shown, t))) = (&e.mapping, crate::perform::mapped_shown(editor.state(), e))
+    else {
+        return;
+    };
+    let z = look.z;
+    let st = ui_state.style.clone();
+    let rect = knob.map_or(rect, |(c, r)| {
+        egui::Rect::from_center_size(c, egui::Vec2::splat((r + 8.0) * z * 2.0))
+    });
+    let body = egui::Rect::from_min_max(rect.min, egui::pos2(rect.max.x, rect.max.y - 16.0 * z));
+    let track = if vertical {
+        egui::Rect::from_min_max(
+            egui::pos2(body.center().x, body.top() + 9.0 * z),
+            egui::pos2(body.center().x, body.bottom() - 9.0 * z),
+        )
+    } else {
+        egui::Rect::from_min_max(
+            egui::pos2(body.left() + 10.0 * z, body.center().y),
+            egui::pos2(body.right() - 10.0 * z, body.center().y),
+        )
+    };
+    let resp = ui.interact(
+        rect,
+        egui::Id::new(("kabl-mapped", format!("{:?}", e.target))),
+        egui::Sense::click_and_drag(),
+    );
+    let to = match knob {
+        // 150 points of travel sweep the whole range, as on a module knob.
+        Some(_) if resp.dragged() => {
+            let fine = if ui.input(|i| i.modifiers.shift) {
+                0.1
+            } else {
+                1.0
+            };
+            let step = -resp.drag_delta().y / 150.0 * fine;
+            (step != 0.0).then(|| t.clamp(0.0, 1.0) + step)
+        }
+        Some(_) => None,
+        None if resp.dragged() || resp.clicked() => resp.interact_pointer_pos().map(|p| {
+            if vertical {
+                (track.bottom() - p.y) / track.height()
+            } else {
+                (p.x - track.left()) / track.width()
+            }
+        }),
+        None => None,
+    };
+    if let Some(to) = to {
+        let first = first_of_gesture(ui, &resp);
+        crate::perform::move_mapped(editor, e, m.display.at(to.clamp(0.0, 1.0)), first);
+    }
+    let (shown, t) = crate::perform::mapped_shown(editor.state(), e).unwrap_or((shown, t));
+    let t = t.clamp(0.0, 1.0);
+    resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(shown), &e.label));
+    let hot = resp.hovered() || resp.dragged();
+    let text = crate::perform::fmt_mapped(m, shown);
+    // Line panels read values in the dimmer text colour, as on a module knob.
+    let ink = if st.slots.face.material == crate::style::FaceMaterial::Line {
+        look.ink2
+    } else {
+        look.ink
+    };
+    let Some((center, r)) = knob else {
+        let roles = &st.roles;
+        let groove = if vertical {
+            egui::Rect::from_center_size(
+                track.center(),
+                egui::vec2(5.0 * z, track.height() + 8.0 * z),
+            )
+        } else {
+            egui::Rect::from_center_size(
+                track.center(),
+                egui::vec2(track.width() + 8.0 * z, 5.0 * z),
+            )
+        };
+        painter.rect_filled(groove, 2.5 * z, roles.inset);
+        let h = if vertical {
+            egui::pos2(track.center().x, track.bottom() - track.height() * t)
+        } else {
+            egui::pos2(track.left() + track.width() * t, track.center().y)
+        };
+        let fill = if vertical {
+            egui::Rect::from_min_max(egui::pos2(groove.left(), h.y), groove.max)
+        } else {
+            egui::Rect::from_min_max(groove.min, egui::pos2(h.x, groove.max.y))
+        };
+        painter.rect_filled(fill, 2.5 * z, roles.accent);
+        let rr = (7.0 + if hot { 1.0 } else { 0.0 }) * z;
+        painter.circle_filled(h, rr, roles.raised);
+        painter.circle_stroke(h, rr, egui::Stroke::new(1.5 * z, roles.accent));
+        painter.text(
+            egui::pos2(rect.center().x, rect.max.y - 8.0 * z),
+            egui::Align2::CENTER_CENTER,
+            text,
+            egui::FontId::proportional(11.0 * z),
+            ink,
+        );
+        return;
+    };
+    let hover = crate::kit::smooth_to(
+        ui.ctx(),
+        egui::Id::new(("kabl-mapped-hover", format!("{:?}", e.target))),
+        if hot { 1.0 } else { 0.0 },
+        st.motion.hover,
+    );
+    crate::kit::face::knob(
+        painter,
+        &st,
+        &crate::kit::face::Knob {
+            c: center,
+            rs: r * z,
+            z,
+            value: t,
+            hover,
+            inspected: false,
+            focused: false,
+            arc: st.roles.accent,
+        },
+    );
+    let vh = crate::kit::face::selector_font(&st, z).map_or(0.0, |f| f.size * 1.075);
+    let at = center + egui::vec2(0.0, crate::rack::knob_text_dy(r, z, vh));
+    if let Some(g) = crate::kit::face::readout(painter, &st, &text, z, look.slot * z - 4.0, ink) {
+        let rect = egui::Align2::CENTER_CENTER.anchor_size(at, g.size());
+        painter.add(egui::Shape::galley(rect.min, g, ink));
+    }
+}
 /// A plain editor for the amount of route `cable` (the list face and "More controls"): one
 /// undo step per drag.
 pub(crate) fn route_amount_editor(
@@ -774,22 +919,15 @@ pub fn editor(editor: &mut PatchEditor, view: &mut UiState, ctx: &egui::Context)
                                     format!("fallback:{id}:{key}"),
                                 );
                             }
-                            if let PortRef::Param { id: leaf, param } = &e.target {
-                                if let Some(p) =
-                                    registry::info_for(&editor.state().modules[leaf].kind)
-                                        .and_then(|i| i.params.iter().find(|p| p.name == param))
-                                {
-                                    ui.label(&e.label);
-                                    crate::perform::param_editor(
-                                        editor,
-                                        view,
-                                        ui,
-                                        *leaf,
-                                        p,
-                                        false,
-                                        Some(format!("fallback:{id}:{key}")),
-                                    );
-                                }
+                            if let PortRef::Param { .. } = &e.target {
+                                ui.label(&e.label);
+                                crate::perform::control_editor(
+                                    editor,
+                                    view,
+                                    ui,
+                                    e,
+                                    Some(format!("fallback:{id}:{key}")),
+                                );
                             }
                         }
                         for (&key, e) in &c.ports {

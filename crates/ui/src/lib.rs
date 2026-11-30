@@ -5997,13 +5997,11 @@ fn draw_default_face(
                                         info.params.iter().find(|p| p.name == param)
                                     {
                                         ui.label(&e.label);
-                                        perform::param_editor(
+                                        perform::control_editor(
                                             editor,
                                             view,
                                             ui,
-                                            *leaf,
-                                            param,
-                                            false,
+                                            e,
                                             Some(format!("composite:{id}:control:{key}")),
                                         );
                                         if ui.small_button("Reveal target / routes").clicked() {
@@ -6404,6 +6402,37 @@ fn draw_authored_face(
                     r,
                     look,
                 );
+                view.record(format!("composite:{id}:control:{key}"), screen);
+                face_label(
+                    &painter,
+                    Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
+                    &e.label,
+                    z,
+                    &th,
+                );
+                continue;
+            }
+            if e.mapping.is_some() {
+                // `panels::check` draws a mapped control only as a knob or a slider.
+                let (rect, knob) = match panel_control_geo(face, p) {
+                    Geo::Knob { c: cen, r } => (screen, Some((xf.p(cen), r))),
+                    Geo::Select { rect } => {
+                        let rect = xf.r(rect);
+                        painter.rect_filled(rect, 2.0, th.panel);
+                        (rect, None)
+                    }
+                };
+                if knob.is_some() {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            screen.min + vec2(0.0, 83.0) * z,
+                            vec2(screen.width(), 24.0 * z),
+                        ),
+                        2.0,
+                        th.panel,
+                    );
+                }
+                panels::face_mapped(editor, view, &mut local, &painter, e, (rect, knob), look);
                 view.record(format!("composite:{id}:control:{key}"), screen);
                 face_label(
                     &painter,

@@ -219,6 +219,7 @@ fn two_controls_on_one_route_amount_are_refused() {
         label: label.into(),
         target: amount(route),
         also: vec![],
+        mapping: None,
     };
     let mut log = e.log().clone();
     let err = composites::encapsulate_with(

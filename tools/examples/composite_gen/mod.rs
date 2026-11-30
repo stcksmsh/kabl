@@ -24,6 +24,7 @@ pub(crate) fn expose(label: &str, target: PortRef) -> Exposure {
         label: label.into(),
         target,
         also: Vec::new(),
+        mapping: None,
     }
 }
 

@@ -1,0 +1,76 @@
+{
+  "composites": {
+    "1": {
+      "name": "Stage",
+      "help": "",
+      "definition": {
+        "id": "test.stage",
+        "version": 1
+      },
+      "parent": null,
+      "members": [
+        1,
+        2
+      ],
+      "pos": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "ports": {},
+      "controls": {
+        "1": {
+          "label": "Amount",
+          "target": {
+            "Param": {
+              "id": 1,
+              "param": "makeup_db"
+            }
+          }
+        }
+      },
+      "next_interface": 3,
+      "snapshots": [
+        {
+          "id": 2,
+          "name": "Loud",
+          "values": {
+            "1": 6.0
+          },
+          "morph_beats": 0.0,
+          "clock": 3
+        }
+      ]
+    }
+  },
+  "modules": {
+    "1": {
+      "kind": "compressor",
+      "pos": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "params": {
+        "makeup_db": -2.0
+      }
+    },
+    "2": {
+      "kind": "reverb",
+      "pos": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "params": {
+        "decay_s": 0.25
+      }
+    },
+    "3": {
+      "kind": "clock",
+      "pos": {
+        "x": 0.0,
+        "y": 0.0
+      },
+      "params": {}
+    }
+  },
+  "cables": {}
+}

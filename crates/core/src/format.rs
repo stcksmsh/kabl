@@ -27,11 +27,14 @@ use crate::op::Entry;
 /// v10 adds composite faces: new panel element kinds, `Placement::{source, label, icons}`,
 /// `Panel::compact_width`, `Composite::snapshots` and controls on cable parameters. A file is
 /// written as v10 only when its log uses one of them.
-pub const CURRENT_SCHEMA_VERSION: u32 = 10;
+///
+/// v11 adds `Exposure::mapping`, a control's display range, unit and per-target scales, and
+/// with it controls with several targets. A file is written as v11 only when a control has one.
+pub const CURRENT_SCHEMA_VERSION: u32 = 11;
 const OLDEST_SCHEMA_VERSION: u32 = 8;
 
 /// The lowest schema that can hold `log`, checked against every entry `save` writes (its op
-/// and its inverse): v10 when a composite uses a face element or field v9 lacks (see
+/// and its inverse): v11 when a control has a mapping; else v10 when a composite uses a face element or field v9 lacks (see
 /// `composite::needs_faces`); else v9 when a composite port binds a cable parameter or feeds
 /// several targets; else v8.
 pub fn schema_for(log: &PatchLog) -> u32 {
@@ -47,8 +50,10 @@ pub fn schema_for(log: &PatchLog) -> u32 {
             .iter()
             .any(|e| any(&e.op, &f) || any(&e.inverse, &f))
     };
-    if uses(&crate::composite::needs_faces) {
+    if uses(&crate::composite::maps_controls) {
         CURRENT_SCHEMA_VERSION
+    } else if uses(&crate::composite::needs_faces) {
+        10
     } else if uses(&|c| crate::composite::binds_cable_param(c) || crate::composite::fans_in(c)) {
         9
     } else {
@@ -129,7 +134,7 @@ pub fn load(dir: &Path) -> Result<PatchLog, FormatError> {
     replay(&fs::read_to_string(dir.join("log.jsonl"))?)
 }
 
-/// Accepts v8 to v10. Older development builds wrote other port names and are
+/// Accepts v8 to v11. Older development builds wrote other port names and are
 /// not supported (nothing is fixed before 1.0), so they get a clear refusal instead of a guess.
 fn check_schema(schema_version: u32) -> Result<(), FormatError> {
     if (OLDEST_SCHEMA_VERSION..=CURRENT_SCHEMA_VERSION).contains(&schema_version) {

@@ -209,6 +209,7 @@ pub fn composite_for(
         let e = Exposure {
             label: item.label.into(),
             also: vec![],
+            mapping: None,
             target,
         };
         if control {
