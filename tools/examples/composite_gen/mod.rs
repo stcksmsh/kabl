@@ -1,8 +1,8 @@
 //! What the factory composite generators (`drum_kit_composite`, `sequenced_part_composite`,
-//! `glue_bus_composite`, `analog_voice_composite`, `tone_stage_composite`, `amp_env_composite`)
-//! share: exposure helpers, inserting a definition from the bank, and the offline WAV render.
-//! Included with `#[path]`, so the tests that include a generator compile only the helpers.
-//! `scene.rs` beside it is `chrome_capture`'s rack of each card.
+//! `glue_bus_composite`, `analog_voice_composite`, `tone_stage_composite`, `amp_env_composite`,
+//! `dual_osc_composite`) share: exposure helpers, inserting a definition from the bank, and the
+//! offline WAV render. Included with `#[path]`, so the tests that include a generator compile
+//! only the helpers. `scene.rs` beside it is `chrome_capture`'s rack of each card.
 use kabl_core::{Exposure, ModuleId, PortRef};
 
 pub(crate) fn jack(id: ModuleId, port: &str) -> PortRef {
@@ -57,7 +57,7 @@ pub(crate) fn port(e: &kabl_ui::PatchEditor, id: kabl_core::CompositeId, label: 
 /// A clock at 120 BPM into `kabl.<name>` v1 from the bank, into the output. A card with no
 /// Clock port (a voice) takes the clock's gate on Gate, every target of it, and plays its
 /// unpatched pitch. A card with an In and no Clock (an insert, or an amplifier beside its Gate)
-/// takes a 110 Hz saw on In.
+/// takes a 110 Hz saw on In. A card with none of the three (a source) plays on its own.
 #[cfg(not(test))]
 fn standalone(name: &str) -> kabl_ui::PatchEditor {
     use kabl_core::Vec2;

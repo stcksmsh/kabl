@@ -15,7 +15,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 101] = [
+const SCENES: [&str; 104] = [
     "rack",
     "composites",
     "composites-search",
@@ -111,6 +111,9 @@ const SCENES: [&str; 101] = [
     "amp-env-rack",
     "amp-env-face",
     "amp-env-design",
+    "dual-osc-rack",
+    "dual-osc-face",
+    "dual-osc-design",
     "face-compact",
     "face-compact-open",
     "design-page-fold",
@@ -254,6 +257,43 @@ fn amp_env_patch() -> PatchEditor {
     let (i, g, o) = (port(&e, "In"), port(&e, "Gate"), port(&e, "Out"));
     e.connect(jack(osc, "out"), i);
     e.connect(jack(clock, "gate"), g);
+    e.connect(o, jack(out, "in"));
+    e
+}
+
+/// A MIDI input's pitch into the factory Dual Osc's Pitch (both oscillators) and its Out into
+/// the output, so the cables run into Pitch at the face's left and out of Out at its right.
+fn dual_osc_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let keys = e.add_module("midi.in", Vec2 { x: 24.0, y: 20.0 });
+    let out = e.add_module("out", Vec2 { x: 650.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.dual-osc" && f.definition.version == 1)
+        .expect("kabl.dual-osc v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 210.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Dual Osc")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (p, o) = (port(&e, "Pitch"), port(&e, "Out"));
+    composites::connect(&mut e, &Default::default(), jack(keys, "pitch"), p);
     e.connect(o, jack(out, "in"));
     e
 }
@@ -436,6 +476,7 @@ impl App {
             Err(_) if j.scene.starts_with("analog-voice") => factory_patch("analog-voice"),
             Err(_) if j.scene.starts_with("tone-stage") => tone_stage_patch(),
             Err(_) if j.scene.starts_with("amp-env") => amp_env_patch(),
+            Err(_) if j.scene.starts_with("dual-osc") => dual_osc_patch(),
             Err(_) if j.scene.starts_with("sequenced-part-sub") => {
                 factory_patch("sequenced-part-sub")
             }
@@ -1788,15 +1829,17 @@ impl eframe::App for App {
             };
             self.ui.pan = egui::vec2(-860.0, -240.0) * self.ui.zoom;
         }
-        // The Drum Kit, Sequenced Part, Glue Bus, Analog Voice, Tone Stage and Amp Env faces at
-        // zoom 1, at the top left; their design pages. Glue Bus is the last card of its scene.
+        // The Drum Kit, Sequenced Part, Glue Bus, Analog Voice, Tone Stage, Amp Env and Dual Osc
+        // faces at zoom 1, at the top left; their design pages. Glue Bus is the last card of its
+        // scene.
         let glue = scene.starts_with("glue-bus");
         let factory = scene.starts_with("drum-kit")
             || scene.starts_with("sequenced-part")
             || glue
             || scene.starts_with("analog-voice")
             || scene.starts_with("tone-stage")
-            || scene.starts_with("amp-env");
+            || scene.starts_with("amp-env")
+            || scene.starts_with("dual-osc");
         if self.f == 6 && factory && scene.ends_with("-face") {
             self.ui.zoom = 1.0;
             self.ui.drawer_open = false;
