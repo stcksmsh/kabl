@@ -305,12 +305,16 @@ pub struct Owner {
 
 impl Owner {
     pub fn of(ui_state: &UiState, ctx: &egui::Context) -> Self {
-        let text = ctx.text_edit_focused();
         // What `input` and the add-module shortcut check: any focus but a knob's holds them.
         let busy = crate::routing::wants_text_input(ctx);
         let dialog = ui_state.browser.dialog.is_some();
         let popup = egui::Popup::is_any_open(ctx);
         let focus = ctx.memory(|m| m.focused());
+        // Only a widget known not to be a text field (a button, a knob) gives keys back: focus
+        // on a widget egui has no response for yet could be one that takes typing.
+        let text = busy
+            && (ctx.text_edit_focused()
+                || focus.and_then(|id| ctx.read_response(id)).is_none());
         let focused = focus.is_some();
         let adjust = focus
             .and_then(|id| ctx.read_response(id))
