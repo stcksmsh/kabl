@@ -1,0 +1,91 @@
+# Migrating factory patches to composites (CM1)
+
+ROADMAP CM1. A migrated factory patch is its generator's flat build with instances of factory
+composites (`composites/<name>/v1.json`) appended to the log. Nothing the generator built
+changes: the same modules, cables, labels, tables, ids and id order, so the compiled graph and
+the sound are the same sample for sample. Only `composites` is new. Lichen is the first
+(validation case); laundromat, balcony, corner-store and willow follow, then CM2.
+
+## Method
+
+1. Build the flat patch as before (`(p.build)()`, `rack.trim`), and take its log.
+2. Find each group in the built state by walking cables from a module kind, never by
+   hard-coded ids (`migrate::next`, `migrate::fed`).
+3. `migrate::wrap(log, "<name>", &[leaves])` makes the group an instance of `kabl.<name>` v1.
+   `leaves[i]` stands for the definition's i-th module in id order. It checks that the kinds and
+   the cables between the leaves are the definition's exactly and that every cable crossing the
+   boundary lands on one of its ports, and panics with the difference otherwise. It appends
+   `SetComposite` through `composites::encapsulate_with` (one target per control, interface-only
+   face), then `composites::set` with the definition's full record (multi-target controls,
+   mappings, the whole face) when that differs. Stored values are never touched, so a value
+   outside a control's display range is not clamped.
+4. `write` saves the log and rewrites `log.jsonl` with every entry stamped at `t_ms` 0. The
+   `PatchEditor` stamps the wall clock, which only undo coalescing reads; without this two runs
+   would differ.
+
+The code: `tools/examples/composite_gen/migrate.rs` (the generic wrap) and
+`tools/examples/composite_gen/piece.rs` (`flat`, `migrated`, `log_jsonl`, `clip`, and each
+piece's group list). `presets_piece write` writes `migrated(slug)` for every piece;
+`write <patches> <slug ...>` writes only the named ones.
+
+A group that almost matches (an extra cable, a missing module, a route into a leaf the
+definition has no port for, a different chain order) stays flat. Do not change a definition to
+fit it: definitions are immutable once released (D09). List it below with the reason.
+
+## Proofs
+
+Each one is run on the patch at `origin/master` (before) and on the branch (after).
+
+| proof | how | Lichen |
+|---|---|---|
+| Structural identity | `crates/ui/tests/migration_lichen.rs` `replays_the_flat_build_with_only_composites_added`: the committed patch replayed has the flat build's `modules`, `cables`, `labels`, `tables`, and equals it once `composites` is cleared; the instance list is pinned | pass |
+| The file is the generator's | same test file, `the_committed_log_is_what_the_generator_writes`: committed `log.jsonl` equals `log_jsonl(&migrated(..))` byte for byte | pass |
+| Generator is stable | `presets_piece -- write A lichen`, then `write B lichen`; `diff -r A B` and `diff -r A patches/presets/lichen` | both empty |
+| Golden hashes | `cargo test -p kabl-engine --test golden_renders` and `-p kabl-ui --test golden_corpus`, no hash file edited | pass |
+| Transport render | `cargo run --release -p kabl-engine --example render_hash -- 20 <before> <after>` | `31e590a3145158ad` both |
+| Cues, macros, recall | `the_cued_clip_after_a_recall_matches_the_flat_build`: the scripted clip launches the four cues on their bars (macro morphs and routes play); the committed state round-trips through JSON as `SoundState.patch` does and renders the same PCM as the flat build | pass |
+| Scripted clip | `presets_piece -- clips <before> <out1> lichen` and `clips <after> <out2> lichen`; `cmp` the WAVs | identical |
+
+Cue references, MIDI CC maps and host automation slots address leaf ids and parameter names,
+which do not change, so the structural test covers them.
+
+## Applying it to the next generator
+
+1. Add the piece to `migrated` in `piece.rs` (or the generator's own child module) with a
+   function that finds its groups and calls `wrap`. Run `write` and read each panic: it names
+   the group and the difference; leave that group flat and note it here.
+2. Copy `migration_lichen.rs` for the patch: the pinned instance list, the byte check and the
+   cued clip.
+3. Run the table's commands before and after and put the results in the PR.
+
+## Lichen
+
+76 modules, 8 instances; 53 objects at the top level instead of 76.
+
+| instance | modules (id: kind) |
+|---|---|
+| Sequenced Part | bass: 4 seq, 5 osc.va, 6 env.adsr, 7 vca, 8 gain, 9 filter.svf |
+| Sequenced Part | stab: 10 seq, 11 osc.va, 12 env.adsr, 13 vca, 14 gain, 15 filter.svf |
+| Sequenced Part | pad: 16 seq, 19 osc.va, 20 env.adsr, 21 vca, 22 gain, 23 filter.svf (its clock dividers 17, 18 stay outside) |
+| Amp Env | keys: 26 env.adsr, 27 vca |
+| Amp Env | random line 1: 35 env.adsr, 37 vca |
+| Amp Env | random line 2: 42 env.adsr, 44 vca |
+| Space | drum send: 69 split, 70 delay, 71 reverb |
+| Stereo Sum | drum return: 72 split, 73 mixer, 74 mixer, 75 join |
+
+Left flat:
+
+- **Drum Kit** (59-68: grid, five drums, mixers, ladder). The kinds and inner cables match,
+  but the Focus macro routes into the hat's, snare's and tom's `level_db`, and the definition
+  has no port for them.
+- **Glue Bus / Tone Stage on the bus** (52-58). Unity mixers sit between the drive, the ladder
+  and the gain (drive → mixer → ladder → mixer → gain), and there is one compressor where Glue
+  Bus has two.
+- **Tone Stage on the keys** (28 ladder, 29 gain). No drive: TONE-STAGE.md leaves drive-less
+  stages flat. BREADTH.md §3 counts this one.
+- **Space on the keys' echo** (46-50). Delay → reverb → split, where Space is split → delay →
+  reverb.
+- **Analog Voice / Dual Osc** (keys 24-25, random lines 30-34, 36, 39-41, 43). One oscillator
+  per voice; both definitions have two.
+- The macros, cues, clock, mixers 31 and 51, gains 38 and 45, and the output are not part of
+  any definition.
