@@ -92,7 +92,10 @@ fn the_clip_after_a_recall_matches_the_flat_build() {
         clip("corner-store", &macros_at(&flat, 1.0)),
         clip("corner-store", &macros_at(&recalled, 1.0)),
     );
-    assert!(a == moved, "the migrated clip with the macros moved differs");
+    assert!(
+        a == moved,
+        "the migrated clip with the macros moved differs"
+    );
     // The macros are audible: moving them changes the clip.
     assert!(moved != b, "the macros change nothing");
 }
