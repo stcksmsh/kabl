@@ -1,4 +1,4 @@
-# State 2026-12-01 (14) coordinator cleared
+# State 2026-12-01 (15)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -16,9 +16,10 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  12-01: CM1a Lichen #299 (merged 6ae5d6e4; review clean after one minor round: cued!=uncued assertion, unknown slug panics). 8 instances, 76 -> 53 top-level objects; render_hash 31e590a3145158ad before/after; method in docs/composites/MIGRATION.md. Left flat: Drum Kit (focus routes), Bus (unity mixers), drive-less Tone Stage, echo order, single-osc voices.
  12-01: CM1b Laundromat #300 (merged 6f592ae2; review clean; 6 instances incl. Drum Kit, 52 -> 24 top-level; render_hash e189ad8056f23205 before/after). Shared `piece_composites(log, groups)` (slopstop blocked a copy). macro_reveal.rs:144 now branches flat vs composite targets (coordinator decision; :330 pins composite naming).
  12-01: CM1c Balcony #301 (merged f2a687b1; review minor: doc comment wrap piece.rs:69; 9 instances incl. Sequenced Part Sub, 77 -> 35 top-level; render_hash e383204ad324a26f before/after).
+- 12-01: CM1d Corner Store #302 (merged acc97a39; review minor; 5 instances, 49 -> 29 top-level; render_hash 66a18df86484c0f8 before/after; no cues: macro-moved clip compared; new composite_gen/groove.rs + migrate.rs). Minors: `presets_groove write` with no slug rewrites every groove log; `db()` emulates glibc log10f on f64 ln.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CM1d Corner Store #302 (`claude/cm1-corner-store`, head ff485dfd): verify ok, review minor (recorded) at ff485dfd; CI on that head NOT yet seen at clear. Next coordinator: `gh pr checks 302`; all green incl. windows -> `gh pr ready 302`, `gh pr merge 302 --merge`, `nonslop slice close claude/cm1-corner-store merged`, delete remote branch. Windows red again -> send log to a new builder with the brief + branch. Item 4 amended (no cues in Corner Store: macro-moved PCM comparison accepted). Minors: `presets_groove write` with no slug rewrites every groove log (t_ms 0, schema 11), same as presets_piece since #299; `db()` emulates glibc log10f on f64 ln (platform ln not guaranteed identical; all 2-decimal levels 0.01-4 checked). Builder scratch in its worktree .claude/worktrees/agent-a8bcfa20edca41fea/.claude/tmp/cm1d.
-- Then CM1e Willow (tools/examples/presets_keys_pluck/group2.rs:1518, third generator): derive brief from .claude/tmp/coord/brief-cm1-corner-store.md (python replace; sed with # delimiters breaks). Then CP1 captures for Kosta (composite cards overlap neighbours after migration; capture header always reads "Acid Line"); CM2 per generator.
+- CM1e Willow (`claude/cm1-willow`, opus builder dispatched 12-01; brief .claude/tmp/coord/brief-cm1-willow.md). Then CP1 captures for Kosta (composite cards overlap neighbours after migration; capture header always reads "Acid Line"); CM2 per generator.
+- Old worktree .claude/worktrees/agent-a8bcfa20edca41fea (Corner Store, merged) is git-locked by its dead agent: remove when safe.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
