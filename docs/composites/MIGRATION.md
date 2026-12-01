@@ -93,3 +93,32 @@ Left flat:
   per voice; both definitions have two.
 - The macros, cues, clock, mixers 31 and 51, gains 38 and 45, and the output are not part of
   any definition.
+
+## Laundromat
+
+52 modules, 6 instances; 24 objects at the top level instead of 52. The proofs above, run the
+same way (`crates/ui/tests/migration_laundromat.rs`): all pass; `write` twice and against the
+committed dir, `diff -r` empty; `render_hash -- 20` `e189ad8056f23205` before and after;
+`clips` WAVs identical.
+
+| instance | modules (id: kind) |
+|---|---|
+| Sequenced Part | bass: 4 seq, 6 osc.va, 7 env.adsr, 8 vca, 9 gain, 10 filter.svf (its clock divider 5 stays outside) |
+| Sequenced Part | stab 1: 11 seq, 12 osc.va, 13 env.adsr, 14 vca, 15 gain, 16 filter.svf |
+| Sequenced Part | stab 2: 17 seq, 18 osc.va, 19 env.adsr, 20 vca, 21 gain, 22 filter.svf |
+| Amp Env | keys: 25 env.adsr, 26 vca |
+| Drum Kit | 38 grid, 39-43 drums, 44-45 mixers, 46 ladder, 47 mixer. The kick keys the duck's sidechain through the Kick port; Sweep moves the hats' ladder through Tone mod |
+| Stereo Sum | bus return: 48 split, 49 mixer, 50 mixer, 51 join |
+
+Unlike Lichen's, Laundromat's Drum Kit has no Focus macro, so it matches.
+
+Left flat:
+
+- **Glue Bus / Tone Stage on the bus** (29-37). Mixer → drive → bitcrusher → mixer → ladder →
+  mixer → gain → compressor → compressor (the duck). The bitcrusher and the unity mixers sit
+  between the drive, the ladder and the gain, and there is no gain between the compressors
+  where Glue Bus has one. BREADTH.md §3 counts Laundromat under Tone Stage.
+- **Tone Stage on the keys** (27 ladder, 28 gain). No drive, as on Lichen's keys.
+- **Analog Voice / Dual Osc** (keys 24, and each line's oscillator). One oscillator per voice.
+- The macros, cues, clock, the clock divider, MIDI input, mixer 29 and the output are not part
+  of any definition. There is no Space: Laundromat has no echo or room.

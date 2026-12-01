@@ -1,6 +1,6 @@
 //! The Piece presets' migration to factory composites (docs/composites/MIGRATION.md), a child
 //! of `presets_piece`: which pieces are migrated, the flat build and the scripted clip the test
-//! `migration_lichen` compares.
+//! `migration_lichen` and `migration_laundromat` compare.
 use super::*;
 
 #[path = "migrate.rs"]
@@ -26,6 +26,9 @@ pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
     let mut log = flat(slug);
     if slug == "lichen" {
         lichen_composites(&mut log);
+    }
+    if slug == "laundromat" {
+        laundromat_composites(&mut log);
     }
     log
 }
@@ -102,5 +105,73 @@ fn lichen_composites(log: &mut kabl_core::PatchLog) {
         let ret = next(&p, reverb, "out");
         let (l, r) = (next(&p, ret, "left"), next(&p, ret, "right"));
         wrap(log, "stereo-sum", &[ret, l, r, next(&p, l, "out")]);
+    }
+}
+
+/// Laundromat's groups that match a factory definition exactly.
+fn laundromat_composites(log: &mut kabl_core::PatchLog) {
+    use migrate::{fed, next, wrap};
+    let p = log.state().clone();
+    let of = |kind: &str| -> Vec<ModuleId> {
+        p.modules
+            .iter()
+            .filter(|(_, m)| m.kind == kind)
+            .map(|(&id, _)| id)
+            .collect()
+    };
+    // The bass and the two stabs; the bass's clock divider stays outside.
+    for seq in of("seq") {
+        let (osc, env) = (next(&p, seq, "pitch"), next(&p, seq, "gate"));
+        let vca = next(&p, env, "out");
+        let gain = next(&p, vca, "out");
+        wrap(
+            log,
+            "sequenced-part",
+            &[seq, osc, env, vca, gain, next(&p, gain, "out")],
+        );
+    }
+    // The keys voice's envelope and VCA.
+    for env in of("env.adsr") {
+        if !log
+            .state()
+            .composites
+            .values()
+            .any(|c| c.members.contains(&env))
+        {
+            wrap(log, "amp-env", &[env, next(&p, env, "out")]);
+        }
+    }
+    // The drum kit: the kick also keys the duck's sidechain through the Kick port, and Sweep
+    // moves the hats' ladder through Tone mod.
+    for grid in of("drum.grid") {
+        let [kick, snare, clap, hat, tom] =
+            ["kick", "snare", "clap", "chat", "tom"].map(|port| next(&p, grid, port));
+        let kick_mix = fed(&p, kick, "out")
+            .into_iter()
+            .find(|&m| p.modules[&m].kind == "mixer")
+            .expect("the kick's mixer");
+        let top = next(&p, clap, "out");
+        let lad = next(&p, top, "out");
+        wrap(
+            log,
+            "drum-kit",
+            &[
+                grid,
+                kick,
+                snare,
+                clap,
+                hat,
+                tom,
+                kick_mix,
+                top,
+                lad,
+                next(&p, kick_mix, "out"),
+            ],
+        );
+    }
+    // The bus's stereo return summed with the dry drums.
+    for split in of("split") {
+        let (l, r) = (next(&p, split, "left"), next(&p, split, "right"));
+        wrap(log, "stereo-sum", &[split, l, r, next(&p, l, "out")]);
     }
 }
