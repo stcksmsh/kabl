@@ -122,3 +122,39 @@ Left flat:
 - **Analog Voice / Dual Osc** (keys 24, and each line's oscillator). One oscillator per voice.
 - The macros, cues, clock, the clock divider, MIDI input, mixer 29 and the output are not part
   of any definition. There is no Space: Laundromat has no echo or room.
+
+## Balcony
+
+77 modules, 9 instances; 35 objects at the top level instead of 77. The proofs above, run the
+same way (`crates/ui/tests/migration_balcony.rs`): all pass; `write` twice and against the
+committed dir, `diff -r` empty; `render_hash -- 20` `e383204ad324a26f` before and after;
+`clips` WAVs identical. Lichen and Laundromat written again are byte-identical to their
+committed dirs.
+
+| instance | modules (id: kind) |
+|---|---|
+| Sequenced Part + Sub | bass: 4 seq, 6 osc.va, 9 osc.va (sub), 7 env.adsr, 10 mixer, 8 vca, 11 gain, 12 filter.svf (its clock divider 5 stays outside) |
+| Sequenced Part | chord 1: 13 seq, 16 osc.va, 17 env.adsr, 18 vca, 19 gain, 20 filter.svf (dividers 14, 15 outside) |
+| Sequenced Part | chord 2: 21 seq, 24 osc.va, 25 env.adsr, 26 vca, 27 gain, 28 filter.svf (dividers 22, 23 outside) |
+| Sequenced Part | chord 3: 29 seq, 32 osc.va, 33 env.adsr, 34 vca, 35 gain, 36 filter.svf (dividers 30, 31 outside) |
+| Sequenced Part | sparkle: 37 seq, 39 osc.va, 40 env.adsr, 41 vca, 42 gain, 43 filter.svf (divider 38 outside) |
+| Amp Env | keys: 46 env.adsr, 47 vca |
+| Drum Kit | 59 grid, 60-64 drums, 65-66 mixers, 67 ladder, 68 mixer. The kick keys the duck's sidechain through the Kick port; Lift moves the hats' ladder through Tone mod |
+| Space | tail: 72 split, 70 delay, 71 reverb |
+| Stereo Sum | tail return: 73 split, 74 mixer, 75 mixer, 76 join |
+
+The bass is the first piece line with a sub oscillator (its sequencer's pitch feeds two
+oscillators), so `piece_composites` wraps such a line as Sequenced Part + Sub; lines with one
+oscillator are wrapped as before.
+
+Left flat:
+
+- **Glue Bus / Tone Stage on the bus** (50-58). Mixer → mixer → drive → mixer → ladder → mixer
+  → gain → compressor → compressor (the duck). Unity mixers sit between the drive, the ladder
+  and the gain, and there is no gain between the compressors where Glue Bus has one.
+  BREADTH.md §3 counts Balcony under Tone Stage; neither this chain nor the keys' match.
+- **Tone Stage on the keys** (48 ladder, 49 gain). No drive, as on Lichen's and Laundromat's
+  keys.
+- **Analog Voice / Dual Osc** (keys 45). One oscillator.
+- The chorus (69), macros, cues, clock, clock dividers, MIDI input and the output are not part
+  of any definition.
