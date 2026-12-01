@@ -1,6 +1,6 @@
 //! The Piece presets' migration to factory composites (docs/composites/MIGRATION.md), a child
 //! of `presets_piece`: which pieces are migrated, the flat build and the scripted clip the test
-//! `migration_lichen` and `migration_laundromat` compare.
+//! `migration_lichen`, `migration_laundromat` and `migration_balcony` compare.
 use super::*;
 
 #[path = "migrate.rs"]
@@ -30,10 +30,12 @@ pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
     // compressor where Glue Bus has two), the keys' drive-less ladder and gain, and the keys'
     // echo (delay → reverb → split, not Space's split → delay → reverb). In Laundromat: the bus
     // (a bitcrusher and unity mixers in the chain, no gain between the compressors) and the
-    // keys' drive-less ladder and gain.
+    // keys' drive-less ladder and gain. In Balcony: the bus (unity mixers, no gain between the
+    // compressors), the keys' drive-less ladder and gain, and the chorus.
     match slug {
         "lichen" => piece_composites(&mut log, &["space"]),
         "laundromat" => piece_composites(&mut log, &["drum-kit", "stereo-sum"]),
+        "balcony" => piece_composites(&mut log, &["drum-kit", "space"]),
         _ => {}
     }
     log
@@ -63,8 +65,8 @@ pub(crate) fn clip(slug: &str, state: &kabl_core::PatchState, cues: bool) -> (Ve
     render(state, &(p.phrase)(), secs, cues.then_some((&defs, p.bpm)))
 }
 
-/// Wraps a piece's groups that match a factory definition exactly: every sequenced line and
-/// every envelope with its VCA, then `groups` in order. "space" is a send's split → delay →
+/// Wraps a piece's groups that match a factory definition exactly: every sequenced line (with
+/// its sub oscillator, if any) and every envelope with its VCA, then `groups` in order. "space" is a send's split → delay →
 /// reverb with its stereo return summed with the dry signal; "stereo-sum" is a bare split
 /// summed with a dry signal; "drum-kit" is the grid, its drums, mixers and ladder.
 fn piece_composites(log: &mut kabl_core::PatchLog, groups: &[&str]) {
@@ -77,16 +79,27 @@ fn piece_composites(log: &mut kabl_core::PatchLog, groups: &[&str]) {
             .map(|(&id, _)| id)
             .collect()
     };
-    // The sequenced lines; clock dividers stay outside.
+    // The sequenced lines, with a sub oscillator when the pitch feeds two; clock dividers stay
+    // outside.
     for seq in of("seq") {
-        let (osc, env) = (next(&p, seq, "pitch"), next(&p, seq, "gate"));
+        let env = next(&p, seq, "gate");
         let vca = next(&p, env, "out");
         let gain = next(&p, vca, "out");
-        wrap(
-            log,
-            "sequenced-part",
-            &[seq, osc, env, vca, gain, next(&p, gain, "out")],
-        );
+        let tone = next(&p, gain, "out");
+        match fed(&p, seq, "pitch")[..] {
+            [osc, sub] => {
+                let mix = next(&p, osc, "out");
+                wrap(
+                    log,
+                    "sequenced-part-sub",
+                    &[seq, osc, sub, env, mix, vca, gain, tone],
+                );
+            }
+            _ => {
+                let osc = next(&p, seq, "pitch");
+                wrap(log, "sequenced-part", &[seq, osc, env, vca, gain, tone]);
+            }
+        }
     }
     // The other voices' envelope and VCA.
     for env in of("env.adsr") {
