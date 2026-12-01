@@ -1,0 +1,91 @@
+//! Lichen's migration to factory composites (docs/composites/MIGRATION.md). The committed patch
+//! must be the generator's flat build with composite instances added and nothing else changed:
+//! the same modules, cables, labels and tables, the same bytes as the generator writes, and the
+//! same scripted clip with its cues and macro morphs. Includes the generator, so its flat build
+//! is the reference, not a copy of an old file.
+
+#[path = "../../../tools/examples/presets_piece.rs"]
+mod generator;
+
+use generator::migration::{clip, flat, log_jsonl, migrated};
+use kabl_core::PatchState;
+use std::path::Path;
+
+fn dir() -> std::path::PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/presets/lichen")
+}
+
+fn committed() -> PatchState {
+    kabl_core::load(&dir())
+        .expect("load lichen")
+        .state()
+        .clone()
+}
+
+#[test]
+fn replays_the_flat_build_with_only_composites_added() {
+    let (flat, now) = (flat("lichen").state().clone(), committed());
+    assert!(flat.composites.is_empty());
+    assert_eq!(now.modules, flat.modules);
+    assert_eq!(now.cables, flat.cables);
+    assert_eq!(now.labels, flat.labels);
+    assert_eq!(now.tables, flat.tables);
+    let defs: Vec<_> = now
+        .composites
+        .values()
+        .map(|c| c.definition.id.as_str())
+        .collect();
+    assert_eq!(
+        defs,
+        [
+            "kabl.sequenced-part",
+            "kabl.sequenced-part",
+            "kabl.sequenced-part",
+            "kabl.amp-env",
+            "kabl.amp-env",
+            "kabl.amp-env",
+            "kabl.space",
+            "kabl.stereo-sum",
+        ]
+    );
+    // Nothing but `composites` differs: the whole state with them removed is the flat build.
+    let mut bare = now;
+    bare.composites.clear();
+    assert_eq!(bare, flat);
+}
+
+#[test]
+fn the_committed_log_is_what_the_generator_writes() {
+    let text = std::fs::read_to_string(dir().join("log.jsonl")).expect("read log.jsonl");
+    assert!(text == log_jsonl(&migrated("lichen")), "regenerate Lichen");
+}
+
+/// The scripted clip launches Lichen's four cues on their bars, so their macro morphs, the
+/// routes they move and the cue targets all play. A host's saved state carries the patch as
+/// JSON (`SoundState.patch`); the recalled patch must be the committed one and sound as the flat
+/// build does, sample for sample.
+#[test]
+fn the_cued_clip_after_a_recall_matches_the_flat_build() {
+    let now = committed();
+    let recalled: PatchState =
+        serde_json::from_str(&serde_json::to_string(&now).expect("save")).expect("recall");
+    assert_eq!(recalled, now);
+    let cues = *now
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .expect("a cues module")
+        .0;
+    assert_eq!(kabl_ui::cues::cues(&now, cues).len(), 4);
+    let (a, b) = (
+        clip("lichen", flat("lichen").state(), true),
+        clip("lichen", &recalled, true),
+    );
+    assert!(a.0.iter().any(|s| s.abs() > 0.1), "the clip plays");
+    assert!(a == b, "the migrated clip differs from the flat build's");
+    // The cues are audible: without them the same phrase renders differently.
+    assert!(
+        clip("lichen", &recalled, false) != b,
+        "the cues change nothing"
+    );
+}

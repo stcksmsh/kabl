@@ -2,7 +2,7 @@
 //! The factory Piece presets (docs/presets/PIECE.md): self-playing pieces with cues.
 //!
 //! ```sh
-//! cargo run -p kabl-tools --example presets_piece -- write patches
+//! cargo run -p kabl-tools --example presets_piece -- write patches [slug ...]
 //! cargo run --release -p kabl-tools --example presets_piece -- clips patches out_dir [slug ...]
 //! cargo run --release -p kabl-tools --example presets_piece -- levels patches [slug ...]
 //! ```
@@ -10,9 +10,17 @@
 //! Same recipe as `presets_pilot.rs` (helpers copied from it): every piece names its macros after
 //! what they do (CC 20-23), the first cue is the stored macro values, the cues move macros only
 //! and every sequencer keeps playing. No limiter: headroom comes from the patch gain.
+//!
+//! A migrated piece (`migration`, docs/composites/MIGRATION.md) is the flat build with factory
+//! composite instances appended. `write` stamps every entry at t = 0 instead of the wall clock,
+//! so two runs write the same bytes. The test `migration_lichen` includes this file.
 
 #[path = "presets_piece/promo_v1.rs"]
 mod promo_v1;
+
+#[path = "composite_gen/piece.rs"]
+pub(crate) mod migration;
+use migration::{log_jsonl, migrated, preset};
 
 use kabl_modules::builtins::{cell_index, make_code, with_code};
 
@@ -1062,7 +1070,7 @@ fn chord(t: f32, len: f32, notes: &[u8]) -> Vec<Hit> {
         .collect()
 }
 
-struct Preset {
+pub(crate) struct Preset {
     slug: &'static str,
     name: &'static str,
     tags: &'static [&'static str],
@@ -3192,13 +3200,22 @@ fn main() {
     let args: Vec<String> = std::env::args().collect();
     match args.get(1).map(String::as_str) {
         Some("write") => {
+            // write <patches> [slug ...]
+            // An unknown slug panics instead of writing nothing.
+            args.get(3..)
+                .unwrap_or_default()
+                .iter()
+                .for_each(|s| _ = preset(s));
             for p in presets() {
-                let (mut rack, _) = (p.build)();
-                rack.trim(p.trim);
+                if args.len() > 3 && !args[3..].iter().any(|a| a == p.slug) {
+                    continue;
+                }
+                let log = migrated(p.slug);
                 let dir = Path::new(&args[2]).join("presets").join(p.slug);
                 let _ = std::fs::remove_dir_all(&dir);
-                kabl_core::save(&dir, rack.e.log()).expect("save");
-                let (keys, sequence) = Meta::play_of(rack.e.state());
+                kabl_core::save(&dir, &log).expect("save");
+                std::fs::write(dir.join("log.jsonl"), log_jsonl(&log)).expect("log.jsonl");
+                let (keys, sequence) = Meta::play_of(log.state());
                 let meta = Meta {
                     name: p.name.into(),
                     category: "Piece".into(),
