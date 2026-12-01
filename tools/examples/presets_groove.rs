@@ -14,6 +14,13 @@
 //! value is the baked-in wet amount and that macro at 0 is dry. A macro that fades a modulator in
 //! is a depth route (the macro scales the route's amount). Stereo is only what the engine has
 //! today: a mono voice into stereo fx stages (`docs/stereo/DESIGN.md`, step 1).
+//!
+//! A migrated groove (`migration`, docs/composites/MIGRATION.md) is the flat build with factory
+//! composite instances appended. `write <patches> [slug ...]` writes only the named grooves.
+
+#[path = "composite_gen/groove.rs"]
+pub(crate) mod migration;
+use migration::{log_jsonl, migrated, preset};
 
 use std::path::Path;
 
@@ -231,7 +238,7 @@ fn off(t: f32, n: u8) -> Hit {
 /// Seconds of one 16th at 124 BPM: the grid the keyboard phrases play on.
 const S16: f32 = 60.0 / 124.0 / 4.0;
 
-struct Preset {
+pub(crate) struct Preset {
     slug: &'static str,
     name: &'static str,
     category: &'static str,
@@ -808,6 +815,24 @@ struct Handles {
     dub: Option<ModuleId>,
 }
 
+/// `20 log10(v)` (v at least 1e-3), the same bits on every platform. The committed grooves were
+/// written with glibc's `log10f`, which other C libraries do not match bit for bit: on Windows
+/// Corner Store's bass level 0.7 gave -3.0980394 dB where the patch stores -3.0980396, so the
+/// migration test's flat build differed. This is glibc's (fdlibm's) `log10f` with its `logf`
+/// taken from f64 `ln`; it gives glibc's bits for every two-decimal level from 0.01 to 4.
+fn db(v: f32) -> f32 {
+    let bits = v.max(1e-3).to_bits();
+    let k = (bits >> 23) as i32 - 127;
+    let i = (k < 0) as i32;
+    let x = f32::from_bits((bits & 0x007f_ffff) | (((0x7f - i) as u32) << 23));
+    let y = (k + i) as f32;
+    // fdlibm's 1/ln 10 and log10(2) split high and low, as f32 bit patterns.
+    let [ivln10, log10_2hi, log10_2lo] =
+        [0x3ede_5bd9, 0x3e9a_2080, 0x3554_27db].map(f32::from_bits);
+    let z = y * log10_2lo + ivln10 * ((x as f64).ln() as f32);
+    20.0 * (z + y * log10_2hi)
+}
+
 fn param_of(kind: &str, param: &str) -> kabl_modules::ParamInfo {
     *kabl_modules::registry::info_for(kind)
         .and_then(|i| i.params.iter().find(|p| p.name == param))
@@ -937,7 +962,7 @@ fn seq_part(r: &mut Rack, clock: ModuleId, p: &Part) -> Built {
     let env = r.add("env.adsr", &adsr(p.env[0], p.env[1], p.env[2], p.env[3]));
     let mix = r.add("mixer", &[("level1", 1.0), ("level2", p.sub)]);
     let vca = r.add("vca", &[("gain", 0.0)]);
-    let lvl = r.add("gain", &[("gain_db", 20.0 * p.level.max(1e-3).log10())]);
+    let lvl = r.add("gain", &[("gain_db", db(p.level))]);
     let slew = (p.glide || p.pitch_ms > 0.0).then(|| {
         let ms = if p.glide { 0.1 } else { p.pitch_ms };
         r.add("slew", &[("rise_ms", ms), ("fall_ms", ms)])
@@ -1048,7 +1073,7 @@ fn groove(s: Spec) -> Rack {
         fenv_amt: 0.0,
         wheel_amt: 0.0,
         aenv,
-        trim_db: 20.0 * s.play[2].max(1e-3).log10(),
+        trim_db: db(s.play[2]),
     });
     let clock = v.r.add("clock", &[("bpm", s.bpm), ("swing", s.swing)]);
     let bass = seq_part(&mut v.r, clock, &s.bass);
@@ -3267,13 +3292,25 @@ fn main() {
     let only = |p: &Preset| group.is_none_or(|g| g == p.group);
     match args.get(1).map(String::as_str) {
         Some("write") => {
+            // write <patches> [group | slug ...]; an unknown slug panics instead of writing
+            // nothing.
+            let slugs: Vec<&String> = args
+                .get(3..)
+                .unwrap_or_default()
+                .iter()
+                .filter(|a| a.parse::<u8>().is_err())
+                .collect();
+            slugs.iter().for_each(|s| _ = preset(s));
             for p in presets().into_iter().filter(|p| only(p)) {
-                let mut rack = (p.build)();
-                rack.trim(level_trim(p.slug));
+                if !slugs.is_empty() && !slugs.iter().any(|s| *s == p.slug) {
+                    continue;
+                }
+                let log = migrated(p.slug);
                 let dir = Path::new(&args[2]).join("presets").join(p.slug);
                 let _ = std::fs::remove_dir_all(&dir);
-                kabl_core::save(&dir, rack.e.log()).expect("save");
-                let (keys, sequence) = Meta::play_of(rack.e.state());
+                kabl_core::save(&dir, &log).expect("save");
+                std::fs::write(dir.join("log.jsonl"), log_jsonl(&log)).expect("log.jsonl");
+                let (keys, sequence) = Meta::play_of(log.state());
                 let meta = Meta {
                     name: p.name.into(),
                     category: p.category.into(),
