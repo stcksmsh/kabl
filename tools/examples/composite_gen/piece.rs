@@ -6,7 +6,7 @@ use super::*;
 #[path = "migrate.rs"]
 mod migrate;
 
-fn preset(slug: &str) -> Preset {
+pub(crate) fn preset(slug: &str) -> Preset {
     presets()
         .into_iter()
         .find(|p| p.slug == slug)
@@ -45,12 +45,13 @@ pub(crate) fn log_jsonl(log: &kabl_core::PatchLog) -> String {
         .collect()
 }
 
-/// The piece's scripted clip (`clips`): its phrase, with its cues launched on their bars.
-pub(crate) fn clip(slug: &str, state: &kabl_core::PatchState) -> (Vec<f32>, Vec<f32>) {
+/// The piece's scripted clip (`clips`): its phrase, with its cues launched on their bars when
+/// `cues` is set.
+pub(crate) fn clip(slug: &str, state: &kabl_core::PatchState, cues: bool) -> (Vec<f32>, Vec<f32>) {
     let p = preset(slug);
     let (_, defs) = (p.build)();
     let secs = 0.5 + p.bars * 240.0 / p.bpm + 3.0;
-    render(state, &(p.phrase)(), secs, Some((&defs, p.bpm)))
+    render(state, &(p.phrase)(), secs, cues.then_some((&defs, p.bpm)))
 }
 
 /// Lichen's groups that match a factory definition exactly. Left flat (MIGRATION.md): the drum

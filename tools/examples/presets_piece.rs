@@ -20,7 +20,7 @@ mod promo_v1;
 
 #[path = "composite_gen/piece.rs"]
 pub(crate) mod migration;
-use migration::{log_jsonl, migrated};
+use migration::{log_jsonl, migrated, preset};
 
 use kabl_modules::builtins::{cell_index, make_code, with_code};
 
@@ -1070,7 +1070,7 @@ fn chord(t: f32, len: f32, notes: &[u8]) -> Vec<Hit> {
         .collect()
 }
 
-struct Preset {
+pub(crate) struct Preset {
     slug: &'static str,
     name: &'static str,
     tags: &'static [&'static str],
@@ -3201,6 +3201,11 @@ fn main() {
     match args.get(1).map(String::as_str) {
         Some("write") => {
             // write <patches> [slug ...]
+            // An unknown slug panics instead of writing nothing.
+            args.get(3..)
+                .unwrap_or_default()
+                .iter()
+                .for_each(|s| _ = preset(s));
             for p in presets() {
                 if args.len() > 3 && !args[3..].iter().any(|a| a == p.slug) {
                     continue;

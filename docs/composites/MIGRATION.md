@@ -43,8 +43,12 @@ Each one is run on the patch at `origin/master` (before) and on the branch (afte
 | Generator is stable | `presets_piece -- write A lichen`, then `write B lichen`; `diff -r A B` and `diff -r A patches/presets/lichen` | both empty |
 | Golden hashes | `cargo test -p kabl-engine --test golden_renders` and `-p kabl-ui --test golden_corpus`, no hash file edited | pass |
 | Transport render | `cargo run --release -p kabl-engine --example render_hash -- 20 <before> <after>` | `31e590a3145158ad` both |
-| Cues, macros, recall | `the_cued_clip_after_a_recall_matches_the_flat_build`: the scripted clip launches the four cues on their bars (macro morphs and routes play); the committed state round-trips through JSON as `SoundState.patch` does and renders the same PCM as the flat build | pass |
+| Cues, macros, recall | `the_cued_clip_after_a_recall_matches_the_flat_build`: the scripted clip launches the four cues on their bars (macro morphs and routes play), and differs from the same phrase without cues, so the cues fire; the committed state round-trips through JSON and renders the same PCM as the flat build | pass |
 | Scripted clip | `presets_piece -- clips <before> <out1> lichen` and `clips <after> <out2> lichen`; `cmp` the WAVs | identical |
+
+"Recall" here is the `PatchState` JSON round-trip that `SoundState.patch` performs
+(`crates/clap/src/sound_state.rs`); the UI crate's tests do not depend on `kabl-clap`, so the
+test does not build a whole `SoundState`.
 
 Cue references, MIDI CC maps and host automation slots address leaf ids and parameter names,
 which do not change, so the structural test covers them.

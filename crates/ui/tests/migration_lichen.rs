@@ -78,9 +78,14 @@ fn the_cued_clip_after_a_recall_matches_the_flat_build() {
         .0;
     assert_eq!(kabl_ui::cues::cues(&now, cues).len(), 4);
     let (a, b) = (
-        clip("lichen", flat("lichen").state()),
-        clip("lichen", &recalled),
+        clip("lichen", flat("lichen").state(), true),
+        clip("lichen", &recalled, true),
     );
     assert!(a.0.iter().any(|s| s.abs() > 0.1), "the clip plays");
     assert!(a == b, "the migrated clip differs from the flat build's");
+    // The cues are audible: without them the same phrase renders differently.
+    assert!(
+        clip("lichen", &recalled, false) != b,
+        "the cues change nothing"
+    );
 }
