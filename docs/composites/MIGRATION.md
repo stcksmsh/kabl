@@ -26,9 +26,10 @@ the sound are the same sample for sample. Only `composites` is new. Lichen is th
 The code: `tools/examples/composite_gen/migrate.rs` (the generic wrap, `log_jsonl`, and
 `piece_composites`, which finds the groups), `tools/examples/composite_gen/piece.rs` (the
 pieces' `flat`, `migrated`, `clip`, and each piece's group list) and
-`tools/examples/composite_gen/groove.rs` (the same for `presets_groove`). `presets_piece write`
-and `presets_groove write` write `migrated(slug)` for every preset; `write <patches> <slug ...>`
-writes only the named ones.
+`tools/examples/composite_gen/groove.rs` (the same for `presets_groove` and
+`presets_keys_pluck`, whose presets have the grooves' shape). `presets_piece write`,
+`presets_groove write` and `presets_keys_pluck write` write `migrated(slug)` for every preset;
+`write <patches> <slug ...>` writes only the named ones.
 
 A group that almost matches (an extra cable, a missing module, a route into a leaf the
 definition has no port for, a different chain order) stays flat. Do not change a definition to
@@ -201,3 +202,38 @@ Left flat:
 - **Analog Voice / Dual Osc** (keys 3 osc.va, 4 mixer, 5 drive, 6 ladder, 7 env.adsr, 10 gain).
   One oscillator.
 - The macros, clock, MIDI input, mixer 28 and the output are not part of any definition.
+
+## Willow
+
+The first key or pluck (`presets_keys_pluck.rs`, connected through `composite_gen/groove.rs`,
+the grooves' child: the two generators' `Preset`, `presets`, `level_trim` and `render` have the
+same shapes). 11 modules, 2 instances; 7 objects at the top level instead of 11. The proofs
+above, run the same way (`crates/ui/tests/migration_willow.rs`): all pass; `presets_keys_pluck
+-- write A willow` twice and against the committed dir, `diff -r` empty (the test
+`writing_twice_gives_the_committed_files` runs the same command twice); `render_hash -- 20`
+`23c98cde50718475` before and after. Lichen, Laundromat, Balcony and Corner Store written again
+are byte-identical to their committed dirs.
+
+Willow has no cues. As for Corner Store, the clip test plays the phrase with the stored macros
+and again with all four at 1 (Nail's FM index and partial levels, Ring's decays, release and
+trim, Halo's detune, Hall's reverb decay and echo feedback): the macro-moved clip differs from
+the stored one, and both are PCM-equal between the flat build and the migrated patch after a
+JSON round-trip.
+
+| instance | modules (id: kind) |
+|---|---|
+| Tone Stage | 4 drive, 5 filter.ladder, 6 gain. Ring moves the trim through Trim mod |
+| Space | 10 split, 8 delay, 9 reverb. Hall moves the reverb's decay and the echo's feedback through Decay mod and Feedback mod; the reverb feeds the output directly |
+
+`piece_composites` gains a "tone-stage" group (each drive into a ladder into a gain), and its
+"space" group sums the return in a Stereo Sum only when the reverb feeds a split: Willow's
+reverb goes straight to the output. The other migrated patches pass neither case, so they are
+unchanged.
+
+Willow's drive is light (1.62 dB, its trim 0 dB), but it is there, so this chain is not one of
+the drive-less ones TONE-STAGE.md leaves open.
+
+Left flat:
+
+- **The FM voice** (3 osc.fm6). No definition wraps an `osc.fm6`.
+- The chorus (7), macros, MIDI input and the output are not part of any definition.

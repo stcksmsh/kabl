@@ -182,8 +182,9 @@ pub(crate) fn log_jsonl(log: &kabl_core::PatchLog) -> String {
 /// Wraps a piece's (or a groove's) groups that match a factory definition exactly: every
 /// sequenced line (with its sub oscillator, if any) and every envelope with its VCA, then
 /// `groups` in order. "space" is a send's split → delay →
-/// reverb with its stereo return summed with the dry signal; "stereo-sum" is a bare split
-/// summed with a dry signal; "drum-kit" is the grid, its drums, mixers and ladder.
+/// reverb with its stereo return, if it goes into a split, summed with the dry signal;
+/// "stereo-sum" is a bare split summed with a dry signal; "drum-kit" is the grid, its drums,
+/// mixers and ladder; "tone-stage" is each drive into a ladder into a gain.
 pub(crate) fn piece_composites(log: &mut kabl_core::PatchLog, groups: &[&str]) {
     let p = log.state().clone();
     let of = |kind: &str| -> Vec<ModuleId> {
@@ -269,7 +270,16 @@ pub(crate) fn piece_composites(log: &mut kabl_core::PatchLog, groups: &[&str]) {
                     }
                     let reverb = next(&p, delay, "out");
                     wrap(log, "space", &[split, delay, reverb]);
-                    sum(log, next(&p, reverb, "out"));
+                    let ret = next(&p, reverb, "out");
+                    if p.modules[&ret].kind == "split" {
+                        sum(log, ret);
+                    }
+                }
+            }
+            "tone-stage" => {
+                for drive in of("drive") {
+                    let lad = next(&p, drive, "out");
+                    wrap(log, "tone-stage", &[drive, lad, next(&p, lad, "out")]);
                 }
             }
             "stereo-sum" => {
