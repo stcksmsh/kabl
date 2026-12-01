@@ -17,9 +17,10 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  12-01: CM1b Laundromat #300 (merged 6f592ae2; review clean; 6 instances incl. Drum Kit, 52 -> 24 top-level; render_hash e189ad8056f23205 before/after). Shared `piece_composites(log, groups)` (slopstop blocked a copy). macro_reveal.rs:144 now branches flat vs composite targets (coordinator decision; :330 pins composite naming).
  12-01: CM1c Balcony #301 (merged f2a687b1; review minor: doc comment wrap piece.rs:69; 9 instances incl. Sequenced Part Sub, 77 -> 35 top-level; render_hash e383204ad324a26f before/after).
 - 12-01: CM1d Corner Store #302 (merged acc97a39; review minor; 5 instances, 49 -> 29 top-level; render_hash 66a18df86484c0f8 before/after; no cues: macro-moved clip compared; new composite_gen/groove.rs + migrate.rs). Minors: `presets_groove write` with no slug rewrites every groove log; `db()` emulates glibc log10f on f64 ln.
+- 12-01: CM1e Willow #303 (merged f3e8a364; review minor: schema 10 is correct per schema_for; `write` no-slug resets t_ms on all keys presets; Tone Stage + Space, 11 -> 7 top-level; render_hash 23c98cde50718475 before/after; keys generator reuses composite_gen/groove.rs). CM1 complete.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CM1e Willow (`claude/cm1-willow`, opus builder dispatched 12-01; brief .claude/tmp/coord/brief-cm1-willow.md). Then CP1 captures for Kosta (composite cards overlap neighbours after migration; capture header always reads "Acid Line"); CM2 per generator.
-- Old worktree .claude/worktrees/agent-a8bcfa20edca41fea (Corner Store, merged) is git-locked by its dead agent: remove when safe.
+- CP1 captures (`claude/cp1-captures`, opus builder dispatched 12-01; brief .claude/tmp/coord/brief-cp1.md): fix composite card overlap + chrome_capture "Acid Line" header, then captures of the 5 migrated patches + faces for Kosta. Then CM2 per generator (ROADMAP: needs CP1 judged).
+- Old worktrees agent-a8bcfa20edca41fea (#302) and agent-a6f3c7869e155fea3 (#303, captures in .claude/tmp/cm1e) kept: first is git-locked by its dead agent.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
