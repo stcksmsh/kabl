@@ -1930,8 +1930,8 @@ impl eframe::App for App {
                 self.ui.pan = egui::vec2(0.0, -370.0);
             }
         }
-        // "patch-face": composite KABL_CAPTURE_FACE of the loaded patch, opened, at zoom 1, its
-        // card moved to where the rack's first item sits with no pan.
+        // "patch-face": composite KABL_CAPTURE_FACE of the loaded patch, opened, its whole card
+        // inside the rack viewport with a margin; zoom 1 unless the card does not fit there.
         if scene == "patch-face" {
             let id: kabl_core::CompositeId = std::env::var("KABL_CAPTURE_FACE")
                 .expect("patch-face needs KABL_CAPTURE_FACE")
@@ -1943,14 +1943,19 @@ impl eframe::App for App {
                 self.ui.pan = egui::Vec2::ZERO;
                 self.ui.expanded_composites = [id].into();
             }
+            let view = self.ui.rack_canvas().shrink(24.0);
+            let key = format!("composite:{id}:body");
             if self.f == 8 {
-                let bodies = self.ui.hits.iter().filter(|(k, _)| {
-                    k.starts_with("module:")
-                        || (k.starts_with("composite:") && k.ends_with(":body"))
-                });
-                let first = bodies.fold(Pos2::new(f32::MAX, f32::MAX), |p, (_, r)| p.min(r.min));
-                let card = self.ui.hits[&format!("composite:{id}:body")];
-                self.ui.pan = first - card.min;
+                let card = self.ui.hits[&key];
+                let fit = (view.width() / card.width()).min(view.height() / card.height());
+                if fit < 1.0 {
+                    eprintln!("patch-face: composite {id} does not fit at zoom 1; zoom {fit:.2}");
+                    self.ui.zoom *= fit;
+                }
+            }
+            if self.f == 10 {
+                let card = self.ui.hits[&key];
+                self.ui.pan += view.min - card.min;
             }
         }
         if self.f == 6 && factory && scene.ends_with("-design") {

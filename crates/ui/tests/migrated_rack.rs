@@ -7,15 +7,13 @@ use std::path::Path;
 const MIGRATED: [&str; 5] = ["lichen", "laundromat", "balcony", "corner-store", "willow"];
 
 /// Every top-level module's and composite card's drawn rect, by hit key, after a few frames.
-fn drawn(name: &str) -> Vec<(String, Rect)> {
+fn drawn(name: &str, size: egui::Vec2) -> Vec<(String, Rect)> {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
         .join("../../patches/presets")
         .join(name);
     let mut editor = PatchEditor::from_log(kabl_core::load(&dir).expect("load patch"));
     let state = editor.state().clone();
     let mut ui = UiState::default();
-    // A window wide enough that the fitted rack draws every item.
-    let size = egui::vec2(4000.0, 2400.0);
     let ctx = egui::Context::default();
     for i in 0..4 {
         let screen = Rect::from_min_size(Pos2::ZERO, size);
@@ -62,8 +60,14 @@ fn drawn(name: &str) -> Vec<(String, Rect)> {
 #[test]
 fn no_two_top_level_items_of_a_migrated_patch_overlap() {
     let mut bad = Vec::new();
-    for name in MIGRATED {
-        let items = drawn(name);
+    // A window wide enough that the fitted rack draws every item, and the captures' window.
+    for (name, size) in MIGRATED.iter().flat_map(|n| {
+        [
+            (n, egui::vec2(4000.0, 2400.0)),
+            (n, egui::vec2(1440.0, 900.0)),
+        ]
+    }) {
+        let items = drawn(name, size);
         assert!(
             items.iter().any(|(k, _)| k.starts_with("composite:")),
             "{name} holds no composite"
@@ -73,7 +77,9 @@ fn no_two_top_level_items_of_a_migrated_patch_overlap() {
                 // Touching edges are fine; shared area is not.
                 let o = ra.intersect(*rb);
                 if o.width() > 0.5 && o.height() > 0.5 {
-                    bad.push(format!("{name}: {a} {ra:?} overlaps {b} {rb:?}"));
+                    bad.push(format!(
+                        "{name} at {size:?}: {a} {ra:?} overlaps {b} {rb:?}"
+                    ));
                 }
             }
         }
