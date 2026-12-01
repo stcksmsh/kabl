@@ -1,4 +1,4 @@
-# State 2026-12-01 (15)
+# State 2026-12-01 (16) checkpoint
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -19,8 +19,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-01: CM1d Corner Store #302 (merged acc97a39; review minor; 5 instances, 49 -> 29 top-level; render_hash 66a18df86484c0f8 before/after; no cues: macro-moved clip compared; new composite_gen/groove.rs + migrate.rs). Minors: `presets_groove write` with no slug rewrites every groove log; `db()` emulates glibc log10f on f64 ln.
 - 12-01: CM1e Willow #303 (merged f3e8a364; review minor: schema 10 is correct per schema_for; `write` no-slug resets t_ms on all keys presets; Tone Stage + Space, 11 -> 7 top-level; render_hash 23c98cde50718475 before/after; keys generator reuses composite_gen/groove.rs). CM1 complete.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CP1 captures (`claude/cp1-captures`, opus builder dispatched 12-01; brief .claude/tmp/coord/brief-cp1.md): fix composite card overlap + chrome_capture "Acid Line" header, then captures of the 5 migrated patches + faces for Kosta. Then CM2 per generator (ROADMAP: needs CP1 judged).
-- Old worktrees agent-a8bcfa20edca41fea (#302) and agent-a6f3c7869e155fea3 (#303, captures in .claude/tmp/cm1e) kept: first is git-locked by its dead agent.
+- CP1 #304 (`claude/cp1-captures`, worktree .claude/worktrees/agent-a592949798c370e7c): verify ok + review minor at 82355a01; CI was running. Brief .claude/tmp/coord/brief-cp1.md; items 1+4 RESTATED (card overlap did not exist on master: rack_editor::layout pushes right; test migrated_rack.rs guards it, shown failing with push-right off). Header fix done (chrome_capture shows patch name). Fix round SENT at checkpoint: patch-face scene crops 5/7 faces (frame whole card), Willow Chorus draws across row (draw vs hit rect: report cause), add reviewer's capture defects to PR body. Builder may be dead after clear: check `nonslop status`/branch head; if new commits, verify + re-review; if not, new builder with the brief + those 4 fix items + branch. Then send Kosta key captures as files (racks + faces) + defect list; Lichen Random "BI" selector overflow (pre-existing, flat too) = decision for Kosta. Then CM2 (needs CP1 judged).
+- Old worktrees agent-a8bcfa20edca41fea (#302, git-locked) and agent-a6f3c7869e155fea3 (#303) kept.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
@@ -32,6 +32,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 5. Follow-ups (minors): #277 route knob: own drag code (panels.rs:322) without Escape cancel and losing pre-threshold pixels, no macro pulse ring / double-click reset on authored face (lib.rs:6086); core format does not refuse two exposures on one target (only encapsulate_with/add_exposure do). #276: launch check stops kabl-ui before the window is up (test-install.ps1:221); Inno fallback pins 6.4.3 vs runner 6.7.1. #283: macro held-cue test checks `morph_from` directly, not through `recall`. Older minors: git show c224539d:docs/STATE.md (Next 6).
 
 ## Waiting on owner
+- 12-01 decision list given in full (CI5 slider fix/accept; EnvAmt keep/rename; 11-26 bundle: Glue Bus duck -34 vs -20 dB, legacy passthrough keep/remove, Slot N names, validator allowlist vs raise CLAP ceiling; rc3 yes/no). Coordinator recommended: CI5 fix, EnvAmt rename, duck -20, passthrough remove, slots keep, validator keep, rc3 yes. No answer yet.
 - Plug in KeyLab Essential mk3 (User 1): coordinator reads port name (aconnect -l) and knob CCs (aseqdump) to confirm the #288 built-in map.
 - CI5 #294 slider: range ends not printed, track faint (captures sent 11-30); fix or accept?
 - Delete leftover scratch .claude/worktrees/agent-a4badcf88d0bb0813/.claude/tmp/ci5d (builder rm was denied).
