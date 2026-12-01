@@ -14,6 +14,13 @@
 //! value is the baked-in wet amount and that macro at 0 is dry. A macro that fades a modulator in
 //! is a depth route (the macro scales the route's amount). Stereo is only what the engine has
 //! today: a mono voice into stereo fx stages (`docs/stereo/DESIGN.md`, step 1).
+//!
+//! A migrated groove (`migration`, docs/composites/MIGRATION.md) is the flat build with factory
+//! composite instances appended. `write <patches> [slug ...]` writes only the named grooves.
+
+#[path = "composite_gen/groove.rs"]
+pub(crate) mod migration;
+use migration::{log_jsonl, migrated, preset};
 
 use std::path::Path;
 
@@ -231,7 +238,7 @@ fn off(t: f32, n: u8) -> Hit {
 /// Seconds of one 16th at 124 BPM: the grid the keyboard phrases play on.
 const S16: f32 = 60.0 / 124.0 / 4.0;
 
-struct Preset {
+pub(crate) struct Preset {
     slug: &'static str,
     name: &'static str,
     category: &'static str,
@@ -3267,13 +3274,25 @@ fn main() {
     let only = |p: &Preset| group.is_none_or(|g| g == p.group);
     match args.get(1).map(String::as_str) {
         Some("write") => {
+            // write <patches> [group | slug ...]; an unknown slug panics instead of writing
+            // nothing.
+            let slugs: Vec<&String> = args
+                .get(3..)
+                .unwrap_or_default()
+                .iter()
+                .filter(|a| a.parse::<u8>().is_err())
+                .collect();
+            slugs.iter().for_each(|s| _ = preset(s));
             for p in presets().into_iter().filter(|p| only(p)) {
-                let mut rack = (p.build)();
-                rack.trim(level_trim(p.slug));
+                if !slugs.is_empty() && !slugs.iter().any(|s| *s == p.slug) {
+                    continue;
+                }
+                let log = migrated(p.slug);
                 let dir = Path::new(&args[2]).join("presets").join(p.slug);
                 let _ = std::fs::remove_dir_all(&dir);
-                kabl_core::save(&dir, rack.e.log()).expect("save");
-                let (keys, sequence) = Meta::play_of(rack.e.state());
+                kabl_core::save(&dir, &log).expect("save");
+                std::fs::write(dir.join("log.jsonl"), log_jsonl(&log)).expect("log.jsonl");
+                let (keys, sequence) = Meta::play_of(log.state());
                 let meta = Meta {
                     name: p.name.into(),
                     category: p.category.into(),

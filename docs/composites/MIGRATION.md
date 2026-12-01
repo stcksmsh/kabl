@@ -23,10 +23,12 @@ the sound are the same sample for sample. Only `composites` is new. Lichen is th
    `PatchEditor` stamps the wall clock, which only undo coalescing reads; without this two runs
    would differ.
 
-The code: `tools/examples/composite_gen/migrate.rs` (the generic wrap) and
-`tools/examples/composite_gen/piece.rs` (`flat`, `migrated`, `log_jsonl`, `clip`, and each
-piece's group list). `presets_piece write` writes `migrated(slug)` for every piece;
-`write <patches> <slug ...>` writes only the named ones.
+The code: `tools/examples/composite_gen/migrate.rs` (the generic wrap, `log_jsonl`, and
+`piece_composites`, which finds the groups), `tools/examples/composite_gen/piece.rs` (the
+pieces' `flat`, `migrated`, `clip`, and each piece's group list) and
+`tools/examples/composite_gen/groove.rs` (the same for `presets_groove`). `presets_piece write`
+and `presets_groove write` write `migrated(slug)` for every preset; `write <patches> <slug ...>`
+writes only the named ones.
 
 A group that almost matches (an extra cable, a missing module, a route into a leaf the
 definition has no port for, a different chain order) stays flat. Do not change a definition to
@@ -158,3 +160,44 @@ Left flat:
 - **Analog Voice / Dual Osc** (keys 45). One oscillator.
 - The chorus (69), macros, cues, clock, clock dividers, MIDI input and the output are not part
   of any definition.
+
+## Corner Store
+
+The first groove (`presets_groove.rs`, connected through `composite_gen/groove.rs`). 49
+modules, 5 instances; 29 objects at the top level instead of 49. The proofs above, run the
+same way (`crates/ui/tests/migration_corner_store.rs`): all pass; `presets_groove -- write A
+corner-store` twice and against the committed dir, `diff -r` empty; `render_hash -- 20`
+`66a18df86484c0f8` before and after. Lichen, Laundromat and Balcony written again are
+byte-identical to their committed dirs.
+
+Corner Store has no cues. The clip test plays the groove's phrase with the stored macros and
+again with all four macros at 1 (Swing's tempo and swing, Wah's cutoff and resonance, Bite's
+drive, Room's echo and reverb mix): the macro-moved clip differs from the stored one, and both
+are PCM-equal between the flat build and the migrated patch after a JSON round-trip.
+
+| instance | modules (id: kind) |
+|---|---|
+| Sequenced Part + Sub | bass: 12 seq, 13 osc.va, 14 osc.va (sub), 15 env.adsr, 16 mixer, 17 vca, 18 gain, 19 filter.svf |
+| Sequenced Part + Sub | stab: 20 seq, 21 osc.va, 22 osc.va, 23 env.adsr, 24 mixer, 25 vca, 26 gain, 27 filter.svf |
+| Amp Env | keys: 8 env.adsr, 9 vca |
+| Space | send: 44 split, 42 delay, 43 reverb |
+| Stereo Sum | return: 47 split, 45 mixer, 46 mixer, 48 join; the drums come in at Dry In |
+
+`piece_composites` now skips an envelope that feeds no cable: the keys' filter envelope (7)
+only routes into the ladder's cutoff, and there is no definition for a lone envelope. The
+pieces have none, so Lichen, Laundromat and Balcony are unchanged.
+
+Left flat:
+
+- **Glue Bus / Tone Stage on the bus** (29 drive, 30 ladder, 31 gain, 32-33 compressors). The
+  chain is Tone Stage's, but Wah routes into the ladder's resonance and Bite into the drive's
+  `drive_db` and `trim_db`, and Tone Stage has ports only for the cutoff and the trim (`wrap`:
+  "No curated port covers cable 59 (#30.resonance ...); cable 60 (#29.drive_db ...); cable 61
+  (#29.trim_db ...)"). Glue Bus also feeds the duck's `sc` through a gain; here the kick feeds it
+  directly. BREADTH.md §3 does not count Corner Store under Tone Stage.
+- **Drum Kit** (34 grid, 35-39 drums, 40-41 mixers). Kick, snare, clap and hats share one mixer
+  and the tom joins in a second; the definition has a separate kick mixer and a ladder on the
+  clap, hat and snare mix.
+- **Analog Voice / Dual Osc** (keys 3 osc.va, 4 mixer, 5 drive, 6 ladder, 7 env.adsr, 10 gain).
+  One oscillator.
+- The macros, clock, MIDI input, mixer 28 and the output are not part of any definition.
