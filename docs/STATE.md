@@ -15,8 +15,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-30: Stereo Sum #298 (merged c4ba01a2; review clean; Dry In mono fan-in; defaults return 1 dry 0.6). All four BREADTH composites done. UI follow-ups: "IN" badge on fan-in jack labels crowds face labels (Pitch, Dry In); "No artwork" footer overlaps cables on faces.
  12-01: CM1a Lichen #299 (merged 6ae5d6e4; review clean after one minor round: cued!=uncued assertion, unknown slug panics). 8 instances, 76 -> 53 top-level objects; render_hash 31e590a3145158ad before/after; method in docs/composites/MIGRATION.md. Left flat: Drum Kit (focus routes), Bus (unity mixers), drive-less Tone Stage, echo order, single-osc voices.
  12-01: CM1b Laundromat #300 (merged 6f592ae2; review clean; 6 instances incl. Drum Kit, 52 -> 24 top-level; render_hash e189ad8056f23205 before/after). Shared `piece_composites(log, groups)` (slopstop blocked a copy). macro_reveal.rs:144 now branches flat vs composite targets (coordinator decision; :330 pins composite naming).
+ 12-01: CM1c Balcony #301 (merged f2a687b1; review minor: doc comment wrap piece.rs:69; 9 instances incl. Sequenced Part Sub, 77 -> 35 top-level; render_hash e383204ad324a26f before/after).
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CM1c Balcony (`claude/cm1-balcony`, brief .claude/tmp/coord/brief-cm1-balcony.md, opus builder dispatched 12-01). Then corner-store, willow (serial: shared piece.rs/MIGRATION.md); CP1 captures for Kosta (composite cards overlap neighbours after migration); CM2 per generator.
+- CM1d Corner Store (`claude/cm1-corner-store`, brief .claude/tmp/coord/brief-cm1-corner-store.md, opus builder dispatched 12-01; first generator outside presets_piece: presets_groove.rs). Then willow (presets_keys_pluck/group2.rs); CP1 captures for Kosta (composite cards overlap neighbours after migration); CM2 per generator.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
