@@ -1,4 +1,4 @@
-# State 2026-12-01 (13)
+# State 2026-12-01 (14) coordinator cleared
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -17,7 +17,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  12-01: CM1b Laundromat #300 (merged 6f592ae2; review clean; 6 instances incl. Drum Kit, 52 -> 24 top-level; render_hash e189ad8056f23205 before/after). Shared `piece_composites(log, groups)` (slopstop blocked a copy). macro_reveal.rs:144 now branches flat vs composite targets (coordinator decision; :330 pins composite naming).
  12-01: CM1c Balcony #301 (merged f2a687b1; review minor: doc comment wrap piece.rs:69; 9 instances incl. Sequenced Part Sub, 77 -> 35 top-level; render_hash e383204ad324a26f before/after).
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- CM1d Corner Store (`claude/cm1-corner-store`, brief .claude/tmp/coord/brief-cm1-corner-store.md, opus builder dispatched 12-01; first generator outside presets_piece: presets_groove.rs). Then willow (presets_keys_pluck/group2.rs); CP1 captures for Kosta (composite cards overlap neighbours after migration); CM2 per generator.
+- CM1d Corner Store #302 (`claude/cm1-corner-store`, head ff485dfd): verify ok, review minor (recorded) at ff485dfd; CI on that head NOT yet seen at clear. Next coordinator: `gh pr checks 302`; all green incl. windows -> `gh pr ready 302`, `gh pr merge 302 --merge`, `nonslop slice close claude/cm1-corner-store merged`, delete remote branch. Windows red again -> send log to a new builder with the brief + branch. Item 4 amended (no cues in Corner Store: macro-moved PCM comparison accepted). Minors: `presets_groove write` with no slug rewrites every groove log (t_ms 0, schema 11), same as presets_piece since #299; `db()` emulates glibc log10f on f64 ln (platform ln not guaranteed identical; all 2-decimal levels 0.01-4 checked). Builder scratch in its worktree .claude/worktrees/agent-a8bcfa20edca41fea/.claude/tmp/cm1d.
+- Then CM1e Willow (tools/examples/presets_keys_pluck/group2.rs:1518, third generator): derive brief from .claude/tmp/coord/brief-cm1-corner-store.md (python replace; sed with # delimiters breaks). Then CP1 captures for Kosta (composite cards overlap neighbours after migration; capture header always reads "Acid Line"); CM2 per generator.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
@@ -53,6 +54,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Communication: say "N decisions pending"; give them in full when asked.
 
 ## Hard-won facts
+- Migration (12-01): generators must give bit-identical floats on Windows: f32 log10/powf etc. differ 1 ulp MSVC vs glibc (migration tests compare generator output with committed files; Windows CI catches it). slopstop blocks renamed copies of migration code: reuse piece_composites/log_jsonl (now in composite_gen/migrate.rs). Worktree guard refuses builder writes to shared .claude/tmp: builders use their worktree .claude/tmp. A patch whose test fixture assumes flat modules (macro_reveal.rs) needs a non-weakening per-target branch.
 - Builds through shared `/secondary/Programming/Github/kabl-target`, every cargo under `systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=2G`, tests per crate -j 2. `cargo kabl test` does not exist; use `cargo +1.99.0 test -p <crate>`. Stale kabl_core errors = another worktree's artifacts: `touch crates/core/src/lib.rs`.
 - `nonslop slice verify` has no gates (slop, scope, master merged). CI is the test gate. slopstop blocks test names with v8/v9/v10.
 - `nonslop status` lists ~200 legacy `claude/*` branches with "no PR": ignore; filter with `grep -E 'record (open|released|blocked)|PR #[0-9]+ open|DIRTY|UNPUSHED'`.
