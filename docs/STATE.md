@@ -1,4 +1,4 @@
-# State 2026-11-30 (12) PAUSED by Kosta
+# State 2026-12-01 (13)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
@@ -13,8 +13,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
  11-30: Amp Env #296 (merged d2099560; review clean; defaults 5 ms / 400 ms / 0.6 / 300 ms).
  11-30: Dual Osc #297 (merged 9fe35365; review clean; multi-target controls via generator workaround: wrap with first targets, restore mapped controls with composites::set; Unison only in More controls; open taste: empty band mid-face).
  11-30: Stereo Sum #298 (merged c4ba01a2; review clean; Dry In mono fan-in; defaults return 1 dry 0.6). All four BREADTH composites done. UI follow-ups: "IN" badge on fan-in jack labels crowds face labels (Pitch, Dry In); "No artwork" footer overlaps cables on faces.
+ 12-01: CM1a Lichen #299 (merged 6ae5d6e4; review clean after one minor round: cued!=uncued assertion, unknown slug panics). 8 instances, 76 -> 53 top-level objects; render_hash 31e590a3145158ad before/after; method in docs/composites/MIGRATION.md. Left flat: Drum Kit (focus routes), Bus (unity mixers), drive-less Tone Stage, echo order, single-osc voices.
 ## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- PAUSED (Kosta 11-30). CM1a Lichen migration (`claude/cm1-lichen`, brief .claude/tmp/coord1127/brief-cm1-lichen.md, `nonslop slice` record open; validation case + proof harness): builder stopped mid-slice; coordinator committed its WIP as 1eeacd2e (pushed, no PR; worktree .claude/worktrees/agent-a02f43c7113dd0a5d clean). Done: generator changes in presets_piece.rs + composite_gen/migrate.rs, piece.rs, regenerated lichen, migration_lichen.rs. Not done/unverified: render_hash before/after, clips PCM, cue/recall proof, MIGRATION.md, PR. On resume: dispatch a builder with the same brief + "continue from pushed claude/cm1-lichen 1eeacd2e; WIP unverified, check it first". Then CM1 laundromat, balcony, corner-store, willow; CP1 captures for Kosta; CM2 per generator.
+- CM1b Laundromat (`claude/cm1-laundromat`, brief .claude/tmp/coord/brief-cm1-laundromat.md, opus builder dispatched 12-01). Then balcony, corner-store, willow (all in presets_piece.rs: serial, shared piece.rs/MIGRATION.md); CP1 captures for Kosta (composite cards overlap neighbours after migration); CM2 per generator.
 - #203 promo v2: parked.
 - Every merge moves master: update-branch the other open PRs, re-verify, delta re-review, CI.
 
