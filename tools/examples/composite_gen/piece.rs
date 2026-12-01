@@ -1,6 +1,6 @@
 //! The Piece presets' migration to factory composites (docs/composites/MIGRATION.md), a child
 //! of `presets_piece`: which pieces are migrated, the flat build and the scripted clip the test
-//! `migration_lichen` compares.
+//! `migration_lichen` and `migration_laundromat` compare.
 use super::*;
 
 #[path = "migrate.rs"]
@@ -24,8 +24,17 @@ pub(crate) fn flat(slug: &str) -> kabl_core::PatchLog {
 /// The piece as written: the flat build with the piece's composite instances appended.
 pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
     let mut log = flat(slug);
-    if slug == "lichen" {
-        lichen_composites(&mut log);
+    // Each piece's groups beyond its lines and amp envelopes, in the order they are wrapped.
+    // Left flat (MIGRATION.md) in Lichen: the drum kit (Focus routes into the hat, snare and tom
+    // levels have no Drum Kit port), the bus (unity mixers between drive, ladder and gain, one
+    // compressor where Glue Bus has two), the keys' drive-less ladder and gain, and the keys'
+    // echo (delay → reverb → split, not Space's split → delay → reverb). In Laundromat: the bus
+    // (a bitcrusher and unity mixers in the chain, no gain between the compressors) and the
+    // keys' drive-less ladder and gain.
+    match slug {
+        "lichen" => piece_composites(&mut log, &["space"]),
+        "laundromat" => piece_composites(&mut log, &["drum-kit", "stereo-sum"]),
+        _ => {}
     }
     log
 }
@@ -54,13 +63,12 @@ pub(crate) fn clip(slug: &str, state: &kabl_core::PatchState, cues: bool) -> (Ve
     render(state, &(p.phrase)(), secs, cues.then_some((&defs, p.bpm)))
 }
 
-/// Lichen's groups that match a factory definition exactly. Left flat (MIGRATION.md): the drum
-/// kit (Focus routes into the hat, snare and tom levels have no Drum Kit port), the bus
-/// (vestigial unity mixers between drive, ladder and gain, and one compressor, not Glue Bus's
-/// two), the keys' ladder and gain (no drive: Tone Stage leaves drive-less stages flat) and the
-/// keys' echo (delay → reverb → split, not Space's split → delay → reverb).
-fn lichen_composites(log: &mut kabl_core::PatchLog) {
-    use migrate::{next, wrap};
+/// Wraps a piece's groups that match a factory definition exactly: every sequenced line and
+/// every envelope with its VCA, then `groups` in order. "space" is a send's split → delay →
+/// reverb with its stereo return summed with the dry signal; "stereo-sum" is a bare split
+/// summed with a dry signal; "drum-kit" is the grid, its drums, mixers and ladder.
+fn piece_composites(log: &mut kabl_core::PatchLog, groups: &[&str]) {
+    use migrate::{fed, next, wrap};
     let p = log.state().clone();
     let of = |kind: &str| -> Vec<ModuleId> {
         p.modules
@@ -69,7 +77,7 @@ fn lichen_composites(log: &mut kabl_core::PatchLog) {
             .map(|(&id, _)| id)
             .collect()
     };
-    // The bass, stab and pad lines; the pad's clock dividers stay outside.
+    // The sequenced lines; clock dividers stay outside.
     for seq in of("seq") {
         let (osc, env) = (next(&p, seq, "pitch"), next(&p, seq, "gate"));
         let vca = next(&p, env, "out");
@@ -80,7 +88,7 @@ fn lichen_composites(log: &mut kabl_core::PatchLog) {
             &[seq, osc, env, vca, gain, next(&p, gain, "out")],
         );
     }
-    // The keys voice's and the two random lines' envelope and VCA.
+    // The other voices' envelope and VCA.
     for env in of("env.adsr") {
         if !log
             .state()
@@ -91,16 +99,56 @@ fn lichen_composites(log: &mut kabl_core::PatchLog) {
             wrap(log, "amp-env", &[env, next(&p, env, "out")]);
         }
     }
-    // The drums' send: its echo and room, then the stereo return summed with the dry drums.
-    for split in of("split") {
-        let delay = next(&p, split, "left");
-        if p.modules[&delay].kind != "delay" {
-            continue;
+    let sum = |log: &mut kabl_core::PatchLog, split: ModuleId| {
+        let (l, r) = (next(&p, split, "left"), next(&p, split, "right"));
+        wrap(log, "stereo-sum", &[split, l, r, next(&p, l, "out")]);
+    };
+    for &group in groups {
+        match group {
+            // The kick also keys a duck's sidechain through the Kick port, and a macro may move
+            // the hats' ladder through Tone mod.
+            "drum-kit" => {
+                for grid in of("drum.grid") {
+                    let [kick, snare, clap, hat, tom] =
+                        ["kick", "snare", "clap", "chat", "tom"].map(|port| next(&p, grid, port));
+                    let kick_mix = fed(&p, kick, "out")
+                        .into_iter()
+                        .find(|&m| p.modules[&m].kind == "mixer")
+                        .expect("the kick's mixer");
+                    let top = next(&p, clap, "out");
+                    let lad = next(&p, top, "out");
+                    let leaves = [
+                        grid,
+                        kick,
+                        snare,
+                        clap,
+                        hat,
+                        tom,
+                        kick_mix,
+                        top,
+                        lad,
+                        next(&p, kick_mix, "out"),
+                    ];
+                    wrap(log, "drum-kit", &leaves);
+                }
+            }
+            "space" => {
+                for split in of("split") {
+                    let delay = next(&p, split, "left");
+                    if p.modules[&delay].kind != "delay" {
+                        continue;
+                    }
+                    let reverb = next(&p, delay, "out");
+                    wrap(log, "space", &[split, delay, reverb]);
+                    sum(log, next(&p, reverb, "out"));
+                }
+            }
+            "stereo-sum" => {
+                for split in of("split") {
+                    sum(log, split);
+                }
+            }
+            _ => panic!("no migration for group {group}"),
         }
-        let reverb = next(&p, delay, "out");
-        wrap(log, "space", &[split, delay, reverb]);
-        let ret = next(&p, reverb, "out");
-        let (l, r) = (next(&p, ret, "left"), next(&p, ret, "right"));
-        wrap(log, "stereo-sum", &[ret, l, r, next(&p, l, "out")]);
     }
 }
