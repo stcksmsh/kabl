@@ -21,7 +21,7 @@ fn on_lane_step(c: &mut Control) -> usize {
         })
         .unwrap();
     assert!(l.steps[step].applies(true), "a plugin step");
-    let base = Baseline::of(&c.editor);
+    let base = Baseline::of(&c.editor, &c.view.automation);
     c.view.lessons.active = Some(Active {
         lesson,
         step,
@@ -51,24 +51,42 @@ fn a_lane_on_a_macro_completes_the_lesson_step_and_one_elsewhere_does_not() {
     let p = instrument();
     let mut c = p.shared.control.lock().unwrap();
     assert!(c.view.devices.is_none(), "the plugin view");
-    let m = c.editor.add_module("macro", kabl_core::Vec2::default());
+    c.editor.add_module("macro", kabl_core::Vec2::default());
     let delay = c.editor.add_module("delay", kabl_core::Vec2::default());
-    // A fresh instrument fills its slots with the default patch's macros: start from none.
-    c.lanes = Default::default();
+    // The slots filled the way a fresh instrument fills them, macros first, before the step.
+    let candidates = automation::candidates(c.editor.state());
+    for (lane, target) in c.lanes.iter_mut().zip(candidates) {
+        lane.target = Some(target);
+    }
+    p.shared.copy_lanes(&mut c);
+    assert!(
+        c.view.automation.iter().any(|l| l.kind == "macro"),
+        "the default slots hold a macro"
+    );
     let step = on_lane_step(&mut c);
+    let Control { editor, view, .. } = &mut *c;
+    lessons::frame(editor, view, 0.0);
+    let a = view.lessons.active.as_ref().unwrap();
+    assert!(!a.done[step], "the default slots");
+    assert_eq!(a.step, step);
 
     lane_on(&mut c, delay, "mix");
     p.shared.copy_lanes(&mut c);
-    assert_eq!(c.view.automation.len(), 1, "the lane reaches the view");
+    assert!(
+        c.view.automation.iter().any(|l| l.module == delay),
+        "the lane reaches the view"
+    );
     let Control { editor, view, .. } = &mut *c;
-    lessons::frame(editor, view, 0.0);
+    lessons::frame(editor, view, 0.05);
     assert_eq!(
         view.lessons.active.as_ref().unwrap().step,
         step,
         "a delay lane"
     );
 
-    lane_on(&mut c, m, "m1");
+    // Retargeted to another macro.
+    let other = c.editor.add_module("macro", kabl_core::Vec2::default());
+    lane_on(&mut c, other, "m1");
     p.shared.copy_lanes(&mut c);
     let Control { editor, view, .. } = &mut *c;
     lessons::frame(editor, view, 0.1);

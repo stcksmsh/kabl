@@ -3,24 +3,34 @@
 
 use kabl_core::{ModuleId, PatchState, PortRef};
 
-use super::{all, Cond, Lesson, Step, Target, START_PATCH};
+use super::{all, AutomationLane, Cond, Lesson, Step, Target, START_PATCH};
 use crate::browser::{self, Doc, DocOrigin, Pending};
 use crate::explain;
 use crate::{PatchEditor, UiState};
 
-/// What a step's conditions compare against: the patch and undo position when it was entered.
+/// What a step's conditions compare against: the patch, undo position and plugin automation
+/// lanes when it was entered.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Baseline {
     pub state: PatchState,
     pub undo_seq: Option<u64>,
+    pub automation: Vec<AutomationLane>,
 }
 
 impl Baseline {
-    pub fn of(editor: &PatchEditor) -> Baseline {
+    pub fn of(editor: &PatchEditor, automation: &[AutomationLane]) -> Baseline {
         Baseline {
             state: editor.state().clone(),
             undo_seq: editor.log().undo_entry().map(|e| e.seq),
+            automation: automation.to_vec(),
         }
+    }
+
+    /// The lane on the same target when the step was entered.
+    fn lane(&self, l: &AutomationLane) -> Option<&AutomationLane> {
+        self.automation
+            .iter()
+            .find(|b| b.module == l.module && b.param == l.param)
     }
 }
 
@@ -250,16 +260,21 @@ pub fn holds(c: &Cond, editor: &PatchEditor, ui: &UiState, base: &Baseline) -> b
             .is_some_and(|r| r.recording() && r.elapsed() >= *secs),
         Cond::HostPlaying => ui.host_playing,
         Cond::HostClock => ui.host_clock,
+        // Only a lane given since the step began: the plugin fills its slots on its own.
         Cond::AutomationTarget { kind } => ui
             .automation
             .iter()
-            .any(|l| l.kind == *kind && kind_ok(state, l.module, kind)),
+            .any(|l| l.kind == *kind && kind_ok(state, l.module, kind) && base.lane(l).is_none()),
+        // Measured from the host's value when the step began, or the patch's own for a new lane.
         Cond::AutomationMoved { kind, by } => ui.automation.iter().any(|l| {
             l.kind == *kind
                 && kind_ok(state, l.module, kind)
                 && explain::param_of(state, l.module, &l.param).is_some_and(|info| {
-                    let own = info.to_norm(crate::routing::base_value(state, l.module, info));
-                    (l.value - own).abs() >= *by
+                    let from = base.lane(l).map_or_else(
+                        || info.to_norm(crate::routing::base_value(state, l.module, info)),
+                        |b| b.value,
+                    );
+                    (l.value - from).abs() >= *by
                 })
         }),
     }
@@ -357,12 +372,12 @@ pub fn frame(editor: &PatchEditor, ui: &mut UiState, now: f64) {
                 .flat_map(|s| &s.done)
                 .any(|c| matches!(c, Cond::Opened(s) if s == id))
         });
-        let met = asked.then(|| met_now(l, editor, ui, &Baseline::of(editor)));
+        let met = asked.then(|| met_now(l, editor, ui, &Baseline::of(editor, &ui.automation)));
         if let Some(a) = ui.lessons.active.as_mut() {
             match met {
                 Some(met) => {
                     a.editor = editor.instance();
-                    a.base = Baseline::of(editor);
+                    a.base = Baseline::of(editor, &ui.automation);
                     a.origin = a.base.clone();
                     a.met_at_start = met;
                     log::debug!(target: "lesson", "followed lesson={} into its sound", l.id);
@@ -452,7 +467,7 @@ fn activate(editor: &PatchEditor, ui: &mut UiState, i: usize) {
         .map_or(0, |p| p.step);
     let step = if step < l.steps.len() { step } else { 0 };
     let step = applying(l, step, true, in_plugin(ui));
-    let base = Baseline::of(editor);
+    let base = Baseline::of(editor, &ui.automation);
     let met_at_start = met_now(l, editor, ui, &base);
     ui.lessons.active = Some(Active {
         lesson: i,
@@ -498,7 +513,7 @@ pub(super) fn step_to(editor: &PatchEditor, ui: &mut UiState, step: usize) {
     };
     let step = applying(&all()[a.lesson], step, step > a.step, plugin);
     a.step = step;
-    a.base = Baseline::of(editor);
+    a.base = Baseline::of(editor, &ui.automation);
     a.completed_at = None;
     a.armed = false;
     let l: &Lesson = &all()[a.lesson];

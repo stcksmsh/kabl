@@ -311,13 +311,21 @@ fn record_until(h: &mut H, secs: f32) -> kabl_ui::record::Tap {
     feed_until(h, tap, secs)
 }
 
+/// The writer counts frames behind the tap, so each block is waited for before the next: the
+/// take ends within one block of `secs` instead of growing on after the loop.
 fn feed_until(h: &mut H, mut tap: kabl_ui::record::Tap, secs: f32) -> kabl_ui::record::Tap {
     let start = std::time::Instant::now();
-    while h.ui.recorder.as_ref().unwrap().elapsed() < secs {
+    let elapsed = |h: &H| h.ui.recorder.as_ref().unwrap().elapsed();
+    while elapsed(h) < secs {
         assert!(start.elapsed().as_secs() < 30, "the take never grew");
         if tap.begin(512) {
+            let before = elapsed(h);
             for _ in 0..512 {
                 tap.frame(0.0, 0.0);
+            }
+            while elapsed(h) <= before {
+                assert!(start.elapsed().as_secs() < 30, "the writer stalled");
+                std::thread::sleep(std::time::Duration::from_millis(1));
             }
         } else {
             std::thread::sleep(std::time::Duration::from_millis(1));
@@ -991,6 +999,66 @@ fn automation_moved_holds_once_the_host_moves_a_macro() {
     assert_eq!(h.step(), 3, "a filter lane moved");
     // The last plugin step: the lesson ends.
     completes_once_set(&mut h, 5);
+}
+
+/// The plugin fills its slots before the lesson starts: those lanes do not count, a slot
+/// retargeted to another macro output does.
+#[test]
+fn automation_target_ignores_lanes_already_there_at_the_step() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    h.start("kabl-in-a-daw");
+    let (id, param) = first_macro(&h);
+    h.ui.automation = vec![lane(&h, id, "macro", &param)];
+    // As if the plugin had filled the slot before the lesson started.
+    let a = h.ui.lessons.active.as_mut().unwrap();
+    a.origin = lessons::Baseline::of(&h.editor, &h.ui.automation);
+    while h.step() < 2 {
+        h.click("lesson-next");
+    }
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert_eq!(h.step(), 2, "completed on a lane there at the start");
+    assert!(
+        !h.ui.lessons.active.as_ref().unwrap().done[2],
+        "completed on a lane there at the start"
+    );
+    h.ui.automation = vec![lane(&h, id, "macro", "m2")];
+    h.frame();
+    h.frame();
+    assert_eq!(h.step(), 3, "a retargeted lane");
+}
+
+/// A host value already away from the patch's when the step begins does not count; moving it
+/// from there does.
+#[test]
+fn automation_moved_counts_from_the_value_at_the_step() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    h.start("kabl-in-a-daw");
+    let (id, param) = first_macro(&h);
+    let mut l = lane(&h, id, "macro", &param);
+    l.value = if l.value > 0.5 { 0.0 } else { 1.0 };
+    h.ui.automation = vec![l];
+    // As if the plugin had filled the slot before the lesson started.
+    let a = h.ui.lessons.active.as_mut().unwrap();
+    a.origin = lessons::Baseline::of(&h.editor, &h.ui.automation);
+    while h.step() < 3 {
+        h.click("lesson-next");
+    }
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert_eq!(h.step(), 3, "completed on a value set before the step");
+    assert!(
+        !h.ui.lessons.active.as_ref().unwrap().done[3],
+        "completed on a value set before the step"
+    );
+    h.ui.automation[0].value = 0.5;
+    h.frame();
+    h.frame();
+    assert!(h.step() > 3, "a host move from the step's value");
 }
 
 #[test]

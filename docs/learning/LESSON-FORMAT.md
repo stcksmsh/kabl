@@ -98,8 +98,8 @@ undo position saved when the step was entered.
 | `{ recorded = { secs } }` | a take is recording and has run for at least `secs` seconds (standalone only: a plugin has no recorder) |
 | `"host_playing"` | the host's transport is playing (plugin only) |
 | `"host_clock"` | Host clock is on (plugin only) |
-| `{ automation_target = { kind } }` | a plugin automation lane targets a parameter of a module of `kind` |
-| `{ automation_moved = { kind, by } }` | the host value of a lane on a module of `kind` is at least `by` (normalized, 0 to 1) away from the document's value for that parameter |
+| `{ automation_target = { kind } }` | a plugin automation lane targets a parameter of a module of `kind` that no lane targeted when the step began (the plugin fills its slots on its own, so those do not count) |
+| `{ automation_moved = { kind, by } }` | the host value of a lane on a module of `kind` is at least `by` (normalized, 0 to 1) away from its value when the step began (the document's value for a lane new since then) |
 
 The plugin editor copies its lanes and their host values into `UiState::automation` every
 frame (`automation::lesson_lanes` in `crates/clap`); the standalone leaves it empty.
