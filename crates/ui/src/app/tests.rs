@@ -720,3 +720,20 @@ fn computer_keys_and_a_controller_never_end_each_others_notes() {
     ui.keys.out.push(KeyEvent::Off { note: 60 });
     assert_eq!(keys(&mut engine, &mut ui), 0);
 }
+
+/// kabl.desktop's `StartupWMClass=kabl` and the launcher icon both hang on the window's app
+/// id and icon. The icon must fit a 65536-long `_NET_WM_ICON` read (width, height, pixels).
+#[test]
+fn window_has_the_kabl_app_id_and_an_icon_window_managers_can_read() {
+    let viewport = window_options([1280.0, 800.0]).viewport;
+    assert_eq!(viewport.app_id.as_deref(), Some("kabl"));
+    let icon = viewport.icon.expect("window icon");
+    assert!(icon.width > 0 && icon.height > 0);
+    assert_eq!(icon.rgba.len(), (icon.width * icon.height * 4) as usize);
+    assert!(
+        2 + icon.width * icon.height <= 65536,
+        "{}x{}",
+        icon.width,
+        icon.height
+    );
+}
