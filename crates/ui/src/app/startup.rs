@@ -260,14 +260,18 @@ fn open_document(
     }
 }
 
-/// The window: title, icon, size and the supported minimum.
-fn window_options(size: [f32; 2]) -> eframe::NativeOptions {
+/// The window: title, icon, app id (`StartupWMClass` and Wayland `app_id` in kabl.desktop),
+/// size and the supported minimum.
+pub(crate) fn window_options(size: [f32; 2]) -> eframe::NativeOptions {
     eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("kabl")
+            .with_app_id("kabl")
+            // 128 px, not 256: a 256x256 `_NET_WM_ICON` is 65538 longs, and readers that fetch
+            // at most 65536 (xprop does) get a truncated icon and show none.
             .with_icon(
                 eframe::icon_data::from_png_bytes(include_bytes!(
-                    "../../../../packaging/linux/logo/hicolor/256x256/apps/kabl.png"
+                    "../../../../packaging/linux/logo/hicolor/128x128/apps/kabl.png"
                 ))
                 .expect("bundled app icon"),
             )

@@ -23,9 +23,16 @@ while [ $# -gt 0 ]; do
   esac
 done
 
+# Launchers only pick up a new or removed entry and icon once these are refreshed. Each step is
+# optional: a failed refresh leaves the files installed and only delays the launcher noticing them.
 refresh_caches() {
-  if command -v gtk-update-icon-cache >/dev/null 2>&1 && [ -f "$prefix/share/icons/hicolor/index.theme" ]; then
-    gtk-update-icon-cache -q -t "$prefix/share/icons/hicolor" || true
+  local icons=$prefix/share/icons/hicolor
+  if [ -d "$icons" ]; then
+    touch "$icons" # the icon theme spec's signal that the directory changed
+    # -t: ~/.local's hicolor usually has no index.theme of its own (the system one applies).
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then
+      gtk-update-icon-cache -q -f -t "$icons" || echo "note: gtk-update-icon-cache failed" >&2
+    fi
   fi
   if command -v update-desktop-database >/dev/null 2>&1; then
     update-desktop-database -q "$prefix/share/applications" || true
