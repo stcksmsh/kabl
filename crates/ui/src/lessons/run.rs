@@ -224,7 +224,68 @@ pub fn holds(c: &Cond, editor: &PatchEditor, ui: &UiState, base: &Baseline) -> b
                 matches!(&c.from, PortRef::Module { id, port: p } if id == from && p == port)
                     && matches!(&c.to, PortRef::Module { id, port: p } if id == to && p == input)
             }),
+        Cond::PerformOpen => ui.perform_open,
+        Cond::CueLaunched { id } => kind_ok(state, *id, "cues") && ui.last_cue.contains_key(id),
+        Cond::CueStored { id } => {
+            let before = crate::cues::cues(&base.state, *id);
+            kind_ok(state, *id, "cues")
+                && crate::cues::cues(state, *id).iter().any(|c| {
+                    !c.macros.is_empty()
+                        && c.morph_beats > 0.0
+                        && before
+                            .iter()
+                            .find(|b| b.n == c.n)
+                            .is_none_or(|b| b.macros != c.macros || b.morph_beats != c.morph_beats)
+                })
+        }
+        Cond::CcMapped => state.modules.iter().any(|(id, m)| {
+            m.params.iter().any(|(k, v)| {
+                k.starts_with(crate::perform::CC_PREFIX)
+                    && base.state.modules.get(id).and_then(|b| b.params.get(k)) != Some(v)
+            })
+        }),
+        Cond::Recorded { secs } => ui
+            .recorder
+            .as_ref()
+            .is_some_and(|r| r.recording() && r.elapsed() >= *secs),
+        Cond::HostPlaying => ui.host_playing,
+        Cond::HostClock => ui.host_clock,
+        Cond::AutomationTarget { kind } => ui
+            .automation
+            .iter()
+            .any(|l| l.kind == *kind && kind_ok(state, l.module, kind)),
+        Cond::AutomationMoved { kind, by } => ui.automation.iter().any(|l| {
+            l.kind == *kind
+                && kind_ok(state, l.module, kind)
+                && explain::param_of(state, l.module, &l.param).is_some_and(|info| {
+                    let own = info.to_norm(crate::routing::base_value(state, l.module, info));
+                    (l.value - own).abs() >= *by
+                })
+        }),
     }
+}
+
+/// Whether the lesson runs in a plugin here (`UiState::devices` is `None` only there).
+pub(super) fn in_plugin(ui: &UiState) -> bool {
+    ui.devices.is_none()
+}
+
+/// The first step from `step` on (forward) or back from it (else) that applies here; the
+/// step count (the end page) when none does forward, and the first forward one when none
+/// does back.
+pub(super) fn applying(l: &Lesson, step: usize, forward: bool, plugin: bool) -> usize {
+    let ahead = || {
+        (step..l.steps.len())
+            .find(|&k| l.steps[k].applies(plugin))
+            .unwrap_or(l.steps.len())
+    };
+    if forward {
+        return ahead();
+    }
+    (0..=step.min(l.steps.len().saturating_sub(1)))
+        .rev()
+        .find(|&k| l.steps[k].applies(plugin))
+        .unwrap_or_else(ahead)
 }
 
 /// The library id of the open document, if it is a library sound.
@@ -322,8 +383,14 @@ pub fn frame(editor: &PatchEditor, ui: &mut UiState, now: f64) {
     };
     let step = a.step;
     let l = &all()[a.lesson];
+    let plugin = in_plugin(ui);
     let early: Vec<usize> = (step + 1..l.steps.len())
-        .filter(|&k| !a.done[k] && !a.met_at_start[k] && meets(&l.steps[k], editor, ui, &a.origin))
+        .filter(|&k| {
+            l.steps[k].applies(plugin)
+                && !a.done[k]
+                && !a.met_at_start[k]
+                && meets(&l.steps[k], editor, ui, &a.origin)
+        })
         .collect();
     if !early.is_empty() {
         if let Some(a) = ui.lessons.active.as_mut() {
@@ -384,6 +451,7 @@ fn activate(editor: &PatchEditor, ui: &mut UiState, i: usize) {
         .and_then(|lib| lib.prefs.lessons.get(&l.id))
         .map_or(0, |p| p.step);
     let step = if step < l.steps.len() { step } else { 0 };
+    let step = applying(l, step, true, in_plugin(ui));
     let base = Baseline::of(editor);
     let met_at_start = met_now(l, editor, ui, &base);
     ui.lessons.active = Some(Active {
@@ -421,11 +489,14 @@ pub fn first_run(editor: &PatchEditor, ui: &mut UiState) -> bool {
     true
 }
 
-/// Moves the active lesson to `step` (the step count is the unguided page) and records it.
+/// Moves the active lesson to `step` (the step count is the unguided page) and records it. A
+/// step that does not apply here (`Step::applies`) is passed over in the direction of travel.
 pub(super) fn step_to(editor: &PatchEditor, ui: &mut UiState, step: usize) {
+    let plugin = in_plugin(ui);
     let Some(a) = ui.lessons.active.as_mut() else {
         return;
     };
+    let step = applying(&all()[a.lesson], step, step > a.step, plugin);
     a.step = step;
     a.base = Baseline::of(editor);
     a.completed_at = None;

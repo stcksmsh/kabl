@@ -223,7 +223,107 @@ fn satisfy(h: &mut H, c: &Cond, step: usize) {
             h.editor.disconnect(cable);
         }
         Cond::ReachesOutput { .. } => assert!(h.editor.undo(), "{c:?}: nothing to undo"),
+        Cond::PerformOpen => h.click("perform"),
+        Cond::CueLaunched { id } => {
+            h.ui.perform_open = true;
+            h.frame();
+            h.click(&format!("pcue:{id}.2"));
+        }
+        Cond::CueStored { id } => {
+            // What "Store macros into …" does, with values of the user's own.
+            let n = h.ui.last_cue.get(id).copied().unwrap_or(1);
+            kabl_ui::cues::store_macros(&mut h.editor, *id, n, &|_, k| 0.3 + 0.1 * k as f32);
+        }
+        Cond::CcMapped => {
+            let (id, param) = first_macro(h);
+            h.ui.learn = Some((id, param));
+            kabl_ui::perform::apply_cc(&mut h.editor, &mut h.ui, &[(0, 30, 64)], h.t);
+        }
+        Cond::Recorded { secs } => {
+            let take = record_until(h, secs * 0.4);
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on a shorter take");
+            feed_until(h, take, *secs);
+        }
+        Cond::HostPlaying => h.ui.host_playing = true,
+        Cond::HostClock => h.ui.host_clock = true,
+        Cond::AutomationTarget { kind } => {
+            // A lane on a module of another kind does not count.
+            let other = h
+                .editor
+                .state()
+                .modules
+                .iter()
+                .find(|(_, m)| m.kind == "filter.svf")
+                .map(|(&id, _)| id)
+                .expect("a filter to automate");
+            h.ui.automation = vec![lane(h, other, "filter.svf", "cutoff_hz")];
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on a lane off {kind}");
+            let (id, param) = first_macro(h);
+            h.ui.automation = vec![lane(h, id, kind, &param)];
+        }
+        Cond::AutomationMoved { by, .. } => {
+            let own = h.ui.automation[0].value;
+            let to = |d: f32| if own + d <= 1.0 { own + d } else { own - d };
+            h.ui.automation[0].value = to(by * 0.4);
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on less than `by`");
+            h.ui.automation[0].value = to(*by);
+        }
     }
+}
+
+/// The first macro module and its first output.
+fn first_macro(h: &H) -> (u64, String) {
+    let id = h
+        .editor
+        .state()
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "macro")
+        .map(|(&id, _)| id)
+        .expect("a macro");
+    (id, "m1".into())
+}
+
+/// A plugin automation lane on `id`.`param` with the host value where the patch has it.
+fn lane(h: &H, id: u64, kind: &str, param: &str) -> lessons::AutomationLane {
+    let info = explain::param_of(h.editor.state(), id, param).expect("the lane's parameter");
+    lessons::AutomationLane {
+        module: id,
+        kind: kind.into(),
+        param: param.into(),
+        value: info.to_norm(routing::base_value(h.editor.state(), id, info)),
+    }
+}
+
+/// Starts a take on a recorder of the UI's own and feeds it silence until it has `secs`.
+fn record_until(h: &mut H, secs: f32) -> kabl_ui::record::Tap {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    static TAKE: AtomicUsize = AtomicUsize::new(0);
+    let (mut rec, tap) = kabl_ui::record::pair(48000);
+    // Numbered per run, so the next run overwrites these takes instead of adding to them.
+    let name = format!("lesson-take-{}.wav", TAKE.fetch_add(1, Ordering::Relaxed));
+    rec.start_at(Path::new(env!("CARGO_TARGET_TMPDIR")).join(name))
+        .unwrap();
+    h.ui.recorder = Some(rec);
+    feed_until(h, tap, secs)
+}
+
+fn feed_until(h: &mut H, mut tap: kabl_ui::record::Tap, secs: f32) -> kabl_ui::record::Tap {
+    let start = std::time::Instant::now();
+    while h.ui.recorder.as_ref().unwrap().elapsed() < secs {
+        assert!(start.elapsed().as_secs() < 30, "the take never grew");
+        if tap.begin(512) {
+            for _ in 0..512 {
+                tap.frame(0.0, 0.0);
+            }
+        } else {
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+    }
+    tap
 }
 
 /// The library id of the open document.
@@ -292,7 +392,13 @@ fn every_step_completes_only_once_its_conditions_hold() {
         let user = tempfile::tempdir().unwrap();
         let mut h = H::new(user.path());
         h.start(&l.id);
+        // This harness has no audio devices, so it runs as the plugin: steps for the
+        // standalone app only are passed over (the standalone tests below walk those).
+        let next = |i: usize| (i + 1..l.steps.len()).find(|&k| l.steps[k].applies(true));
         for (i, s) in l.steps.iter().enumerate() {
+            if !s.applies(true) {
+                continue;
+            }
             assert_eq!(h.step(), i, "{}: not on step {}", l.id, i + 1);
             assert!(!s.done.is_empty(), "{} step {}: no conditions", l.id, i + 1);
             for _ in 0..5 {
@@ -307,7 +413,8 @@ fn every_step_completes_only_once_its_conditions_hold() {
                 }
             }
             h.frame();
-            assert_eq!(h.step(), i + 1, "{} step {}: never completed", l.id, i + 1);
+            let after = next(i).unwrap_or(l.steps.len());
+            assert_eq!(h.step(), after, "{} step {}: never completed", l.id, i + 1);
         }
         assert_eq!(h.step(), l.steps.len());
     }
@@ -707,4 +814,269 @@ fn lesson_three_undo_of_the_removed_cable() {
     assert_eq!(h.step(), 2);
     let a = h.ui.lessons.active.as_ref().unwrap();
     assert!(a.done[2] && a.done[3], "both stay done with the cable back");
+}
+
+/// A harness that runs as the standalone app (it has devices), not the plugin.
+fn standalone(user: &Path) -> H {
+    let mut h = H::new(user);
+    h.ui.devices = Some(Default::default());
+    h.frame();
+    h
+}
+
+/// Starts lesson `id` and presses Next until it is on step `step`.
+fn at(h: &mut H, id: &str, step: usize) {
+    h.start(id);
+    while h.step() < step {
+        h.click("lesson-next");
+    }
+    assert_eq!(h.step(), step, "{id}: not on step {}", step + 1);
+}
+
+/// The current step does not complete before its conditions are made to hold, then does
+/// (moving to `to`).
+fn completes_once_set(h: &mut H, to: usize) {
+    let a = h.ui.lessons.active.as_ref().unwrap();
+    let (step, l) = (a.step, &lessons::all()[a.lesson]);
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert_eq!(
+        h.step(),
+        step,
+        "{} step {}: completed on its own",
+        l.id,
+        step + 1
+    );
+    for c in &l.steps[step].done {
+        satisfy(h, c, step);
+        h.frame();
+    }
+    h.frame();
+    assert_eq!(h.step(), to, "{} step {}: never completed", l.id, step + 1);
+}
+
+#[test]
+fn lessons_six_and_eight_list_in_stage_order() {
+    let ids: Vec<&str> = lessons::all().iter().map(|l| l.id.as_str()).collect();
+    let pos = |id: &str| ids.iter().position(|&i| i == id).unwrap();
+    assert!(pos("signal-flow") < pos("perform"));
+    assert!(pos("perform") < pos("kabl-in-a-daw"));
+    assert!(pos("kabl-in-a-daw") < pos("pluck-to-pad"));
+    assert_eq!(lesson("perform").start.sound, "factory:cue-macros");
+    assert_eq!(
+        lesson("kabl-in-a-daw").start.sound,
+        "factory:presets/laundromat"
+    );
+
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    h.click("learn-open");
+    let card = |id: &str| {
+        let r = h.ui.hits[&format!("lesson:{id}")];
+        (r.min.y, r.min.x)
+    };
+    let order = ["signal-flow", "perform", "kabl-in-a-daw", "pluck-to-pad"];
+    for w in order.windows(2) {
+        assert!(card(w[0]) < card(w[1]), "{} drawn after {}", w[0], w[1]);
+    }
+}
+
+#[test]
+fn perform_open_holds_once_perform_is_open() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "perform", 0);
+    let [open, macros] = &lesson("perform").steps[0].done[..] else {
+        panic!("Open Perform has two conditions")
+    };
+    assert_eq!(open, &Cond::PerformOpen);
+    satisfy(&mut h, macros, 0);
+    h.frame();
+    assert_eq!(h.step(), 0, "a macro moved with Perform closed");
+    satisfy(&mut h, open, 0);
+    h.frame();
+    assert_eq!(h.step(), 1);
+}
+
+#[test]
+fn cue_launched_holds_once_a_scene_is_launched() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "perform", 1);
+    h.ui.perform_open = true;
+    completes_once_set(&mut h, 2);
+}
+
+#[test]
+fn cue_stored_holds_once_a_scene_stores_new_macros() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "perform", 1);
+    satisfy(&mut h, &Cond::CueLaunched { id: 13 }, 1);
+    h.frame();
+    assert_eq!(h.step(), 2);
+    // Verse jumps (no morph): macros stored there are not a scene that morphs to them.
+    kabl_ui::cues::store_macros(&mut h.editor, 13, 1, &|_, k| 0.3 + 0.1 * k as f32);
+    h.frame();
+    assert_eq!(h.step(), 2, "stored into a scene without a morph");
+    completes_once_set(&mut h, 3);
+}
+
+#[test]
+fn cc_mapped_holds_once_a_knob_is_learned() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "perform", 3);
+    completes_once_set(&mut h, 5);
+}
+
+#[test]
+fn recorded_holds_once_a_take_runs_long_enough() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = standalone(user.path());
+    at(&mut h, "perform", 4);
+    completes_once_set(&mut h, 5);
+    h.ui.recorder.as_mut().unwrap().stop();
+}
+
+#[test]
+fn host_playing_holds_once_the_host_plays() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "kabl-in-a-daw", 0);
+    completes_once_set(&mut h, 1);
+}
+
+#[test]
+fn host_clock_holds_once_the_host_clock_is_on() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "kabl-in-a-daw", 1);
+    completes_once_set(&mut h, 2);
+}
+
+/// `satisfy` first gives a filter a lane and checks that it does not count.
+#[test]
+fn automation_target_holds_once_a_macro_has_a_lane() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "kabl-in-a-daw", 2);
+    completes_once_set(&mut h, 3);
+}
+
+/// `satisfy` first moves the lane less than `by` and checks that it does not count.
+#[test]
+fn automation_moved_holds_once_the_host_moves_a_macro() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "kabl-in-a-daw", 2);
+    completes_once_set(&mut h, 3);
+    // A filter lane moved by the host does not move a macro.
+    let (id, param) = first_macro(&h);
+    let filter = h
+        .editor
+        .state()
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "filter.svf")
+        .map(|(&id, _)| id)
+        .unwrap();
+    let mut off = lane(&h, filter, "filter.svf", "cutoff_hz");
+    off.value = if off.value > 0.5 { 0.0 } else { 1.0 };
+    h.ui.automation = vec![lane(&h, id, "macro", &param), off];
+    for _ in 0..5 {
+        h.frame();
+    }
+    assert_eq!(h.step(), 3, "a filter lane moved");
+    // The last plugin step: the lesson ends.
+    completes_once_set(&mut h, 5);
+}
+
+#[test]
+fn lesson_eight_in_the_standalone_runs_only_its_standalone_step() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = standalone(user.path());
+    h.start("kabl-in-a-daw");
+    assert_eq!(h.step(), 4, "starts on the standalone step");
+    assert_eq!(
+        lesson("kabl-in-a-daw").skip_note(false).as_deref(),
+        Some("4 steps are for the plugin only, skipped here.")
+    );
+    h.click("lesson-prev");
+    assert_eq!(h.step(), 4, "no plugin step behind it");
+    completes_once_set(&mut h, 5);
+    let lib = h.ui.library.as_ref().unwrap();
+    assert!(lib.prefs.lessons["kabl-in-a-daw"].done);
+}
+
+#[test]
+fn lesson_six_in_the_plugin_skips_the_record_step() {
+    let skipped = Some("1 step is for the standalone app only, skipped here.");
+    assert_eq!(lesson("perform").skip_note(true).as_deref(), skipped);
+    assert_eq!(lesson("kabl-in-a-daw").skip_note(true).as_deref(), skipped);
+    assert_eq!(lesson("perform").skip_note(false), None);
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    at(&mut h, "perform", 3);
+    h.click("lesson-next");
+    assert_eq!(h.step(), 5, "Next passes over the record step");
+    h.click("lesson-prev");
+    assert_eq!(h.step(), 3, "and so does Previous");
+}
+
+/// Lesson 6 as the user plays it: Perform and a macro, Chorus from its pad, Store macros
+/// into Chorus from the Scenes menu, the optional knob passed over, then a take (standalone
+/// only). Ends on the `[end]` card.
+fn walk_perform(h: &mut H, standalone: bool) {
+    h.start("perform");
+    h.click("perform");
+    satisfy(
+        h,
+        &Cond::AnyParamMoved {
+            id: 12,
+            kind: "macro".into(),
+            params: vec!["m2".into()],
+            by: 0.2,
+        },
+        0,
+    );
+    h.frame();
+    assert_eq!(h.step(), 1, "Open Perform");
+    h.click("pcue:13.2");
+    assert_eq!(h.step(), 2, "Launch a scene");
+    h.click("pmenu:13.cues");
+    h.click("pcue-store:13");
+    assert_eq!(h.step(), 3, "Make the scene yours");
+    // Back to the rack, where the Learn panel is: let the drawer finish sliding back.
+    h.ui.perform_open = false;
+    for _ in 0..30 {
+        h.frame();
+    }
+    h.click("lesson-next");
+    if standalone {
+        assert_eq!(h.step(), 4, "on to Record a take");
+        let take = record_until(h, 4.0);
+        h.frame();
+        drop(take);
+        h.ui.recorder.as_mut().unwrap().stop();
+    }
+    assert_eq!(h.step(), 5, "the [end] card");
+    assert!(h.ui.library.as_ref().unwrap().prefs.lessons["perform"].done);
+    h.click("lesson-next");
+    assert_eq!(h.step(), 5, "nothing after the [end] card");
+}
+
+#[test]
+fn lesson_six_walks_to_its_end_in_the_standalone() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = standalone(user.path());
+    walk_perform(&mut h, true);
+}
+
+#[test]
+fn lesson_six_walks_to_its_end_in_the_plugin() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    walk_perform(&mut h, false);
 }

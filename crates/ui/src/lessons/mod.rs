@@ -44,6 +44,20 @@ pub struct Lesson {
     pub end: End,
 }
 
+impl Lesson {
+    /// The one line the panel shows when steps for the other app are passed over here.
+    pub fn skip_note(&self, plugin: bool) -> Option<String> {
+        let k = self.steps.iter().filter(|s| !s.applies(plugin)).count();
+        (k > 0).then(|| {
+            format!(
+                "{k} {} for the {} only, skipped here.",
+                if k == 1 { "step is" } else { "steps are" },
+                if plugin { "standalone app" } else { "plugin" }
+            )
+        })
+    }
+}
+
 /// The patch a lesson opens when started.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -97,6 +111,31 @@ pub struct Step {
     /// The step advances by itself once all of these hold. Empty: Next only.
     #[serde(default)]
     pub done: Vec<Cond>,
+    /// Where the step applies; elsewhere the runner skips it and the panel says so in a line.
+    #[serde(default, rename = "where")]
+    pub place: Where,
+}
+
+/// Where a step applies: in the standalone app, in the plugin, or both.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Where {
+    #[default]
+    Both,
+    Standalone,
+    Plugin,
+}
+
+/// What one of the plugin's automation lanes holds this frame: its target and the host's
+/// value for it. The plugin editor copies its lanes into `UiState::automation` every frame;
+/// the standalone app has none.
+#[derive(Debug, Clone, PartialEq)]
+pub struct AutomationLane {
+    pub module: ModuleId,
+    pub kind: String,
+    pub param: String,
+    /// The host's value, normalized 0..=1.
+    pub value: f32,
 }
 
 impl Step {
@@ -106,6 +145,15 @@ impl Step {
         match &self.plugin_text {
             Some(t) if plugin => t,
             _ => &self.text,
+        }
+    }
+
+    /// Whether the step applies in a plugin (`plugin`) or in the standalone app.
+    pub fn applies(&self, plugin: bool) -> bool {
+        match self.place {
+            Where::Both => true,
+            Where::Standalone => !plugin,
+            Where::Plugin => plugin,
         }
     }
 }
@@ -210,6 +258,26 @@ pub enum Cond {
         to: ModuleId,
         input: String,
     },
+    /// The Perform view is open.
+    PerformOpen,
+    /// A cue of `cues` module `id` was launched (it is that module's current cue).
+    CueLaunched { id: ModuleId },
+    /// A cue of `cues` module `id` has macro targets and a morph, and its targets or morph
+    /// changed (or the cue was added) since the step started.
+    CueStored { id: ModuleId },
+    /// A MIDI CC mapping was added or changed since the step started.
+    CcMapped,
+    /// A take is recording and has at least `secs` seconds.
+    Recorded { secs: f32 },
+    /// The plugin host's transport is playing.
+    HostPlaying,
+    /// The plugin's clocks follow the host.
+    HostClock,
+    /// A plugin automation lane targets a module of `kind` in the patch.
+    AutomationTarget { kind: String },
+    /// A plugin automation lane on a module of `kind` has a host value at least `by`
+    /// (normalized) away from the patch's own value: the host's automation moves it.
+    AutomationMoved { kind: String, by: f32 },
 }
 
 /// Progress of one lesson, by `Lesson::id`, in `library.json`.
@@ -281,6 +349,16 @@ pub fn parse(name: &str, text: &str) -> Result<Lesson, String> {
                     ..
                 } if !a.is_finite() => {
                     return bad(&format!("step {n}: `route.amount_below` must be a number"));
+                }
+                Cond::Recorded { secs } if !(secs.is_finite() && *secs > 0.0) => {
+                    return bad(&format!("step {n}: `recorded.secs` must be above 0"));
+                }
+                Cond::AutomationMoved { by, .. }
+                    if !(by.is_finite() && *by > 0.0 && *by <= 1.0) =>
+                {
+                    return bad(&format!(
+                        "step {n}: `automation_moved.by` must be 0 < by <= 1"
+                    ));
                 }
                 _ => {}
             }

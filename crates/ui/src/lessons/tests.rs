@@ -113,6 +113,21 @@ fn bad_lessons_are_rejected_with_the_file_and_the_reason() {
             "missing field `param`",
         ),
         (MINIMAL.replace("[end]", "[end"), "lessons/bad.toml"),
+        (
+            MINIMAL.replace("text = \"one\"", "text = \"one\"\ndone = [{ recorded = { secs = 0.0 } }]"),
+            "`recorded.secs` must be above 0",
+        ),
+        (
+            MINIMAL.replace(
+                "text = \"one\"",
+                "text = \"one\"\ndone = [{ automation_moved = { kind = \"macro\", by = 1.5 } }]",
+            ),
+            "`automation_moved.by` must be 0 < by <= 1",
+        ),
+        (
+            MINIMAL.replace("text = \"one\"", "text = \"one\"\nwhere = \"phone\""),
+            "unknown variant `phone`",
+        ),
     ];
     for (text, want) in cases {
         let e = parse("bad.toml", &text).expect_err(want);

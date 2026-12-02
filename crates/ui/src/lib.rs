@@ -335,6 +335,9 @@ pub struct UiState {
     /// The plugin host's transport is playing (set by the plugin; always false standalone): a
     /// Sounds preview stays silent then.
     pub host_playing: bool,
+    /// The plugin's automation lanes with a target, copied in by the plugin editor every frame
+    /// (always empty standalone): what lesson conditions see of host automation.
+    pub automation: Vec<lessons::AutomationLane>,
     /// Transport commands for `main.rs` to send to the audio thread. Runtime only: never in the
     /// op log, so undo and reload can't replay them.
     pub transport: Vec<(ModuleId, Transport)>,
@@ -596,6 +599,7 @@ impl Default for UiState {
             wants: displays::Wants::default(),
             host_clock: false,
             host_playing: false,
+            automation: Vec::new(),
             transport: Vec::new(),
             delay_status: HashMap::new(),
             lfo_status: HashMap::new(),

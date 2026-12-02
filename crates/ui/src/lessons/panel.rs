@@ -3,7 +3,7 @@
 use egui::{CornerRadius, Rect, Stroke, StrokeKind};
 use kabl_engine::patch_engine::{Command, MAX_PREVIEW_NOTES};
 
-use super::run::{resolve, start, step_to};
+use super::run::{applying, in_plugin, resolve, start, step_to};
 use super::{all, Lesson, Target};
 use crate::explain;
 use crate::inspect::{self, Sel};
@@ -176,6 +176,11 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     }
     weak(ui, &l.summary);
     let n = l.steps.len();
+    let plugin = in_plugin(ui_state);
+    let here: Vec<usize> = (0..n).filter(|&k| l.steps[k].applies(plugin)).collect();
+    if let Some(note) = l.skip_note(plugin) {
+        weak(ui, note);
+    }
     if completed_at.is_some_and(|t| now - t < COMPLETED_SECS) && step > 0 {
         weak(ui, format!("Step {} done.", step));
         ui.ctx().request_repaint();
@@ -188,8 +193,9 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         );
     } else {
         let s = &l.steps[step];
-        ui.label(egui::RichText::new(format!("Step {} of {n}", step + 1)).small());
-        para(ui, s.text_for(ui_state.devices.is_none()));
+        let at = here.iter().filter(|&&k| k <= step).count();
+        ui.label(egui::RichText::new(format!("Step {at} of {}", here.len())).small());
+        para(ui, s.text_for(plugin));
         if step_done {
             weak(ui, "Done. Next when you are ready.");
         }
@@ -263,14 +269,17 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         });
     }
     ui.horizontal(|ui| {
-        let b = ui.add_enabled(step > 0, kb("Previous".into()).ghost());
+        let b = ui.add_enabled(
+            here.first().is_some_and(|&f| step > f),
+            kb("Previous".into()).ghost(),
+        );
         ui_state.record("lesson-prev".into(), b.rect);
         if b.clicked() {
             step_to(editor, ui_state, step - 1);
         }
         let b = ui.add_enabled(
             step < n,
-            kb(if step + 1 == n {
+            kb(if applying(l, step + 1, true, plugin) == n {
                 "Try on your own"
             } else {
                 "Next"
@@ -325,13 +334,15 @@ fn card(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, l: &Lesson, done:
         galley,
         st.roles.text2,
     );
+    let plugin = in_plugin(ui_state);
+    let n = l.steps.iter().filter(|s| s.applies(plugin)).count();
     p.text(
         egui::pos2(rect.max.x - 12.0, rect.min.y + 26.0 - 11.0 * 0.36),
         egui::Align2::RIGHT_CENTER,
         if done {
-            format!("done · {} steps", l.steps.len())
+            format!("done · {n} steps")
         } else {
-            format!("{} steps", l.steps.len())
+            format!("{n} steps")
         },
         st.font(crate::style::Role::Value),
         st.roles.text3,
