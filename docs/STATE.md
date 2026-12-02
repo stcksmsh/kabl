@@ -1,4 +1,4 @@
-# State 2026-12-02 (17) handover
+# State 2026-12-03 (18)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -10,22 +10,23 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-02: master 0a525959 (incl. #305) built and INSTALLED on Kosta's machine (`~/.local/bin/kabl-ui`, `~/.clap/kabl.clap`, desktop entry + hicolor icons). Uninstall: `.claude/tmp/install/kabl-1.0.0-linux-x86_64/install.sh --uninstall` (folder kept for that).
 
 ## In flight
-- Nothing running. No builders, no open slice except this state branch.
+- L6 lessons 6+8: `claude/l6-lessons`, draft #306, builder fixing review must-fix round 1 (AutomationTarget/automation_moved must baseline lanes at step entry; default clap slots already hold macros). Brief .claude/tmp/coord1202/brief-l6.md. Captures .claude/tmp/l6b/cap/.
 - #285 this state branch: open, never merged by design (state lives here).
 - #203 promo v2: parked.
 
-## Kosta's hold (12-02)
-"DONT START NEW SLICES". Only the icon fix was authorized afterwards. Do not dispatch anything new until Kosta lifts the hold.
-
-## Next (after the hold lifts; order)
-1. CM2 corpus migration, one generator per PR (~7 PRs: bass_lead, groove, pad, voice, piece, pilot, keys_pluck); needs Kosta to judge CP1 captures first.
-2. L6 lessons 6+8 (brief READY .claude/tmp/coord1127/brief-l6.md), then L7+L8 as one slice.
-3. W10 Windows release job (+ VST logo check), W11a standalone ASIO (licence check first; required for 1.0), WA Kosta real-Windows pass.
-4. R1 acceptance doc, rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
-5. Polish follow-ups: CP1 defect list (#304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions); "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 minor touch guard; WM_CLASS option A if icons still missing. Older minors: `git show 22b81734:docs/STATE.md` Next 5.
+## Next (order; Kosta 12-02 "continue implementation until v1.0.0", hold lifted; one builder at a time)
+1. Sample-rate cap 384 kHz (refuse above); re-run VST3 validator, drop the one-failure allowlist if a clean refusal passes.
+2. Decision bundle: knob "Env Amt" -> "Env Depth"; Glue Bus duck -20 dB (golden change intended); remove legacy input passthrough.
+3. CI5 slider fix (print range ends, stronger track).
+4. Slot names: variant with descriptive slot names on one composite vs "Slot N", captures side by side for Kosta.
+5. L7+L8 lessons as one slice.
+6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
+7. W10 Windows release job (+ VST logo check), W11a standalone ASIO (licence check first; required for 1.0), WA Kosta real-Windows pass.
+8. R1 acceptance doc, rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
+9. Polish follow-ups: CP1 defect list (#304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions); "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 minor touch guard; WM_CLASS option A if icons still missing. Older minors: `git show 22b81734:docs/STATE.md` Next 5.
 
 ## Waiting on owner
-- 7 decisions pending (12-01 list: CI5 slider fix/accept; EnvAmt rename; Glue Bus duck -34 vs -20 dB; legacy passthrough; Slot N names; validator allowlist vs CLAP ceiling; rc3 yes/no). Recommendations: fix, rename, -20, remove, keep, keep, yes.
+- After rc.3: hold for Kosta before v1.0.0 (he may have more work).
 - Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
 - Plug in KeyLab Essential mk3 (User 1) to confirm #288 map.
@@ -33,7 +34,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Decisions (Kosta)
 - 12-02: Linux WM_CLASS option C: accept `"", "kabl"` (eframe 0.35 leaves instance empty on X11); option A (x11rb + raw-window-handle, already in lockfile, ~15 lines) if icons still missing.
-- 12-02: hold on new slices.
+- 12-02: hold lifted: "continue implementation until v1.0.0". 7 decisions: CI5 slider fix; rename Env Amt -> Env Depth (Moog/Sequential use "Env Amount" = our port); Glue Bus duck -20 dB; remove legacy passthrough (unreleased, breaking OK); slot names = show captures of both; cap sample rate at 384 kHz instead of allowlisting the validator's 1234567.8 Hz; rc.3 yes, then hold for Kosta before tagging.
 - Earlier decisions: `git show 22b81734:docs/STATE.md` (Decisions). Merge policy auto: coordinator merges when verify + review (current head) + CI green; gate-file PRs go to Kosta.
 
 ## Hard-won facts
