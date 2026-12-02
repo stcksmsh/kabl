@@ -44,6 +44,7 @@ fn control(id: ModuleId, param: &str) -> Exposure {
             param: param.into(),
         },
         also: Vec::new(),
+        mapping: None,
     }
 }
 
@@ -282,6 +283,7 @@ fn a_log_with_only_a_fan_in_port_uses_the_fan_in_schema_and_otherwise_the_base_o
                 id: FILTER,
                 port: "cutoff".into(),
             }],
+            mapping: None,
         },
     )]);
     let log = log_with(c);
@@ -524,6 +526,7 @@ fn a_jack_past_the_fold_is_refused() {
                     port: "out".into(),
                 },
                 also: Vec::new(),
+                mapping: None,
             },
         );
         c.next_interface = 7;

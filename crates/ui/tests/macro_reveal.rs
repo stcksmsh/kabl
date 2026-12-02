@@ -156,12 +156,45 @@ fn turning_a_macro_names_each_target_by_number_with_its_signed_depth() {
     assert!(h.ui.macro_turning(id, k, h.t));
     let lines = explain::reveal(h.editor.state(), &h.ui, id, port);
     let (rows, _) = explain::destinations(h.editor.state(), id, port);
+    let (mut flat, mut wrapped) = (0, 0);
     for d in &rows {
-        let Reach::Param { amount, .. } = d.reach else {
+        let Reach::Param { param, amount, .. } = d.reach else {
             continue;
         };
         let num = format!("#{} ", d.to);
         let depth = format!("{:+.0} %", amount * 100.0);
+        // A target inside a closed composite reads by its exposed control or the composite, as
+        // `a_target_in_a_closed_composite_is_named_by_its_exposed_control_or_the_composite` pins.
+        let s = h.editor.state();
+        if let Some((_, c)) = s
+            .composites
+            .iter()
+            .find(|(cid, c)| c.members.contains(&d.to) && !h.ui.composites.open.contains(cid))
+        {
+            wrapped += 1;
+            let target = PortRef::Param {
+                id: d.to,
+                param: param.name.into(),
+            };
+            let line = lines
+                .iter()
+                .find(|l| l.pulse == Some((d.to, param.name)))
+                .unwrap_or_else(|| panic!("no line for {num}: {lines:?}"));
+            assert_eq!(line.depth, amount);
+            match c.controls.values().find(|e| e.target == target) {
+                Some(e) => assert_eq!(line.text, format!("{} {} {depth}", c.name, e.label)),
+                None => {
+                    let plain = line
+                        .text
+                        .strip_prefix(&format!("{} (", c.name))
+                        .and_then(|t| t.strip_suffix(&format!(") {depth}")))
+                        .unwrap_or_else(|| panic!("{} not named by its composite", line.text));
+                    assert!(plain.contains(&num), "{plain}");
+                }
+            }
+            continue;
+        }
+        flat += 1;
         assert!(
             lines
                 .iter()
@@ -169,6 +202,10 @@ fn turning_a_macro_names_each_target_by_number_with_its_signed_depth() {
             "no line with {num}and {depth}: {lines:?}"
         );
     }
+    assert!(
+        flat > 0 && wrapped > 0,
+        "flat {flat}, in a composite {wrapped}"
+    );
     // Two modules of one kind read apart by their numbers.
     let nums: BTreeSet<&str> = lines
         .iter()

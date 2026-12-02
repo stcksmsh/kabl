@@ -268,6 +268,8 @@ pub struct UiState {
     unplug: Option<CableId>,
     /// Knob body / ring / lane-dot drag in progress.
     pub(crate) drag: Option<routing::DragGrab>,
+    /// This frame drew a menu's Remove row, which takes Delete (`keys::Owner`).
+    pub(crate) remove_row: bool,
     pub(crate) base_text: String,
     pub(crate) base_text_for: Option<(ModuleId, String)>,
     /// Screen rects of interactive targets drawn last frame (`knob:4.attack_ms`,
@@ -563,6 +565,7 @@ impl Default for UiState {
             port_drag: None,
             unplug: None,
             drag: None,
+            remove_row: false,
             base_text: String::new(),
             base_text_for: None,
             hits: Default::default(),
@@ -694,6 +697,11 @@ impl Default for UiState {
 }
 
 impl UiState {
+    /// The composite selected in the rack, if any.
+    pub fn selected_composite(&self) -> Option<kabl_core::CompositeId> {
+        self.selected_composite
+    }
+
     pub fn record(&mut self, key: String, rect: Rect) {
         self.frame_hits.insert(key, rect);
     }
@@ -1186,6 +1194,7 @@ pub fn show_with(
     status_right: impl FnOnce(&mut egui::Ui, &mut UiState),
 ) {
     wheel::begin(ui.ctx());
+    ui_state.remove_row = false;
     theme::ensure_fonts(ui.ctx());
     let ready = theme::fonts_ready(ui.ctx());
     let reduced = ui_state.reduced_motion();
@@ -3634,6 +3643,7 @@ fn menu_row(
 /// A menu's Remove row (danger tone, "Del" hint): true on a click, or on Delete while the
 /// menu is open.
 fn remove_row(ui: &mut egui::Ui, ui_state: &mut UiState, key: &str, label: &str) -> bool {
+    ui_state.remove_row = true;
     let st = ui_state.style.clone();
     let r = menu_row(
         ui,
@@ -5987,13 +5997,11 @@ fn draw_default_face(
                                         info.params.iter().find(|p| p.name == param)
                                     {
                                         ui.label(&e.label);
-                                        perform::param_editor(
+                                        perform::control_editor(
                                             editor,
                                             view,
                                             ui,
-                                            *leaf,
-                                            param,
-                                            false,
+                                            e,
                                             Some(format!("composite:{id}:control:{key}")),
                                         );
                                         if ui.small_button("Reveal target / routes").clicked() {
@@ -6404,6 +6412,37 @@ fn draw_authored_face(
                 );
                 continue;
             }
+            if e.mapping.is_some() {
+                // `panels::check` draws a mapped control only as a knob or a slider.
+                let (rect, knob) = match panel_control_geo(face, p) {
+                    Geo::Knob { c: cen, r } => (screen, Some((xf.p(cen), r))),
+                    Geo::Select { rect } => {
+                        let rect = xf.r(rect);
+                        painter.rect_filled(rect, 2.0, th.panel);
+                        (rect, None)
+                    }
+                };
+                if knob.is_some() {
+                    painter.rect_filled(
+                        Rect::from_min_size(
+                            screen.min + vec2(0.0, 83.0) * z,
+                            vec2(screen.width(), 24.0 * z),
+                        ),
+                        2.0,
+                        th.panel,
+                    );
+                }
+                panels::face_mapped(editor, view, &mut local, &painter, e, (rect, knob), look);
+                view.record(format!("composite:{id}:control:{key}"), screen);
+                face_label(
+                    &painter,
+                    Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
+                    &e.label,
+                    z,
+                    &th,
+                );
+                continue;
+            }
             let PortRef::Param { id: leaf, param } = &e.target else {
                 continue;
             };
@@ -6542,8 +6581,9 @@ fn control_face_text(label: &str, kind: &str, param: &kabl_modules::ParamInfo) -
     }
 }
 /// A macro's name over its jack, on one line and ellipsized to `max_w`: names can be any
-/// length, and neighbouring jacks' names must not run into each other.
-fn jack_label(
+/// length, and neighbouring jacks' names must not run into each other. Also any other line of
+/// text that must stay on one line.
+pub(crate) fn jack_label(
     p: &egui::Painter,
     name: &str,
     font: egui::FontId,

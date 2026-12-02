@@ -1,4 +1,5 @@
 use std::{
+    cell::RefCell,
     collections::HashSet,
     ffi::c_int,
     ptr,
@@ -9,19 +10,32 @@ use windows_sys::Win32::{
     Foundation::{HWND, LPARAM, POINT, WPARAM},
     System::{LibraryLoader::GetModuleHandleW, Threading::GetCurrentThreadId},
     UI::WindowsAndMessaging::{
-        CallNextHookEx, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, HHOOK, MSG, PM_REMOVE,
-        WH_GETMESSAGE, WM_CHAR, WM_KEYDOWN, WM_KEYUP, WM_SYSCHAR, WM_SYSKEYDOWN, WM_SYSKEYUP,
-        WM_USER,
+        CallNextHookEx, GetParent, SetWindowsHookExW, UnhookWindowsHookEx, HC_ACTION, HHOOK, MSG, PM_REMOVE,
+        WH_GETMESSAGE, WM_USER,
     },
 };
 
 use super::*;
+use crate::key_route::{win32, KeyRoute};
+use crate::platform::win::window::KEY_EVENT_STATUS;
 use crate::wrappers::win32::window::wnd_proc;
 
 // track all windows opened by this instance of baseview
 // we use an RwLock here since the vast majority of uses (event interceptions)
 // will only need to read from the HashSet
 static HOOK_STATE: LazyLock<RwLock<KeyboardHookState>> = LazyLock::new(RwLock::default);
+
+thread_local! {
+    // The hook runs on the thread that installed it, so the routing is per thread too. Keyed by
+    // virtual-key code.
+    static KEY_ROUTE: RefCell<KeyRoute<u8>> = RefCell::new(KeyRoute::default());
+}
+
+/// Lets the route see a message the window procedure gets (it forgets held keys when a
+/// baseview window loses focus: their key-ups go to the window that has focus now).
+pub(crate) fn window_message(message: u32) {
+    KEY_ROUTE.with_borrow_mut(|route| win32::window_message(route, message));
+}
 
 pub(crate) struct KeyboardHookHandle(HWNDWrapper);
 
@@ -115,24 +129,35 @@ unsafe extern "system" fn keyboard_hook_callback(
     }
 }
 
-// check if `msg` is a keyboard message addressed to a window
-// in KeyboardHookState::open_windows, and intercept it if so
+// check if `msg` is a keyboard message addressed to a window in
+// KeyboardHookState::open_windows. If so, the window handles it, and it is intercepted unless the
+// handler did not use it: then it goes on to the host, addressed to the window's parent as if
+// the host's own window had focus, so the host's loop can act on it and never dispatches it back
+// to the baseview window.
 unsafe fn offer_message_to_baseview(msg: *mut MSG) -> bool {
-    let msg = &*msg;
+    let msg = &mut *msg;
 
     // if this isn't a keyboard message, ignore it
-    match msg.message {
-        WM_KEYDOWN | WM_SYSKEYDOWN | WM_KEYUP | WM_SYSKEYUP | WM_CHAR | WM_SYSCHAR => {}
+    let Some(kind) = win32::key_message(msg.message, msg.lParam) else {
+        return false;
+    };
 
-        _ => return false,
+    if !HOOK_STATE.read().unwrap().open_windows.contains(&HWNDWrapper(msg.hwnd)) {
+        return false;
     }
 
-    // check if this is one of our windows. if so, intercept it
-    if HOOK_STATE.read().unwrap().open_windows.contains(&HWNDWrapper(msg.hwnd)) {
-        let _ = wnd_proc::<BaseviewWindow>(msg.hwnd, msg.message, msg.wParam, msg.lParam);
+    KEY_EVENT_STATUS.set(None);
+    let _ = wnd_proc::<BaseviewWindow>(msg.hwnd, msg.message, msg.wParam, msg.lParam);
+    let status = KEY_EVENT_STATUS.take();
 
-        return true;
+    if KEY_ROUTE.with_borrow_mut(|route| win32::to_host(route, kind, msg.wParam, status)) {
+        // A window without a parent has no host to pass to.
+        let parent = GetParent(msg.hwnd);
+        if !parent.is_null() {
+            msg.hwnd = parent;
+            return false;
+        }
     }
 
-    false
+    true
 }

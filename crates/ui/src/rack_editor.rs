@@ -979,6 +979,7 @@ mod tests {
                 kabl_core::composite::Exposure {
                     label: format!("Control {key}"),
                     also: vec![],
+                    mapping: None,
                     target: PortRef::Param {
                         id: leaf,
                         param: "cutoff_hz".into(),

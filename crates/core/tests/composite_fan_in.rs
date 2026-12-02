@@ -49,6 +49,7 @@ fn exposure(target: PortRef, also: Vec<PortRef>) -> Exposure {
         label: "Pitch".into(),
         target,
         also,
+        mapping: None,
     }
 }
 
@@ -189,6 +190,7 @@ fn a_control_cannot_fan_in_and_a_target_appears_once() {
                 id: OSC_B,
                 param: "tune".into(),
             }],
+            mapping: None,
         }],
     );
     let err = composite::validate(log.state()).unwrap_err();

@@ -1,4 +1,496 @@
 {
+  "composites": {
+    "1": {
+      "name": "Tone Stage",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "kabl.tone-stage",
+        "version": 1
+      },
+      "parent": null,
+      "members": [
+        4,
+        5,
+        6
+      ],
+      "pos": {
+        "x": 24.0,
+        "y": 320.0
+      },
+      "ports": {
+        "1": {
+          "label": "In",
+          "target": {
+            "Module": {
+              "id": 4,
+              "port": "in"
+            }
+          }
+        },
+        "2": {
+          "label": "Cutoff mod",
+          "target": {
+            "Param": {
+              "id": 5,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "3": {
+          "label": "Trim mod",
+          "target": {
+            "Param": {
+              "id": 6,
+              "param": "gain_db"
+            }
+          }
+        },
+        "4": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 6,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "5": {
+          "label": "Drive",
+          "target": {
+            "Param": {
+              "id": 4,
+              "param": "drive_db"
+            }
+          }
+        },
+        "6": {
+          "label": "Drive trim",
+          "target": {
+            "Param": {
+              "id": 4,
+              "param": "trim_db"
+            }
+          }
+        },
+        "7": {
+          "label": "Tone",
+          "target": {
+            "Param": {
+              "id": 5,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "8": {
+          "label": "Resonance",
+          "target": {
+            "Param": {
+              "id": 5,
+              "param": "resonance"
+            }
+          }
+        },
+        "9": {
+          "label": "Trim",
+          "target": {
+            "Param": {
+              "id": 6,
+              "param": "gain_db"
+            }
+          }
+        }
+      },
+      "next_interface": 11,
+      "panel": {
+        "width": 570.0,
+        "placements": {
+          "1": {
+            "kind": "jack",
+            "x": 8.0,
+            "y": 64.0,
+            "width": 78.0,
+            "height": 58.0
+          },
+          "2": {
+            "kind": "jack",
+            "x": 246.0,
+            "y": 64.0,
+            "width": 110.0,
+            "height": 58.0
+          },
+          "3": {
+            "kind": "jack",
+            "x": 364.0,
+            "y": 64.0,
+            "width": 110.0,
+            "height": 58.0
+          },
+          "4": {
+            "kind": "jack",
+            "x": 482.0,
+            "y": 64.0,
+            "width": 78.0,
+            "height": 58.0
+          },
+          "5": {
+            "kind": "knob",
+            "x": 8.0,
+            "y": 150.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "6": {
+            "kind": "knob",
+            "x": 80.0,
+            "y": 150.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "7": {
+            "kind": "knob",
+            "x": 168.0,
+            "y": 150.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "8": {
+            "kind": "knob",
+            "x": 240.0,
+            "y": 150.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "9": {
+            "kind": "knob",
+            "x": 384.0,
+            "y": 150.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "10": {
+            "kind": "display",
+            "x": 96.0,
+            "y": 64.0,
+            "width": 142.0,
+            "height": 60.0,
+            "source": {
+              "module": {
+                "id": 5,
+                "action": null
+              }
+            },
+            "label": "Tone"
+          }
+        },
+        "light": null,
+        "dark": null
+      }
+    },
+    "2": {
+      "name": "Space",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "kabl.space",
+        "version": 1
+      },
+      "parent": null,
+      "members": [
+        8,
+        9,
+        10
+      ],
+      "pos": {
+        "x": 784.0,
+        "y": 320.0
+      },
+      "ports": {
+        "1": {
+          "label": "In",
+          "target": {
+            "Module": {
+              "id": 10,
+              "port": "in"
+            }
+          }
+        },
+        "2": {
+          "label": "Clock",
+          "target": {
+            "Module": {
+              "id": 8,
+              "port": "clock"
+            }
+          }
+        },
+        "3": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 9,
+              "port": "out"
+            }
+          }
+        },
+        "4": {
+          "label": "Echo mod",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "mix"
+            }
+          }
+        },
+        "5": {
+          "label": "Room mod",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "mix"
+            }
+          }
+        },
+        "6": {
+          "label": "Decay mod",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "decay_s"
+            }
+          }
+        },
+        "7": {
+          "label": "Feedback mod",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "feedback"
+            }
+          }
+        }
+      },
+      "controls": {
+        "8": {
+          "label": "Echo",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "mix"
+            }
+          }
+        },
+        "9": {
+          "label": "Time",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "time_ms"
+            }
+          }
+        },
+        "10": {
+          "label": "Sync",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "sync"
+            }
+          }
+        },
+        "11": {
+          "label": "Feedback",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "feedback"
+            }
+          }
+        },
+        "12": {
+          "label": "Tone",
+          "target": {
+            "Param": {
+              "id": 8,
+              "param": "tone_hz"
+            }
+          }
+        },
+        "13": {
+          "label": "Room",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "mix"
+            }
+          }
+        },
+        "14": {
+          "label": "Decay",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "decay_s"
+            }
+          }
+        },
+        "15": {
+          "label": "Damp",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "damp_hz"
+            }
+          }
+        },
+        "16": {
+          "label": "Width",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "width"
+            }
+          }
+        },
+        "17": {
+          "label": "Predelay",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "predelay_ms"
+            }
+          }
+        }
+      },
+      "next_interface": 18,
+      "panel": {
+        "width": 720.0,
+        "placements": {
+          "1": {
+            "kind": "jack",
+            "x": 448.0,
+            "y": 64.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "2": {
+            "kind": "jack",
+            "x": 448.0,
+            "y": 124.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "3": {
+            "kind": "jack",
+            "x": 584.0,
+            "y": 64.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "4": {
+            "kind": "jack",
+            "x": 448.0,
+            "y": 184.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "5": {
+            "kind": "jack",
+            "x": 448.0,
+            "y": 244.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "6": {
+            "kind": "jack",
+            "x": 584.0,
+            "y": 184.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "7": {
+            "kind": "jack",
+            "x": 584.0,
+            "y": 124.0,
+            "width": 128.0,
+            "height": 58.0
+          },
+          "8": {
+            "kind": "knob",
+            "x": 8.0,
+            "y": 64.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "9": {
+            "kind": "knob",
+            "x": 86.0,
+            "y": 64.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "10": {
+            "kind": "selector",
+            "x": 164.0,
+            "y": 64.0,
+            "width": 110.0,
+            "height": 110.0
+          },
+          "11": {
+            "kind": "knob",
+            "x": 282.0,
+            "y": 64.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "12": {
+            "kind": "knob",
+            "x": 360.0,
+            "y": 64.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "13": {
+            "kind": "knob",
+            "x": 8.0,
+            "y": 180.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "14": {
+            "kind": "knob",
+            "x": 86.0,
+            "y": 180.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "15": {
+            "kind": "knob",
+            "x": 164.0,
+            "y": 180.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "16": {
+            "kind": "knob",
+            "x": 242.0,
+            "y": 180.0,
+            "width": 70.0,
+            "height": 110.0
+          },
+          "17": {
+            "kind": "knob",
+            "x": 320.0,
+            "y": 180.0,
+            "width": 70.0,
+            "height": 110.0
+          }
+        },
+        "light": null,
+        "dark": null
+      }
+    }
+  },
   "modules": {
     "1": {
       "kind": "macro",

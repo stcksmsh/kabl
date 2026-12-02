@@ -1,0 +1,264 @@
+{
+  "schema": 3,
+  "root": 1,
+  "patch": {
+    "composites": {
+      "1": {
+        "name": "Tone Stage",
+        "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+        "definition": {
+          "id": "kabl.tone-stage",
+          "version": 1
+        },
+        "parent": null,
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "pos": {
+          "x": 24.0,
+          "y": 20.0
+        },
+        "ports": {
+          "1": {
+            "label": "In",
+            "target": {
+              "Module": {
+                "id": 1,
+                "port": "in"
+              }
+            }
+          },
+          "2": {
+            "label": "Cutoff mod",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "cutoff_hz"
+              }
+            }
+          },
+          "3": {
+            "label": "Trim mod",
+            "target": {
+              "Param": {
+                "id": 3,
+                "param": "gain_db"
+              }
+            }
+          },
+          "4": {
+            "label": "Out",
+            "target": {
+              "Module": {
+                "id": 3,
+                "port": "out"
+              }
+            }
+          }
+        },
+        "controls": {
+          "5": {
+            "label": "Drive",
+            "target": {
+              "Param": {
+                "id": 1,
+                "param": "drive_db"
+              }
+            }
+          },
+          "6": {
+            "label": "Drive trim",
+            "target": {
+              "Param": {
+                "id": 1,
+                "param": "trim_db"
+              }
+            }
+          },
+          "7": {
+            "label": "Tone",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "cutoff_hz"
+              }
+            }
+          },
+          "8": {
+            "label": "Resonance",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "resonance"
+              }
+            }
+          },
+          "9": {
+            "label": "Trim",
+            "target": {
+              "Param": {
+                "id": 3,
+                "param": "gain_db"
+              }
+            }
+          }
+        },
+        "next_interface": 11,
+        "panel": {
+          "width": 570.0,
+          "placements": {
+            "1": {
+              "kind": "jack",
+              "x": 8.0,
+              "y": 64.0,
+              "width": 78.0,
+              "height": 58.0
+            },
+            "2": {
+              "kind": "jack",
+              "x": 246.0,
+              "y": 64.0,
+              "width": 110.0,
+              "height": 58.0
+            },
+            "3": {
+              "kind": "jack",
+              "x": 364.0,
+              "y": 64.0,
+              "width": 110.0,
+              "height": 58.0
+            },
+            "4": {
+              "kind": "jack",
+              "x": 482.0,
+              "y": 64.0,
+              "width": 78.0,
+              "height": 58.0
+            },
+            "5": {
+              "kind": "knob",
+              "x": 8.0,
+              "y": 150.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "6": {
+              "kind": "knob",
+              "x": 80.0,
+              "y": 150.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "7": {
+              "kind": "knob",
+              "x": 168.0,
+              "y": 150.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "8": {
+              "kind": "knob",
+              "x": 240.0,
+              "y": 150.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "9": {
+              "kind": "knob",
+              "x": 384.0,
+              "y": 150.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "10": {
+              "kind": "display",
+              "x": 96.0,
+              "y": 64.0,
+              "width": 142.0,
+              "height": 60.0,
+              "source": {
+                "module": {
+                  "id": 2,
+                  "action": null
+                }
+              },
+              "label": "Tone"
+            }
+          },
+          "light": null,
+          "dark": null
+        }
+      }
+    },
+    "modules": {
+      "1": {
+        "kind": "drive",
+        "pos": {
+          "x": 24.0,
+          "y": 20.0
+        },
+        "params": {
+          "drive_db": 6.0,
+          "trim_db": -2.0
+        }
+      },
+      "2": {
+        "kind": "filter.ladder",
+        "pos": {
+          "x": 214.0,
+          "y": 20.0
+        },
+        "params": {
+          "cutoff_hz": 3200.0,
+          "resonance": 0.2
+        }
+      },
+      "3": {
+        "kind": "gain",
+        "pos": {
+          "x": 404.0,
+          "y": 20.0
+        },
+        "params": {
+          "gain_db": 0.0
+        }
+      }
+    },
+    "cables": {
+      "1": {
+        "from": {
+          "Module": {
+            "id": 1,
+            "port": "out"
+          }
+        },
+        "to": {
+          "Module": {
+            "id": 2,
+            "port": "in"
+          }
+        },
+        "params": {},
+        "steps": []
+      },
+      "2": {
+        "from": {
+          "Module": {
+            "id": 2,
+            "port": "out"
+          }
+        },
+        "to": {
+          "Module": {
+            "id": 3,
+            "port": "in"
+          }
+        },
+        "params": {},
+        "steps": []
+      }
+    }
+  }
+}

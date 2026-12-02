@@ -94,6 +94,7 @@ fn exposure(label: &str, mut targets: Vec<PortRef>) -> Exposure {
         label: label.into(),
         target,
         also: targets,
+        mapping: None,
     }
 }
 

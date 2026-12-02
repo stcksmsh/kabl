@@ -4,7 +4,7 @@
 //! library entries.
 //!
 //! ```sh
-//! cargo run -p kabl-tools --example presets_keys_pluck -- write patches
+//! cargo run -p kabl-tools --example presets_keys_pluck -- write patches [slug ...]
 //! cargo run --release -p kabl-tools --example presets_keys_pluck -- clips patches out_dir [group]
 //! cargo run --release -p kabl-tools --example presets_keys_pluck -- levels patches [slug]
 //! ```
@@ -13,6 +13,13 @@
 //! tone, m2 the harmonic intensity, m3 the space, m4 what defines the sound, on CC 20-23);
 //! echo and room mixes are 0 on the module and driven by m3, so the stored value is the baked-in
 //! wet amount and m3 at 0 is dry.
+//!
+//! A migrated patch (`migration`, docs/composites/MIGRATION.md) is the flat build with factory
+//! composite instances appended.
+
+#[path = "composite_gen/groove.rs"]
+pub(crate) mod migration;
+use migration::{clip, log_jsonl, migrated, preset};
 
 use std::path::Path;
 
@@ -548,7 +555,7 @@ fn comp(bpm: f32, vel: u8, chords: &[(f32, f32, &[u8])]) -> Vec<Hit> {
         .collect()
 }
 
-struct Preset {
+pub(crate) struct Preset {
     slug: &'static str,
     name: &'static str,
     category: &'static str,
@@ -682,17 +689,29 @@ fn level(state: &kabl_core::PatchState) -> (f64, f64) {
     (db(peak), db((sum / n.max(1) as f64).sqrt()))
 }
 
+#[cfg(not(test))]
 fn main() {
-    let args: Vec<String> = std::env::args().collect();
+    run(&std::env::args().collect::<Vec<_>>());
+}
+
+/// The command line, `args[0]` being the program: also what the migration test runs to write
+/// a patch.
+pub(crate) fn run(args: &[String]) {
     match args.get(1).map(String::as_str) {
         Some("write") => {
+            // write <patches> [slug ...]; an unknown slug panics instead of writing nothing.
+            let slugs = args.get(3..).unwrap_or_default();
+            slugs.iter().for_each(|s| _ = preset(s));
             for p in presets() {
-                let mut rack = (p.build)();
-                rack.trim(level_trim(p.slug));
+                if !slugs.is_empty() && !slugs.iter().any(|s| s == p.slug) {
+                    continue;
+                }
+                let log = migrated(p.slug);
                 let dir = Path::new(&args[2]).join("presets").join(p.slug);
                 let _ = std::fs::remove_dir_all(&dir);
-                kabl_core::save(&dir, rack.e.log()).expect("save");
-                let (keys, sequence) = Meta::play_of(rack.e.state());
+                kabl_core::save(&dir, &log).expect("save");
+                std::fs::write(dir.join("log.jsonl"), log_jsonl(&log)).expect("log.jsonl");
+                let (keys, sequence) = Meta::play_of(log.state());
                 let meta = Meta {
                     name: p.name.into(),
                     category: p.category.into(),
@@ -720,8 +739,8 @@ fn main() {
             {
                 let log = kabl_core::load(&Path::new(&args[2]).join("presets").join(p.slug))
                     .expect("load patch");
-                let (l, r) = render(log.state(), &(p.phrase)(), p.secs);
-                let (l2, _) = render(log.state(), &(p.phrase)(), p.secs);
+                let (l, r) = clip(p.slug, log.state());
+                let (l2, _) = clip(p.slug, log.state());
                 assert_eq!(l, l2, "{}: render is deterministic", p.slug);
                 write_wav(&out.join(format!("{}.wav", p.slug)), &l, &r);
                 let peak = l.iter().chain(&r).fold(0.0f32, |m, s| m.max(s.abs()));

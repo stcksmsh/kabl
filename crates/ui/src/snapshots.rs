@@ -70,8 +70,20 @@ pub fn recall(editor: &mut PatchEditor, view: &mut UiState, id: CompositeId, sna
             _ => v,
         }
         .clamp(p.min, p.max);
-        if to.to_bits() != now.to_bits() {
-            ops.push(Op::SetParam { target, value: to });
+        // A mapped control holds its first target's value, exactly; the others follow it.
+        let mut writes = match &e.mapping {
+            Some(m) => {
+                let shown = m.display.at(m.scales[0].position(to));
+                crate::perform::mapped_writes(&before, e, shown)
+            }
+            None => Vec::new(),
+        };
+        writes.retain(|(t, ..)| *t != target);
+        writes.push((target, now, to));
+        for (target, now, to) in writes {
+            if to.to_bits() != now.to_bits() {
+                ops.push(Op::SetParam { target, value: to });
+            }
         }
     }
     if ops.is_empty() {

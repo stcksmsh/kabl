@@ -332,7 +332,31 @@ impl PatchState {
                 self.labels.remove(id);
                 for c in self.composites.values_mut() {
                     c.members.remove(id);
-                    c.controls.retain(|_, e| e.target.module_id() != Some(*id));
+                    let mut moved = Vec::new();
+                    c.controls.retain(|&key, e| {
+                        let first = |e: &crate::Exposure| {
+                            e.mapping.as_ref().and_then(|m| m.scales.first().copied())
+                        };
+                        let (old, from) = (e.target.clone(), first(e));
+                        let live = e.retain_targets(|t| t.module_id() != Some(*id));
+                        if let (true, Some(from), Some(to)) =
+                            (live && e.target != old, from, first(e))
+                        {
+                            moved.push((key, from, to));
+                        }
+                        live
+                    });
+                    // Snapshots hold the first target's value: one whose first target went
+                    // now holds the new first target's value at the same position (the start
+                    // when the old value is off its scale's curve, as the control shows it).
+                    for (key, from, to) in moved {
+                        for s in &mut c.snapshots {
+                            if let Some(v) = s.values.get_mut(&key) {
+                                let t = from.position(*v);
+                                *v = to.at(if t.is_finite() { t } else { 0.0 });
+                            }
+                        }
+                    }
                     c.ports
                         .retain(|_, e| e.retain_targets(|t| t.module_id() != Some(*id)));
                     if let Some(panel) = &mut c.panel {

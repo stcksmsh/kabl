@@ -6,6 +6,8 @@
 //!
 //! Files: `OUT/<scene>__<dark|light>__<W>x<H>.png`. `theme` is a theme id (default
 //! `kabl.line_solid`; `kabl.satin` for a before/after). Silent: no audio device is opened.
+//! `KABL_CAPTURE_PATCH=DIR` (or a `.kabl` file) captures that patch, named in the header as its
+//! metadata names it; with it, the `patch-face` scene opens composite `KABL_CAPTURE_FACE=ID`.
 //! `KABL_CAPTURE_CABLES=signal|neutral|contrast|modulation` sets the "Cable colours" setting.
 use eframe::egui;
 use egui::{Pos2, Rect};
@@ -15,8 +17,13 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 91] = [
+const SCENES: [&str; 108] = [
     "rack",
+    "patch-face",
+    "composites",
+    "composites-search",
+    "dlg-rename-composite",
+    "dlg-delete-composite",
     "perform",
     "sounds",
     "sounds-preview",
@@ -101,6 +108,18 @@ const SCENES: [&str; 91] = [
     "analog-voice-face",
     "analog-voice-design",
     "analog-voice-design-env",
+    "tone-stage-rack",
+    "tone-stage-face",
+    "tone-stage-design",
+    "amp-env-rack",
+    "amp-env-face",
+    "amp-env-design",
+    "dual-osc-rack",
+    "dual-osc-face",
+    "dual-osc-design",
+    "stereo-sum-rack",
+    "stereo-sum-face",
+    "stereo-sum-design",
     "face-compact",
     "face-compact-open",
     "design-page-fold",
@@ -164,6 +183,191 @@ use scene::factory_patch;
 
 fn patches() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../patches")
+}
+
+/// The `KABL_CAPTURE_PATCH` patch's browser metadata (`sound.toml`, or a `.kabl` file's metadata
+/// frame), so the header names the patch captured.
+fn capture_meta(path: &std::path::Path) -> kabl_ui::library::Meta {
+    let text = if path.extension().is_some_and(|e| e == "kabl") {
+        kabl_core::format::load_kabl_meta(path)
+            .expect("capture patch")
+            .1
+    } else {
+        // Example patches have no sound.toml: they are named after their folder below.
+        let file = path.join(kabl_ui::library::META_FILE);
+        file.exists()
+            .then(|| std::fs::read_to_string(file).expect("capture patch metadata"))
+    };
+    let mut meta: kabl_ui::library::Meta = match text {
+        Some(t) => toml::from_str(&t).expect("capture patch metadata"),
+        None => Default::default(),
+    };
+    if meta.name.trim().is_empty() {
+        meta.name = path.file_stem().unwrap().to_string_lossy().into_owned();
+    }
+    meta
+}
+
+/// A 110 Hz saw into the factory Tone Stage into the output, left to right along one row, so
+/// the cables run into In at the face's left and out of Out at its right.
+fn tone_stage_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let osc = e.add_module("osc.va", Vec2 { x: 24.0, y: 20.0 });
+    e.set_param(osc, "waveform", 2.0);
+    e.set_param(osc, "base_hz", 110.0);
+    let out = e.add_module("out", Vec2 { x: 650.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.tone-stage" && f.definition.version == 1)
+        .expect("kabl.tone-stage v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 210.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Tone Stage")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (i, o) = (port(&e, "In"), port(&e, "Out"));
+    e.connect(jack(osc, "out"), i);
+    e.connect(o, jack(out, "in"));
+    e
+}
+
+/// A 110 Hz saw and a clock at 120 BPM into the factory Amp Env (the saw on In, the clock's gate
+/// on Gate) into the output, so the cables run into In and Gate at the face's left and out of Out
+/// at its right.
+fn amp_env_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let osc = e.add_module("osc.va", Vec2 { x: 24.0, y: 20.0 });
+    e.set_param(osc, "waveform", 2.0);
+    e.set_param(osc, "base_hz", 110.0);
+    let clock = e.add_module("clock", Vec2 { x: 24.0, y: 420.0 });
+    e.set_param(clock, "bpm", 120.0);
+    let out = e.add_module("out", Vec2 { x: 650.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.amp-env" && f.definition.version == 1)
+        .expect("kabl.amp-env v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 210.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Amp Env")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (i, g, o) = (port(&e, "In"), port(&e, "Gate"), port(&e, "Out"));
+    e.connect(jack(osc, "out"), i);
+    e.connect(jack(clock, "gate"), g);
+    e.connect(o, jack(out, "in"));
+    e
+}
+
+/// A MIDI input's pitch into the factory Dual Osc's Pitch (both oscillators) and its Out into
+/// the output, so the cables run into Pitch at the face's left and out of Out at its right.
+fn dual_osc_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let keys = e.add_module("midi.in", Vec2 { x: 24.0, y: 20.0 });
+    let out = e.add_module("out", Vec2 { x: 650.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.dual-osc" && f.definition.version == 1)
+        .expect("kabl.dual-osc v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 210.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Dual Osc")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (p, o) = (port(&e, "Pitch"), port(&e, "Out"));
+    composites::connect(&mut e, &Default::default(), jack(keys, "pitch"), p);
+    e.connect(o, jack(out, "in"));
+    e
+}
+
+/// A saw into a reverb into the factory Stereo Sum's In (the return) and the same saw on its Dry
+/// In, its Out into the output: the card right after a reverb with a dry part, as in the
+/// factory patches.
+fn stereo_sum_patch() -> PatchEditor {
+    use kabl_core::{PortRef, Vec2};
+    use kabl_ui::composites;
+    let mut e = PatchEditor::new();
+    let saw = e.add_module("osc.va", Vec2 { x: 24.0, y: 20.0 });
+    e.set_param(saw, "waveform", 2.0);
+    e.set_param(saw, "base_hz", 110.0);
+    let verb = e.add_module("reverb", Vec2 { x: 24.0, y: 420.0 });
+    let out = e.add_module("out", Vec2 { x: 760.0, y: 20.0 });
+    let bank = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../composites");
+    let entry = composites::factory_entries(&bank)
+        .into_iter()
+        .find(|f| f.definition.id == "kabl.stereo-sum" && f.definition.version == 1)
+        .expect("kabl.stereo-sum v1 is in the bank");
+    let pkg = composites::read_factory(&entry).expect("read the definition");
+    let id = composites::insert(&mut e, &pkg).expect("insert the composite");
+    let mut c = e.state().composites[&id].clone();
+    c.pos = Vec2 { x: 330.0, y: 20.0 };
+    composites::set(&mut e, id, c).expect("move the composite");
+    let port = |e: &PatchEditor, label: &str| {
+        e.state().composites[&id]
+            .ports
+            .values()
+            .find(|x| x.label == label)
+            .expect("a port of Stereo Sum")
+            .target
+            .clone()
+    };
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let (i, d, o) = (port(&e, "In"), port(&e, "Dry In"), port(&e, "Out"));
+    e.connect(jack(saw, "out"), jack(verb, "in"));
+    e.connect(jack(verb, "out"), i);
+    composites::connect(&mut e, &Default::default(), jack(saw, "out"), d);
+    e.connect(o, jack(out, "in"));
+    e
 }
 
 /// The Perform mockup as a patch: a clock, four macros (Bite, Wash, Drive, Space on CC 20 to 23,
@@ -342,6 +546,10 @@ impl App {
             Err(_) if j.scene.starts_with("drum-kit") => factory_patch("drum-kit"),
             Err(_) if j.scene.starts_with("glue-bus") => factory_patch("glue-bus"),
             Err(_) if j.scene.starts_with("analog-voice") => factory_patch("analog-voice"),
+            Err(_) if j.scene.starts_with("tone-stage") => tone_stage_patch(),
+            Err(_) if j.scene.starts_with("amp-env") => amp_env_patch(),
+            Err(_) if j.scene.starts_with("dual-osc") => dual_osc_patch(),
+            Err(_) if j.scene.starts_with("stereo-sum") => stereo_sum_patch(),
             Err(_) if j.scene.starts_with("sequenced-part-sub") => {
                 factory_patch("sequenced-part-sub")
             }
@@ -393,14 +601,62 @@ impl App {
             ui.browser.filter = kabl_ui::browser::Filter::Factory;
             ui.browser.category = Some("Groove".into());
         }
+        let meta = std::env::var("KABL_CAPTURE_PATCH")
+            .map(|d| capture_meta(std::path::Path::new(&d)))
+            .unwrap_or_else(|_| kabl_ui::library::Meta {
+                name: "Acid Line".into(),
+                category: "Bass".into(),
+                ..Default::default()
+            });
         let mut doc = kabl_ui::browser::Doc::new(
-            "Acid Line",
+            &meta.name,
             kabl_ui::browser::DocOrigin::Library("factory:acid-line".into()),
             self.editor.state(),
         );
-        doc.meta.category = "Bass".into();
+        doc.meta.category = meta.category;
         ui.doc = Some(doc);
         ui.browser_open = j.scene == "sounds" || j.scene == "sounds-preview";
+        if j.scene.contains("composite") {
+            // Two of the user's own composites: copies of factory Space and Glue Bus under user
+            // ids and names, as publish would write them.
+            let bank = kabl_ui::composites::find_factory_bank().expect("factory composites");
+            for (name, id, title) in [
+                ("space", "kabl-1-1-1", "Wide Room"),
+                ("glue-bus", "kabl-1-1-2", "Drum Glue"),
+            ] {
+                let entry = kabl_ui::composites::factory_entries(&bank)
+                    .into_iter()
+                    .find(|e| e.definition.id == format!("kabl.{name}"))
+                    .unwrap();
+                let mut pkg = kabl_ui::composites::read_factory(&entry).unwrap();
+                let root = pkg.patch.composites.get_mut(&pkg.root).unwrap();
+                root.definition.id = id.into();
+                root.name = title.into();
+                let dir = self._user.path().join("composites").join(id);
+                std::fs::create_dir_all(&dir).unwrap();
+                std::fs::write(dir.join("v1.json"), serde_json::to_vec(&pkg).unwrap()).unwrap();
+            }
+            kabl_ui::browser::show_composites(&mut ui);
+            ui.browser.composite = Some("kabl-1-1-1".into());
+            if j.scene == "composites-search" {
+                ui.browser.query = "delay".into();
+                ui.browser.composite = Some("kabl.space".into());
+            }
+            let dialog = match j.scene {
+                "dlg-rename-composite" => Some(kabl_ui::browser::Dialog::RenameComposite {
+                    id: "kabl-1-1-1".into(),
+                    name: "Wide Room".into(),
+                    error: None,
+                }),
+                "dlg-delete-composite" => Some(kabl_ui::browser::Dialog::DeleteComposite {
+                    id: "kabl-1-1-1".into(),
+                    name: "Wide Room".into(),
+                    error: None,
+                }),
+                _ => None,
+            };
+            ui.browser.dialog = dialog;
+        }
         // Lesson 00 on the Start card, one scene per step, over the start patch as a fresh
         // profile opens it; Stop pressed; and no audio output.
         if let Some(step) = match j.scene {
@@ -1653,13 +1909,18 @@ impl eframe::App for App {
             };
             self.ui.pan = egui::vec2(-860.0, -240.0) * self.ui.zoom;
         }
-        // The Drum Kit, Sequenced Part, Glue Bus and Analog Voice faces at zoom 1, at the top
-        // left; their design pages. Glue Bus is the last card of its scene.
+        // The Drum Kit, Sequenced Part, Glue Bus, Analog Voice, Tone Stage, Amp Env, Dual Osc and
+        // Stereo Sum faces at zoom 1, at the top left; their design pages. Glue Bus is the last
+        // card of its scene.
         let glue = scene.starts_with("glue-bus");
         let factory = scene.starts_with("drum-kit")
             || scene.starts_with("sequenced-part")
             || glue
-            || scene.starts_with("analog-voice");
+            || scene.starts_with("analog-voice")
+            || scene.starts_with("tone-stage")
+            || scene.starts_with("amp-env")
+            || scene.starts_with("dual-osc")
+            || scene.starts_with("stereo-sum");
         if self.f == 6 && factory && scene.ends_with("-face") {
             self.ui.zoom = 1.0;
             self.ui.drawer_open = false;
@@ -1667,6 +1928,34 @@ impl eframe::App for App {
             // Glue Bus's rack row, under Drum Kit's, starts 370 points further down.
             if glue {
                 self.ui.pan = egui::vec2(0.0, -370.0);
+            }
+        }
+        // "patch-face": composite KABL_CAPTURE_FACE of the loaded patch, opened, its whole card
+        // inside the rack viewport with a margin; zoom 1 unless the card does not fit there.
+        if scene == "patch-face" {
+            let id: kabl_core::CompositeId = std::env::var("KABL_CAPTURE_FACE")
+                .expect("patch-face needs KABL_CAPTURE_FACE")
+                .parse()
+                .expect("KABL_CAPTURE_FACE is a composite id");
+            if self.f == 6 {
+                self.ui.zoom = 1.0;
+                self.ui.drawer_open = false;
+                self.ui.pan = egui::Vec2::ZERO;
+                self.ui.expanded_composites = [id].into();
+            }
+            let view = self.ui.rack_canvas().shrink(24.0);
+            let key = format!("composite:{id}:body");
+            if self.f == 8 {
+                let card = self.ui.hits[&key];
+                let fit = (view.width() / card.width()).min(view.height() / card.height());
+                if fit < 1.0 {
+                    eprintln!("patch-face: composite {id} does not fit at zoom 1; zoom {fit:.2}");
+                    self.ui.zoom *= fit;
+                }
+            }
+            if self.f == 10 {
+                let card = self.ui.hits[&key];
+                self.ui.pan += view.min - card.min;
             }
         }
         if self.f == 6 && factory && scene.ends_with("-design") {
@@ -2099,6 +2388,10 @@ fn main() {
     }
     for scene in SCENES.iter().copied().filter(|_| !anim) {
         if want != "all" && !want.split(',').any(|w| w == scene) {
+            continue;
+        }
+        // It needs a patch and a composite id from the environment: only on request.
+        if want == "all" && scene == "patch-face" {
             continue;
         }
         for dark in [true, false] {

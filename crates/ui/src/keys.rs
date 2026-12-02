@@ -269,6 +269,140 @@ pub fn watch(ui_state: &mut UiState) {
     }
 }
 
+/// Which keys kabl uses, as of the end of a frame. A plugin window asks `keeps` as each key
+/// arrives, before kabl's next frame runs, so a key kabl uses stays with kabl and any other goes
+/// only to the host (Space to its transport, its shortcuts).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Owner {
+    /// A text field has focus: every key is kabl's.
+    text: bool,
+    /// A knob or a slider (a widget that drags) has focus: it takes the arrows. Any other
+    /// focused widget, such as a button, keeps no key: Tab, Space and Enter go to the host.
+    adjust: bool,
+    /// The computer keys play notes (`input`'s `free`).
+    notes: bool,
+    /// A opens the add-module menu (computer keys off, in the rack, whose toolbar has it).
+    add_menu: bool,
+    /// The sound list takes Up and Down (the Composites section has no keys).
+    browser_list: bool,
+    /// A browser row is selected: Enter loads it.
+    browser_row: bool,
+    /// A browser row is selected and the host is stopped: Space previews it. While the host
+    /// plays there is no preview, so Space goes to its transport.
+    preview: bool,
+    /// The design page is open: it takes the arrows, Delete and its own undo.
+    design: bool,
+    /// The rack's undo and redo are live.
+    undo: bool,
+    /// A menu with a Remove row is open and no widget has focus: Delete removes.
+    remove: bool,
+    /// Something Escape closes or cancels is open: a dialog, menu, toast, drag, Start card,
+    /// dock, panel or the design page.
+    escape: bool,
+    /// No browser dialog is open: Ctrl+S saves.
+    save: bool,
+}
+
+impl Owner {
+    pub fn of(ui_state: &UiState, ctx: &egui::Context) -> Self {
+        // What `input` and the add-module shortcut check: any focus but a knob's holds them.
+        let busy = crate::routing::wants_text_input(ctx);
+        let dialog = ui_state.browser.dialog.is_some();
+        let popup = egui::Popup::is_any_open(ctx);
+        let focus = ctx.memory(|m| m.focused());
+        // Only a widget known not to be a text field (a button, a knob) gives keys back: focus
+        // on a widget egui has no response for yet could be one that takes typing.
+        let text = busy
+            && (ctx.text_edit_focused() || focus.and_then(|id| ctx.read_response(id)).is_none());
+        let focused = focus.is_some();
+        let adjust = focus
+            .and_then(|id| ctx.read_response(id))
+            .is_some_and(|r| r.sense.senses_drag());
+        let browser_list = ui_state.browser_open
+            && ui_state.browser.filter != crate::browser::Filter::Composites
+            && !dialog
+            && !focused;
+        let design = ui_state.panels.page.is_some();
+        let escape = dialog
+            || popup
+            || design
+            || ui_state.toasts.iter().any(|t| t.leaving.is_none())
+            || ui_state.moving.is_some()
+            || ui_state.drag.is_some()
+            || ctx.dragged_id().is_some()
+            || ui_state.choose.is_some()
+            || ui_state.learn.is_some()
+            || ui_state.knob_setup.is_some()
+            || ui_state.explain.is_open()
+            || ui_state
+                .lessons
+                .active
+                .as_ref()
+                .is_some_and(|a| crate::lessons::all()[a.lesson].card)
+            || ui_state.tables.module.is_some()
+            || ui_state.renaming.is_some();
+        let browser_row = browser_list && ui_state.browser.selected.is_some();
+        Owner {
+            text,
+            adjust,
+            notes: ui_state.keys.computer && !dialog && !busy && !popup,
+            add_menu: !ui_state.keys.computer
+                && !busy
+                && !ui_state.browser_open
+                && !ui_state.perform_open,
+            browser_list,
+            browser_row,
+            preview: browser_row && !ui_state.host_playing,
+            design,
+            undo: !dialog && ui_state.moving.is_none(),
+            remove: ui_state.remove_row && !focused,
+            escape,
+            save: !dialog,
+        }
+    }
+
+    /// Whether kabl uses `key` (`None`: a key egui has no name for) with `modifiers` held.
+    pub fn keeps(&self, key: Option<Key>, modifiers: egui::Modifiers) -> bool {
+        if self.text {
+            return true;
+        }
+        let Some(key) = key else {
+            return false;
+        };
+        let plain = modifiers.is_none();
+        let arrow = matches!(
+            key,
+            Key::ArrowLeft | Key::ArrowRight | Key::ArrowUp | Key::ArrowDown
+        );
+        if arrow && (plain || modifiers == egui::Modifiers::SHIFT) && self.adjust {
+            return true;
+        }
+        if modifiers.command && !modifiers.alt {
+            return match key {
+                Key::Z => self.undo || self.design,
+                Key::Y => !modifiers.shift && (self.undo || self.design),
+                Key::S => !modifiers.shift && self.save,
+                _ => false,
+            };
+        }
+        if !plain {
+            return false;
+        }
+        let note = matches!(key, Key::Z | Key::X) || LAYOUT.iter().any(|&(k, _)| k == key);
+        match key {
+            _ if note && self.notes => true,
+            Key::A => self.add_menu,
+            Key::Escape => self.escape,
+            Key::Space => self.preview,
+            Key::Enter => self.browser_row,
+            Key::ArrowUp | Key::ArrowDown => self.browser_list || self.design,
+            Key::ArrowLeft | Key::ArrowRight => self.design,
+            Key::Delete => self.design || self.remove,
+            _ => false,
+        }
+    }
+}
+
 fn is_black(note: u8) -> bool {
     matches!(note % 12, 1 | 3 | 6 | 8 | 10)
 }

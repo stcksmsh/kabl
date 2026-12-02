@@ -16,7 +16,8 @@
 
 use std::collections::{BTreeMap, HashMap};
 
-use kabl_core::{ModuleId, ParamTarget, PatchState};
+use kabl_core::composite::{Curve, Mapping};
+use kabl_core::{Exposure, ModuleId, ParamTarget, PatchState};
 use kabl_modules::builtins::{Transport, MACROS, MACRO_INFO};
 use kabl_modules::{registry, ParamInfo, Taper};
 
@@ -715,6 +716,117 @@ pub(crate) fn param_editor(
         };
         let continuing = resp.dragged() && !resp.drag_started();
         editor.set_param_gesture(target, value, !continuing);
+    }
+}
+
+/// The editor of composite control `e` (a rack card or the fallback sheet): through its
+/// mapping when it has one, else `param_editor` on its param. A route amount has its own.
+pub(crate) fn control_editor(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut egui::Ui,
+    e: &Exposure,
+    hit: Option<String>,
+) {
+    let Some(m) = &e.mapping else {
+        if let Some((ParamTarget::Module { id, .. }, _, p)) =
+            crate::snapshots::control(editor.state(), &e.target)
+        {
+            param_editor(editor, ui_state, ui, id, p, false, hit);
+        }
+        return;
+    };
+    let Some((shown, _)) = mapped_shown(editor.state(), e) else {
+        return;
+    };
+    let mut value = shown;
+    let (lo, hi) = (
+        m.display.lo.min(m.display.hi),
+        m.display.lo.max(m.display.hi),
+    );
+    // `Edits`: a stored value outside the range shows as it is until the user moves it.
+    let resp = ui.add(
+        egui::Slider::new(&mut value, lo..=hi)
+            .logarithmic(m.display.curve == Curve::Exponential && lo > 0.0)
+            .clamping(egui::SliderClamping::Edits)
+            .custom_formatter(|v, _| fmt_mapped(m, v as f32))
+            .custom_parser(|t| {
+                t.trim()
+                    .trim_end_matches(m.unit.as_str())
+                    .trim()
+                    .parse()
+                    .ok()
+            }),
+    );
+    if let Some(h) = hit {
+        ui_state.record(h, resp.rect);
+    }
+    if resp.changed() && value != shown {
+        move_mapped(editor, e, value, !resp.dragged() || resp.drag_started());
+    }
+}
+
+/// Mapped control `e`'s display value, from its first target's stored value and unclamped,
+/// and that value's position on the mapping (for drawing; 0 where the curve cannot reach it).
+pub(crate) fn mapped_shown(state: &PatchState, e: &Exposure) -> Option<(f32, f32)> {
+    let m = e.mapping.as_ref()?;
+    let (_, v, _) = crate::snapshots::control(state, &e.target)?;
+    let t = m.scales.first()?.position(v);
+    Some(if t.is_finite() {
+        (m.display.at(t), t)
+    } else {
+        (m.display.lo, 0.0)
+    })
+}
+
+/// A mapped value with its unit, to a precision that fits the display range.
+pub(crate) fn fmt_mapped(m: &Mapping, v: f32) -> String {
+    let span = (m.display.hi - m.display.lo).abs();
+    let digits = if span >= 100.0 {
+        0
+    } else if span >= 10.0 {
+        1
+    } else {
+        2
+    };
+    if m.unit.is_empty() {
+        format!("{v:.digits$}")
+    } else {
+        format!("{v:.digits$} {}", m.unit)
+    }
+}
+
+/// What moving mapped control `e` to display value `shown` writes, as (target, value now,
+/// new value): each target its own scaled value, kept in its param's range and on a whole
+/// option when stepped. A value the curve cannot reach is left out.
+pub(crate) fn mapped_writes(
+    state: &PatchState,
+    e: &Exposure,
+    shown: f32,
+) -> Vec<(ParamTarget, f32, f32)> {
+    e.moved_to(shown)
+        .unwrap_or_default()
+        .into_iter()
+        .zip(e.targets())
+        .filter_map(|((target, v), t)| {
+            let (_, now, p) = crate::snapshots::control(state, t)?;
+            let v = if p.taper == Taper::Stepped {
+                v.round()
+            } else {
+                v
+            }
+            .clamp(p.min, p.max);
+            v.is_finite().then_some((target, now, v))
+        })
+        .collect()
+}
+
+/// Moves mapped control `e` to display value `shown`: every target in one undo step, which
+/// `first` starts and later frames of the same gesture join.
+pub fn move_mapped(editor: &mut PatchEditor, e: &Exposure, shown: f32, first: bool) {
+    let writes = mapped_writes(editor.state(), e, shown);
+    for (k, (target, _, v)) in writes.into_iter().enumerate() {
+        editor.set_param_group(target, v, !first || k > 0);
     }
 }
 

@@ -67,6 +67,7 @@ fn wrap(log: &mut PatchLog, members: &[u64], control: bool) {
     let e = Exposure {
         label: "Env Amount".into(),
         also: vec![],
+        mapping: None,
         target: amount(),
     };
     let (mut ports, mut controls) = (BTreeMap::new(), BTreeMap::new());

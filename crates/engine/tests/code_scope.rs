@@ -198,6 +198,7 @@ fn a_composite_validates_against_its_own_blobs_interface() {
             Exposure {
                 label: "In".into(),
                 also: vec![],
+                mapping: None,
                 target: PortRef::Module {
                     id: 1,
                     port: "in".into(),
