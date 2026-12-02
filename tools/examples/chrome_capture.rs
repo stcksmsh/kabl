@@ -6,6 +6,8 @@
 //!
 //! Files: `OUT/<scene>__<dark|light>__<W>x<H>.png`. `theme` is a theme id (default
 //! `kabl.line_solid`; `kabl.satin` for a before/after). Silent: no audio device is opened.
+//! `KABL_CAPTURE_PATCH=DIR` (or a `.kabl` file) captures that patch, named in the header as its
+//! metadata names it; with it, the `patch-face` scene opens composite `KABL_CAPTURE_FACE=ID`.
 //! `KABL_CAPTURE_CABLES=signal|neutral|contrast|modulation` sets the "Cable colours" setting.
 use eframe::egui;
 use egui::{Pos2, Rect};
@@ -15,8 +17,9 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 107] = [
+const SCENES: [&str; 108] = [
     "rack",
+    "patch-face",
     "composites",
     "composites-search",
     "dlg-rename-composite",
@@ -180,6 +183,29 @@ use scene::factory_patch;
 
 fn patches() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../patches")
+}
+
+/// The `KABL_CAPTURE_PATCH` patch's browser metadata (`sound.toml`, or a `.kabl` file's metadata
+/// frame), so the header names the patch captured.
+fn capture_meta(path: &std::path::Path) -> kabl_ui::library::Meta {
+    let text = if path.extension().is_some_and(|e| e == "kabl") {
+        kabl_core::format::load_kabl_meta(path)
+            .expect("capture patch")
+            .1
+    } else {
+        // Example patches have no sound.toml: they are named after their folder below.
+        let file = path.join(kabl_ui::library::META_FILE);
+        file.exists()
+            .then(|| std::fs::read_to_string(file).expect("capture patch metadata"))
+    };
+    let mut meta: kabl_ui::library::Meta = match text {
+        Some(t) => toml::from_str(&t).expect("capture patch metadata"),
+        None => Default::default(),
+    };
+    if meta.name.trim().is_empty() {
+        meta.name = path.file_stem().unwrap().to_string_lossy().into_owned();
+    }
+    meta
 }
 
 /// A 110 Hz saw into the factory Tone Stage into the output, left to right along one row, so
@@ -575,12 +601,19 @@ impl App {
             ui.browser.filter = kabl_ui::browser::Filter::Factory;
             ui.browser.category = Some("Groove".into());
         }
+        let meta = std::env::var("KABL_CAPTURE_PATCH")
+            .map(|d| capture_meta(std::path::Path::new(&d)))
+            .unwrap_or_else(|_| kabl_ui::library::Meta {
+                name: "Acid Line".into(),
+                category: "Bass".into(),
+                ..Default::default()
+            });
         let mut doc = kabl_ui::browser::Doc::new(
-            "Acid Line",
+            &meta.name,
             kabl_ui::browser::DocOrigin::Library("factory:acid-line".into()),
             self.editor.state(),
         );
-        doc.meta.category = "Bass".into();
+        doc.meta.category = meta.category;
         ui.doc = Some(doc);
         ui.browser_open = j.scene == "sounds" || j.scene == "sounds-preview";
         if j.scene.contains("composite") {
@@ -1897,6 +1930,34 @@ impl eframe::App for App {
                 self.ui.pan = egui::vec2(0.0, -370.0);
             }
         }
+        // "patch-face": composite KABL_CAPTURE_FACE of the loaded patch, opened, its whole card
+        // inside the rack viewport with a margin; zoom 1 unless the card does not fit there.
+        if scene == "patch-face" {
+            let id: kabl_core::CompositeId = std::env::var("KABL_CAPTURE_FACE")
+                .expect("patch-face needs KABL_CAPTURE_FACE")
+                .parse()
+                .expect("KABL_CAPTURE_FACE is a composite id");
+            if self.f == 6 {
+                self.ui.zoom = 1.0;
+                self.ui.drawer_open = false;
+                self.ui.pan = egui::Vec2::ZERO;
+                self.ui.expanded_composites = [id].into();
+            }
+            let view = self.ui.rack_canvas().shrink(24.0);
+            let key = format!("composite:{id}:body");
+            if self.f == 8 {
+                let card = self.ui.hits[&key];
+                let fit = (view.width() / card.width()).min(view.height() / card.height());
+                if fit < 1.0 {
+                    eprintln!("patch-face: composite {id} does not fit at zoom 1; zoom {fit:.2}");
+                    self.ui.zoom *= fit;
+                }
+            }
+            if self.f == 10 {
+                let card = self.ui.hits[&key];
+                self.ui.pan += view.min - card.min;
+            }
+        }
         if self.f == 6 && factory && scene.ends_with("-design") {
             let (&id, c) = self.editor.state().composites.iter().next_back().unwrap();
             kabl_ui::panels::open(&mut self.ui, id, c);
@@ -2327,6 +2388,10 @@ fn main() {
     }
     for scene in SCENES.iter().copied().filter(|_| !anim) {
         if want != "all" && !want.split(',').any(|w| w == scene) {
+            continue;
+        }
+        // It needs a patch and a composite id from the environment: only on request.
+        if want == "all" && scene == "patch-face" {
             continue;
         }
         for dark in [true, false] {
