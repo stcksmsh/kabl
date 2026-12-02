@@ -53,6 +53,8 @@ fn a_lane_on_a_macro_completes_the_lesson_step_and_one_elsewhere_does_not() {
     assert!(c.view.devices.is_none(), "the plugin view");
     let m = c.editor.add_module("macro", kabl_core::Vec2::default());
     let delay = c.editor.add_module("delay", kabl_core::Vec2::default());
+    // A fresh instrument fills its slots with the default patch's macros: start from none.
+    c.lanes = Default::default();
     let step = on_lane_step(&mut c);
 
     lane_on(&mut c, delay, "mix");
