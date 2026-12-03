@@ -130,6 +130,58 @@ fn a_double_click_jumps_whatever_the_cues_length() {
 }
 
 #[test]
+fn a_double_click_arms_the_cues_sequencer_once() {
+    for timing in [Timing::Now, Timing::NextBar] {
+        let mut h = H::new();
+        let seq = *h
+            .editor
+            .state()
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "seq")
+            .unwrap()
+            .0;
+        cues::set_target(&mut h.editor, CUES, 3, seq, Some(1));
+        cues::set_timing(&mut h.editor, CUES, 3, timing);
+        h.frame();
+        h.press(3, 2);
+        // A launch arms (and restarts) every sequencer it names: only the first click names it.
+        let sent: Vec<_> =
+            h.ui.launches
+                .iter()
+                .map(|c| match c {
+                    Command::Launch(l) => {
+                        (l.targets[..l.count].to_vec(), l.macro_count, l.morph_pulses)
+                    }
+                    other => panic!("{other:?}"),
+                })
+                .collect();
+        assert_eq!(sent.len(), 2, "{timing:?}: {sent:?}");
+        assert_eq!(sent[0].0, [(seq, 1)], "{timing:?}: {sent:?}");
+        assert!(sent[0].2 > 0.0, "{timing:?}: {sent:?}");
+        assert!(sent[1].0.is_empty(), "{timing:?}: {sent:?}");
+        assert_eq!((sent[1].1, sent[1].2), (3, 0.0), "{timing:?}: {sent:?}");
+    }
+}
+
+#[test]
+fn scripted_renders_launch_at_the_stored_length() {
+    let h = H::new();
+    let mut out = Vec::new();
+    for n in [1, 2] {
+        cues::launch_stored(&mut out, h.editor.state(), CUES, n).unwrap();
+    }
+    let pulses: Vec<_> = out
+        .iter()
+        .map(|c| match c {
+            Command::Launch(l) => l.morph_pulses,
+            other => panic!("{other:?}"),
+        })
+        .collect();
+    assert_eq!(pulses, [0.0, 8.0 * cues::PULSES_PER_BEAT]);
+}
+
+#[test]
 fn the_jump_replaces_the_morph_its_first_click_started() {
     let mut h = H::new();
     // Launch at once, so the first click's morph is already running when the jump comes.

@@ -374,19 +374,37 @@ pub fn launch(
     id: ModuleId,
     n: usize,
 ) -> Result<(), String> {
-    launch_with(out, state, id, n, false)
+    launch_with(out, state, id, n, Morph::Click)
 }
 
-/// Queues the launch of cue `n` with no morph, as a double-click does: the macros jump at the
-/// cue's launch time. It replaces a morph the same targets have queued or running, so the
-/// first click of a double-click lands at its end at once.
+/// Queues the launch of cue `n` with its macros morphing over the stored length exactly, 0
+/// jumping: for scripted renders, which must sound as they did before clicks had a default.
+pub fn launch_stored(
+    out: &mut Vec<Command>,
+    state: &PatchState,
+    id: ModuleId,
+    n: usize,
+) -> Result<(), String> {
+    launch_with(out, state, id, n, Morph::Stored)
+}
+
+/// The second click of a double-click on cue `n`: its macros jump to their targets at the
+/// cue's launch time, replacing the morph the first click queued or started. The banks are
+/// left to the first click's launch, so a sequencer is not armed (and restarted) twice.
 pub fn jump(
     out: &mut Vec<Command>,
     state: &PatchState,
     id: ModuleId,
     n: usize,
 ) -> Result<(), String> {
-    launch_with(out, state, id, n, true)
+    launch_with(out, state, id, n, Morph::Jump)
+}
+
+enum Morph {
+    Click,
+    Stored,
+    /// Macros only, no morph.
+    Jump,
 }
 
 fn launch_with(
@@ -394,7 +412,7 @@ fn launch_with(
     state: &PatchState,
     id: ModuleId,
     n: usize,
-    jump: bool,
+    morph: Morph,
 ) -> Result<(), String> {
     let cue = cues(state, id)
         .into_iter()
@@ -409,23 +427,27 @@ fn launch_with(
             cue.name
         ));
     }
-    let targets: Vec<(ModuleId, u8)> = cue
-        .targets
-        .iter()
-        .take(MAX_TARGETS)
-        .map(|&(s, b)| (s, b as u8))
-        .collect();
+    let (targets, beats): (Vec<(ModuleId, u8)>, f32) = match morph {
+        Morph::Jump if cue.macros.is_empty() => return Ok(()),
+        Morph::Jump => (Vec::new(), 0.0),
+        Morph::Click | Morph::Stored => (
+            cue.targets
+                .iter()
+                .take(MAX_TARGETS)
+                .map(|&(s, b)| (s, b as u8))
+                .collect(),
+            match morph {
+                Morph::Click => click_morph_beats(cue.morph_beats),
+                _ => cue.morph_beats,
+            },
+        ),
+    };
     let macros: Vec<MacroTarget> = cue
         .macros
         .iter()
         .take(MAX_MACRO_TARGETS)
         .map(|&(id, index, value)| MacroTarget { id, index, value })
         .collect();
-    let beats = if jump {
-        0.0
-    } else {
-        click_morph_beats(cue.morph_beats)
-    };
     out.push(Command::Launch(
         Launch::new(clock, cue.timing, &targets).with_macros(&macros, beats * PULSES_PER_BEAT),
     ));
