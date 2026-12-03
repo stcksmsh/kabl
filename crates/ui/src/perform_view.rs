@@ -1129,7 +1129,8 @@ fn cues_card(
             ui.horizontal(|ui| {
                 ui.spacing_mut().item_spacing.x = gap;
                 for (c, &(active, queued)) in row.iter().zip(flags) {
-                    let tag = button_mapping(&state, id, &format!("cue.{}", c.n)).map(cc_text);
+                    let tag = button_mapping(&state, id, &format!("cue.{}", c.n))
+                        .map(perform::Button::text);
                     let hover = format!(
                         "Launch {}: click morphs, double-click jumps{}",
                         c.name,

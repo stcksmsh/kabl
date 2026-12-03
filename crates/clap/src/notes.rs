@@ -3,10 +3,11 @@
 //! controller on channel 1, a source of their own, so a host note-off never ends a note the
 //! strip holds and the other way round.
 
-use crate::Instrument;
+use crate::{Control, Instrument};
 use clap_sys::events::{clap_event_note, CLAP_EVENT_NOTE_ON};
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
 use kabl_engine::timeline::Timeline;
+use kabl_ui::perform::NoteButtons;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Events the ring holds; the strip makes a handful per frame.
@@ -62,17 +63,22 @@ pub(crate) fn clap_note_bytes(kind: u16, note: &clap_event_note) -> Option<[u8; 
 
 impl Instrument {
     /// Audio thread, no allocation: this block's host MIDI and the editor's key strip into
-    /// the timeline; CCs to the control thread.
+    /// the timeline; CCs, and note-ons that press buttons instead of playing, to the control
+    /// thread.
     pub(crate) fn take_midi(&mut self, frames: usize) {
         for _ in 0..1024 {
             let Ok((offset, bytes)) = self.midi.pop() else {
                 break;
             };
-            if bytes[0] & 0xF0 == 0xB0 && !matches!(bytes[1], 64 | 120 | 121 | 123) {
+            let button = self.shared.note_buttons.take(&bytes).is_some();
+            if button || bytes[0] & 0xF0 == 0xB0 && !matches!(bytes[1], 64 | 120 | 121 | 123) {
                 if let Some(s) = &mut self.session {
-                    // A full queue drops the CC: the control thread is behind and catches up.
-                    let _ = s.cc.push((bytes[0] & 15, bytes[1], bytes[2]));
+                    // A full queue drops the message: the control thread is behind.
+                    let _ = s.cc.push(bytes);
                 }
+            }
+            if button {
+                continue;
             }
             if let Some(event) = MidiEvent::parse(Source::Host, &bytes) {
                 self.timeline.push(offset as usize, frames, event);
@@ -98,6 +104,36 @@ impl Instrument {
             );
         }
         merge(&mut self.ui_notes, &mut self.timeline, frames);
+    }
+}
+
+impl Control {
+    /// Control thread: what `take_midi` passed on. CCs drive mappings and buttons, a button's
+    /// note-on presses it (a cue's as a pad does), then `buttons` follows the patch and a
+    /// pending learn. The host gives no port name, so learned notes are the plugin's pads.
+    pub(crate) fn apply_midi(
+        &mut self,
+        buttons: &NoteButtons,
+        last_tap: &mut kabl_ui::perform::LastTap,
+        now: f64,
+    ) {
+        let mut ccs = Vec::new();
+        let mut notes = Vec::new();
+        for _ in 0..256 {
+            let Ok([status, a, b]) = self.cc.pop() else {
+                break;
+            };
+            if status & 0xF0 == 0x90 {
+                notes.push((status & 15, a));
+            } else {
+                ccs.push((status & 15, a, b));
+            }
+        }
+        kabl_ui::perform::apply_cc(&mut self.editor, &mut self.view, &ccs, now);
+        for note in notes {
+            kabl_ui::perform::note_on(&mut self.editor, &mut self.view, last_tap, note, now);
+        }
+        buttons.sync(self.editor.state(), &self.view);
     }
 }
 
@@ -149,6 +185,76 @@ mod tests {
         host.push((0, [0x80, 60, 0])).unwrap();
         block(&mut p);
         assert_eq!(held(&p), 0);
+    }
+
+    /// The plugin's pads are learned notes: the host note-on a cue button learns, and every
+    /// later one of that note, never plays; the control worker learns it, then taps the cue as
+    /// a pad does (a launch, the same note at once a jump). Other notes play.
+    #[test]
+    fn learned_notes_press_cue_buttons_instead_of_playing() {
+        let mut p = instrument();
+        let (mut host, rx) = rtrb::RingBuffer::new(1024);
+        p.midi = rx;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
+        let editor = kabl_ui::PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+        let state = editor.state().clone();
+        let module = *state
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "cues")
+            .unwrap()
+            .0;
+        let mut last = None;
+        let mut worker = |p: &Instrument, now| {
+            let mut c = p.shared.control.lock().unwrap();
+            c.apply_midi(&p.shared.note_buttons, &mut last, now);
+            std::mem::take(&mut c.view.launches)
+        };
+        {
+            let mut c = p.shared.control.lock().unwrap();
+            c.editor = editor;
+            c.view.learn = Some((module, "btn.cue.1".into()));
+        }
+        assert!(worker(&p, 0.0).is_empty());
+        let (mut l, mut r) = (vec![0.0; 256], vec![0.0; 256]);
+        let mut block = |p: &mut Instrument, bytes| {
+            host.push((0, bytes)).unwrap();
+            assert_no_alloc(|| {
+                p.take_midi(256);
+                p.render(&mut l, &mut r);
+            });
+            p.session.as_ref().unwrap().engine.keys().0
+        };
+        assert_eq!(
+            block(&mut p, [0x99, 36, 100]),
+            0,
+            "the learning note is silent"
+        );
+        assert!(worker(&p, 1.0).is_empty(), "learning does not launch");
+        {
+            let c = p.shared.control.lock().unwrap();
+            assert_eq!(
+                kabl_ui::perform::button_mapping(c.editor.state(), module, "cue.1"),
+                Some(kabl_ui::perform::Button::Note(9, 36))
+            );
+        }
+        type Launch = fn(
+            &mut Vec<kabl_engine::patch_engine::Command>,
+            &kabl_core::PatchState,
+            kabl_core::ModuleId,
+            usize,
+        ) -> Result<(), String>;
+        let want = |f: Launch| {
+            let mut out = Vec::new();
+            f(&mut out, &state, module, 1).unwrap();
+            out
+        };
+        assert_eq!(block(&mut p, [0x99, 36, 100]), 0);
+        assert_eq!(worker(&p, 2.0), want(kabl_ui::cues::launch));
+        assert_eq!(block(&mut p, [0x99, 36, 100]), 0);
+        assert_eq!(worker(&p, 2.1), want(kabl_ui::cues::jump));
+        assert_eq!(block(&mut p, [0x99, 37, 100]), 1, "other notes play");
+        assert!(worker(&p, 3.0).is_empty());
     }
 
     /// Closing the editor (or loading a sound) while the audio thread is stalled and the ring

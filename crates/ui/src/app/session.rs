@@ -95,8 +95,13 @@ pub(crate) fn pump(
             stale_cc: _,
         } = &mut *c;
         kabl_ui::perform::rearm(ui, clock_s());
-        for &(n, at) in &tapped {
-            kabl_ui::perform::tap_cue(editor, ui, &mut last_tap, n, at);
+        for &(tap, at) in &tapped {
+            match tap {
+                Tap::Pad(n) => kabl_ui::perform::tap_cue(editor, ui, &mut last_tap, n, at),
+                Tap::Note(ch, n) => {
+                    kabl_ui::perform::note_on(editor, ui, &mut last_tap, (ch, n), at)
+                }
+            }
         }
         if !fresh.is_empty() || !tapped.is_empty() {
             let starting = progress

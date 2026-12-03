@@ -783,7 +783,7 @@ fn keylab_pads_launch_cues_and_other_notes_still_play() {
     let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(64);
     let (mut midi, cc_rx, taps_rx) = Midi::new(notes);
     midi.port = Some("KL Essential 49 mk3 MIDI 24:0".into());
-    midi.sync_pads(&state);
+    midi.sync_pads(&state, &UiState::default());
     let stop = Arc::new(AtomicBool::new(false));
     let (pump_core, pump_stop) = (core.clone(), stop.clone());
     let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
@@ -876,10 +876,10 @@ fn keylab_pads_launch_cues_and_other_notes_still_play() {
     );
     // No KeyLab, or no cues: the pads play.
     midi.port = None;
-    midi.sync_pads(&state);
+    midi.sync_pads(&state, &UiState::default());
     pad(&midi, 1);
     midi.port = Some("KL Essential 49 mk3 MIDI 24:0".into());
-    midi.sync_pads(&default_patch());
+    midi.sync_pads(&default_patch(), &UiState::default());
     pad(&midi, 1);
     let pad1 = MidiEvent::new(
         Source::Controller,
@@ -890,4 +890,113 @@ fn keylab_pads_launch_cues_and_other_notes_still_play() {
         },
     );
     assert_eq!(played(&mut notes_rx), [pad1, pad1]);
+}
+
+/// Any controller's note learned to a cue button, through the real input path with no
+/// built-in pads: the note-on a button learns does not play and is stored as a note; then it
+/// launches its cue, the same note within the double-tap window jumps; it never plays, other
+/// notes do.
+#[test]
+fn a_learned_note_launches_its_cue_and_does_not_play() {
+    use kabl_engine::runtime::ToAudio;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
+    let editor = PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+    let state = editor.state().clone();
+    let module = *state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .unwrap()
+        .0;
+    let collector = Collector::new();
+    let (tx, mut audio_rx) = rtrb::RingBuffer::new(control::QUEUE);
+    let delivery = Delivery::new(
+        Some(tx),
+        collector.handle(),
+        Arc::new(Feedback::default()),
+        48000.0,
+        8,
+        Some(&state),
+    );
+    let mut ui = UiState::default();
+    ui.learn = Some((module, "btn.cue.2".into()));
+    let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+    let (midi, cc_rx, taps_rx) = Midi::new(notes);
+    midi.sync_pads(&state, &ui);
+    let core = Arc::new(Mutex::new(Core {
+        editor,
+        ui,
+        delivery,
+        latency: None,
+        progress: None,
+        record_finish: None,
+        record_dir: String::new(),
+        record_last: None,
+        cc_cutoff: f64::NEG_INFINITY,
+        stale_cc: 0,
+    }));
+    let stop = Arc::new(AtomicBool::new(false));
+    let (pump_core, pump_stop) = (core.clone(), stop.clone());
+    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
+    let send = |d: &[u8]| on_message(&mut midi.sink.lock().unwrap(), d);
+    let mut sent = |count: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut out = Vec::new();
+        while out.len() < count && std::time::Instant::now() < deadline {
+            match audio_rx.pop() {
+                Ok(ToAudio::Command(c)) => out.push(c),
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+            }
+        }
+        out
+    };
+
+    send(&[0x92, 50, 100]);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while core.lock().unwrap().ui.learn.is_some() && std::time::Instant::now() < deadline {
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    {
+        let c = core.lock().unwrap();
+        let learned = kabl_ui::perform::button_mapping(c.editor.state(), module, "cue.2");
+        assert_eq!(learned, Some(kabl_ui::perform::Button::Note(2, 50)));
+        midi.sync_pads(c.editor.state(), &c.ui);
+    }
+    type Launch = fn(
+        &mut Vec<kabl_engine::patch_engine::Command>,
+        &kabl_core::PatchState,
+        kabl_core::ModuleId,
+        usize,
+    ) -> Result<(), String>;
+    let want = |f: Launch| {
+        let mut out = Vec::new();
+        f(&mut out, &state, module, 2).unwrap();
+        out
+    };
+    send(&[0x92, 50, 100]);
+    assert_eq!(sent(1), want(kabl_ui::cues::launch), "a launch as a click");
+    send(&[0x92, 50, 100]);
+    assert_eq!(sent(1), want(kabl_ui::cues::jump), "again at once: a jump");
+    send(&[0x82, 50, 0]);
+    send(&[0x92, 51, 100]);
+    stop.store(true, Ordering::Release);
+    pump_thread.thread().unpark();
+    pump_thread.join().unwrap();
+    let played: Vec<_> = std::iter::from_fn(|| notes_rx.pop().ok().map(|n| n.1)).collect();
+    assert_eq!(
+        played,
+        [
+            MidiEvent::new(Source::Controller, 2, KeyEvent::Off { note: 50 }),
+            MidiEvent::new(
+                Source::Controller,
+                2,
+                KeyEvent::On {
+                    note: 51,
+                    velocity: 100
+                }
+            )
+        ],
+        "the learned note's note-ons do not play; its note-off and other notes do"
+    );
 }

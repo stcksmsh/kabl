@@ -143,7 +143,7 @@ impl eframe::App for App {
             retry_clicked |= self.retry.is_none();
         }
         self.midi.send_keys(ui_state);
-        self.midi.sync_pads(editor.state());
+        self.midi.sync_pads(editor.state(), ui_state);
         if let Some(rec) = ui_state.recorder.as_ref() {
             // Keep the chosen folder even if the control pump takes this recorder on a
             // failure before the next UI frame.

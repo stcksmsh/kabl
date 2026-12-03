@@ -33,7 +33,7 @@ const VOICES: usize = 8;
 type PreparedSession = (
     Owned<Session>,
     Delivery,
-    rtrb::Consumer<(u8, u8, u8)>,
+    rtrb::Consumer<[u8; 3]>,
     rtrb::Consumer<RuntimeReport>,
     rtrb::Producer<(automation::Bank, automation::Bank)>,
 );
@@ -77,7 +77,8 @@ struct Session {
     gain: f32,
     host_clock: bool,
     slot_values: [f32; automation::SLOTS],
-    cc: rtrb::Producer<(u8, u8, u8)>,
+    /// CCs and button note-ons, as MIDI bytes, for the control worker.
+    cc: rtrb::Producer<[u8; 3]>,
     reports: rtrb::Producer<RuntimeReport>,
     bank: automation::Bank,
     banks: rtrb::Consumer<(automation::Bank, automation::Bank)>,
@@ -96,7 +97,7 @@ struct Control {
     rate: f32,
     tx: rtrb::Producer<Owned<Session>>,
     epoch: u64,
-    cc: rtrb::Consumer<(u8, u8, u8)>,
+    cc: rtrb::Consumer<[u8; 3]>,
     reports: rtrb::Consumer<RuntimeReport>,
     lanes: [automation::Lane; automation::SLOTS],
     banks: rtrb::Producer<(automation::Bank, automation::Bank)>,
@@ -421,6 +422,9 @@ struct Shared {
     tail_samples: AtomicU64,
     host_frames: AtomicU32,
     midi_overflow: AtomicBool,
+    /// Host note-ons that press buttons instead of playing (`take_midi`), kept in step with
+    /// the patch and a pending learn by the control worker.
+    note_buttons: kabl_ui::perform::NoteButtons,
     /// Set by the UI when the editor's notes must all end (window closed, sound loaded): the
     /// audio thread drops what is still queued from the strip and ends its notes
     /// (`notes::reset`), so nothing waits for a free ring or a reopened window.
@@ -946,6 +950,7 @@ impl Default for Instrument {
             audio_clock: AtomicU64::new(0),
             host_frames: AtomicU32::new(0),
             midi_overflow: AtomicBool::new(false),
+            note_buttons: Default::default(),
             ui_notes_reset: AtomicBool::new(false),
             event_drops: AtomicU64::new(0),
             gestures: AtomicU32::new(0),
@@ -968,6 +973,7 @@ impl Default for Instrument {
             .name("kabl-plugin-control".into())
             .spawn(move || {
                 let start = std::time::Instant::now();
+                let mut last_tap = None;
                 while !worker_shared.stop.load(Ordering::Acquire) {
                     {
                         let mut c = worker_shared.control.lock().unwrap();
@@ -975,14 +981,6 @@ impl Default for Instrument {
                         if dropped > 0 {
                             c.view.last_message =
                                 Some(format!("Host event limit: {dropped} events dropped"));
-                        }
-                        let mut events = Vec::new();
-                        for _ in 0..256 {
-                            if let Ok(cc) = c.cc.pop() {
-                                events.push(cc);
-                            } else {
-                                break;
-                            }
                         }
                         let before: [Option<f32>; automation::SLOTS] = std::array::from_fn(|i| {
                             c.lanes[i]
@@ -992,11 +990,9 @@ impl Default for Instrument {
                         });
                         c.view.host_clock = worker_shared.native_value(17, false) >= 0.5;
                         c.view.host_playing = worker_shared.host_playing.load(Ordering::Relaxed);
-                        let Control { editor, view, .. } = &mut *c;
-                        kabl_ui::perform::apply_cc(
-                            editor,
-                            view,
-                            &events,
+                        c.apply_midi(
+                            &worker_shared.note_buttons,
+                            &mut last_tap,
                             start.elapsed().as_secs_f64(),
                         );
                         for (i, previous) in before.iter().enumerate() {
