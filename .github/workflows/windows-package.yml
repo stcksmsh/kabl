@@ -131,9 +131,11 @@ jobs:
           name: kabl-windows-vst3
           path: target/win-vst3
       - name: Stage the package and zip it
+        env:
+          VERSION: ${{ inputs.version }}
         shell: bash
         run: |
-          version=${{ inputs.version }}
+          version=$VERSION
           [ -n "$version" ] || version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
           echo "KABL_VERSION=$version" >> "$GITHUB_ENV"
           packaging/windows/installer/stage.sh target/release target/win-vst3 target/dist
