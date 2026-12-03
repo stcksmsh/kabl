@@ -9,21 +9,24 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-02: Linux icon #305 (`claude/linux-icon`, head 2adefbd2): window icon 256 px -> 128 px (256 px = 65538 longs, over the 65536 `_NET_WM_ICON` read limit), `with_app_id("kabl")`, test; install.sh always refreshes icon cache (-f -t) + desktop db. Merged 0a525959 (review minor: install.sh:29 `touch "$icons"` unguarded under set -e). Follow-up minor: when gtk-update-icon-cache fails it leaves a temp `.icon-theme.cache` in hicolor; install.sh should remove it.
 - 12-02: master 0a525959 (incl. #305) built and INSTALLED on Kosta's machine (`~/.local/bin/kabl-ui`, `~/.clap/kabl.clap`, desktop entry + hicolor icons). Uninstall: `.claude/tmp/install/kabl-1.0.0-linux-x86_64/install.sh --uninstall` (folder kept for that).
 
+- 12-03: #309 CI5 slider merged c0b847e5; #310 ASIO (W11a) merged 88107ac7 by Kosta.
 - 12-03: #307 decisions bundle merged 5c616ea9; #308 R1 acceptance doc merged af10a309 (§9-13 added).
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
-## In flight
-- #309 `claude/ci5-slider` head fdfa588e: verify ok, review minor (unmapped vertical Hz/kHz prints no ends; cable over end label). CI running; merge when green. Sheet sent to Kosta.
-- #310 `claude/w11a-asio` head e14df585: ASIO in kabl-ui (Windows feature `kabl-ui/asio`), pinned SDK 2.3.4 sha256 d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca in ci.yml; verify ok, review minor after 1 must-fix. GATE FILES (.github): Kosta merges. WA checklist in PR body.
-- `claude/l78-lessons` (brief .claude/tmp/coord1202/brief-l78.md): lessons 4, 5, 7 around composites (roadmap rows L7+L8). Builder running.
+## In flight (12-03 evening: shutdown for machine move; builders told to commit+push WIP)
+- #311 `claude/l78-lessons` head e55f28a7: lessons 4, 5, 7 (all start factory:init-keyboard; 5-step cap; Learn cards 72->52 px for 12 entries). verify ok, review clean at that head. CI was 10 pass / 2 pending: check `gh pr checks 311`; merge when green (auto).
+- `claude/cue-morph` (brief .claude/tmp/coord1202/brief-cue-morph.md): click always morphs, unset/0 morph = 4 beats default at launch, double-click = instant (quantization kept). WIP; resume branch.
+- `claude/w10-release` (brief .claude/tmp/coord1202/brief-w10.md): Windows installer+zip in release.yml, one SHA256SUMS, VST logo check. CI-only; GATE FILES, Kosta merges. WIP; resume branch.
+- Next after cue-morph: pads slice (Kosta "pads a"): KeyLab Essential mk3 pads 1-8 launch cues 1-8 (sourced built-in map + MIDI learn of notes), double-tap = instant.
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-1. Finish #309, #310, L7+L8.
+1. Finish #311, cue-morph, W10; then pads slice.
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
 3. (dropped) sample-rate: already refused outside 1 kHz-768 kHz; validator counts refusal as failure; awaiting Kosta "384" or keep.
 4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix if Kosta wants.
-5. L7+L8 lessons as one slice.
+5. Lesson 3 text says "Osc #2" (rack shows no ids): polish.
+- v1.1 ideas (Kosta 12-03): performance timeline (record cue launches/macros/notes, replay, edit; standalone users; DAW covers it for plugin users).
 6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
 7. W10 Windows release job (+ VST logo check), W11a standalone ASIO (licence check first; required for 1.0), WA Kosta real-Windows pass.
 8. rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
@@ -31,6 +34,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Waiting on owner
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
+- Open asks: "slots a/b" (host automation slot names); sample-rate keep 768 kHz or "384"; Glue Bus capture scenes fix y/n; unmapped vertical slider prints no ends (accept?); 4-beat default cue morph (confirm on the PR).
 - Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
 - Plug in KeyLab Essential mk3 (User 1) to confirm #288 map.
