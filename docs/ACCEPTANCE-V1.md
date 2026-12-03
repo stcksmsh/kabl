@@ -1,11 +1,11 @@
 # kabl 1.0 owner acceptance checklist
 
-One sitting, about an hour, run alone: standalone (20 min), REAPER (15), bank (10), code and look (10), D01-D12 (5).
+One sitting, about an hour and a half, run alone: standalone (20 min), REAPER (15), bank (10), code and look (10), D01-D12 (5), lessons and composites (20), Linux install (5), then the Kosta-only items (MIDI controller, DAW, Windows) as time allows.
 Tick each box when the expected result happens; note anything off next to the item.
 
 ## 1. Install and first run
-- [ ] Install the release build (or `cargo build --release`) with a clean config dir and launch `kabl-ui`. The Sounds browser is open over the default patch (Pluck line), and a toast says to press play on any sound.
-- [ ] The Pluck line patch plays a plucked line by itself; it does not wait for a key press. Load a sound and follow the short first-run tour (Esc skips it). Relaunch: the tour does not return.
+- [ ] Install the release build (or `cargo build --release`) with a clean config dir and launch `kabl-ui`. Pluck line is already playing by itself, with the Start card (lesson 00, "STEP 1 OF 4") at the bottom right. There is no key press to wait for.
+- [ ] On the Start card press Next through the steps (Skip or Esc closes it): turn the Cutoff knob, drag the Brightness or Space macro, open Sounds. Relaunch: the Start card does not return.
 - [ ] In lesson 00's first step, pick your audio output and MIDI input in the Sound-check strip; the strip's meter moves with Pluck line. Quit and relaunch: both are reopened without asking. Unplug the controller and relaunch: no error, and it connects when plugged back in.
 
 ## 2. Standalone
@@ -61,6 +61,50 @@ Tick each box when the expected result happens; note anything off next to the it
 - [ ] D10 Custom light/dark module panels: open a module with a custom panel in both themes; every control is reachable.
 - [ ] D11 Bounded custom-code modules: section 5 overrun item.
 - [ ] D12 Creator SDK and portable packages: section 5 SDK item.
+
+## 9. Learn tab: lessons 00 to 6 and 8
+Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch and your patch is kept. A step ticks itself when you do what it asks; Next skips a step.
+- [ ] Lesson 00 "Start here" (the Start card on first run): Hear it, Turn this knob (Cutoff), Try a macro (Brightness or Space), Find more sounds (open Sounds). Each step ticks when done.
+- [ ] Lesson 1 "Find and play sounds": preview with the row play button in Sounds (nothing in the patch changes), open Glass Elevator from the Keys shelf with Open, play notes (keys A to K), star it, turn Tine, Ring, Tremolo or Space on Perform, then Save As "My first variation". It appears under Your Sounds.
+- [ ] Lesson 2 "Change sounds": press ? on the Sustain card on Perform (Explain names ADSR #6); turn the pluck into a pad; right-click Filter #3, Pin to Perform, Cutoff: a Cutoff card appears on Perform; Save As.
+- [ ] Lesson 3 "Signal flow": inspect Osc #2 out then VCA #4 out (the inspector shows buzzy then darker); drag the cable from VCA #4 to Output #5 off and play: silence; press Why no sound? (it points at the break); Ctrl+Z restores the cable and the sound.
+- [ ] Lesson 6 "Perform" (Cue Macros): open Perform, press Run on the clock card, turn Brightness, Space or Width; press Chorus on the Scenes card (macros glide over eight beats); set macros and use the Scenes card's menu "Store macros into Chorus"; launch Verse then Chorus (it morphs to your values). Standalone: press Record, launch a scene, press Stop; a WAV is written to the folder shown next to Record.
+- [ ] Lesson 6, Learn on a macro card with a MIDI controller (Kosta only: needs a controller): turn a knob; the macro follows it and its chip shows the CC number. Without a controller, Next skips the step.
+- [ ] Lesson 8 "kabl in a DAW", standalone path: only one step shows, "Take your sound to a DAW": Save As, and the step ticks.
+- [ ] Lesson 8, plugin path (Kosta only: needs a DAW; REAPER): play a MIDI clip on kabl's track (step ticks when the host plays); tick "Host clock (off = Free)" at the top of the plugin window (the drums follow the host tempo and transport); open "Automation slots" and set Slot 1 to macro #1 m1; arm the lane for Latch in REAPER, play and turn the macro; set the lane to Read and play: the host moves the macro.
+- [ ] Leave a lesson by opening another sound: the panel says "Another sound was opened" and offers "Open the lesson patch again".
+
+## 10. Composites and faces
+- [ ] Sounds, Composites filter: lists the factory composites (Space, Drum Kit, Sequenced Part, Sequenced Part Sub, Glue Bus, Analog Voice, Tone Stage, Amp Env, Dual Osc, Stereo Sum). Select one: the detail shows "Insert v1", Rename and Delete.
+- [ ] Press "Insert v1" on Tone Stage: the rack opens with an instance on it and a message "Inserted ... as instance #N". Its face shows its controls (for example Drive, Tone, Trim); turn one while a source plays: the sound changes.
+- [ ] Open Lichen, Laundromat, Balcony, Corner Store and Willow (factory presets migrated to composites). Each rack is made of a few composite blocks, and each plays as before.
+- [ ] Analog Voice: the face knob for the filter envelope depth is "Env Depth" (renamed from "Env Amt"); an upward drag raises the envelope's effect on the filter, audibly.
+- [ ] Glue Bus on a groove: play a groove through it with the kick patched to Duck In: the music dips on each kick, and the duck compressor display (set by the Duck knob, default -20 dB) shows gain reduction on each hit. With nothing on Duck In the dips stop and only the Threshold compressor works.
+- [ ] A composite face control that maps to several parameters (for example a macro-like knob) moves them together with their own scales, with no clipping at the ends.
+- [ ] Fold the face with the expand chip: the face goes to a compact width and expands back; the controls keep their values.
+- [ ] Right-click a composite, Pin to Perform: its controls appear as cards on Perform and turning one changes the sound.
+- [ ] Right-click a composite and choose "Edit face..." (or "Edit face" on its face), open the design page, press Capture under Snapshots, change controls, press Recall: they return to the captured values (a morph over the snapshot's beats if set).
+- [ ] Rename a composite in Sounds, then Delete it: Delete asks "Delete composite?" first; Cancel keeps it.
+- [ ] With a plugin instance (Kosta only, DAW): Insert a composite, save the project, reopen: the instance and its values return.
+
+## 11. MIDI knob maps (Kosta only: needs a MIDI controller)
+- [ ] Plug in a controller from the built-in list (Arturia KeyLab and MiniLab, Novation Launchkey and Launch Control XL, Akai MPK and MPD, Native Instruments Komplete Kontrol A and Kontrol S mk3, M-Audio Oxygen Pro and Keystation Pro 88, Korg nanoKONTROL2, Nektar Impact LX mk3, Alesis V49 mkII and VI, Roland A-300PRO) and put it in the mode the map names.
+- [ ] Open the gear menu: "Macro knobs" shows the controller name and its mode, and the grid M1 to M8 shows "CC n · any ch" for each knob. Turn knob 1: macro m1 moves; knob 2 moves m2.
+- [ ] Press "Set up macro knobs" and turn knobs 1 to 8 (or Skip one): the grid shows your own CCs and "Forget" appears; Forget returns to the built-in map.
+- [ ] A controller not on the list: the section says "No profile: macros follow only the patch's own MIDI mappings."
+
+## 12. Linux install
+- [ ] Extract the release tarball and run `./install.sh`: it installs `~/.local/bin/kabl-ui`, the factory sounds and composites under `~/.local/share/kabl`, the desktop entry and icons, and `~/.clap/kabl.clap`. The launcher shows the kabl entry with a readable icon, and the window icon is readable too.
+- [ ] Launch from the launcher: the sounds load and the Start card appears on a clean config.
+- [ ] `./install.sh --uninstall` removes those files and says your sounds are untouched; if you had saved any sounds, `~/.local/share/kabl/sounds` is still there.
+
+## 13. Windows (Kosta only: real Windows machine)
+- [ ] Run `kabl-<version>-windows-x64-setup.exe` (not code-signed: SmartScreen warns). It shows the GPL licence, then installs to `C:\Program Files\kabl`, `%CommonProgramFiles%\VST3\kabl.vst3`, `%CommonProgramFiles%\CLAP\kabl.clap`, and adds a Start menu entry "kabl" with the kabl icon.
+- [ ] Start menu, kabl: the standalone opens with no console window, the Start card appears, Pluck line plays through the chosen output, and the window follows DPI scaling and resizes.
+- [ ] A VST3 host (REAPER) finds `kabl.vst3`: load it on a track, MIDI notes sound, parameters appear and can be automated, the editor opens and closes repeatedly without a crash, and keys not used by kabl reach the host.
+- [ ] Project save and reopen in the host restore the patch.
+- [ ] The portable zip holds the same files as the install.
+- [ ] Uninstall removes the program files; `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` remain.
 
 ## Verdict
 - [ ] Accept 1.0, or list blockers: ____________________
