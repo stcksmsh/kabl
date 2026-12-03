@@ -1006,6 +1006,84 @@ pub fn family_stripe(p: &Painter, st: &Style, face: Rect, kind: &str, z: f32) {
     }
 }
 
+/// The groove colour of a face slider: the face surface pulled toward the text colour until it
+/// stands at 3:1 against the surface, so the track reads in every theme.
+pub fn slider_groove_color(st: &Style) -> Color32 {
+    let r = &st.roles;
+    (1..=20)
+        .map(|i| mix(r.surface, r.text, i as f32 / 20.0))
+        .find(|c| crate::style::contrast(*c, r.surface) >= 3.0)
+        .unwrap_or(r.text)
+}
+
+/// Paints a face slider's groove around `track` (the line the handle's centre travels) and
+/// returns it, for the caller's value fill.
+pub fn slider_groove(p: &Painter, st: &Style, track: Rect, vertical: bool, z: f32) -> Rect {
+    let size = if vertical {
+        vec2(5.0 * z, track.height() + 8.0 * z)
+    } else {
+        vec2(track.width() + 8.0 * z, 5.0 * z)
+    };
+    let groove = Rect::from_center_size(track.center(), size);
+    p.rect_filled(groove, 2.5 * z, slider_groove_color(st));
+    groove
+}
+
+/// Prints a face slider's range ends, `lo` at the track's start and `hi` at its end, clear of
+/// the handle and of the readout strip below `body`. Horizontal: under the handle, at the
+/// body's left and right edges. Vertical: right of the tick marks, level with each end. When
+/// the texts do not fit they lose a shared unit, and if they still do not fit nothing is
+/// printed: overlapping labels would be worse than none.
+pub fn slider_ends(
+    p: &Painter,
+    body: Rect,
+    track: Rect,
+    [lo, hi]: [String; 2],
+    vertical: bool,
+    z: f32,
+    ink: Color32,
+) {
+    let font = FontId::proportional(11.0 * z);
+    let lay =
+        |lo: &str, hi: &str| [lo, hi].map(|s| p.layout_no_wrap(s.to_string(), font.clone(), ink));
+    // Horizontal ends sit between the handle (radius up to 8) and the readout strip.
+    let top = track.center().y + 9.0 * z;
+    let room = if vertical {
+        body.right() - 2.0 * z - (track.center().x + 18.0 * z)
+    } else {
+        track.center().x - 4.0 * z - (body.left() + 2.0 * z)
+    };
+    let fits = |g: &[Arc<egui::Galley>; 2]| {
+        g.iter()
+            .all(|g| g.size().x <= room && (vertical || top + g.size().y <= body.bottom()))
+    };
+    let mut g = lay(&lo, &hi);
+    if !fits(&g) {
+        match (lo.rsplit_once(' '), hi.rsplit_once(' ')) {
+            (Some((a, u)), Some((b, v))) if u == v => g = lay(a, b),
+            _ => return,
+        }
+        if !fits(&g) {
+            return;
+        }
+    }
+    let [glo, ghi] = g;
+    let (lo_at, hi_at) = if vertical {
+        let x = track.center().x + 18.0 * z;
+        (
+            pos2(x, track.bottom() - glo.size().y / 2.0),
+            pos2(x, track.top() - ghi.size().y / 2.0),
+        )
+    } else {
+        (
+            pos2(body.left() + 2.0 * z, top),
+            pos2(body.right() - 2.0 * z - ghi.size().x, top),
+        )
+    };
+    p.galley(lo_at, glo, ink);
+    p.galley(hi_at, ghi, ink);
+}
+
 #[cfg(test)]
 mod fill_tests {
     use super::*;

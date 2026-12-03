@@ -527,18 +527,16 @@ pub(crate) fn face_mapped(
     };
     let Some((center, r)) = knob else {
         let roles = &st.roles;
-        let groove = if vertical {
-            egui::Rect::from_center_size(
-                track.center(),
-                egui::vec2(5.0 * z, track.height() + 8.0 * z),
-            )
-        } else {
-            egui::Rect::from_center_size(
-                track.center(),
-                egui::vec2(track.width() + 8.0 * z, 5.0 * z),
-            )
-        };
-        painter.rect_filled(groove, 2.5 * z, roles.inset);
+        let groove = crate::kit::face::slider_groove(painter, &st, track, vertical, z);
+        crate::kit::face::slider_ends(
+            painter,
+            body,
+            track,
+            [0.0, 1.0].map(|t| crate::perform::fmt_mapped(m, m.display.at(t))),
+            vertical,
+            z,
+            look.ink2,
+        );
         let h = if vertical {
             egui::pos2(track.center().x, track.bottom() - track.height() * t)
         } else {

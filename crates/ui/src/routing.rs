@@ -1637,11 +1637,16 @@ pub(crate) fn face_slider(
     let base = base_value(editor.state(), id, param);
     let t = param.to_norm(base).clamp(0.0, 1.0);
     let hot = resp.hovered() || resp.dragged();
+    kit::face::slider_ends(
+        painter,
+        body,
+        track,
+        [0.0, 1.0].map(|t| fmt_value(param, param.from_norm(t))),
+        vertical,
+        z,
+        look.ink2,
+    );
     if vertical {
-        let groove = Rect::from_center_size(
-            track.center(),
-            EguiVec2::new(4.0 * z, track.height() + 8.0 * z),
-        );
         for k in 0..=4 {
             let y = track.bottom() - track.height() * k as f32 / 4.0;
             let len = if k % 2 == 0 { 7.0 } else { 4.0 } * z;
@@ -1653,7 +1658,7 @@ pub(crate) fn face_slider(
                 );
             }
         }
-        painter.rect_filled(groove, 2.0 * z, th.hole_c);
+        let groove = kit::face::slider_groove(painter, &ui_state.style, track, true, z);
         let y = track.bottom() - track.height() * t;
         painter.rect_filled(
             Rect::from_min_max(Pos2::new(groove.left(), y), groove.max),
@@ -1681,17 +1686,7 @@ pub(crate) fn face_slider(
         );
     } else {
         let roles = &ui_state.style.roles;
-        let groove = Rect::from_center_size(
-            track.center(),
-            EguiVec2::new(track.width() + 8.0 * z, 5.0 * z),
-        );
-        painter.rect_filled(groove, 2.5 * z, roles.inset);
-        painter.rect_stroke(
-            groove,
-            2.5 * z,
-            Stroke::new(1.0, roles.line),
-            egui::StrokeKind::Inside,
-        );
+        let groove = kit::face::slider_groove(painter, &ui_state.style, track, false, z);
         let x = track.left() + track.width() * t;
         painter.rect_filled(
             Rect::from_min_max(groove.min, Pos2::new(x, groove.max.y)),
