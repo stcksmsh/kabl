@@ -271,7 +271,199 @@ fn satisfy(h: &mut H, c: &Cond, step: usize) {
             assert_eq!(h.step(), step, "{c:?}: completed on less than `by`");
             h.ui.automation[0].value = to(*by);
         }
+        Cond::ModuleRemoved { id } => h.editor.remove_module(*id),
+        Cond::Connected {
+            from,
+            port,
+            to,
+            input,
+        } => {
+            let (f, t) = (of_kind(h, from), of_kind(h, to));
+            h.editor.connect(
+                PortRef::Module {
+                    id: f,
+                    port: port.clone(),
+                },
+                PortRef::Module {
+                    id: t,
+                    port: input.clone(),
+                },
+            );
+        }
+        Cond::Path { from, to } => {
+            let (f, t) = (of_kind(h, from), of_kind(h, to));
+            let port = |id: u64, d: kabl_modules::info::PortDirection| {
+                let kind = &h.editor.state().modules[&id].kind;
+                kabl_modules::registry::info_for(kind)
+                    .unwrap()
+                    .ports
+                    .iter()
+                    .find(|p| p.direction == d)
+                    .unwrap()
+                    .name
+                    .to_string()
+            };
+            let (out, inp) = (
+                port(f, kabl_modules::info::PortDirection::Output),
+                port(t, kabl_modules::info::PortDirection::Input),
+            );
+            h.editor.connect(
+                PortRef::Module { id: f, port: out },
+                PortRef::Module { id: t, port: inp },
+            );
+        }
+        Cond::Modulates {
+            from,
+            port,
+            to,
+            param,
+        } => {
+            let (f, t) = (of_kind(h, from), of_kind(h, to));
+            let cable = h.editor.connect_route(
+                PortRef::Module {
+                    id: f,
+                    port: port.clone(),
+                },
+                t,
+                param,
+            );
+            h.editor.set_route_bypass(cable, true);
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on a bypassed route");
+            h.editor.set_route_bypass(cable, false);
+        }
+        Cond::KindMoved { kind, param, by } => {
+            let id = of_kind(h, kind);
+            let start = value(h, id, param);
+            let max = explain::param_of(h.editor.state(), id, param).unwrap().max;
+            let to = |d: f32| {
+                if start + d <= max {
+                    start + d
+                } else {
+                    start - d
+                }
+            };
+            h.editor.set_param(id, param, to(by * 0.4));
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on less than `by`");
+            h.editor.set_param(id, param, to(*by));
+        }
+        Cond::ClockRunning => {
+            let id = of_kind(h, "clock");
+            h.ui.clock_running.insert(id, false);
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on a stopped clock");
+            h.ui.clock_running.insert(id, true);
+        }
+        Cond::Encapsulated { ids } => {
+            kabl_ui::composites::encapsulate(
+                &mut h.editor,
+                ids.iter().copied().collect(),
+                Default::default(),
+                "My voice",
+            )
+            .unwrap();
+        }
+        Cond::Exposed { controls, .. } => {
+            let cid = own_composite(h);
+            let state = h.editor.state().clone();
+            let targets: Vec<PortRef> = kabl_core::composite::leaves(&state, cid)
+                .into_iter()
+                .flat_map(|leaf| {
+                    let kind = &state.modules[&leaf].kind;
+                    kabl_modules::registry::info_for(kind)
+                        .unwrap()
+                        .params
+                        .iter()
+                        .map(move |p| PortRef::Param {
+                            id: leaf,
+                            param: p.name.into(),
+                        })
+                })
+                .filter(|t| {
+                    !state.composites[&cid]
+                        .controls
+                        .values()
+                        .any(|e| e.target == *t)
+                })
+                .take(*controls)
+                .collect();
+            for (k, t) in targets.into_iter().enumerate() {
+                if k > 0 {
+                    h.frame();
+                    assert_eq!(h.step(), step, "{c:?}: completed on too few controls");
+                }
+                kabl_ui::composites::add_exposure(&mut h.editor, cid, t, true).unwrap();
+            }
+        }
+        Cond::Published => {
+            let cid = own_composite(h);
+            let root = h.ui.library.as_ref().unwrap().user_root.clone();
+            kabl_ui::composites::publish(h.editor.state(), cid, &root).unwrap();
+        }
+        Cond::CompositeOpen { definition } => {
+            let cid = browser::insert_composite(&mut h.editor, &mut h.ui, definition, 1).unwrap();
+            h.frame();
+            assert_eq!(h.step(), step, "{c:?}: completed on insert alone");
+            open_insides(h, cid);
+        }
     }
+}
+
+/// The first module of `kind`, added when the patch has none: the user adds it.
+fn of_kind(h: &mut H, kind: &str) -> u64 {
+    let found = h
+        .editor
+        .state()
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == kind)
+        .map(|(&id, _)| id);
+    found.unwrap_or_else(|| {
+        h.editor
+            .add_module(kind, kabl_core::Vec2 { x: 40.0, y: 40.0 })
+    })
+}
+
+/// The composite of the user's own in the patch.
+fn own_composite(h: &H) -> kabl_core::CompositeId {
+    *h.editor
+        .state()
+        .composites
+        .iter()
+        .find(|(_, c)| {
+            !c.definition
+                .id
+                .starts_with(kabl_ui::composites::FACTORY_PREFIX)
+        })
+        .expect("a composite of the user's own")
+        .0
+}
+
+/// Presses Inspect internals on composite `cid`, first scrolling it into the window as a user
+/// would when it sits below the fold.
+fn open_insides(h: &mut H, cid: kabl_core::CompositeId) {
+    let key = format!("composite:{cid}:open");
+    for _ in 0..12 {
+        let r = h.ui.hits[&key];
+        if r.max.y <= 800.0 {
+            break;
+        }
+        h.frame_with(vec![
+            Event::PointerMoved(egui::pos2(600.0, 450.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -120.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    // The scroll eases out over frames; let it settle so the press lands where it aims.
+    for _ in 0..60 {
+        h.frame();
+    }
+    h.click(&key);
 }
 
 /// The first macro module and its first output.
@@ -1147,4 +1339,357 @@ fn lesson_six_walks_to_its_end_in_the_plugin() {
     let user = tempfile::tempdir().unwrap();
     let mut h = H::new(user.path());
     walk_perform(&mut h, false);
+}
+
+#[test]
+fn lessons_zero_to_eight_list_in_stage_order() {
+    let stages = [
+        "start-here",
+        "find-and-play",
+        "change-sounds",
+        "signal-flow",
+        "build-a-voice",
+        "movement",
+        "perform",
+        "reusable-modules",
+        "kabl-in-a-daw",
+    ];
+    let ids: Vec<&str> = lessons::all().iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(
+        &ids[..stages.len()],
+        &stages,
+        "files 00 to 08 come first, in order"
+    );
+    for id in ["build-a-voice", "movement", "reusable-modules"] {
+        assert_eq!(lesson(id).start.sound, "factory:init-keyboard", "{id}");
+    }
+
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    h.click("learn-open");
+    let card = |id: &str| {
+        let r = h.ui.hits[&format!("lesson:{id}")];
+        (r.min.y, r.min.x)
+    };
+    for w in stages.windows(2) {
+        assert!(card(w[0]) < card(w[1]), "{} drawn after {}", w[0], w[1]);
+    }
+    for l in lessons::all() {
+        let r = h.ui.hits[&format!("lesson:{}", l.id)];
+        assert!(r.max.y <= 900.0, "{}: card below the 900 px window", l.id);
+    }
+}
+
+/// `holds` on the patch as it is, measured from `base`.
+fn holds(h: &H, c: &Cond, base: &lessons::Baseline) -> bool {
+    lessons::holds(c, &h.editor, &h.ui, base)
+}
+
+/// Init Keyboard open, no lesson running, and its baseline.
+fn on_init_keyboard(user: &Path) -> (H, lessons::Baseline) {
+    let mut h = H::new(user);
+    browser::request(
+        &mut h.editor,
+        &mut h.ui,
+        Pending::Open("factory:init-keyboard".into()),
+    );
+    h.frame();
+    let base = lessons::Baseline::of(&h.editor, &[]);
+    (h, base)
+}
+
+#[test]
+fn module_removed_holds_once_the_module_is_gone() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::ModuleRemoved { id: 2 };
+    assert!(!holds(&h, &c, &base));
+    h.editor.remove_module(3);
+    assert!(!holds(&h, &c, &base), "another module removed");
+    h.editor.remove_module(2);
+    assert!(holds(&h, &c, &base));
+}
+
+#[test]
+fn connected_holds_on_a_cable_between_those_kinds_and_ports() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::Connected {
+        from: "midi.in".into(),
+        port: "gate".into(),
+        to: "env.adsr".into(),
+        input: "gate".into(),
+    };
+    assert!(holds(&h, &c, &base), "Init Keyboard has the cable");
+    h.editor.remove_module(6);
+    assert!(!holds(&h, &c, &base));
+    let env = of_kind(&mut h, "env.adsr");
+    let gate = |id| PortRef::Module {
+        id,
+        port: "gate".into(),
+    };
+    let pitch = PortRef::Module {
+        id: 1,
+        port: "pitch".into(),
+    };
+    h.editor.connect(pitch, gate(env));
+    assert!(!holds(&h, &c, &base), "the wrong port");
+    h.editor.connect(gate(1), gate(env));
+    assert!(holds(&h, &c, &base));
+}
+
+#[test]
+fn path_holds_through_modules_not_through_routes() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::Path {
+        from: "osc.va".into(),
+        to: "out".into(),
+    };
+    assert!(holds(&h, &c, &base), "osc, filter, VCA, output");
+    let cable = *h
+        .editor
+        .state()
+        .cables
+        .iter()
+        .find(|(_, c)| matches!(&c.from, PortRef::Module { id: 3, .. }))
+        .unwrap()
+        .0;
+    h.editor.disconnect(cable);
+    assert!(!holds(&h, &c, &base), "the filter no longer feeds the VCA");
+    h.editor.connect_route(
+        PortRef::Module {
+            id: 3,
+            port: "lp".into(),
+        },
+        4,
+        "gain",
+    );
+    assert!(!holds(&h, &c, &base), "a route into a param is no path");
+}
+
+#[test]
+fn modulates_holds_on_a_live_route_only() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::Modulates {
+        from: "env.adsr".into(),
+        port: "out".into(),
+        to: "filter.svf".into(),
+        param: "cutoff_hz".into(),
+    };
+    assert!(!holds(&h, &c, &base));
+    let cable = h.editor.connect_route(
+        PortRef::Module {
+            id: 6,
+            port: "out".into(),
+        },
+        3,
+        "cutoff_hz",
+    );
+    assert!(holds(&h, &c, &base));
+    h.editor.set_route_bypass(cable, true);
+    assert!(!holds(&h, &c, &base), "bypassed");
+}
+
+#[test]
+fn kind_moved_counts_from_the_step_start_or_the_default() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::KindMoved {
+        kind: "clock".into(),
+        param: "swing".into(),
+        by: 10.0,
+    };
+    assert!(!holds(&h, &c, &base), "no clock");
+    let clock = of_kind(&mut h, "clock");
+    assert!(!holds(&h, &c, &base), "a new clock at its default");
+    h.editor.set_param(clock, "swing", 5.0);
+    assert!(!holds(&h, &c, &base), "less than `by`");
+    h.editor.set_param(clock, "swing", 12.0);
+    assert!(holds(&h, &c, &base));
+    let base = lessons::Baseline::of(&h.editor, &[]);
+    assert!(!holds(&h, &c, &base), "measured from the new step's start");
+}
+
+#[test]
+fn clock_running_holds_on_a_clock_not_stopped() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    assert!(!holds(&h, &Cond::ClockRunning, &base), "no clock");
+    let clock = of_kind(&mut h, "clock");
+    h.ui.clock_running.insert(clock, false);
+    assert!(!holds(&h, &Cond::ClockRunning, &base), "stopped");
+    h.ui.clock_running.insert(clock, true);
+    assert!(holds(&h, &Cond::ClockRunning, &base));
+}
+
+/// Encapsulates Init Keyboard's voice as the user's own composite.
+fn wrap_voice(h: &mut H) -> kabl_core::CompositeId {
+    kabl_ui::composites::encapsulate(
+        &mut h.editor,
+        [2, 3, 4, 6].into(),
+        Default::default(),
+        "My voice",
+    )
+    .unwrap()
+}
+
+#[test]
+fn encapsulated_holds_on_a_composite_of_the_users_own_with_those_modules() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::Encapsulated {
+        ids: vec![2, 3, 4, 6],
+    };
+    assert!(!holds(&h, &c, &base));
+    kabl_ui::composites::encapsulate(&mut h.editor, [2, 3].into(), Default::default(), "Part")
+        .unwrap();
+    assert!(!holds(&h, &c, &base), "not every module inside");
+    assert!(h.editor.undo());
+    browser::insert_composite(&mut h.editor, &mut h.ui, "kabl.analog-voice", 1).unwrap();
+    assert!(!holds(&h, &c, &base), "a factory composite");
+    wrap_voice(&mut h);
+    assert!(holds(&h, &c, &base));
+}
+
+#[test]
+fn exposed_holds_once_enough_controls_and_ports_are_exposed() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::Exposed {
+        controls: 2,
+        ports: 3,
+    };
+    let cid = wrap_voice(&mut h);
+    assert_eq!(
+        h.editor.state().composites[&cid].ports.len(),
+        3,
+        "the crossing cables"
+    );
+    assert_eq!(
+        h.editor.state().composites[&cid].controls.len(),
+        5,
+        "Init Keyboard's pins"
+    );
+    assert!(!holds(&h, &c, &base), "the pinned knobs do not count");
+    let control = |id, param: &str| PortRef::Param {
+        id,
+        param: param.into(),
+    };
+    kabl_ui::composites::add_exposure(&mut h.editor, cid, control(6, "decay_ms"), true).unwrap();
+    assert!(!holds(&h, &c, &base), "one control");
+    kabl_ui::composites::add_exposure(&mut h.editor, cid, control(6, "sustain"), true).unwrap();
+    assert!(holds(&h, &c, &base));
+}
+
+#[test]
+fn published_holds_once_a_version_is_in_the_user_library() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let cid = wrap_voice(&mut h);
+    assert!(!holds(&h, &Cond::Published, &base));
+    kabl_ui::composites::publish(h.editor.state(), cid, user.path()).unwrap();
+    assert!(holds(&h, &Cond::Published, &base));
+}
+
+#[test]
+fn composite_open_holds_while_that_definitions_insides_are_open() {
+    let user = tempfile::tempdir().unwrap();
+    let (mut h, base) = on_init_keyboard(user.path());
+    let c = Cond::CompositeOpen {
+        definition: "kabl.tone-stage".into(),
+    };
+    let cid = browser::insert_composite(&mut h.editor, &mut h.ui, "kabl.tone-stage", 1).unwrap();
+    h.frame();
+    assert!(!holds(&h, &c, &base), "inserted, not open");
+    open_insides(&mut h, cid);
+    assert!(holds(&h, &c, &base));
+    let other = Cond::CompositeOpen {
+        definition: "kabl.analog-voice".into(),
+    };
+    assert!(!holds(&h, &other, &base), "another definition");
+}
+
+/// Walks lesson `id` with `satisfy`, then a few idle frames; the step it rests on.
+fn walk_and_rest(id: &str) -> usize {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    walk(&mut h, id);
+    for _ in 0..5 {
+        h.frame();
+    }
+    h.step()
+}
+
+#[test]
+fn lesson_four_builds_a_voice_to_its_end() {
+    let end = lesson("build-a-voice").steps.len();
+    assert_eq!(walk_and_rest("build-a-voice"), end, "the [end] card");
+}
+
+#[test]
+fn lesson_five_sequences_the_voice_to_its_end() {
+    let end = lesson("movement").steps.len();
+    assert_eq!(walk_and_rest("movement"), end, "the [end] card");
+}
+
+/// Lesson 7 the way a user does it: the Composites window to encapsulate and publish, the
+/// face to play, Sounds' library to insert a composite.
+#[test]
+fn lesson_seven_encapsulates_exposes_publishes_and_reuses() {
+    let user = tempfile::tempdir().unwrap();
+    let mut h = H::new(user.path());
+    h.start("reusable-modules");
+    h.frame();
+
+    h.click("composites");
+    for id in [2, 3, 4, 6] {
+        h.click(&format!("composite:select:{id}"));
+    }
+    h.ui.composites.name = "My voice".into();
+    h.click("composite:encapsulate");
+    assert_eq!(h.step(), 1, "encapsulated");
+    let cid = own_composite(&h);
+    assert_eq!(h.editor.state().composites[&cid].name, "My voice");
+
+    h.frame();
+    satisfy(&mut h, &lesson("reusable-modules").steps[1].done[0], 1);
+    h.frame();
+    assert_eq!(h.step(), 2, "two controls, three ports");
+
+    h.frame();
+    satisfy(&mut h, &moved(3, "filter.svf", "cutoff_hz", 200.0), 2);
+    h.frame();
+    assert_eq!(h.step(), 2, "played no notes yet");
+    satisfy(&mut h, &Cond::NotesPlayed, 2);
+    h.frame();
+    assert_eq!(h.step(), 3, "played from outside");
+
+    h.frame();
+    h.click(&format!("composite:{cid}:tools"));
+    let over = h.ui.hits[&format!("composite:{cid}:tools")].center();
+    for _ in 0..8 {
+        h.frame_with(vec![
+            Event::PointerMoved(over),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -120.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            },
+        ]);
+    }
+    h.click(&format!("composite:{cid}:publish"));
+    assert_eq!(h.step(), 4, "published");
+    h.ui.composites.panel = false;
+    h.frame();
+
+    let tone = browser::insert_composite(&mut h.editor, &mut h.ui, "kabl.tone-stage", 1).unwrap();
+    h.frame();
+    assert_eq!(h.step(), 4, "inserted, not open");
+    open_insides(&mut h, tone);
+    assert_eq!(h.step(), 5, "the [end] card");
+    let lib = h.ui.library.as_ref().unwrap();
+    assert!(lib.prefs.lessons["reusable-modules"].done);
 }

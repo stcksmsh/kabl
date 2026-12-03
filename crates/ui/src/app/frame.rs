@@ -30,6 +30,11 @@ pub(crate) struct App {
     pub(crate) health: Health,
     pub(crate) request: AudioRequest,
     pub(crate) outputs: Vec<(usize, String)>,
+    /// The output to go back to if the chosen ASIO output does not open (`Some(None)`: the
+    /// system default); taken once, so a failing fallback does not loop.
+    pub(crate) asio_fallback: Option<Option<(usize, String)>>,
+    /// Why the last ASIO output did not open, shown in the status once audio is back.
+    pub(crate) asio_failed: Option<String>,
     pub(crate) output_scanned: std::time::Instant,
     pub(crate) phase: AudioPhase,
     pub(crate) retry: Option<RetryTask>,
@@ -46,6 +51,7 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         if self.output_scanned.elapsed().as_secs_f32() >= 2.0 {
             self.outputs = output_names();
+            self.outputs.extend(self.audio.asio.iter().cloned());
             self.output_scanned = std::time::Instant::now();
         }
         // The whole frame edits under the core lock; the control thread waits meanwhile.
@@ -71,6 +77,7 @@ impl eframe::App for App {
         }
         self.poll_record_finish(&mut core);
         self.poll_retry(&mut core, ui.input(|i| i.time));
+        self.fall_back_from_asio(&mut core);
         let ready_at_frame_start = self.phase == AudioPhase::Starting
             && self.audio.gate.load(Ordering::Relaxed) == u64::MAX;
         let start_rev = core.delivery.rev();
@@ -132,7 +139,7 @@ impl eframe::App for App {
                 ui_state,
                 dev.as_ref().map(|(_, n)| n.clone()),
             );
-            self.request.device = dev;
+            self.choose_output(dev);
             retry_clicked |= self.retry.is_none();
         }
         self.midi.send_keys(ui_state);
@@ -176,6 +183,44 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The output picked before this one is where a failing ASIO output falls back to.
+    fn choose_output(&mut self, dev: Option<(usize, String)>) {
+        let previous = std::mem::replace(&mut self.request.device, dev);
+        // An ASIO output that just failed is no place to fall back to.
+        let failed = previous.is_some() && previous == self.audio.asio_open_failed;
+        if previous != self.request.device && !failed {
+            self.asio_fallback = Some(previous);
+        }
+    }
+
+    /// The chosen ASIO output did not open (its driver is gone or another app holds it): say
+    /// so and go back to the output before it, remembered again.
+    fn fall_back_from_asio(&mut self, core: &mut Core) {
+        if self.retry.is_some() {
+            return;
+        }
+        if self.audio._stream.is_some() {
+            if let Some(why) = self.asio_failed.take() {
+                self.audio.status = format!("{why} · {}", self.audio.status);
+            }
+            return;
+        }
+        let Some((previous, why)) =
+            asio_fallback(&self.audio, &self.request.device, &mut self.asio_fallback)
+        else {
+            return;
+        };
+        log::warn!(target: "audio", "{why}; back on the previous output");
+        kabl_ui::first_run::devices::remember_output(
+            &mut core.ui,
+            previous.as_ref().map(|(_, n)| n.clone()),
+        );
+        self.request.device = previous;
+        self.begin_retry(core);
+        core.ui.last_message = Some(format!("{why}; back on the previous output"));
+        self.asio_failed = Some(why);
+    }
+
     /// Measurements and states the audio callback published since the last frame.
     fn read_audio_reports(&mut self, ui_state: &mut UiState, now: f64) {
         if let Some(rx) = self.audio.probe_rx.as_mut() {
@@ -432,6 +477,7 @@ impl App {
             .map_or("System default".to_string(), |(i, name)| {
                 format!("{i}: {name}")
             });
+        let mut picked = None;
         let out = kit::dropdown(ui, st, "audio-output", &chosen, 190.0, |ui| {
             if kit::menu_item(ui, st, "System default", self.request.device.is_none()).clicked() {
                 self.request.device = None;
@@ -442,11 +488,14 @@ impl App {
                 if kit::menu_item(ui, st, &format!("{i}: {name}"), self.request.device == dev)
                     .clicked()
                 {
-                    self.request.device = dev;
+                    picked = Some(dev);
                     kabl_ui::first_run::devices::remember_output(ui_state, Some(name.clone()));
                 }
             }
         });
+        if let Some(dev) = picked {
+            self.choose_output(dev);
+        }
         ui_state.record("audio-output".into(), out.rect);
         retry_clicked
     }

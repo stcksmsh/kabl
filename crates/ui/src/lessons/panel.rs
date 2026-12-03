@@ -153,7 +153,7 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
             if card(ui_state, ui, &st, l, done) {
                 start(editor, ui_state, i);
             }
-            ui.add_space(8.0);
+            ui.add_space(4.0);
         }
         return;
     };
@@ -294,11 +294,12 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     });
 }
 
-/// A lesson card (g4-surfaces.html Learn card: 72 px, radius 8, title 14/600 at +26, line 12 at
-/// +48, step count in mono at the right). True when clicked.
+/// A lesson card (g4-surfaces.html Learn card, radius 8, title 14/600, line 12, step count in
+/// mono at the right), 52 px rather than the mock's 72 so that all twelve lessons fit a 900 px
+/// window without scrolling. True when clicked.
 fn card(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, l: &Lesson, done: bool) -> bool {
     let (rect, resp) =
-        ui.allocate_exact_size(egui::vec2(ui.available_width(), 72.0), egui::Sense::click());
+        ui.allocate_exact_size(egui::vec2(ui.available_width(), 52.0), egui::Sense::click());
     let hover = resp.hovered();
     let p = ui.painter();
     p.rect(
@@ -314,7 +315,7 @@ fn card(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, l: &Lesson, done:
     );
     let semi = crate::style::Font::SansSemibold.family(st.fonts_ready);
     p.text(
-        rect.min + egui::vec2(12.0, 26.0 - 14.0 * 0.36),
+        rect.min + egui::vec2(12.0, 18.0 - 14.0 * 0.36),
         egui::Align2::LEFT_CENTER,
         &l.title,
         egui::FontId::new(14.0, semi),
@@ -330,14 +331,14 @@ fn card(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, l: &Lesson, done:
     job.wrap.break_anywhere = true;
     let galley = p.layout_job(job);
     p.galley(
-        rect.min + egui::vec2(12.0, 48.0 - galley.size().y / 2.0 - 12.0 * 0.36 + 2.0),
+        rect.min + egui::vec2(12.0, 35.0 - galley.size().y / 2.0 - 12.0 * 0.36 + 2.0),
         galley,
         st.roles.text2,
     );
     let plugin = in_plugin(ui_state);
     let n = l.steps.iter().filter(|s| s.applies(plugin)).count();
     p.text(
-        egui::pos2(rect.max.x - 12.0, rect.min.y + 26.0 - 11.0 * 0.36),
+        egui::pos2(rect.max.x - 12.0, rect.min.y + 18.0 - 11.0 * 0.36),
         egui::Align2::RIGHT_CENTER,
         if done {
             format!("done · {n} steps")

@@ -29,6 +29,8 @@ PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 LicenseFile={#StageDir}\LICENSE
+; Shown after the licence: which licence each file is under, the ASIO SDK credit and trademark.
+InfoBeforeFile={#StageDir}\README.txt
 OutputDir={#OutputDir}
 OutputBaseFilename=kabl-{#AppVersion}-windows-x64-setup
 SetupIconFile=..\..\..\crates\ui\assets\windows\kabl.ico

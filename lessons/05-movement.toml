@@ -1,0 +1,51 @@
+# Lesson 5 (docs/pivot/firstrun-learning-design.md §4 row 5) on Init Keyboard, the voice lesson 4
+# builds: a clock and a sequencer play it, an LFO moves it, then the Sequenced Part composite.
+# Conditions on modules the user adds go by kind, never by id. Format:
+# docs/learning/LESSON-FORMAT.md
+id = "movement"
+title = "Movement"
+summary = "A clock and a sequencer play your voice; length, an LFO, a divider and swing."
+start = { sound = "factory:init-keyboard" }
+
+[[step]]
+title = "A sequencer plays the voice"
+text = """
+Add a Clock and a Sequencer. Cable Clock Gate to Sequencer Clock, Sequencer \
+Pitch to VA Oscillator Pitch and Sequencer Gate to ADSR Envelope Gate. The clock \
+runs (press Run on it if it is stopped): the voice plays the pattern on its own."""
+done = ["clock_running", { connected = { from = "clock", port = "gate", to = "seq", input = "clock" } }, { connected = { from = "seq", port = "pitch", to = "osc.va", input = "pitch" } }, { connected = { from = "seq", port = "gate", to = "env.adsr", input = "gate" } }]
+
+[[step]]
+title = "Change the length"
+text = """
+Turn the Sequencer's Length down to 3 or 5 steps: the pattern loops sooner and \
+starts to fall against the beat."""
+done = [{ kind_moved = { kind = "seq", param = "length", by = 1.0 } }]
+
+[[step]]
+title = "Add an LFO"
+text = """
+Add an LFO and drag from its Out onto the SVF Filter's Cutoff knob: the brightness \
+rises and falls slowly under the pattern."""
+done = [{ modulates = { from = "lfo", port = "out", to = "filter.svf", param = "cutoff_hz" } }]
+
+[[step]]
+title = "Divide and swing"
+text = """
+Add a Divider. Cable Clock Gate to Divider Clock and Divider Gate to Sequencer \
+Clock (drop the direct cable): the pattern slows down. Then turn the Clock's \
+Swing up: every second step comes late."""
+done = [{ connected = { from = "clock", port = "gate", to = "clock.div", input = "clock" } }, { connected = { from = "clock.div", port = "gate", to = "seq", input = "clock" } }, { kind_moved = { kind = "clock", param = "swing", by = 10.0 } }]
+
+[[step]]
+title = "The same, packaged"
+text = """
+Open Sounds, choose the Composites filter, select Sequenced Part and press \
+Insert v1. On its face press Inspect internals: a sequencer and a voice like \
+yours, in one block."""
+done = [{ composite_open = { definition = "kabl.sequenced-part" } }]
+
+[end]
+unguided = """
+On your own: turn a few of the Sequencer's step probabilities down so notes \
+drop out now and then, and save your sequenced voice."""

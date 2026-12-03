@@ -210,10 +210,22 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
-      - name: Build ui, clap and standalone
-        run: cargo build --locked -p kabl-ui -p kabl-clap -p kabl-standalone --all-targets
+      - name: Steinberg ASIO SDK 2.3.4, pinned and hash-checked (never committed)
+        # For kabl-ui's `asio` feature (docs/windows/CI-JOB.md). asio-sys would otherwise
+        # download an unpinned SDK; bindgen needs the runner's LLVM.
+        shell: bash
+        run: |
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          curl -fsSL -o asiosdk.zip https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+          echo "d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca  asiosdk.zip" | sha256sum -c -
+          7z x -oasiosdk asiosdk.zip > /dev/null
+          test -f asiosdk/ASIOSDK/common/asio.h
+          echo "CPAL_ASIO_DIR=$(cygpath -w "$PWD/asiosdk/ASIOSDK")" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> "$GITHUB_ENV"
+      - name: Build ui (with ASIO), clap and standalone
+        run: cargo build --locked -p kabl-ui -p kabl-clap -p kabl-standalone --all-targets --features kabl-ui/asio
       - name: Tests
-        run: cargo test --locked -p kabl-ui -p kabl-clap -p kabl-standalone
+        run: cargo test --locked -p kabl-ui -p kabl-clap -p kabl-standalone --features kabl-ui/asio
 
   windows-installer:
     # Inno Setup installer and portable zip from release builds and the windows-vst3 bundle,
@@ -227,12 +239,25 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
-      - name: Release build
-        # Separate invocations: with one, --bin applies to every -p and drops the plugin's cdylib.
-        # kabl.exe only packs the factory sounds for stage.sh; it is not shipped.
+      - name: Steinberg ASIO SDK 2.3.4, pinned and hash-checked (never committed)
+        # For kabl-ui's `asio` feature (docs/windows/CI-JOB.md). asio-sys would otherwise
+        # download an unpinned SDK; bindgen needs the runner's LLVM.
         shell: bash
         run: |
-          cargo build --locked --release -p kabl-ui --bin kabl-ui
+          cd "$(cygpath -u "$RUNNER_TEMP")"
+          curl -fsSL -o asiosdk.zip https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+          echo "d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca  asiosdk.zip" | sha256sum -c -
+          7z x -oasiosdk asiosdk.zip > /dev/null
+          test -f asiosdk/ASIOSDK/common/asio.h
+          echo "CPAL_ASIO_DIR=$(cygpath -w "$PWD/asiosdk/ASIOSDK")" >> "$GITHUB_ENV"
+          echo "LIBCLANG_PATH=C:\Program Files\LLVM\bin" >> "$GITHUB_ENV"
+      - name: Release build
+        # Separate invocations: with one, --bin applies to every -p and drops the plugin's cdylib.
+        # kabl.exe only packs the factory sounds for stage.sh; it is not shipped. kabl-ui.exe
+        # plays through ASIO, which makes it GPL-3.0-only (README.md, COPYRIGHT).
+        shell: bash
+        run: |
+          cargo build --locked --release -p kabl-ui --bin kabl-ui --features asio
           cargo build --locked --release -p kabl-clap
           cargo build --locked --release -p kabl-standalone --bin kabl
       - uses: actions/download-artifact@v4
