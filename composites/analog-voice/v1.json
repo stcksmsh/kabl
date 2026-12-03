@@ -289,7 +289,7 @@
             }
           },
           "28": {
-            "label": "Env Amt",
+            "label": "Env Depth",
             "target": {
               "CableParam": {
                 "cable": 8,

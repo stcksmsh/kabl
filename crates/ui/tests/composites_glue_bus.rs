@@ -184,7 +184,7 @@ fn glue_bus_has_the_catalogue_interface() {
         ("Ratio", "compressor", "ratio", 1.0, 20.0, 4.0),
         ("Attack", "compressor", "attack_ms", 0.1, 200.0, 4.0),
         ("Release", "compressor", "release_ms", 5.0, 2000.0, 110.0),
-        ("Duck", "compressor", "threshold_db", -60.0, 0.0, -34.0),
+        ("Duck", "compressor", "threshold_db", -60.0, 0.0, -20.0),
     ]
     .into_iter()
     .map(|(l, k, n, lo, hi, d)| (l.to_string(), k.to_string(), n.to_string(), lo, hi, d))

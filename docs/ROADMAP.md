@@ -64,7 +64,7 @@ In practice the streams overlap. A/B and C share no files until L8. The Windows 
 | id | item | status | effort |
 |---|---|---|---|
 | R0 | Kosta merges #205 | OWNER (merge) | - |
-| R1 | Bring `docs/ACCEPTANCE-V1.md` in line with 1.0 reality: §1 has no overlay to accept, and Pluck line plays itself rather than on a key press; §2 has the output device in the status-bar dropdown and no buffer-size UI (`--frames` only); drop the stale **[PR]** markers for #171, #172, #187 and #188, which are merged. Docs only | NOW | S |
+| R1 | Bring `docs/ACCEPTANCE-V1.md` in line with 1.0 reality: §1 has no overlay to accept, and Pluck line plays itself rather than on a key press; §2 has the output device in the status-bar dropdown and no buffer-size UI (`--frames` only); drop the stale **[PR]** markers for #171, #172, #187 and #188, which are merged. Docs only | PR #308 | S |
 | R2 | Tag `v1.0.0-rc.2` (through `gh api` git/refs) and watch the release run | DEP R0 | S |
 | R3 | Install the rc.2 tarball on a clean profile (fresh `HOME`/`XDG_*` under scratch): standalone launch, CLAP scan in REAPER, first sound | DEP R2 | S |
 | R4 | Kosta runs `docs/ACCEPTANCE-V1.md` on rc.2 | OWNER, DEP R1, R3 | - |
