@@ -79,7 +79,7 @@ Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch
 - [ ] Press "Insert v1" on Tone Stage: the rack opens with an instance on it and a message "Inserted ... as instance #N". Its face shows its controls (for example Drive, Tone, Trim); turn one while a source plays: the sound changes.
 - [ ] Open Lichen, Laundromat, Balcony, Corner Store and Willow (factory presets migrated to composites). Each rack is made of a few composite blocks, and each plays as before.
 - [ ] Analog Voice: the face knob for the filter envelope depth is "Env Depth" (renamed from "Env Amt"); an upward drag raises the envelope's effect on the filter, audibly.
-- [ ] Glue Bus on a groove: with nothing patched to Duck In it compresses once; its Duck setting defaults to -20 dB.
+- [ ] Glue Bus on a groove: play a groove through it with the kick patched to Duck In: the music dips on each kick, and the duck compressor display (set by the Duck knob, default -20 dB) shows gain reduction on each hit. With nothing on Duck In the dips stop and only the Threshold compressor works.
 - [ ] A composite face control that maps to several parameters (for example a macro-like knob) moves them together with their own scales, with no clipping at the ends.
 - [ ] Fold the face with the expand chip: the face goes to a compact width and expands back; the controls keep their values.
 - [ ] Right-click a composite, Pin to Perform: its controls appear as cards on Perform and turning one changes the sound.
@@ -94,9 +94,9 @@ Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch
 - [ ] A controller not on the list: the section says "No profile: macros follow only the patch's own MIDI mappings."
 
 ## 12. Linux install
-- [ ] Extract the release tarball and run `./install.sh`: it installs `~/.local/bin/kabl-ui`, the sounds under `~/.local/share/kabl`, the desktop entry and icons, and `~/.clap/kabl.clap`. The launcher shows the kabl entry with a readable icon, and the window icon is readable too.
+- [ ] Extract the release tarball and run `./install.sh`: it installs `~/.local/bin/kabl-ui`, the factory sounds and composites under `~/.local/share/kabl`, the desktop entry and icons, and `~/.clap/kabl.clap`. The launcher shows the kabl entry with a readable icon, and the window icon is readable too.
 - [ ] Launch from the launcher: the sounds load and the Start card appears on a clean config.
-- [ ] `./install.sh --uninstall` removes those files and says your sounds are untouched; `~/.local/share/kabl/sounds` is still there.
+- [ ] `./install.sh --uninstall` removes those files and says your sounds are untouched; if you had saved any sounds, `~/.local/share/kabl/sounds` is still there.
 
 ## 13. Windows (Kosta only: real Windows machine)
 - [ ] Run `kabl-<version>-windows-x64-setup.exe` (not code-signed: SmartScreen warns). It shows the GPL licence, then installs to `C:\Program Files\kabl`, `%CommonProgramFiles%\VST3\kabl.vst3`, `%CommonProgramFiles%\CLAP\kabl.clap`, and adds a Start menu entry "kabl" with the kabl icon.
