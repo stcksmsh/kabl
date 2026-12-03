@@ -1,0 +1,49 @@
+# Lesson 7 (docs/pivot/firstrun-learning-design.md §4 row 7) on Init Keyboard: wrap its voice in
+# a composite, expose two controls, play it from the patch, publish it, then open a library
+# composite. Format: docs/learning/LESSON-FORMAT.md
+id = "reusable-modules"
+title = "Reusable modules"
+summary = "Wrap modules into a composite of your own, give it controls, publish it, reuse one."
+start = { sound = "factory:init-keyboard" }
+
+[[step]]
+title = "Wrap the voice"
+text = """
+Open Composites on the left rail. Tick Osc #2, Filter #3, VCA #4 and ADSR #6, \
+name it My voice and press Encapsulate selection. The cables that cross its \
+edge (MIDI In's Pitch and Gate, the cable to Output) become its ports."""
+done = [{ encapsulated = { ids = [2, 3, 4, 6] } }]
+
+[[step]]
+title = "Give it two controls"
+text = """
+Its face already has the knobs Init Keyboard pinned. Add two more: in the \
+Composites window open My voice, then under ADSR #6 press Control: decay_ms \
+and Control: sustain. Its three ports stay connected."""
+done = [{ exposed = { controls = 2, ports = 3 } }]
+
+[[step]]
+title = "Play it from outside"
+text = """
+Close the Composites window. On My voice's face turn the cutoff knob and play \
+a few notes: the voice inside answers to the control outside."""
+done = [{ param_moved = { id = 3, kind = "filter.svf", param = "cutoff_hz", by = 200.0 } }, "notes_played"]
+
+[[step]]
+title = "Publish it"
+text = """
+Open Composites again, open My voice and press Publish a new immutable \
+version. It is now in Sounds under Composites, ready for any patch."""
+done = ["published"]
+
+[[step]]
+title = "Reuse one from the library"
+text = """
+Open Sounds, choose the Composites filter, select Tone Stage and press \
+Insert v1. On its face press Inspect internals to see what it is made of."""
+done = [{ composite_open = { definition = "kabl.tone-stage" } }]
+
+[end]
+unguided = """
+On your own: insert your published My voice into a new patch, or encapsulate \
+two of Tone Stage's modules into a composite inside it."""

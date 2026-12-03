@@ -278,6 +278,45 @@ pub enum Cond {
     /// A plugin automation lane on a module of `kind` has a host value at least `by`
     /// (normalized) away from the patch's own value: the host's automation moves it.
     AutomationMoved { kind: String, by: f32 },
+    /// Module `id` is no longer in the patch.
+    ModuleRemoved { id: ModuleId },
+    /// A cable runs from `port` of a module of kind `from` to `input` of a module of kind `to`.
+    /// By kind, as are the conditions below: the lesson cannot know the ids of modules the
+    /// user adds.
+    Connected {
+        from: String,
+        port: String,
+        to: String,
+        input: String,
+    },
+    /// A module of kind `from` has a signal cable path to a module of kind `to`.
+    Path { from: String, to: String },
+    /// A route from `port` of a module of kind `from` into `param` of a module of kind `to`
+    /// exists and is not bypassed.
+    Modulates {
+        from: String,
+        port: String,
+        to: String,
+        param: String,
+    },
+    /// `param` of a module of `kind` moved by at least `by` since the step started (from its
+    /// default on a module added since).
+    KindMoved {
+        kind: String,
+        param: String,
+        by: f32,
+    },
+    /// A clock in the patch is running.
+    ClockRunning,
+    /// A composite of the user's own (not a factory definition) holds modules `ids`.
+    Encapsulated { ids: Vec<ModuleId> },
+    /// A composite of the user's own exposes at least `controls` controls besides the ones
+    /// encapsulating made from pinned knobs, and at least `ports` ports.
+    Exposed { controls: usize, ports: usize },
+    /// A composite of the user's own in the patch has a version published to the user library.
+    Published,
+    /// The insides of a composite of definition `definition` are open in the rack.
+    CompositeOpen { definition: String },
 }
 
 /// Progress of one lesson, by `Lesson::id`, in `library.json`.
@@ -359,6 +398,12 @@ pub fn parse(name: &str, text: &str) -> Result<Lesson, String> {
                     return bad(&format!(
                         "step {n}: `automation_moved.by` must be 0 < by <= 1"
                     ));
+                }
+                Cond::KindMoved { by, .. } if !(by.is_finite() && *by > 0.0) => {
+                    return bad(&format!("step {n}: `kind_moved.by` must be above 0"));
+                }
+                Cond::Encapsulated { ids } if ids.is_empty() => {
+                    return bad(&format!("step {n}: `encapsulated.ids` is empty"));
                 }
                 _ => {}
             }
