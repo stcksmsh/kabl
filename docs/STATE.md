@@ -9,16 +9,17 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-02: Linux icon #305 (`claude/linux-icon`, head 2adefbd2): window icon 256 px -> 128 px (256 px = 65538 longs, over the 65536 `_NET_WM_ICON` read limit), `with_app_id("kabl")`, test; install.sh always refreshes icon cache (-f -t) + desktop db. Merged 0a525959 (review minor: install.sh:29 `touch "$icons"` unguarded under set -e). Follow-up minor: when gtk-update-icon-cache fails it leaves a temp `.icon-theme.cache` in hicolor; install.sh should remove it.
 - 12-02: master 0a525959 (incl. #305) built and INSTALLED on Kosta's machine (`~/.local/bin/kabl-ui`, `~/.clap/kabl.clap`, desktop entry + hicolor icons). Uninstall: `.claude/tmp/install/kabl-1.0.0-linux-x86_64/install.sh --uninstall` (folder kept for that).
 
+- 12-03: #307 decisions bundle merged 5c616ea9; #308 R1 acceptance doc merged af10a309 (§9-13 added).
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
-## In flight (12-03 shutdown for machine move; builders told to commit+push WIP)
-- #307 `claude/owner-decisions-1202` head 8b5af14c: Env Depth, Glue Bus duck -20, passthrough removed, uses_audio_in removed, Glue Bus demo = Analog Voice bass through bus, kick on Duck In, kit dry (Kosta: "better with the duck"). verify ok, review minor (test name keeps env_amt; renames forbidden) at that head. CI was running: check `gh pr checks 307`; if all green, merge (auto policy).
-- `claude/ci5-slider` NO commits, unpushed, worktree .claude/worktrees/ci5-slider clean; facts appended to brief (brief .claude/tmp/coord1202/brief-ci5-slider.md, scope incl. panels.rs: mapped sliders draw in panels::face_mapped, unmapped in routing::face_slider). WIP; resume branch, never redispatch.
-- `claude/r1-acceptance` draft #308 head cd51d887, only §1 done; docs only (brief .claude/tmp/coord1202/brief-r1.md). WIP; resume branch.
-- `nonslop status` after restart to see what got pushed. #285 this state branch (never merged). #203 promo parked.
+## In flight
+- #309 `claude/ci5-slider` head fdfa588e: verify ok, review minor (unmapped vertical Hz/kHz prints no ends; cable over end label). CI running; merge when green. Sheet sent to Kosta.
+- #310 `claude/w11a-asio` head e14df585: ASIO in kabl-ui (Windows feature `kabl-ui/asio`), pinned SDK 2.3.4 sha256 d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca in ci.yml; verify ok, review minor after 1 must-fix. GATE FILES (.github): Kosta merges. WA checklist in PR body.
+- `claude/l78-lessons` (brief .claude/tmp/coord1202/brief-l78.md): lessons 4, 5, 7 around composites (roadmap rows L7+L8). Builder running.
+- #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-1. Finish #307, CI5 slider, R1.
+1. Finish #309, #310, L7+L8.
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
 3. (dropped) sample-rate: already refused outside 1 kHz-768 kHz; validator counts refusal as failure; awaiting Kosta "384" or keep.
 4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix if Kosta wants.
@@ -41,6 +42,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Earlier decisions: `git show 22b81734:docs/STATE.md` (Decisions). Merge policy auto: coordinator merges when verify + review (current head) + CI green; gate-file PRs go to Kosta.
 
 ## Hard-won facts
+- Shared target dir races: crates/ui/build.rs repacks factory sounds into $OUT_DIR/factory; browser.rs tests fail when another worktree builds kabl-ui concurrently; stale workspace rlibs seen too. CI unaffected. Candidate small fix slice.
+- Project RAM: `systemctl --user set-property --runtime kabl.slice MemoryMax=12G MemorySwapMax=2G CPUQuota=800%` (whole project; recreate after reboot); all agent cargo under `systemd-run --user --scope --slice=kabl.slice`, -j 4.
+- ASIO licence (12-03 check): SDK dual Steinberg/GPLv3-only; Windows ASIO binary GPLv3-only; never vendor SDK.
 - Install from master: `git worktree add --detach .worktrees/install-master origin/master`; `ln -s /secondary/Programming/Github/kabl-target .worktrees/install-master/target` (package.sh hardcodes target/release); in it run `systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=2G env OUT=<repo>/.claude/tmp/install packaging/linux/package.sh`; then `<OUT>/kabl-1.0.0-linux-x86_64/install.sh`; remove the symlink, `git worktree remove`.
 - Kosta's ~/.local/share/icons/hicolor holds wine icons (110x58 dir): `gtk-update-icon-cache` there says "generated cache was invalid", writes no cache; GTK then scans dirs and finds kabl. Unity search needs a re-login.
 - NEVER launch kabl-ui on Kosta's display (he objected 12-02): xvfb-run only, with PIPEWIRE_NODE/PULSE_SINK=kabl_agents. Session X11, Unity.
