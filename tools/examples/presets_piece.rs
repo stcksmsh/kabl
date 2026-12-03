@@ -3065,7 +3065,7 @@ fn render(
                 let at = 0.5 + c.bar * bar_s - bar_s * 0.5;
                 if t1 > at {
                     let mut cmds = Vec::new();
-                    cues::launch(&mut cmds, state, id, next_cue + 1).expect("launch");
+                    cues::launch_stored(&mut cmds, state, id, next_cue + 1).expect("launch");
                     for mut cmd in cmds {
                         if let Command::Launch(la) = &mut cmd {
                             if next_cue == 0 {
