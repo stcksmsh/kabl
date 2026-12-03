@@ -13,8 +13,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (12-03 shutdown for machine move; builders told to commit+push WIP)
 - #307 `claude/owner-decisions-1202` head 8b5af14c: Env Depth, Glue Bus duck -20, passthrough removed, uses_audio_in removed, Glue Bus demo = Analog Voice bass through bus, kick on Duck In, kit dry (Kosta: "better with the duck"). verify ok, review minor (test name keeps env_amt; renames forbidden) at that head. CI was running: check `gh pr checks 307`; if all green, merge (auto policy).
-- `claude/ci5-slider` (brief .claude/tmp/coord1202/brief-ci5-slider.md, scope incl. panels.rs: mapped sliders draw in panels::face_mapped, unmapped in routing::face_slider). WIP; resume branch, never redispatch.
-- `claude/r1-acceptance` docs only (brief .claude/tmp/coord1202/brief-r1.md). WIP; resume branch.
+- `claude/ci5-slider` NO commits, unpushed, worktree .claude/worktrees/ci5-slider clean; facts appended to brief (brief .claude/tmp/coord1202/brief-ci5-slider.md, scope incl. panels.rs: mapped sliders draw in panels::face_mapped, unmapped in routing::face_slider). WIP; resume branch, never redispatch.
+- `claude/r1-acceptance` draft #308 head cd51d887, only §1 done; docs only (brief .claude/tmp/coord1202/brief-r1.md). WIP; resume branch.
 - `nonslop status` after restart to see what got pushed. #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
