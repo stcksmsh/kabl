@@ -17,7 +17,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 111] = [
+const SCENES: [&str; 113] = [
     "rack",
     "patch-face",
     "composites",
@@ -75,6 +75,8 @@ const SCENES: [&str; 111] = [
     "design-page-slider",
     "face-slider-h",
     "face-slider-v",
+    "face-slider-mapped-h",
+    "face-slider-mapped-v",
     "settings",
     "design-page-toggle",
     "face-toggle-off",
@@ -884,7 +886,7 @@ impl App {
         }
         if j.scene.starts_with("face-slider") {
             use kabl_core::panel::{Kind, Panel, Placement};
-            ui.vertical_sliders = j.scene == "face-slider-v";
+            ui.vertical_sliders = j.scene.ends_with("-v");
             let (&id, c) = self.editor.state().composites.iter().next().unwrap();
             let mut c = c.clone();
             let keys: Vec<u64> = c.controls.keys().chain(c.ports.keys()).copied().collect();
@@ -909,6 +911,23 @@ impl App {
                 );
             }
             c.panel = Some(Box::new(panel));
+            // The mapped scenes show the cutoff as 0-100 % across its whole range.
+            if j.scene.starts_with("face-slider-mapped") {
+                use kabl_core::composite::{Curve, Mapping, Scale};
+                c.controls.get_mut(&keys[0]).unwrap().mapping = Some(Mapping {
+                    display: Scale {
+                        lo: 0.0,
+                        hi: 100.0,
+                        curve: Curve::Linear,
+                    },
+                    unit: "%".into(),
+                    scales: vec![Scale {
+                        lo: 20.0,
+                        hi: 20000.0,
+                        curve: Curve::Exponential,
+                    }],
+                });
+            }
             kabl_ui::composites::set(&mut self.editor, id, c).unwrap();
         }
         // The toggle scenes, last in SCENES: an "Amp" composite made from the VCA, once, with
