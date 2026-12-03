@@ -1,4 +1,4 @@
-# State 2026-12-03 (18)
+# State 2026-12-03 (19, saved for clear; all work stopped)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -17,15 +17,15 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
 ## In flight (12-03 late)
-- claude/pad-minors (builder): #314 review minors (app/midi.rs repaint on tap; clap apply_midi arrival order).
-- Worktrees to remove (merged, clean): .claude/worktrees/agent-acfcdab8210b10f61 (stale local claude/cue-pads), agent-a7cd34d59c0209c9f (cue-pads-item4).
+- #315 `claude/pad-minors` head 41f4390b: #314 review minors (tap path request_repaint; clap apply_midi arrival order). verify ok, review CLEAN at 41f4390b. CI 10 pass / 2 pending at stop. Next: `gh pr checks 315`; all green -> `gh pr ready 315`, `gh pr merge 315 --merge`, `nonslop slice close claude/pad-minors merged`. Builder stopped (done).
+- #316 `claude/glue-scene` head 0bac97a1: Glue Bus capture scene = voice Out->bus In, Kick->Duck In, kit dry + bus Out into an added mixer (matches #307 demo; assert_eq! in factory_patch). verify ok; review MUST-FIX round 1: cables cross the bus face (voice Out over Trim, kit Out over Threshold..Duck knobs, Kick over "Duck In" label) though scene.rs doc promises no cable crosses a face. Builder BLOCKED: impossible while chrome_capture.rs pins glue face pan at (0,-370). Coordinator chose option a: scope widened (record replaced with --force) to tools/examples/chrome_capture.rs, Glue Bus framing only. Builder stopped before any change; worktree .claude/worktrees/agent-af8451584a88e4d0a clean. Resume: fresh builder, brief .claude/tmp/coord/brief-glue-scene.md + the must-fix + option a; captures to .claude/tmp/glue-scene-captures/ (18 old PNGs there). Then verify + review new head.
+- Worktrees to remove (merged, clean): .claude/worktrees/agent-acfcdab8210b10f61 (stale local claude/cue-pads), agent-a7cd34d59c0209c9f (cue-pads-item4); agent-aca239fddc53dd21c after #315 merges.
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
 1. Kosta: KeyLab pad check list in #314 body (standalone + plugin note learn).
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
-4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix (Kosta 12-03), regenerate captures.
-- After pad-minors: slot-name captures of both variants (Kosta 12-02 asked to judge them).
+- After #316: slot-name captures of both variants (Kosta 12-02 asked to judge them).
 5. Lesson 3 text says "Osc #2" (rack shows no ids): polish.
 - v1.1 ideas (Kosta 12-03): performance timeline (record cue launches/macros/notes, replay, edit; standalone users; DAW covers it for plugin users).
 6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
