@@ -634,6 +634,60 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
     }
 }
 
+/// A second tap of the same pad within this many seconds jumps: egui's double-click window
+/// (`max_double_click_delay`), so a pad does what the mouse does on a scene pad.
+pub const DOUBLE_TAP_S: f64 = 0.3;
+
+/// Lowest id wins when a patch has several, as with macros.
+fn first_cues(state: &PatchState) -> Option<ModuleId> {
+    state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .map(|(&id, _)| id)
+}
+
+/// The controller's pads on `port` when they launch cues: the patch has cues and the
+/// controller's pads are known. Their notes then do not play the patch.
+pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<&'static knob_maps::Pads> {
+    first_cues(state)?;
+    port.and_then(knob_maps::pads)
+}
+
+/// Pad `n` launches cue `n` of the patch's first `cues` module as a click does; the same pad
+/// again within `DOUBLE_TAP_S` (`last`: pad and time of the last plain launch) jumps as a
+/// double-click does. A pad with no cue does nothing. `now` in seconds on one steady clock.
+pub fn tap_cue(
+    editor: &PatchEditor,
+    ui_state: &mut UiState,
+    last: &mut Option<(usize, f64)>,
+    n: usize,
+    now: f64,
+) {
+    let state = editor.state();
+    let Some(id) = first_cues(state) else {
+        return;
+    };
+    if !crate::cues::cues(state, id).iter().any(|c| c.n == n) {
+        return;
+    }
+    let double = last
+        .take()
+        .is_some_and(|(pad, at)| pad == n && now - at < DOUBLE_TAP_S);
+    let launch = if double {
+        crate::cues::jump
+    } else {
+        *last = Some((n, now));
+        crate::cues::launch
+    };
+    match launch(&mut ui_state.launches, state, id, n) {
+        Ok(()) => {
+            ui_state.last_cue.insert(id, n);
+        }
+        Err(e) => ui_state.last_message = Some(e),
+    }
+}
+
 /// A button mapping's hover text: `CC 40 · ch 1 → Launch bank B`.
 pub fn button_text(state: &PatchState, id: ModuleId, action: &str) -> Option<String> {
     let m = button_mapping(state, id, action)?;

@@ -243,6 +243,48 @@ pub const CONTROLLERS: &[Controller] = &[
     },
 ];
 
+/// A controller's factory pad notes: pad 1.. (the maker's numbering) launches cue 1.. .
+#[derive(Debug, PartialEq)]
+pub struct Pads {
+    /// Controller name, as in `CONTROLLERS`.
+    pub name: &'static str,
+    /// MIDI channel from 0.
+    pub channel: u8,
+    /// Pad 1.. notes.
+    pub notes: [u8; 8],
+    pub source: &'static str,
+}
+
+/// Only pads with a maker's document. KeyLab Essential mk3 manual 1.0.0, 4.5 "Pads": "In their
+/// default state, they send MIDI notes on channel 10", bank A pads 1-4 = 40-43 (top row), pads
+/// 5-8 = 36-39; User Modes keep these unless changed in MIDI Control Center. Bank B is left out.
+pub const PADS: &[Pads] = &[Pads {
+    name: "Arturia KeyLab Essential mk3",
+    channel: 9,
+    notes: [40, 41, 42, 43, 36, 37, 38, 39],
+    source: "https://downloads.arturia.net/products/keylab-essential-49-mk3/manual/keylab-essential-mk3_Manual_1_0_0_EN.pdf",
+}];
+
+impl Pads {
+    /// The cue (from 1) a message launches: a note-on of one of the pads. Note-offs, and
+    /// note-ons of velocity 0 (note-offs too), launch nothing.
+    pub fn cue(&self, data: &[u8]) -> Option<usize> {
+        let [status, note, velocity] = *data else {
+            return None;
+        };
+        if status != 0x90 | self.channel || velocity == 0 {
+            return None;
+        }
+        self.notes.iter().position(|&n| n == note).map(|i| i + 1)
+    }
+}
+
+/// The pads of the controller on this port, when its maker documents them.
+pub fn pads(port: &str) -> Option<&'static Pads> {
+    let c = find(port)?;
+    PADS.iter().find(|p| p.name == c.name)
+}
+
 /// Port-name tokens of a multi-port controller's other ports (DAW scripts, Mackie, thru): its
 /// knobs send nothing plain there.
 const NOT_KNOB_PORT: &[&str] = &[
@@ -312,6 +354,28 @@ mod tests {
             assert!(!c.mode.is_empty(), "{}", c.name);
             assert!(c.source.starts_with("https://"), "{}", c.name);
             assert!(!c.ports.is_empty() && c.ports.iter().all(|s| !s.is_empty()));
+        }
+    }
+
+    #[test]
+    fn keylab_essential_mk3_pads_are_its_bank_a_notes_on_channel_10() {
+        let p = pads("KL Essential 49 mk3 MIDI 24:0").unwrap();
+        assert_eq!(p.cue(&[0x99, 40, 100]), Some(1));
+        assert_eq!(p.cue(&[0x99, 43, 1]), Some(4));
+        assert_eq!(p.cue(&[0x99, 36, 127]), Some(5));
+        assert_eq!(p.cue(&[0x99, 39, 64]), Some(8));
+        // Note-offs, other channels, other notes and the keys' port launch nothing.
+        assert_eq!(p.cue(&[0x99, 40, 0]), None);
+        assert_eq!(p.cue(&[0x89, 40, 0]), None);
+        assert_eq!(p.cue(&[0x90, 40, 100]), None);
+        assert_eq!(p.cue(&[0x99, 44, 100]), None);
+        assert_eq!(p.cue(&[0xB9, 40, 127]), None);
+        assert_eq!(pads("KL Essential 61 mk3 DAW"), None);
+        assert_eq!(pads("KL mk3 MIDI"), None);
+        for p in PADS {
+            assert!(CONTROLLERS.iter().any(|c| c.name == p.name), "{}", p.name);
+            assert!(p.channel < 16 && p.notes.iter().all(|&n| n < 128));
+            assert!(p.source.starts_with("https://"));
         }
     }
 

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex};
 #[test]
 fn midi_messages_reach_the_wheel_and_the_mappings() {
     let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(64);
-    let (mut midi, mut cc_rx) = Midi::new(notes);
+    let (mut midi, mut cc_rx, _taps) = Midi::new(notes);
     let send = |d: &[u8]| on_message(&mut midi.sink.lock().unwrap(), d);
     send(&[0xB2, 1, 99]);
     send(&[0xE2, 0, 0x60]);
@@ -228,7 +228,8 @@ fn cc_to_callback_during_delayed_save_and_open() {
     let stop = Arc::new(AtomicBool::new(false));
     let pump_core = core.clone();
     let pump_stop = stop.clone();
-    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, pump_stop));
+    let (_, taps_rx) = rtrb::RingBuffer::new(1);
+    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
 
     let send_and_measure =
         |core: &Arc<Mutex<Core>>, tx: &mut rtrb::Producer<((u8, u8, u8), f64)>| {
@@ -599,7 +600,7 @@ fn computer_keys_play_a_keyboard_preset_without_midi() {
     let mut ui = UiState::default();
     ui.keys.computer = true;
     let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(1024);
-    let (midi, _cc) = Midi::new(notes);
+    let (midi, _cc, _taps) = Midi::new(notes);
     assert!(midi.port.is_none(), "no MIDI device");
     let ctx = egui::Context::default();
     key_frame(&ctx, &mut editor, &mut ui, Vec::new());
@@ -679,7 +680,7 @@ fn computer_keys_and_a_controller_never_end_each_others_notes() {
     .unwrap();
     let mut ui = UiState::default();
     let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(1024);
-    let (midi, _cc) = Midi::new(notes);
+    let (midi, _cc, _taps) = Midi::new(notes);
     let c4 = KeyEvent::On {
         note: 60,
         velocity: 100,
@@ -736,4 +737,157 @@ fn window_has_the_kabl_app_id_and_an_icon_window_managers_can_read() {
         icon.width,
         icon.height
     );
+}
+
+/// KeyLab Essential mk3 pads through the real input path (`on_message`, the tap queue, the
+/// control thread, delivery to the audio queue) on `patches/cue-macros`: pad N launches cue N
+/// as a click does and does not play; the same pad again within the double-tap window jumps,
+/// after it launches again; two pads are two launches; a pad with no cue does nothing; other
+/// notes, and every note with no KeyLab, play as before.
+#[test]
+fn keylab_pads_launch_cues_and_other_notes_still_play() {
+    use kabl_core::{ModuleId, PatchState};
+    use kabl_engine::patch_engine::Command;
+    use kabl_engine::runtime::ToAudio;
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
+    let editor = PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+    let state = editor.state().clone();
+    let module = *state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .unwrap()
+        .0;
+    let collector = Collector::new();
+    let (tx, mut audio_rx) = rtrb::RingBuffer::new(control::QUEUE);
+    let delivery = Delivery::new(
+        Some(tx),
+        collector.handle(),
+        Arc::new(Feedback::default()),
+        48000.0,
+        8,
+        Some(&state),
+    );
+    let core = Arc::new(Mutex::new(Core {
+        editor,
+        ui: UiState::default(),
+        delivery,
+        latency: None,
+        progress: None,
+        record_finish: None,
+        record_dir: String::new(),
+        record_last: None,
+        cc_cutoff: f64::NEG_INFINITY,
+        stale_cc: 0,
+    }));
+    let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+    let (mut midi, cc_rx, taps_rx) = Midi::new(notes);
+    midi.port = Some("KL Essential 49 mk3 MIDI 24:0".into());
+    midi.sync_pads(&state);
+    let stop = Arc::new(AtomicBool::new(false));
+    let (pump_core, pump_stop) = (core.clone(), stop.clone());
+    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
+
+    type Launch = fn(&mut Vec<Command>, &PatchState, ModuleId, usize) -> Result<(), String>;
+    let want = |f: Launch, n| {
+        let mut out = Vec::new();
+        f(&mut out, &state, module, n).unwrap();
+        out
+    };
+    let mut sent = |count: usize| {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        let mut out = Vec::new();
+        while out.len() < count && std::time::Instant::now() < deadline {
+            match audio_rx.pop() {
+                Ok(ToAudio::Command(c)) => out.push(c),
+                Ok(_) => {}
+                Err(_) => std::thread::sleep(std::time::Duration::from_millis(2)),
+            }
+        }
+        out
+    };
+    let pad = |midi: &Midi, n: usize| {
+        let note = [40, 41, 42, 43, 36, 37, 38, 39][n - 1];
+        on_message(&mut midi.sink.lock().unwrap(), &[0x99, note, 100]);
+    };
+    let jump = want(kabl_ui::cues::jump, 1);
+    assert!(!jump.is_empty(), "cue 1 has macros to jump");
+    assert_ne!(want(kabl_ui::cues::launch, 1), jump);
+
+    pad(&midi, 1);
+    assert_eq!(
+        sent(1),
+        want(kabl_ui::cues::launch, 1),
+        "a tap launches as a click does"
+    );
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pad(&midi, 1);
+    assert_eq!(
+        sent(1),
+        want(kabl_ui::cues::launch, 1),
+        "after the window: a launch again"
+    );
+    pad(&midi, 1);
+    assert_eq!(sent(1), jump, "the same pad within the window jumps");
+    std::thread::sleep(std::time::Duration::from_millis(400));
+    pad(&midi, 2);
+    pad(&midi, 3);
+    assert_eq!(
+        sent(2),
+        [
+            want(kabl_ui::cues::launch, 2),
+            want(kabl_ui::cues::launch, 3)
+        ]
+        .concat(),
+        "two pads: two launches"
+    );
+    // The patch has four cues: pad 7 does nothing, and says nothing.
+    pad(&midi, 7);
+    pad(&midi, 4);
+    assert_eq!(sent(1), want(kabl_ui::cues::launch, 4));
+    std::thread::sleep(std::time::Duration::from_millis(50));
+    assert!(audio_rx.pop().is_err(), "pad 7 sent nothing");
+    {
+        let c = core.lock().unwrap();
+        assert_eq!(c.ui.last_cue.get(&module), Some(&4));
+        assert_eq!(c.ui.last_message, None);
+    }
+    stop.store(true, Ordering::Release);
+    pump_thread.thread().unpark();
+    pump_thread.join().unwrap();
+
+    let played = |notes_rx: &mut rtrb::Consumer<Note>| -> Vec<MidiEvent> {
+        std::iter::from_fn(|| notes_rx.pop().ok().map(|n| n.1)).collect()
+    };
+    assert_eq!(played(&mut notes_rx), [], "pad notes do not play");
+    let send = |midi: &Midi, d: &[u8]| on_message(&mut midi.sink.lock().unwrap(), d);
+    // Keys on channel 10, a pad's note on channel 1, a pad's note-off: as before.
+    send(&midi, &[0x99, 60, 90]);
+    send(&midi, &[0x90, 40, 90]);
+    send(&midi, &[0x89, 40, 0]);
+    let on = |ch, note| MidiEvent::new(Source::Controller, ch, KeyEvent::On { note, velocity: 90 });
+    assert_eq!(
+        played(&mut notes_rx),
+        [
+            on(9, 60),
+            on(0, 40),
+            MidiEvent::new(Source::Controller, 9, KeyEvent::Off { note: 40 })
+        ]
+    );
+    // No KeyLab, or no cues: the pads play.
+    midi.port = None;
+    midi.sync_pads(&state);
+    pad(&midi, 1);
+    midi.port = Some("KL Essential 49 mk3 MIDI 24:0".into());
+    midi.sync_pads(&default_patch());
+    pad(&midi, 1);
+    let pad1 = MidiEvent::new(
+        Source::Controller,
+        9,
+        KeyEvent::On {
+            note: 40,
+            velocity: 100,
+        },
+    );
+    assert_eq!(played(&mut notes_rx), [pad1, pad1]);
 }

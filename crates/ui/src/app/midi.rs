@@ -29,6 +29,10 @@ pub(crate) struct MidiSink {
     pub(crate) ctx: Option<egui::Context>,
     /// The control thread (`pump`), woken for each CC.
     pub(crate) pump: Option<std::thread::Thread>,
+    /// The controller's pads while they launch cues (`perform::cue_pads`).
+    pub(crate) pads: Option<&'static kabl_ui::knob_maps::Pads>,
+    /// Pad taps `(cue from 1, arrival time)` for the control thread.
+    pub(crate) taps: rtrb::Producer<(usize, f64)>,
 }
 
 /// CCs that are key events, never learnable: sustain pedal, All Sound Off, Reset All
@@ -49,6 +53,17 @@ pub(crate) fn unpack_keys(v: u64) -> (u64, u64) {
 /// One incoming MIDI message: a key event (notes, bend, wheel, pedal, notes off, reset) to the
 /// audio thread with its arrival time; any other CC, and CC 1 as well, to the UI.
 pub(crate) fn on_message(s: &mut MidiSink, data: &[u8]) {
+    // A cue pad's note-on launches the cue instead of playing. Its note-off still goes on: it
+    // ends nothing, or the note a pad started before its pads launched cues.
+    if let Some(n) = s.pads.and_then(|p| p.cue(data)) {
+        if s.taps.push((n, clock_s())).is_err() {
+            log::warn!(target: "midi", "cue pad {n} dropped: the control thread is behind");
+        }
+        if let Some(p) = &s.pump {
+            p.unpark();
+        }
+        return;
+    }
     if let Some(e) = MidiEvent::parse(Source::Controller, data) {
         if let Some(notes) = s.notes.as_mut() {
             let _ = notes.push((std::time::Instant::now(), e));
@@ -134,17 +149,22 @@ pub(crate) fn input_names() -> Vec<String> {
 
 /// Incoming CC messages `((channel, controller, value), arrival time)` for the control thread.
 pub(crate) type CcQueue = rtrb::Consumer<((u8, u8, u8), f64)>;
+/// Cue pad taps `(cue from 1, arrival time)` for the control thread.
+pub(crate) type TapQueue = rtrb::Consumer<(usize, f64)>;
 
 impl Midi {
-    /// Also returns the CC queue's consumer, for the control thread.
-    pub(crate) fn new(notes: rtrb::Producer<Note>) -> (Self, CcQueue) {
+    /// Also returns the CC and pad tap queues' consumers, for the control thread.
+    pub(crate) fn new(notes: rtrb::Producer<Note>) -> (Self, CcQueue, TapQueue) {
         let (cc, cc_rx) = rtrb::RingBuffer::new(1024);
+        let (taps, taps_rx) = rtrb::RingBuffer::new(64);
         let m = Midi {
             sink: Arc::new(Mutex::new(MidiSink {
                 notes: Some(notes),
                 cc,
                 ctx: None,
                 pump: None,
+                pads: None,
+                taps,
             })),
             conn: None,
             pipe: None,
@@ -154,7 +174,13 @@ impl Midi {
             scanned: None,
             lost: None,
         };
-        (m, cc_rx)
+        (m, cc_rx, taps_rx)
+    }
+
+    /// Lets the connected controller's pads launch cues while the patch has them.
+    pub(crate) fn sync_pads(&self, state: &kabl_core::PatchState) {
+        let pads = kabl_ui::perform::cue_pads(state, self.port.as_deref());
+        self.sink.lock().unwrap().pads = pads;
     }
 
     pub(crate) fn disconnect(&mut self) {
