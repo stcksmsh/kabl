@@ -27,7 +27,8 @@ pub struct Cue {
     pub targets: Vec<(ModuleId, usize)>,
     /// (macro module, output 0..7, value 0..1) for macros that still exist.
     pub macros: Vec<(ModuleId, u8, f32)>,
-    /// Morph length in beats; 0 = jump.
+    /// Morph length in beats as stored; 0 = none set, a click morphs over
+    /// `DEFAULT_MORPH_BEATS`.
     pub morph_beats: f32,
 }
 
@@ -35,6 +36,26 @@ pub struct Cue {
 pub const PULSES_PER_BEAT: f32 = 4.0;
 /// Longest morph the editor offers, in beats (four bars).
 pub const MAX_MORPH_BEATS: f32 = 16.0;
+/// Morph a click gives a cue with no morph length of its own, in beats.
+pub const DEFAULT_MORPH_BEATS: f32 = 4.0;
+
+/// The morph a click on a cue with stored length `beats` runs, in beats.
+pub fn click_morph_beats(beats: f32) -> f32 {
+    if beats > 0.0 {
+        beats
+    } else {
+        DEFAULT_MORPH_BEATS
+    }
+}
+
+/// The editor's readout for a stored morph length.
+pub fn morph_readout(beats: f32) -> String {
+    if beats > 0.0 {
+        format!("{beats:.1} beats")
+    } else {
+        format!("default ({DEFAULT_MORPH_BEATS:.0} beats)")
+    }
+}
 
 fn key(n: usize, rest: &str) -> String {
     format!("cue{n}.{rest}")
@@ -345,12 +366,35 @@ pub fn reorder(
     moves
 }
 
-/// Queues the launch of cue `n`. Errors on a cue with no clock or no sequencer.
+/// Queues the launch of cue `n`, as a click does: its macros morph over the cue's own length,
+/// or `DEFAULT_MORPH_BEATS` when it has none. Errors on a cue with no clock or no sequencer.
 pub fn launch(
     out: &mut Vec<Command>,
     state: &PatchState,
     id: ModuleId,
     n: usize,
+) -> Result<(), String> {
+    launch_with(out, state, id, n, false)
+}
+
+/// Queues the launch of cue `n` with no morph, as a double-click does: the macros jump at the
+/// cue's launch time. It replaces a morph the same targets have queued or running, so the
+/// first click of a double-click lands at its end at once.
+pub fn jump(
+    out: &mut Vec<Command>,
+    state: &PatchState,
+    id: ModuleId,
+    n: usize,
+) -> Result<(), String> {
+    launch_with(out, state, id, n, true)
+}
+
+fn launch_with(
+    out: &mut Vec<Command>,
+    state: &PatchState,
+    id: ModuleId,
+    n: usize,
+    jump: bool,
 ) -> Result<(), String> {
     let cue = cues(state, id)
         .into_iter()
@@ -377,9 +421,13 @@ pub fn launch(
         .take(MAX_MACRO_TARGETS)
         .map(|&(id, index, value)| MacroTarget { id, index, value })
         .collect();
+    let beats = if jump {
+        0.0
+    } else {
+        click_morph_beats(cue.morph_beats)
+    };
     out.push(Command::Launch(
-        Launch::new(clock, cue.timing, &targets)
-            .with_macros(&macros, cue.morph_beats * PULSES_PER_BEAT),
+        Launch::new(clock, cue.timing, &targets).with_macros(&macros, beats * PULSES_PER_BEAT),
     ));
     Ok(())
 }

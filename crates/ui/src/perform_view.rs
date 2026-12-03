@@ -1131,7 +1131,7 @@ fn cues_card(
                 for (c, &(active, queued)) in row.iter().zip(flags) {
                     let tag = button_mapping(&state, id, &format!("cue.{}", c.n)).map(cc_text);
                     let hover = format!(
-                        "Launch {}{}",
+                        "Launch {}: click morphs, double-click jumps{}",
                         c.name,
                         button_text(&state, id, &format!("cue.{}", c.n))
                             .map_or(String::new(), |t| format!("\n{t}"))
@@ -1172,8 +1172,15 @@ fn cues_card(
                         kit::scene_pad(ui, st, vec2(pad_w, pad_h), &c.name, c.n, sub, ps, progress)
                             .tip(st, &hover);
                     ui_state.record(format!("pcue:{id}.{}", c.n), r.rect);
-                    if r.clicked() {
-                        match crate::cues::launch(&mut ui_state.launches, &state, id, c.n) {
+                    // The second click of a double-click also reports `clicked`: the jump
+                    // replaces the morph its first click queued or started.
+                    if r.clicked() || r.double_clicked() {
+                        let launch = if r.double_clicked() {
+                            crate::cues::jump
+                        } else {
+                            crate::cues::launch
+                        };
+                        match launch(&mut ui_state.launches, &state, id, c.n) {
                             Ok(()) => {
                                 ui_state.last_cue.insert(id, c.n);
                             }

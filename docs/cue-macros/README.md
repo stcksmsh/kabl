@@ -4,7 +4,7 @@ A cue can set macro targets. When the cue lands, each macro with a target moves 
 
 ## Data and schema
 
-Stored as params on the `cues` module, like the rest of a cue: `cue<N>.macro.<module id>.<k>` (k = 0..3, value 0..1; absent = leave the macro) and `cue<N>.morph` (length in beats, 0..16; absent or 0 = jump). **No schema change** (stays 7): a patch without these keys is the same file and plays the same. There is no curve option: the morph is linear and the macro module's own 20 ms glide rounds the corners. Add one when someone asks.
+Stored as params on the `cues` module, like the rest of a cue: `cue<N>.macro.<module id>.<k>` (k = 0..3, value 0..1; absent = leave the macro) and `cue<N>.morph` (length in beats, 0..16; absent or 0 = none set, so a click uses the default below). **No schema change** (stays 7): a patch without these keys is the same file and plays the same. There is no curve option: the morph is linear and the macro module's own 20 ms glide rounds the corners. Add one when someone asks.
 
 ## Engine (`crates/engine/src/morph.rs`)
 
@@ -32,6 +32,10 @@ The stored macro value in the patch is the hand's value: the engine never edits 
 - Perform, scenes card: a cue that sets macros says "sets macros"; the playing one fills a bar as its macros arrive; **Store macros** writes the current macro positions (live ones included) into the playing cue.
 - Drawer, cue editor: per macro a toggle (target set or left alone) and a value, a Morph length in beats, and Store macros.
 - Macro-only cues (no sequencer set to a bank) count as playing after they are launched.
+
+## Click and double-click
+
+A click on a scene pad always morphs: over the cue's own morph length, or over 4 beats (`cues::DEFAULT_MORPH_BEATS`) when it has none. The default is applied at launch; the stored 0 stays as it is, and the cue editor shows it as "default (4 beats)". A double-click on a pad launches the cue with no morph, at the same launch timing (it is still quantised to the cue's step or bar). Its first click has already sent a morphing launch; the double-click's jump launch replaces it, so a queued morph never starts and a running one lands at its target in the next block. Every other launch (a rack cue pad, a mapped MIDI button, a face action) is a click. On a stopped clock the macros still jump: the engine needs a running clock to measure a morph.
 
 ## Plugin and host automation
 

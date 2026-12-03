@@ -17,6 +17,16 @@ struct H {
     pointer: Pos2,
     seq: ModuleId,
     cues: ModuleId,
+    /// Every string painted by the last frame.
+    texts: Vec<String>,
+}
+
+fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+        _ => {}
+    }
 }
 
 impl H {
@@ -36,6 +46,7 @@ impl H {
             pointer: Pos2::ZERO,
             seq,
             cues,
+            texts: Vec::new(),
         };
         h.settle();
         // A compact window starts with the drawer shut: open it, as the user does.
@@ -61,7 +72,10 @@ impl H {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, self.size)),
         );
         show(&mut self.editor, &mut self.ui, &mut root);
-        let _ = self.ctx.end_pass();
+        self.texts.clear();
+        for s in self.ctx.end_pass().shapes {
+            texts(&s.shape, &mut self.texts);
+        }
     }
 
     fn settle(&mut self) {
@@ -143,6 +157,27 @@ fn launch_cards_and_add_edit_the_cues() {
     assert_eq!(h.all().len(), 3);
     h.click(&format!("cue-delete:{id}.1"));
     assert_eq!(h.all().iter().map(|c| c.n).collect::<Vec<_>>(), vec![2, 3]);
+}
+
+#[test]
+fn a_cue_without_morph_reads_the_default_its_click_uses() {
+    let mut h = H::new(egui::vec2(1440.0, 900.0));
+    let id = h.cues;
+    // The morph row shows once the patch has a macro to move.
+    h.editor.add_module("macro", Vec2 { x: 24.0, y: 600.0 });
+    h.ui.selected_module = Some(id);
+    h.settle();
+    h.click(&format!("cue-card:{id}.1"));
+    assert_eq!(h.all()[0].morph_beats, 0.0);
+    assert!(
+        h.texts.iter().any(|t| t == "default (4 beats)"),
+        "{:?}",
+        h.texts
+    );
+    cues::set_morph(&mut h.editor, id, 1, 8.0);
+    h.settle();
+    assert!(h.texts.iter().any(|t| t == "8.0 beats"), "{:?}", h.texts);
+    assert!(!h.texts.iter().any(|t| t.starts_with("default (")));
 }
 
 #[test]
