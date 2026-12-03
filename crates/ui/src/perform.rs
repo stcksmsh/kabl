@@ -15,6 +15,7 @@
 //! mapped the CC or the macro itself.
 
 use std::collections::{BTreeMap, HashMap};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use kabl_core::composite::{Curve, Mapping};
 use kabl_core::{Exposure, ModuleId, ParamTarget, PatchState};
@@ -25,10 +26,13 @@ use crate::{knob_maps, routing, PatchEditor, UiState};
 
 pub const PIN_PREFIX: &str = "pin.";
 pub const CC_PREFIX: &str = "cc.";
-/// MIDI button mapping of a runtime action: `btn.<action>` = channel × 128 + CC, on the module
-/// the action belongs to (`bank.<0..3>` on a sequencer, `cue.<1..8>` and `cancel` on a cues
-/// module, `run` and `restart` on a clock).
+/// MIDI button mapping of a runtime action: `btn.<action>` = channel × 128 + CC, or for a note
+/// `NOTE_BUTTON` + channel × 128 + note, on the module the action belongs to (`bank.<0..3>` on a
+/// sequencer, `cue.<1..8>` and `cancel` on a cues module, `run` and `restart` on a clock).
 pub const BTN_PREFIX: &str = "btn.";
+/// Where note codes of `btn.<action>` start: past every CC code, so builds that only know CC
+/// buttons read a note button as no mapping.
+const NOTE_BUTTON: u32 = 16 * 128;
 /// After a (re)connect, messages this long only set button states, never fire: a controller
 /// that reports its button positions on connect cannot trigger anything.
 const BUTTON_GUARD_S: f64 = 0.5;
@@ -231,7 +235,7 @@ fn profile_target(
     ch: u8,
     cc: u8,
 ) -> Option<(ModuleId, &'static ParamInfo)> {
-    if !mapped(state, ch, cc).is_empty() || !mapped_buttons(state, ch, cc).is_empty() {
+    if !mapped(state, ch, cc).is_empty() || !mapped_buttons(state, Button::Cc(ch, cc)).is_empty() {
         return None;
     }
     profile_macros(state, ui_state)
@@ -401,7 +405,7 @@ pub fn apply_cc(
         let was_high = ui_state.button_high.insert((ch, cc), high).unwrap_or(false);
         if let Some((id, param)) = ui_state.learn.take() {
             match param.strip_prefix(BTN_PREFIX) {
-                Some(action) => learn_button(editor, ui_state, id, action, ch, cc),
+                Some(action) => learn_button(editor, ui_state, id, action, Button::Cc(ch, cc)),
                 None => learn(editor, ui_state, id, &param, ch, cc, hw),
             }
             continue;
@@ -412,7 +416,7 @@ pub fn apply_cc(
         }
         // Buttons: one action per press (low → high); release and repeats do nothing.
         if high && !was_high && now >= ui_state.button_guard {
-            for (id, action) in mapped_buttons(editor.state(), ch, cc) {
+            for (id, action) in mapped_buttons(editor.state(), Button::Cc(ch, cc)) {
                 fire(editor, ui_state, id, &action);
             }
         }
@@ -478,7 +482,7 @@ fn learn(
         .map(|(oid, op)| (oid, format!("{CC_PREFIX}{}", op.name), None))
         .collect();
     changes.extend(
-        mapped_buttons(state, ch, cc)
+        mapped_buttons(state, Button::Cc(ch, cc))
             .into_iter()
             .map(|(oid, a)| (oid, format!("{BTN_PREFIX}{a}"), None)),
     );
@@ -528,20 +532,62 @@ pub fn button_actions(state: &PatchState, id: ModuleId) -> Vec<(String, String)>
     }
 }
 
-/// `(channel, controller)` of the button mapped to `action` on module `id`.
-pub fn button_mapping(state: &PatchState, id: ModuleId, action: &str) -> Option<(u8, u8)> {
+/// A MIDI button: a CC, pressed at value 64 and up, or a note, pressed by its note-on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Button {
+    /// `(channel 0..15, controller)`.
+    Cc(u8, u8),
+    /// `(channel 0..15, note)`.
+    Note(u8, u8),
+}
+
+impl Button {
+    fn code(self) -> f32 {
+        match self {
+            Button::Cc(ch, cc) => (ch as u32 * 128 + cc as u32) as f32,
+            Button::Note(ch, n) => (NOTE_BUTTON + ch as u32 * 128 + n as u32) as f32,
+        }
+    }
+
+    fn from_code(v: f32) -> Option<Self> {
+        let code = v as u32;
+        let (ch, n) = (((code / 128) % 16) as u8, (code % 128) as u8);
+        match code {
+            _ if v < 0.0 => None,
+            0..NOTE_BUTTON => Some(Button::Cc(ch, n)),
+            c if c < 2 * NOTE_BUTTON => Some(Button::Note(ch, n)),
+            _ => None,
+        }
+    }
+
+    /// `CC 40 · ch 1` or `Note C2 (36) · ch 10`.
+    pub fn text(self) -> String {
+        match self {
+            Button::Cc(ch, cc) => cc_text((ch, cc)),
+            Button::Note(ch, n) => {
+                format!(
+                    "Note {} ({n}) · ch {}",
+                    crate::browser::note_name(n),
+                    ch + 1
+                )
+            }
+        }
+    }
+}
+
+/// The button mapped to `action` on module `id`.
+pub fn button_mapping(state: &PatchState, id: ModuleId, action: &str) -> Option<Button> {
     let v = *state
         .modules
         .get(&id)?
         .params
         .get(&format!("{BTN_PREFIX}{action}"))?;
-    let code = v as u32;
-    (v >= 0.0 && code < 16 * 128).then_some(((code / 128) as u8, (code % 128) as u8))
+    Button::from_code(v)
 }
 
-/// Every (module, action) whose button is this CC.
-fn mapped_buttons(state: &PatchState, ch: u8, cc: u8) -> Vec<(ModuleId, String)> {
-    let code = (ch as u32 * 128 + cc as u32) as f32;
+/// Every (module, action) on this button.
+fn mapped_buttons(state: &PatchState, button: Button) -> Vec<(ModuleId, String)> {
+    let code = button.code();
     let mut out = Vec::new();
     for (&id, m) in &state.modules {
         for (k, &v) in m.params.range(BTN_PREFIX.to_string()..) {
@@ -561,8 +607,7 @@ fn learn_button(
     ui_state: &mut UiState,
     id: ModuleId,
     action: &str,
-    ch: u8,
-    cc: u8,
+    button: Button,
 ) {
     let state = editor.state();
     let Some((_, label)) = button_actions(state, id)
@@ -571,26 +616,25 @@ fn learn_button(
     else {
         return;
     };
-    // One CC, one use: continuous mappings and other buttons on it are cleared.
-    let mut changes: Vec<_> = mapped(state, ch, cc)
-        .into_iter()
-        .map(|(oid, op)| (oid, format!("{CC_PREFIX}{}", op.name), None))
-        .collect();
+    // One CC or note, one use: continuous mappings and other buttons on it are cleared.
+    let mut changes: Vec<_> = match button {
+        Button::Cc(ch, cc) => mapped(state, ch, cc)
+            .into_iter()
+            .map(|(oid, op)| (oid, format!("{CC_PREFIX}{}", op.name), None))
+            .collect(),
+        Button::Note(..) => Vec::new(),
+    };
     changes.extend(
-        mapped_buttons(state, ch, cc)
+        mapped_buttons(state, button)
             .into_iter()
             .filter(|(oid, a)| (*oid, a.as_str()) != (id, action))
             .map(|(oid, a)| (oid, format!("{BTN_PREFIX}{a}"), None)),
     );
-    changes.push((
-        id,
-        format!("{BTN_PREFIX}{action}"),
-        Some((ch as u32 * 128 + cc as u32) as f32),
-    ));
+    changes.push((id, format!("{BTN_PREFIX}{action}"), Some(button.code())));
     editor.set_presentation(&changes);
     ui_state.last_message = Some(format!(
         "{} button → {} #{id} · {label}",
-        cc_text((ch, cc)),
+        button.text(),
         module_name(editor.state(), id)
     ));
 }
@@ -634,10 +678,147 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
     }
 }
 
+/// A second tap of the same pad within this many seconds jumps: egui's double-click window
+/// (`max_double_click_delay`), so a pad does what the mouse does on a scene pad.
+pub const DOUBLE_TAP_S: f64 = 0.3;
+
+/// Lowest id wins when a patch has several, as with macros.
+fn first_cues(state: &PatchState) -> Option<ModuleId> {
+    state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .map(|(&id, _)| id)
+}
+
+/// The controller's pads on `port` when they launch cues: the patch has cues and the
+/// controller's pads are known. Their notes then do not play the patch.
+pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<&'static knob_maps::Pads> {
+    first_cues(state)?;
+    port.and_then(knob_maps::pads)
+}
+
+/// The last plain cue launch from a pad or note: (cues module, cue, time).
+pub type LastTap = Option<(ModuleId, usize, f64)>;
+
+/// Pad `n` launches cue `n` of the patch's first `cues` module as a click does; the same pad
+/// again within `DOUBLE_TAP_S` (`last`) jumps as a double-click does. A pad with no cue does
+/// nothing. `now` in seconds on one steady clock.
+pub fn tap_cue(
+    editor: &PatchEditor,
+    ui_state: &mut UiState,
+    last: &mut LastTap,
+    n: usize,
+    now: f64,
+) {
+    if let Some(id) = first_cues(editor.state()) {
+        tap(editor, ui_state, last, id, n, now);
+    }
+}
+
+fn tap(
+    editor: &PatchEditor,
+    ui_state: &mut UiState,
+    last: &mut LastTap,
+    id: ModuleId,
+    n: usize,
+    now: f64,
+) {
+    let state = editor.state();
+    if !crate::cues::cues(state, id).iter().any(|c| c.n == n) {
+        return;
+    }
+    let double = last
+        .take()
+        .is_some_and(|(m, pad, at)| (m, pad) == (id, n) && now - at < DOUBLE_TAP_S);
+    let launch = if double {
+        crate::cues::jump
+    } else {
+        *last = Some((id, n, now));
+        crate::cues::launch
+    };
+    match launch(&mut ui_state.launches, state, id, n) {
+        Ok(()) => {
+            ui_state.last_cue.insert(id, n);
+        }
+        Err(e) => ui_state.last_message = Some(e),
+    }
+}
+
+/// A note-on taken for a button (`NoteButtons::take`): a pending button learn takes it, else it
+/// presses the buttons learned to it, a cue's as a pad does (`tap_cue`). Runs on the control
+/// thread; `now` as for `tap_cue`.
+pub fn note_on(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    last: &mut LastTap,
+    (ch, note): (u8, u8),
+    now: f64,
+) {
+    let button = Button::Note(ch, note);
+    if let Some((id, param)) = ui_state.learn.take_if(|(_, p)| p.starts_with(BTN_PREFIX)) {
+        learn_button(editor, ui_state, id, &param[BTN_PREFIX.len()..], button);
+        return;
+    }
+    for (id, action) in mapped_buttons(editor.state(), button) {
+        match action.strip_prefix("cue.").and_then(|n| n.parse().ok()) {
+            Some(n) => tap(editor, ui_state, last, id, n, now),
+            None => fire(editor, ui_state, id, &action),
+        }
+    }
+}
+
+/// The note-ons that are buttons, not notes: those learned to one, and every note-on while a
+/// button learns. Atomics, so the MIDI callback and the audio thread read them without a lock
+/// or an allocation.
+#[derive(Default)]
+pub struct NoteButtons {
+    /// One bit per channel × 128 + note.
+    notes: [AtomicU64; 32],
+    learning: AtomicBool,
+}
+
+impl NoteButtons {
+    /// Follows the patch's note buttons and a pending button learn.
+    pub fn sync(&self, state: &PatchState, ui_state: &UiState) {
+        let mut bits = [0u64; 32];
+        for m in state.modules.values() {
+            for (k, &v) in m.params.range(BTN_PREFIX.to_string()..) {
+                if !k.starts_with(BTN_PREFIX) {
+                    break;
+                }
+                if let Some(Button::Note(ch, n)) = Button::from_code(v) {
+                    let i = ch as usize * 128 + n as usize;
+                    bits[i / 64] |= 1 << (i % 64);
+                }
+            }
+        }
+        for (a, b) in self.notes.iter().zip(bits) {
+            a.store(b, Ordering::Relaxed);
+        }
+        let learning = (ui_state.learn.as_ref()).is_some_and(|(_, p)| p.starts_with(BTN_PREFIX));
+        self.learning.store(learning, Ordering::Relaxed);
+    }
+
+    /// `(channel, note)` of a note-on that goes to `note_on` instead of the patch. Note-offs
+    /// still play: they end nothing, or a note started before the note became a button.
+    pub fn take(&self, data: &[u8]) -> Option<(u8, u8)> {
+        let [status, note, velocity] = *data else {
+            return None;
+        };
+        if status & 0xF0 != 0x90 || velocity == 0 || note > 127 {
+            return None;
+        }
+        let i = (status & 15) as usize * 128 + note as usize;
+        let learned = self.notes[i / 64].load(Ordering::Relaxed) & (1 << (i % 64)) != 0;
+        (learned || self.learning.load(Ordering::Relaxed)).then_some((status & 15, note))
+    }
+}
+
 /// A button mapping's hover text: `CC 40 · ch 1 → Launch bank B`.
 pub fn button_text(state: &PatchState, id: ModuleId, action: &str) -> Option<String> {
     let m = button_mapping(state, id, action)?;
-    Some(format!("MIDI button {}", cc_text(m)))
+    Some(format!("MIDI button {}", m.text()))
 }
 
 pub fn unlearn(editor: &mut PatchEditor, id: ModuleId, param: &str) {
@@ -1045,7 +1226,7 @@ pub fn module_menu(
             for (action, label) in actions {
                 let map = button_mapping(editor.state(), id, &action);
                 let text = match map {
-                    Some(m) => format!("{label}  ({})", cc_text(m)),
+                    Some(m) => format!("{label}  ({})", m.text()),
                     None => label,
                 };
                 let r = crate::kit::menu_item(ui, st, &text, false);

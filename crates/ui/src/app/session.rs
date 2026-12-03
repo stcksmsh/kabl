@@ -35,21 +35,28 @@ pub(crate) enum AudioPhase {
     Unavailable,
 }
 
-/// The control thread: applies MIDI CCs (mappings, pickup, buttons) and retries whatever waits
-/// for the audio queue, without an editor frame. Woken by the MIDI input for each CC, and every
-/// few milliseconds while something waits.
+/// The control thread: applies MIDI CCs (mappings, pickup, buttons) and cue pad taps, and
+/// retries whatever waits for the audio queue, without an editor frame. Woken by the MIDI input
+/// for each CC or tap, and every few milliseconds while something waits.
 pub(crate) fn pump(
     core: Arc<Mutex<Core>>,
     mut cc: rtrb::Consumer<((u8, u8, u8), f64)>,
+    mut taps: TapQueue,
     stop: Arc<AtomicBool>,
 ) {
     let mut events = Vec::with_capacity(64);
     let mut fresh = Vec::with_capacity(64);
+    let mut tapped = Vec::with_capacity(8);
+    let mut last_tap = None;
     while !stop.load(Ordering::Acquire) {
         std::thread::park_timeout(std::time::Duration::from_millis(5));
         events.clear();
         while let Ok((e, t)) = cc.pop() {
             events.push((e, t));
+        }
+        tapped.clear();
+        while let Ok(tap) = taps.pop() {
+            tapped.push(tap);
         }
         let Ok(mut c) = core.lock() else {
             return;
@@ -88,7 +95,15 @@ pub(crate) fn pump(
             stale_cc: _,
         } = &mut *c;
         kabl_ui::perform::rearm(ui, clock_s());
-        if !fresh.is_empty() {
+        for &(tap, at) in &tapped {
+            match tap {
+                Tap::Pad(n) => kabl_ui::perform::tap_cue(editor, ui, &mut last_tap, n, at),
+                Tap::Note(ch, n) => {
+                    kabl_ui::perform::note_on(editor, ui, &mut last_tap, (ch, n), at)
+                }
+            }
+        }
+        if !fresh.is_empty() || !tapped.is_empty() {
             let starting = progress
                 .as_ref()
                 .is_some_and(|p| p.failure.is_none() && p.gate.load(Ordering::Relaxed) != u64::MAX);

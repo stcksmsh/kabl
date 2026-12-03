@@ -75,7 +75,7 @@ pub(crate) fn run() -> eframe::Result<()> {
         })
         .unwrap_or([1440.0, 900.0]);
     let (notes_tx, notes_rx) = rtrb::RingBuffer::<Note>::new(1024);
-    let (mut midi, cc_rx) = Midi::new(notes_tx);
+    let (mut midi, cc_rx, taps_rx) = Midi::new(notes_tx);
     // `--midi` wins for this launch and is not remembered.
     let midi_missing = match flag("--midi") {
         Some(f) => {
@@ -167,7 +167,7 @@ pub(crate) fn run() -> eframe::Result<()> {
             let stop = control_stop.clone();
             let pump = std::thread::Builder::new()
                 .name("kabl-control".into())
-                .spawn(move || pump(c, cc_rx, stop))
+                .spawn(move || pump(c, cc_rx, taps_rx, stop))
                 .expect("spawn the control thread");
             {
                 let mut sink = midi.sink.lock().unwrap();

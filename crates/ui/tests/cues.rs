@@ -155,7 +155,7 @@ fn a_midi_button_fires_once_per_press_and_never_takes_over() {
     h.cc(60, 0);
     assert_eq!(
         perform::button_mapping(h.editor.state(), h.cues, &format!("cue.{n}")),
-        Some((0, 60))
+        Some(perform::Button::Cc(0, 60))
     );
     assert!(h.ui.launches.is_empty(), "learning does not fire");
     h.cc(60, 127);
@@ -169,6 +169,110 @@ fn a_midi_button_fires_once_per_press_and_never_takes_over() {
     assert_eq!(h.ui.launches.len(), 2);
     // No soft takeover state, no param changed.
     assert!(h.ui.takeover.is_empty());
+}
+
+/// A note learned to a cue button is stored in `btn.cue.<n>` as 2048 + channel × 128 + note
+/// and taps the cue as a pad does: a launch, the same note within the double-tap window a jump,
+/// after it a launch again. A note learned to another action fires it. Only note-ons that are
+/// buttons, or arrive while a button learns, are taken off the note path.
+#[test]
+fn a_learned_note_taps_its_cue_and_only_button_notes_leave_the_note_path() {
+    let mut h = H::new();
+    let n = h.add_cue("Intro", Some(0), Some(0));
+    let m = h.add_cue("Drop", Some(1), None);
+    let buttons = perform::NoteButtons::default();
+    let mut last = None;
+    buttons.sync(h.editor.state(), &h.ui);
+    assert_eq!(
+        buttons.take(&[0x99, 36, 100]),
+        None,
+        "nothing learned: notes play"
+    );
+
+    h.ui.learn = Some((h.cues, format!("btn.cue.{n}")));
+    buttons.sync(h.editor.state(), &h.ui);
+    assert_eq!(
+        buttons.take(&[0x99, 36, 100]),
+        Some((9, 36)),
+        "a button learns"
+    );
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (9, 36), h.t);
+    assert!(h.ui.learn.is_none());
+    assert_eq!(
+        perform::button_mapping(h.editor.state(), h.cues, &format!("cue.{n}")),
+        Some(perform::Button::Note(9, 36))
+    );
+    assert_eq!(
+        h.editor.state().modules[&h.cues].params[&format!("btn.cue.{n}")],
+        (2048 + 9 * 128 + 36) as f32
+    );
+    assert!(h.ui.launches.is_empty(), "learning does not fire");
+    buttons.sync(h.editor.state(), &h.ui);
+    assert_eq!(buttons.take(&[0x99, 36, 100]), Some((9, 36)));
+    for other in [
+        [0x99, 37, 100],
+        [0x90, 36, 100],
+        [0x89, 36, 0],
+        [0x99, 36, 0],
+    ] {
+        assert_eq!(buttons.take(&other), None, "{other:?} plays");
+    }
+
+    type Launch =
+        fn(&mut Vec<Command>, &kabl_core::PatchState, ModuleId, usize) -> Result<(), String>;
+    let want = |h: &H, f: Launch, n| {
+        let mut out = Vec::new();
+        f(&mut out, h.editor.state(), h.cues, n).unwrap();
+        out
+    };
+    let launch = want(&h, cues::launch, n);
+    let jump = want(&h, cues::jump, n);
+    assert_ne!(launch, jump);
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (9, 36), 10.0);
+    assert_eq!(std::mem::take(&mut h.ui.launches), launch);
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (9, 36), 10.2);
+    assert_eq!(
+        std::mem::take(&mut h.ui.launches),
+        jump,
+        "within the window: a jump"
+    );
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (9, 36), 10.6);
+    assert_eq!(
+        std::mem::take(&mut h.ui.launches),
+        launch,
+        "after it: a launch"
+    );
+    assert_eq!(h.ui.last_cue.get(&h.cues), Some(&n));
+
+    // Learning the same note to another cue moves it; the first cue's button is cleared.
+    h.ui.learn = Some((h.cues, format!("btn.cue.{m}")));
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (9, 36), 11.0);
+    assert_eq!(
+        perform::button_mapping(h.editor.state(), h.cues, &format!("cue.{n}")),
+        None
+    );
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (9, 36), 12.0);
+    assert_eq!(
+        std::mem::take(&mut h.ui.launches),
+        want(&h, cues::launch, m)
+    );
+
+    // Another action: a note learned to Restart fires it.
+    h.ui.learn = Some((CLOCK, "btn.restart".into()));
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (0, 60), 13.0);
+    perform::note_on(&mut h.editor, &mut h.ui, &mut last, (0, 60), 14.0);
+    assert_eq!(h.ui.transport, vec![(CLOCK, Transport::Restart)]);
+
+    // A CC learned to a cue button is a CC as before; a pending knob learn takes no note.
+    h.ui.learn = Some((h.cues, format!("btn.cue.{n}")));
+    h.cc(61, 127);
+    assert_eq!(
+        perform::button_mapping(h.editor.state(), h.cues, &format!("cue.{n}")),
+        Some(perform::Button::Cc(0, 61))
+    );
+    h.ui.learn = Some((BASS, "level".into()));
+    buttons.sync(h.editor.state(), &h.ui);
+    assert_eq!(buttons.take(&[0x90, 50, 100]), None);
 }
 
 #[test]
@@ -209,7 +313,7 @@ fn buttons_and_continuous_mappings_take_a_cc_from_each_other() {
     assert_eq!(perform::mapping(h.editor.state(), id, &param), None);
     assert_eq!(
         perform::button_mapping(h.editor.state(), BASS, "bank.1"),
-        Some((0, 20))
+        Some(perform::Button::Cc(0, 20))
     );
     // And back: learning the level takes CC 20 from the button.
     h.ui.learn = Some((id, param.clone()));
