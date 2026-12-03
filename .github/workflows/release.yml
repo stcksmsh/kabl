@@ -2,27 +2,79 @@ name: Release
 on:
   push:
     tags: ['v*']
+  # Dry run: builds everything and prints the file list and SHA256SUMS, publishes nothing.
+  workflow_dispatch:
 permissions:
   contents: write
 jobs:
-  release:
+  prepare:
     runs-on: ubuntu-24.04
-    timeout-minutes: 90
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tag matches the workspace version
+        id: v
+        # vX.Y.Z, or vX.Y.Z-<pre> (e.g. v1.0.0-rc.1) where X.Y.Z is the workspace version.
+        # A manual run has no tag: it uses the workspace version.
+        run: |
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
+          tag=$version
+          if [ "$GITHUB_REF_TYPE" = tag ]; then
+            tag=${GITHUB_REF_NAME#v}
+            test "${tag%%-*}" = "$version" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml says ${version}"; exit 1; }
+          fi
+          echo "version=$tag" >> "$GITHUB_OUTPUT"
+
+  linux:
+    needs: prepare
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    env:
+      KABL_VERSION: ${{ needs.prepare.outputs.version }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.0
       - uses: Swatinem/rust-cache@v2
-      - name: Tag matches the workspace version
-        # vX.Y.Z, or vX.Y.Z-<pre> (e.g. v1.0.0-rc.1) where X.Y.Z is the workspace version.
-        run: |
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)
-          tag=${GITHUB_REF_NAME#v}
-          test "${tag%%-*}" = "$version" || { echo "tag ${GITHUB_REF_NAME} but Cargo.toml says ${version}"; exit 1; }
-          echo "KABL_VERSION=$tag" >> "$GITHUB_ENV"
-          echo "BASE_VERSION=$version" >> "$GITHUB_ENV"
+      - name: System libraries
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libgl1-mesa-dri xvfb
+      - name: Workspace tests
+        run: cargo test --workspace --release
+      - name: Build the Linux package
+        run: packaging/linux/package.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: target/dist/*.tar.gz
+          if-no-files-found: error
+
+  windows:
+    needs: prepare
+    uses: ./.github/workflows/windows-package.yml
+    with:
+      version: ${{ needs.prepare.outputs.version }}
+
+  # Nothing is published unless prepare, linux and windows all pass.
+  publish:
+    needs: [prepare, linux, windows]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: release-linux
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: kabl-windows-installer
+          path: dist
+      - uses: actions/download-artifact@v4
+        with:
+          name: kabl-windows-zip
+          path: dist
       - name: Release notes from CHANGELOG.md
         run: |
-          .github/scripts/changelog-section.sh "$BASE_VERSION" > "$RUNNER_TEMP/notes.md"
+          .github/scripts/changelog-section.sh "$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -1)" > "$RUNNER_TEMP/notes.md"
           cat >> "$RUNNER_TEMP/notes.md" <<'TXT'
 
           ### ASIO in the Windows build
@@ -33,18 +85,23 @@ jobs:
           registered trademark of Steinberg Media Technologies GmbH. Corresponding Source for the
           SDK: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip (SHA-256 `d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca`).
           TXT
-      - name: System libraries
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libgl1-mesa-dri xvfb
-      - name: Workspace tests
-        run: cargo test --workspace --release
-      - name: Build the Linux package
-        run: packaging/linux/package.sh
-      - name: Checksums
-        run: cd target/dist && sha256sum *.tar.gz > SHA256SUMS
+      - name: Checksums over every file
+        run: |
+          cd dist
+          test "$(ls | wc -l)" = 3
+          sha256sum * > SHA256SUMS
+          ls -l
+          cat SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        if: github.ref_type != 'tag'
+        with:
+          name: release-dry-run
+          path: dist/
       - name: Publish the release
+        if: github.ref_type == 'tag'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           prerelease=
           case "$GITHUB_REF_NAME" in *-*) prerelease=--prerelease;; esac
-          gh release create "$GITHUB_REF_NAME" target/dist/*.tar.gz target/dist/SHA256SUMS --title "kabl ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
+          gh release create "$GITHUB_REF_NAME" dist/* --title "kabl ${GITHUB_REF_NAME#v}" --notes-file "$RUNNER_TEMP/notes.md" $prerelease
