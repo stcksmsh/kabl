@@ -4,8 +4,10 @@ use std::path::PathBuf;
 
 /// A clock at 120 BPM into the factory composite `kabl.<name>` v1 (Drum Kit, a Sequenced
 /// Part) into the output: the clock left of the card and the output under or beside it, so no
-/// cable crosses a face. Glue Bus has no clock: the clock plays Drum Kit, and Glue Bus sits under
-/// it with In and Duck In along its top, fed by Drum Kit's Out and Kick. Analog Voice is a voice:
+/// cable crosses a face. Glue Bus has no clock: it is wired as its demo is (`glue_bus_composite`),
+/// the clock plays Drum Kit, whose Kick keys Duck In and whose Out goes dry to the output, and a
+/// midi.in plays an Analog Voice bass through In, the bus's Out going to the output too. Glue Bus
+/// sits under Drum Kit with In and Duck In along its top. Analog Voice is a voice:
 /// a midi.in left of it plays Pitch and Gate, and the output sits under the midi.in, next to the
 /// Out jack at the face's left edge.
 pub(crate) fn factory_patch(name: &str) -> PatchEditor {
@@ -44,6 +46,12 @@ pub(crate) fn factory_patch(name: &str) -> PatchEditor {
     let glue = name == "glue-bus";
     let card = if glue { "drum-kit" } else { name };
     let id = insert(&mut e, card, kabl_core::Vec2 { x: 210.0, y: 20.0 });
+    // The bass voice and its midi.in, in a row under the bus; inserted before it so that Glue Bus
+    // stays the last card of the scene.
+    let bass = glue.then(|| {
+        let keys = e.add_module("midi.in", kabl_core::Vec2 { x: 24.0, y: 820.0 });
+        (keys, insert(&mut e, "analog-voice", BASS_POS))
+    });
     let bus = glue.then(|| insert(&mut e, name, GLUE_BUS_POS));
     let port_of = |e: &PatchEditor, id, label: &str| {
         e.state().composites[&id]
@@ -69,10 +77,37 @@ pub(crate) fn factory_patch(name: &str) -> PatchEditor {
         e.connect(jack(source, "gate"), gate);
         e.connect(jack(source, "reset"), reset);
     }
-    if let Some(bus) = bus {
-        e.connect(mix, port_of(&e, bus, "In"));
+    if let (Some(bus), Some((keys, voice))) = (bus, bass) {
+        let (pitch, gate) = (port_of(&e, voice, "Pitch"), port_of(&e, voice, "Gate"));
+        composites::connect(&mut e, &Default::default(), jack(keys, "pitch"), pitch);
+        composites::connect(&mut e, &Default::default(), jack(keys, "gate"), gate);
+        let bus_in = port_of(&e, bus, "In");
+        e.connect(port_of(&e, voice, "Out"), bus_in.clone());
         e.connect(port(&e, "Kick"), port_of(&e, bus, "Duck In"));
-        mix = port_of(&e, bus, "Out");
+        // The kit goes dry to the output, as in the demo's mix: the bus is for the bass, and
+        // ducking the whole kit with its own kick sounds choked.
+        let mixer = e.add_module(
+            "mixer",
+            kabl_core::Vec2 {
+                x: 1100.0,
+                y: 420.0,
+            },
+        );
+        e.connect(port_of(&e, bus, "Out"), jack(mixer, "in1"));
+        e.connect(mix.clone(), jack(mixer, "in2"));
+        mix = jack(mixer, "out");
+        let into_bus: Vec<_> = e
+            .state()
+            .cables
+            .values()
+            .filter(|c| c.to == bus_in)
+            .map(|c| c.from.clone())
+            .collect();
+        assert_eq!(
+            into_bus,
+            [port_of(&e, voice, "Out")],
+            "Glue Bus In takes the bass voice alone, never Drum Kit"
+        );
     }
     e.connect(mix, jack(out, "in"));
     e
@@ -81,3 +116,6 @@ pub(crate) fn factory_patch(name: &str) -> PatchEditor {
 /// Glue Bus under Drum Kit, its In and Duck In jacks 90 points right of Drum Kit's Out and Kick:
 /// a cable hanging straight down would cross the jack's label.
 const GLUE_BUS_POS: kabl_core::Vec2 = kabl_core::Vec2 { x: 300.0, y: 420.0 };
+
+/// The bass voice under Glue Bus's row; its Out cable climbs to In.
+const BASS_POS: kabl_core::Vec2 = kabl_core::Vec2 { x: 210.0, y: 820.0 };

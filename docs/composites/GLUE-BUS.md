@@ -107,7 +107,10 @@ the intended use: an Analog Voice bass line in eighths through Glue Bus, mixed w
 the bass ducks under the kick; `glue-bus-no-duck.wav` is the same with Duck In open; Drum Kit's
 own loop at 120 BPM is `drum-kit.wav`. The
 captures are the `chrome_capture` scenes `glue-bus-rack`, `glue-bus-face` and
-`glue-bus-design`: Drum Kit with Glue Bus stacked under it.
+`glue-bus-design`: wired as the demo is. Drum Kit's Kick is on Duck In and its Out goes dry to a
+mixer; an Analog Voice bass, played by a midi.in in a row under the bus, goes through In; the
+bus's Out is the mixer's other input, and the mixer feeds the output. The scene panics if Drum
+Kit is ever wired into In.
 
 ## Tests
 
