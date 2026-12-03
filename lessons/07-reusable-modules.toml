@@ -9,16 +9,16 @@ start = { sound = "factory:init-keyboard" }
 [[step]]
 title = "Wrap the voice"
 text = """
-Open Composites on the left rail. Tick Osc #2, Filter #3, VCA #4 and ADSR #6, \
-name it My voice and press Encapsulate selection. The cables that cross its \
-edge (MIDI In's Pitch and Gate, the cable to Output) become its ports."""
+Open Composites on the left rail. Tick osc.va #2, filter.svf #3, vca #4 and \
+env.adsr #6, name it My voice and press Encapsulate selection. The cables that \
+cross its edge (MIDI In's Pitch and Gate, the cable to Output) become its ports."""
 done = [{ encapsulated = { ids = [2, 3, 4, 6] } }]
 
 [[step]]
 title = "Give it two controls"
 text = """
 Its face already has the knobs Init Keyboard pinned. Add two more: in the \
-Composites window open My voice, then under ADSR #6 press Control: decay_ms \
+Composites window open My voice, then under ADSR Envelope #6 press Control: decay_ms \
 and Control: sustain. Its three ports stay connected."""
 done = [{ exposed = { controls = 2, ports = 3 } }]
 
