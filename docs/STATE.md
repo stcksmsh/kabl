@@ -9,19 +9,18 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-02: Linux icon #305 (`claude/linux-icon`, head 2adefbd2): window icon 256 px -> 128 px (256 px = 65538 longs, over the 65536 `_NET_WM_ICON` read limit), `with_app_id("kabl")`, test; install.sh always refreshes icon cache (-f -t) + desktop db. Merged 0a525959 (review minor: install.sh:29 `touch "$icons"` unguarded under set -e). Follow-up minor: when gtk-update-icon-cache fails it leaves a temp `.icon-theme.cache` in hicolor; install.sh should remove it.
 - 12-02: master 0a525959 (incl. #305) built and INSTALLED on Kosta's machine (`~/.local/bin/kabl-ui`, `~/.clap/kabl.clap`, desktop entry + hicolor icons). Uninstall: `.claude/tmp/install/kabl-1.0.0-linux-x86_64/install.sh --uninstall` (folder kept for that).
 
+- 12-03: #311 lessons 4/5/7 merged 7034b5df (lessons 00-08 complete); #312 cue click morphs (unset = 4 beats), double-click jumps macros only (banks untouched), scripted renders use cues::launch_stored; merged f38a12de.
 - 12-03: #309 CI5 slider merged c0b847e5; #310 ASIO (W11a) merged 88107ac7 by Kosta.
 - 12-03: #307 decisions bundle merged 5c616ea9; #308 R1 acceptance doc merged af10a309 (§9-13 added).
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
-## In flight (12-03 evening: shutdown for machine move; builders told to commit+push WIP)
-- #311 `claude/l78-lessons` head e55f28a7: lessons 4, 5, 7 (all start factory:init-keyboard; 5-step cap; Learn cards 72->52 px for 12 entries). verify ok, review clean at that head. CI was 10 pass / 2 pending: check `gh pr checks 311`; merge when green (auto).
-- `claude/cue-morph` pushed 5455bf4f (worktree clean; builder had not reported: check PR/body, then verify+review) (brief .claude/tmp/coord1202/brief-cue-morph.md): click always morphs, unset/0 morph = 4 beats default at launch, double-click = instant (quantization kept).
-- #313 `claude/w10-release` head c60cba4b WIP: reusable .github/workflows/windows-package.yml (ci + release call it; required-check names change to "windows-package / windows-installer", "windows-package / windows-vst3": check branch protection); release.yml prepare -> linux+windows -> publish (one SHA256SUMS, workflow_dispatch = dry run). Remaining: read dry run https://github.com/stcksmsh/kabl/actions/runs/47105211687, PR body via gh api, CI green. VST logo finding in docs/RELEASING.md. GATE FILES, Kosta merges. Delete .claude/tmp/w10.
-- Next after cue-morph: pads slice (Kosta "pads a"): KeyLab Essential mk3 pads 1-8 launch cues 1-8 (sourced built-in map + MIDI learn of notes), double-tap = instant.
+## In flight (12-03 late)
+- #313 `claude/w10-release` head 6587cebb: Windows installer+zip in release (reusable .github/workflows/windows-package.yml; publish needs prepare+linux+windows; one SHA256SUMS; workflow_dispatch = dry run, run 47125170130 green). verify ok, review minor. CI was running. GATE FILES: Kosta merges + 3 edits only he may make (agents' gate hook blocks .github): release.yml linux timeout-minutes 90->150 (cold run ~85 min); windows-package.yml ~l.118 pass `inputs.version` via env not `${{ }}` in script (tag injection); branch protection: required checks renamed "windows-package / windows-vst3", "windows-package / windows-installer".
+- #314 `claude/cue-pads` head 08a9d0ac draft: KeyLab Essential mk3 pads (bank A, ch 10, notes 40-43 top / 36-39 bottom; Arturia manual 1.0.0 §4.5) launch cues 1-8 in the standalone, double-tap 0.3 s = cues::jump; items 1-3,5 done. BLOCKED on Kosta: learned-note storage "notes a" (btn.<action> = 2048 + ch*128 + note; recommended) / b (new note.<action> param) / c (no note learn). Plugin needs learned notes (host gives no port name). After answer: resume branch (learn from note, route learned notes away from patch in standalone + clap notes.rs take_midi, double-tap).
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-1. Finish #311, cue-morph, W10; then pads slice.
+1. #313 merge (Kosta), #314 after notes decision.
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
 3. (dropped) sample-rate: already refused outside 1 kHz-768 kHz; validator counts refusal as failure; awaiting Kosta "384" or keep.
 4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix if Kosta wants.
@@ -34,7 +33,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Waiting on owner
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
-- Open asks: "slots a/b" (host automation slot names); sample-rate keep 768 kHz or "384"; Glue Bus capture scenes fix y/n; unmapped vertical slider prints no ends (accept?); 4-beat default cue morph (confirm on the PR).
+- Open asks: "notes a/b/c" (#314); delete 5.6 MB Arturia PDF fetched into ~/.claude-alt tool-results? ; confirm double-click keeps launch quantization (#312); "slots a/b" (host automation slot names); sample-rate keep 768 kHz or "384"; Glue Bus capture scenes fix y/n; unmapped vertical slider prints no ends (accept?); 4-beat default cue morph (confirm on the PR).
 - Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
 - Plug in KeyLab Essential mk3 (User 1) to confirm #288 map.
