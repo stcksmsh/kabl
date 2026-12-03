@@ -12,15 +12,15 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-03: #311 lessons 4/5/7 merged 7034b5df (lessons 00-08 complete); #312 cue click morphs (unset = 4 beats), double-click jumps macros only (banks untouched), scripted renders use cues::launch_stored; merged f38a12de.
 - 12-03: #309 CI5 slider merged c0b847e5; #310 ASIO (W11a) merged 88107ac7 by Kosta.
 - 12-03: #307 decisions bundle merged 5c616ea9; #308 R1 acceptance doc merged af10a309 (§9-13 added).
+- 12-03: #313 W10 Windows installer+zip in release merged 654e2ab9 (Kosta's gate edits 1cae04ca: linux timeout 150, version via env). master has no branch protection or rulesets.
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
 ## In flight (12-03 late)
-- #313 `claude/w10-release` head 6587cebb: Windows installer+zip in release (reusable .github/workflows/windows-package.yml; publish needs prepare+linux+windows; one SHA256SUMS; workflow_dispatch = dry run, run 47125170130 green). verify ok, review minor. CI was running. GATE FILES: Kosta merges + 3 edits only he may make (agents' gate hook blocks .github): release.yml linux timeout-minutes 90->150 (cold run ~85 min); windows-package.yml ~l.118 pass `inputs.version` via env not `${{ }}` in script (tag injection); branch protection: required checks renamed "windows-package / windows-vst3", "windows-package / windows-installer".
 - #314 `claude/cue-pads` head 08a9d0ac draft: KeyLab Essential mk3 pads (bank A, ch 10, notes 40-43 top / 36-39 bottom; Arturia manual 1.0.0 §4.5) launch cues 1-8 in the standalone, double-tap 0.3 s = cues::jump; items 1-3,5 done. BLOCKED on Kosta: learned-note storage "notes a" (btn.<action> = 2048 + ch*128 + note; recommended) / b (new note.<action> param) / c (no note learn). Plugin needs learned notes (host gives no port name). After answer: resume branch (learn from note, route learned notes away from patch in standalone + clap notes.rs take_midi, double-tap).
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-1. #313 merge (Kosta), #314 after notes decision.
+1. #314 after notes decision (coordinator recommends a; b only pays off for one action bound to pad + CC at once).
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
 3. (dropped) sample-rate: already refused outside 1 kHz-768 kHz; validator counts refusal as failure; awaiting Kosta "384" or keep.
 4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix if Kosta wants.
