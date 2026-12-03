@@ -113,6 +113,21 @@ fn bad_lessons_are_rejected_with_the_file_and_the_reason() {
             "missing field `param`",
         ),
         (MINIMAL.replace("[end]", "[end"), "lessons/bad.toml"),
+        (
+            MINIMAL.replace("text = \"one\"", "text = \"one\"\ndone = [{ recorded = { secs = 0.0 } }]"),
+            "`recorded.secs` must be above 0",
+        ),
+        (
+            MINIMAL.replace(
+                "text = \"one\"",
+                "text = \"one\"\ndone = [{ automation_moved = { kind = \"macro\", by = 1.5 } }]",
+            ),
+            "`automation_moved.by` must be 0 < by <= 1",
+        ),
+        (
+            MINIMAL.replace("text = \"one\"", "text = \"one\"\nwhere = \"phone\""),
+            "unknown variant `phone`",
+        ),
     ];
     for (text, want) in cases {
         let e = parse("bad.toml", &text).expect_err(want);
@@ -137,7 +152,7 @@ fn fixture() -> (PatchEditor, UiState, kabl_core::CableId) {
 #[test]
 fn conditions_observe_the_real_patch_and_view() {
     let (mut e, mut ui, cable) = fixture();
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     let moved = Cond::ParamMoved {
         id: 3,
         kind: "filter.svf".into(),
@@ -169,7 +184,7 @@ fn conditions_observe_the_real_patch_and_view() {
     e.set_param(3, "cutoff_hz", 700.0);
     assert!(holds(&moved, &e, &ui, &base));
     // Measured from the step's start, not from the patch's first value.
-    assert!(!holds(&moved, &e, &ui, &Baseline::of(&e)));
+    assert!(!holds(&moved, &e, &ui, &Baseline::of(&e, &[])));
     // Same id, another kind: not the target.
     let wrong = Cond::ParamMoved {
         id: 3,
@@ -224,12 +239,17 @@ fn compare_restored_counts_only_a_restore_made_during_the_step() {
     let (mut e, mut ui, _) = fixture();
     ui.compare.capture(&e, "test");
     e.set_param(3, "cutoff_hz", 300.0);
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     assert!(!holds(&Cond::CompareRestored, &e, &ui, &base));
     crate::compare::restore(&mut e, &mut ui);
     assert!(holds(&Cond::CompareRestored, &e, &ui, &base));
     // Already restored when the next step starts: that step needs a restore of its own.
-    assert!(!holds(&Cond::CompareRestored, &e, &ui, &Baseline::of(&e)));
+    assert!(!holds(
+        &Cond::CompareRestored,
+        &e,
+        &ui,
+        &Baseline::of(&e, &[])
+    ));
     e.undo();
     assert!(!holds(&Cond::CompareRestored, &e, &ui, &base));
 }
@@ -243,8 +263,8 @@ fn a_step_completes_only_when_all_its_conditions_hold() {
         step: 0,
         editor: e.instance(),
         detached: false,
-        base: Baseline::of(&e),
-        origin: Baseline::of(&e),
+        base: Baseline::of(&e, &[]),
+        origin: Baseline::of(&e, &[]),
         completed_at: None,
         armed: false,
         done: vec![false; l.steps.len()],
@@ -317,7 +337,7 @@ fn an_include_step_is_the_named_step_and_a_bad_include_drops_its_lesson() {
 #[test]
 fn notes_played_sees_keys_and_midi_voices() {
     let (e, mut ui, _) = fixture();
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     assert!(!holds(&Cond::NotesPlayed, &e, &ui, &base));
     ui.status_voices = Some((0, 16));
     assert!(
@@ -336,7 +356,7 @@ fn notes_played_sees_keys_and_midi_voices() {
 #[test]
 fn favorited_and_saved_as_user_look_at_the_open_document() {
     let (mut e, mut ui, _) = fixture();
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     let user = tempfile::tempdir().unwrap();
     ui.library = Some(crate::library::Library::open(None, user.path().into()));
     let doc = |id: &str, e: &PatchEditor| {
@@ -374,7 +394,7 @@ fn favorited_and_saved_as_user_look_at_the_open_document() {
 #[test]
 fn preview_played_holds_while_a_sound_preview_plays() {
     let (e, mut ui, _) = fixture();
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     assert!(!holds(&Cond::PreviewPlayed, &e, &ui, &base));
     let user = tempfile::tempdir().unwrap();
     let lib = crate::library::Library::open(
@@ -411,7 +431,7 @@ fn preview_played_holds_while_a_sound_preview_plays() {
 #[test]
 fn cable_removed_and_reaches_output_follow_the_vca_cable() {
     let (mut e, ui, _) = fixture();
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     let removed = Cond::CableRemoved {
         from: 4,
         port: "out".into(),
@@ -461,7 +481,7 @@ fn cable_removed_and_reaches_output_follow_the_vca_cable() {
 #[test]
 fn explain_open_and_pinned_name_one_control() {
     let (mut e, mut ui, _) = fixture();
-    let base = Baseline::of(&e);
+    let base = Baseline::of(&e, &[]);
     let explain = Cond::ExplainOpen {
         id: 3,
         key: "cutoff_hz".into(),

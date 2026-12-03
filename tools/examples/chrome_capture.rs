@@ -17,7 +17,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 108] = [
+const SCENES: [&str; 111] = [
     "rack",
     "patch-face",
     "composites",
@@ -48,6 +48,9 @@ const SCENES: [&str; 108] = [
     "learn",
     "learn-step",
     "learn-done",
+    "learn-perform",
+    "learn-daw-plugin",
+    "learn-daw-standalone",
     "cable-routes-drawer",
     "cable-routes-rest",
     "cable-routes-opening",
@@ -810,9 +813,20 @@ impl App {
         }
         if matches!(
             j.scene,
-            "explain" | "inspect" | "learn" | "learn-step" | "learn-done"
+            "explain"
+                | "inspect"
+                | "learn"
+                | "learn-step"
+                | "learn-done"
+                | "learn-perform"
+                | "learn-daw-plugin"
+                | "learn-daw-standalone"
         ) {
             ui.drawer_open = true;
+        }
+        // These captures run as the plugin (no devices) unless the scene is the standalone app.
+        if matches!(j.scene, "learn-perform" | "learn-daw-standalone") {
+            ui.devices = Some(Default::default());
         }
         if j.scene == "explain" {
             let state = self.editor.state();
@@ -1802,6 +1816,28 @@ impl eframe::App for App {
         }
         // The design page opens once the first frames, which reset its state, are past.
         let scene = self.jobs[self.i].scene;
+        // Lesson 6 on "Launch a scene" with Perform docked; lesson 8 on its lane step in the
+        // plugin, and on its one standalone step in the app.
+        if let Some((id, step)) = match scene {
+            "learn-perform" => Some(("perform", 1)),
+            "learn-daw-plugin" => Some(("kabl-in-a-daw", 2)),
+            "learn-daw-standalone" => Some(("kabl-in-a-daw", 4)),
+            _ => None,
+        } {
+            if self.f == 6 {
+                let i = kabl_ui::lessons::all()
+                    .iter()
+                    .position(|l| l.id == id)
+                    .expect("the lesson");
+                kabl_ui::lessons::start(&mut self.editor, &mut self.ui, i);
+            }
+            if self.f == 12 {
+                if let Some(a) = self.ui.lessons.active.as_mut() {
+                    a.step = step;
+                }
+                self.ui.perform_open = scene == "learn-perform";
+            }
+        }
         if self.f == 6 && scene.starts_with("design-page") {
             // The toggle, icon and display scenes design the composite made last, the others the
             // "Voice".

@@ -442,6 +442,11 @@ struct Shared {
 }
 
 impl Shared {
+    /// Copies the lanes and the host's values into the view (`automation::lesson_lanes`). The
+    /// editor does this every frame.
+    fn copy_lanes(&self, c: &mut Control) {
+        c.view.automation = automation::lesson_lanes(&c.lanes, |i| self.native_value(i + 1, false));
+    }
     fn gesture(&self, slot: usize, value: f32) {
         self.gesture_values[slot].store(value.to_bits(), Ordering::Relaxed);
         self.gestures.fetch_or(1 << slot, Ordering::Release);
@@ -794,6 +799,7 @@ impl NiceEguiApp for RackApp {
                     });
             });
         });
+        self.shared.copy_lanes(&mut c);
         let Control {
             editor,
             view,
@@ -2044,3 +2050,5 @@ mod code_tests;
 mod editor_tests;
 #[cfg(test)]
 mod host_tests;
+#[cfg(test)]
+mod lesson_tests;

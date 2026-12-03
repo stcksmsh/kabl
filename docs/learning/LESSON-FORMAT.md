@@ -54,6 +54,7 @@ Only `text` is required, except in an `include` step, which needs no `text` and 
 | field | button / effect |
 |---|---|
 | `title` | A short heading above the text (the Start card shows it). |
+| `where` | Optional: `"both"` (default), `"standalone"` or `"plugin"`. A step for the other app is passed over: starting, **Next** and **Previous** skip it, the step count leaves it out, and the panel says in one line how many steps are skipped and why. A lesson whose steps all apply elsewhere starts on its end page. |
 | `plugin_text` | Optional string. In a plugin the Start card and the Learn panel show it instead of `text` (the host's transport decides whether the sound plays, and the host owns the devices); both read it through `Step::text_for`. Absent: `text` is shown. Must not be empty or blank when present. |
 | `include` | `{ lesson, step }`: this step is step `step` (counted from 1) of the lesson with that `id`, as it is there. See "Reusing a step". The step has no other field. |
 | `show` | **Show** brings the target into view (and **Back** returns). Target is one of `{ control = { id, kind, param } }`, `{ route = { from, port, to, kind, param } }`, `{ module = { id, kind } }`. |
@@ -90,6 +91,18 @@ undo position saved when the step was entered.
 | `{ pinned = { id, param } }` | control `param` of module `id` is pinned to Perform |
 | `{ reaches_output = { id, kind } }` | module `id` (of `kind`) has a signal cable path to an output |
 | `{ cable_removed = { from, port, to, input } }` | both modules are in the patch and no cable runs from `from`'s `port` to `to`'s `input` |
+| `"perform_open"` | the Perform view is open |
+| `{ cue_launched = { id } }` | a scene of cues module `id` was launched from its pad |
+| `{ cue_stored = { id } }` | a scene of cues module `id` that morphs (`morph` above 0) has stored macro values that differ from the step's start, or is new |
+| `"cc_mapped"` | a MIDI CC mapping (`cc.<param>`) was learned or changed since the step started |
+| `{ recorded = { secs } }` | a take is recording and has run for at least `secs` seconds (standalone only: a plugin has no recorder) |
+| `"host_playing"` | the host's transport is playing (plugin only) |
+| `"host_clock"` | Host clock is on (plugin only) |
+| `{ automation_target = { kind } }` | a plugin automation lane targets a parameter of a module of `kind` that no lane targeted when the step began (the plugin fills its slots on its own, so those do not count) |
+| `{ automation_moved = { kind, by } }` | the host value of a lane on a module of `kind` is at least `by` (normalized, 0 to 1) away from its value when the step began (the document's value for a lane new since then) |
+
+The plugin editor copies its lanes and their host values into `UiState::automation` every
+frame (`automation::lesson_lanes` in `crates/clap`); the standalone leaves it empty.
 
 New conditions are new variants of `lessons::Cond`. They are not an expression language.
 
@@ -134,7 +147,8 @@ cable that was never unplugged.
 ## Validation
 
 Unknown fields, unknown conditions, a missing `id`/`title`/`start`/`end`, no steps, empty `text`, an empty (or blank) `plugin_text`,
-an empty `anchor`, an `include` step with any other field, a `play_note` out of range, a `param_moved.by` or `any_param_moved.by` that is not above 0, an empty `any_param_moved.params`, and a
+an empty `anchor`, an `include` step with any other field, a `play_note` out of range, a `param_moved.by` or `any_param_moved.by` that is not above 0, an empty `any_param_moved.params`, a `recorded.secs` that is not above 0, an
+`automation_moved.by` outside (0, 1], and a
 `route.amount_below` that is not a number are all
 rejected. The error names the file and the reason. The unit tests parse every embedded file, so
 a bad file fails CI. `crates/ui/tests/signal_inspection.rs` also opens each lesson and checks

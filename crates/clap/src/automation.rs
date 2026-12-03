@@ -88,6 +88,26 @@ pub fn candidates(patch: &PatchState) -> Vec<Target> {
     });
     targets
 }
+/// Each lane with a target and the host's value for it (`value(slot)`, normalized), for
+/// `UiState::automation`, where lesson conditions read them.
+pub fn lesson_lanes(
+    lanes: &[Lane; SLOTS],
+    value: impl Fn(usize) -> f32,
+) -> Vec<kabl_ui::lessons::AutomationLane> {
+    lanes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, lane)| {
+            let t = lane.target.as_ref()?;
+            Some(kabl_ui::lessons::AutomationLane {
+                module: t.module,
+                kind: t.kind.clone(),
+                param: t.param.clone(),
+                value: value(i),
+            })
+        })
+        .collect()
+}
 pub fn retire_missing(patch: &PatchState, lanes: &mut [Lane; SLOTS]) -> bool {
     let mut changed = false;
     for lane in lanes {

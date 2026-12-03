@@ -1,0 +1,55 @@
+# Lesson 8 (docs/pivot/firstrun-learning-design.md §4 row 8) on Laundromat. In a plugin it
+# runs its plugin steps; in the standalone app only its last step, the way into a DAW.
+# Format: docs/learning/LESSON-FORMAT.md
+id = "kabl-in-a-daw"
+title = "kabl in a DAW"
+summary = "Play kabl from a track, follow the host's tempo and automate a macro."
+start = { sound = "factory:presets/laundromat" }
+
+[[step]]
+title = "Play from the track"
+where = "plugin"
+text = """
+Put a MIDI clip with a few notes on kabl's track and press play in the host. \
+The notes play Laundromat's keyboard voice; this step waits until the host \
+is playing."""
+done = ["host_playing"]
+
+[[step]]
+title = "Follow the host's clock"
+where = "plugin"
+text = """
+Tick Host clock at the top of kabl's window. The drums and bass now follow \
+the host's tempo and start and stop with its transport."""
+done = ["host_clock"]
+
+[[step]]
+title = "Give a macro a lane"
+where = "plugin"
+text = """
+Open Automation slots at the top of kabl's window and set Slot 1 to a macro, \
+for example macro #1 · m1 (Sweep). The host now offers Slot 1 as an automation \
+lane."""
+done = [{ automation_target = { kind = "macro" } }]
+
+[[step]]
+title = "Write it and play it back"
+where = "plugin"
+text = """
+Arm Slot 1's lane for writing in the host (REAPER: Latch), play, and turn the \
+macro in kabl. Stop, set the lane to Read, and play again: the host moves \
+the macro."""
+done = [{ automation_moved = { kind = "macro", by = 0.05 } }]
+
+[[step]]
+title = "Take your sound to a DAW"
+where = "standalone"
+text = """
+Save this sound with Save As in the sound menu. In your DAW, add kabl to an \
+instrument track and open Sounds: your sound is there, in your sounds."""
+done = ["saved_as_user"]
+
+[end]
+unguided = """
+On your own: save the project, close it and open it again. The lane, its \
+automation and your sound come back as you left them."""
