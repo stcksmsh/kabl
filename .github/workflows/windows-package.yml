@@ -5,7 +5,7 @@ on:
   workflow_call:
     inputs:
       version:
-        description: File-name version (a release candidate: 1.0.0-rc.1); empty means Cargo.toml's
+        description: File-name version (1.0.0-rc.1 for a release candidate), empty means Cargo.toml's
         type: string
         default: ''
 env:
