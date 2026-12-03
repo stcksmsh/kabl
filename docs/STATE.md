@@ -17,14 +17,15 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
 ## In flight (12-03 late)
-- none. Worktrees to remove (merged, clean): .claude/worktrees/agent-acfcdab8210b10f61 (stale local claude/cue-pads), agent-a7cd34d59c0209c9f (cue-pads-item4).
+- claude/pad-minors (builder): #314 review minors (app/midi.rs repaint on tap; clap apply_midi arrival order).
+- Worktrees to remove (merged, clean): .claude/worktrees/agent-acfcdab8210b10f61 (stale local claude/cue-pads), agent-a7cd34d59c0209c9f (cue-pads-item4).
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
 1. Kosta: KeyLab pad check list in #314 body (standalone + plugin note learn).
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
-3. (dropped) sample-rate: already refused outside 1 kHz-768 kHz; validator counts refusal as failure; awaiting Kosta "384" or keep.
-4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix if Kosta wants.
+4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix (Kosta 12-03), regenerate captures.
+- After pad-minors: slot-name captures of both variants (Kosta 12-02 asked to judge them).
 5. Lesson 3 text says "Osc #2" (rack shows no ids): polish.
 - v1.1 ideas (Kosta 12-03): performance timeline (record cue launches/macros/notes, replay, edit; standalone users; DAW covers it for plugin users).
 6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
@@ -34,13 +35,14 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Waiting on owner
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
-- Open asks: "notes a/b/c" (#314); delete 5.6 MB Arturia PDF fetched into ~/.claude-alt tool-results? ; confirm double-click keeps launch quantization (#312); "slots a/b" (host automation slot names); sample-rate keep 768 kHz or "384"; Glue Bus capture scenes fix y/n; unmapped vertical slider prints no ends (accept?); 4-beat default cue morph (confirm on the PR).
+- Open asks: "slots a/b" (after captures).
 - Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
 - Plug in KeyLab Essential mk3 (User 1) to confirm #288 map.
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-03: sample rate keep 1 kHz-768 kHz (no 384 cap); Glue Bus capture scenes fix; unmapped vertical slider without end labels accepted; 4-beat default cue morph ok; double-click keeps launch quantization; Arturia PDF deleted.
 - 12-03: #314 pad notes option a: learned notes stored in the existing btn.<action> param as 2048 + ch*128 + note (no new param).
 - 12-02: Linux WM_CLASS option C: accept `"", "kabl"` (eframe 0.35 leaves instance empty on X11); option A (x11rb + raw-window-handle, already in lockfile, ~15 lines) if icons still missing.
 - 12-02: hold lifted: "continue implementation until v1.0.0". 7 decisions: CI5 slider fix; rename Env Amt -> Env Depth (Moog/Sequential use "Env Amount" = our port); Glue Bus duck -20 dB; remove legacy passthrough (unreleased, breaking OK); slot names = show captures of both; cap sample rate at 384 kHz instead of allowlisting the validator's 1234567.8 Hz; rc.3 yes, then hold for Kosta before tagging.
