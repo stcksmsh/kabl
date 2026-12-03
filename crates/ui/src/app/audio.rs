@@ -62,6 +62,11 @@ pub(crate) struct AudioHost {
     pub(crate) applied_rx: Option<rtrb::Consumer<(u64, f64)>>,
     /// The Sounds scene's preview player, handed to the UI state once (`None` when offline).
     pub(crate) preview: Option<kabl_ui::sound_preview::Player>,
+    /// The ASIO outputs listed when this host started (`asio_outputs`).
+    pub(crate) asio: Vec<(usize, String)>,
+    /// The output itself did not open (missing, or its stream failed to build or start), as
+    /// opposed to refusing the asked rate or the patch failing to compile.
+    pub(crate) open_failed: bool,
 }
 
 #[derive(Clone)]
@@ -75,15 +80,53 @@ pub(crate) struct AudioRequest {
     pub(crate) input: bool,
 }
 
+/// The system host's outputs (WASAPI on Windows, the default there unless the user picks an
+/// ASIO output).
 pub(crate) fn output_names() -> Vec<(usize, String)> {
-    cpal::default_host()
-        .output_devices()
+    host_outputs(&cpal::default_host())
+}
+
+fn host_outputs(host: &cpal::Host) -> Vec<(usize, String)> {
+    host.output_devices()
         .map(|ds| {
             ds.enumerate()
                 .filter_map(|(i, d)| d.description().ok().map(|x| (i, x.name().to_string())))
                 .collect()
         })
         .unwrap_or_default()
+}
+
+/// ASIO outputs are listed after the system host's under this prefix, so the dropdown and the
+/// remembered choice keep their `(index, name)` shape and the name says which host opens it.
+const ASIO_PREFIX: &str = "ASIO: ";
+
+#[cfg(all(windows, feature = "asio"))]
+fn asio_host() -> Option<cpal::Host> {
+    cpal::host_from_id(cpal::HostId::Asio).ok()
+}
+
+#[cfg(not(all(windows, feature = "asio")))]
+fn asio_host() -> Option<cpal::Host> {
+    None
+}
+
+/// The ASIO outputs, named with [`ASIO_PREFIX`]; none without ASIO drivers or the `asio`
+/// feature. Listing loads each driver in turn, so it runs when a stream starts, not on the
+/// UI's periodic rescan.
+pub(crate) fn asio_outputs() -> Vec<(usize, String)> {
+    asio_listed(asio_host().map(|h| host_outputs(&h)).unwrap_or_default())
+}
+
+fn asio_listed(outputs: Vec<(usize, String)>) -> Vec<(usize, String)> {
+    outputs
+        .into_iter()
+        .map(|(i, n)| (i, format!("{ASIO_PREFIX}{n}")))
+        .collect()
+}
+
+/// The driver name of a listed ASIO output; `None` for a system-host output.
+pub(crate) fn asio_name(listed: &str) -> Option<&str> {
+    listed.strip_prefix(ASIO_PREFIX)
 }
 
 /// The output to open at launch for the remembered choice (`None`: the system default), and
@@ -124,6 +167,15 @@ impl AudioHost {
             _stream: None,
             _input: None,
             input_lost: None,
+            asio: Vec::new(),
+            open_failed: false,
+        }
+    }
+
+    fn offline_with(collector: Collector, status: String, asio: Vec<(usize, String)>) -> Self {
+        AudioHost {
+            asio,
+            ..Self::offline(collector, status)
         }
     }
 
@@ -154,19 +206,33 @@ impl AudioHost {
         let collector = Collector::new();
         let handle = collector.handle();
 
+        // Startup lists ASIO itself (to find the remembered output) before opening any stream.
+        let asio = if restarting {
+            asio_outputs()
+        } else {
+            Vec::new()
+        };
         let host = cpal::default_host();
-        log::info!(target: "audio", "backend={:?} requested rate={rate:?} frames={frames:?} rt={realtime}", host.id());
-        let device = match &request.device {
-            Some((index, name)) => host
+        let on_asio = request.device.as_ref().and_then(|(_, n)| asio_name(n));
+        let backend = on_asio.map_or_else(|| format!("{:?}", host.id()), |_| "Asio".into());
+        log::info!(target: "audio", "backend={backend} requested rate={rate:?} frames={frames:?} rt={realtime}");
+        let device = match (&request.device, on_asio) {
+            // By name: listing ASIO skips drivers that fail to load, so indices shift.
+            (_, Some(driver)) => asio_host().and_then(|h| {
+                h.output_devices()
+                    .ok()?
+                    .find(|d| d.description().is_ok_and(|desc| desc.name() == driver))
+            }),
+            (Some((index, name)), None) => host
                 .output_devices()
                 .ok()
                 .and_then(|mut ds| ds.nth(*index))
                 .filter(|d| d.description().is_ok_and(|desc| desc.name() == name)),
-            None => host.default_output_device(),
+            (None, _) => host.default_output_device(),
         };
         let Some(device) = device else {
             log::warn!(target: "audio", "no output device: editing only, no playback");
-            let a = Self::offline(
+            let mut a = Self::offline_with(
                 collector,
                 match &request.device {
                     Some((_, name)) => {
@@ -174,18 +240,41 @@ impl AudioHost {
                     }
                     None => "no default audio output; choose an output or Retry".into(),
                 },
+                asio,
             );
+            a.open_failed = true;
             let d = a.offline_delivery(patch);
             return (a, d);
+        };
+        // ASIO plays the driver's native format only (often i32): the callback renders f32
+        // and `build_converted` converts.
+        let playable = |f: cpal::SampleFormat| {
+            f == cpal::SampleFormat::F32
+                || (on_asio.is_some()
+                    && matches!(
+                        f,
+                        cpal::SampleFormat::I16 | cpal::SampleFormat::I32 | cpal::SampleFormat::F64
+                    ))
         };
         // Stereo first: the first matching config can be a mono one, which would fold the mix.
         let f32_at = |r: u32| {
             device
                 .supported_output_configs()
                 .ok()?
-                .filter(|c| c.sample_format() == cpal::SampleFormat::F32)
+                .filter(|c| playable(c.sample_format()))
                 .filter_map(|c| c.try_with_sample_rate(r))
                 .max_by_key(|c| (c.channels() == 2, c.channels()))
+        };
+        // An ASIO default config has every output channel: stereo at the driver's current
+        // rate instead (some drivers report 0 Hz until a stream runs).
+        let rate = match rate {
+            None if on_asio.is_some() => device
+                .default_output_config()
+                .ok()
+                .map(|c| c.sample_rate())
+                .filter(|&r| r > 0)
+                .or(Some(48000)),
+            r => r,
         };
         let config = match rate {
             Some(r) => f32_at(r),
@@ -196,12 +285,13 @@ impl AudioHost {
         };
         let Some(config) = config else {
             log::warn!(target: "audio", "no usable f32 output config (rate {rate:?}): no playback");
-            let a = Self::offline(
+            let a = Self::offline_with(
                 collector,
                 format!(
                     "no usable f32 audio output config{} -- editing works, playback won't",
                     rate.map_or(String::new(), |r| format!(" at {r} Hz"))
                 ),
+                asio,
             );
             let d = a.offline_delivery(patch);
             return (a, d);
@@ -231,7 +321,8 @@ impl AudioHost {
             Ok(e) => e,
             Err(err) => {
                 log::error!(target: "audio", "startup patch failed to compile: {err}");
-                let a = Self::offline(collector, format!("patch failed to compile: {err}"));
+                let a =
+                    Self::offline_with(collector, format!("patch failed to compile: {err}"), asio);
                 // Nothing plays: the next edit compiles from scratch.
                 let mut d = a.offline_delivery(patch);
                 d.compile_error = Some(err.to_string());
@@ -326,17 +417,36 @@ impl AudioHost {
             #[cfg(test)]
             warmups: 0,
         };
-        let stream = device.build_output_stream(
-            stream_config,
-            move |data: &mut [f32], _: &cpal::OutputCallbackInfo| callback.process(data),
-            move |err| {
-                // On the audio thread: count, and hand the error over unformatted to the UI
-                // thread, which logs and drops it (`hand_off_stream_error`).
-                t_err.error(&err);
-                kabl_standalone::hand_off_stream_error(err, &mut faults_tx, &t_err.errors);
-            },
-            None,
-        );
+        let on_error = move |err| {
+            // On the audio thread: count, and hand the error over unformatted to the UI
+            // thread, which logs and drops it (`hand_off_stream_error`).
+            t_err.error(&err);
+            kabl_standalone::hand_off_stream_error(err, &mut faults_tx, &t_err.errors);
+        };
+        // Room for the largest period the device reports; a longer one renders in pieces.
+        let scratch_frames = match config.buffer_size() {
+            cpal::SupportedBufferSize::Range { max, .. } => *max,
+            cpal::SupportedBufferSize::Unknown => 8192,
+        }
+        .max(frames.unwrap_or(0))
+        .max(1) as usize;
+        let scratch = scratch_frames * channels;
+        let stream = match config.sample_format() {
+            cpal::SampleFormat::F32 => device.build_output_stream(
+                stream_config,
+                move |data: &mut [f32], _: &cpal::OutputCallbackInfo| callback.process(data),
+                on_error,
+                None,
+            ),
+            cpal::SampleFormat::I16 => {
+                build_converted::<i16>(&device, stream_config, callback, scratch, on_error)
+            }
+            cpal::SampleFormat::F64 => {
+                build_converted::<f64>(&device, stream_config, callback, scratch, on_error)
+            }
+            // `playable` admits no other format, so this is I32.
+            _ => build_converted::<i32>(&device, stream_config, callback, scratch, on_error),
+        };
 
         log::info!(
             target: "audio",
@@ -394,10 +504,107 @@ impl AudioHost {
             faults_rx: stream.is_some().then_some(faults_rx),
             applied_rx: (stream.is_some() && measure).then_some(applied_rx),
             preview: stream.is_some().then_some(preview_player),
+            open_failed: stream.is_none(),
             _stream: stream,
             _input: input_stream,
             input_lost: take_input.then_some(input_lost),
+            asio,
         };
         (host, delivery)
+    }
+}
+
+/// An output stream in a sample format other than f32: the callback renders into a scratch
+/// buffer allocated here, off the audio thread, and each sample is converted.
+fn build_converted<T>(
+    device: &cpal::Device,
+    config: cpal::StreamConfig,
+    mut callback: OutputCallback,
+    scratch: usize,
+    on_error: impl FnMut(cpal::Error) + Send + 'static,
+) -> Result<cpal::Stream, cpal::Error>
+where
+    T: cpal::SizedSample + cpal::FromSample<f32>,
+{
+    let mut buf = vec![0.0f32; scratch];
+    device.build_output_stream(
+        config,
+        move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
+            render_converted(data, &mut buf, |b| callback.process(b));
+        },
+        on_error,
+        None,
+    )
+}
+
+/// Renders `out` through `buf` in pieces of at most `buf.len()` samples, converting each.
+fn render_converted<T: cpal::Sample + cpal::FromSample<f32>>(
+    out: &mut [T],
+    buf: &mut [f32],
+    mut render: impl FnMut(&mut [f32]),
+) {
+    for piece in out.chunks_mut(buf.len()) {
+        let b = &mut buf[..piece.len()];
+        render(b);
+        for (o, s) in piece.iter_mut().zip(b.iter()) {
+            *o = T::from_sample(*s);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use cpal::Sample;
+
+    #[test]
+    fn asio_outputs_follow_the_system_outputs_by_name() {
+        let listed = asio_listed(vec![
+            (0, "Focusrite USB ASIO".into()),
+            (2, "ASIO4ALL v2".into()),
+        ]);
+        assert_eq!(
+            listed,
+            vec![
+                (0, "ASIO: Focusrite USB ASIO".to_string()),
+                (2, "ASIO: ASIO4ALL v2".to_string())
+            ]
+        );
+        assert_eq!(asio_name(&listed[1].1), Some("ASIO4ALL v2"));
+        assert_eq!(asio_name("Speakers (Realtek(R) Audio)"), None);
+        // A remembered ASIO output is found like any other; a missing one keeps the default.
+        let mut outputs = vec![(0, "Speakers".to_string())];
+        outputs.extend(listed);
+        let (open, missing) =
+            remembered_output(&Choice::Named("ASIO: ASIO4ALL v2".into()), &outputs);
+        assert_eq!(open, Some((2, "ASIO: ASIO4ALL v2".to_string())));
+        assert_eq!(missing, None);
+        let (open, missing) = remembered_output(&Choice::Named("ASIO: Gone".into()), &outputs[..1]);
+        assert_eq!((open, missing), (None, Some("ASIO: Gone".to_string())));
+    }
+
+    #[test]
+    fn asio_listing_returns_without_drivers() {
+        // CI's Windows runner has no ASIO driver: listing still returns, and every entry it
+        // finds opens on the ASIO host.
+        let listed = asio_outputs();
+        assert!(listed.iter().all(|(_, n)| asio_name(n).is_some()));
+        if !cfg!(all(windows, feature = "asio")) {
+            assert!(listed.is_empty());
+        }
+    }
+
+    #[test]
+    fn converted_output_renders_every_sample_in_pieces() {
+        let mut out = [0i32; 10];
+        let mut buf = [0.0f32; 4];
+        let mut calls = 0;
+        render_converted(&mut out, &mut buf, |b| {
+            calls += 1;
+            b.fill(0.5);
+        });
+        assert_eq!(calls, 3);
+        assert!(out.iter().all(|&s| s == i32::from_sample(0.5f32)));
+        assert!(out[0] > i32::MAX / 4);
     }
 }

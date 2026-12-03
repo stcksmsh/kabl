@@ -35,6 +35,16 @@ portion of kabl itself, including code copied from it into a module. If you modi
 extend this exception to your version of kabl, but you are not obliged to do so. If you do not
 wish to do so, delete this exception statement from your version.
 
+ASIO in the Windows build
+------------------------
+The Windows build of kabl-ui is built with the Steinberg ASIO SDK 2.3.4 (2025-10-15), used under
+the GNU General Public License version 3 only. That build as a whole is therefore distributed
+under GPL-3.0-only; kabl's own source code stays under the terms above. Corresponding Source for
+the SDK: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+(SHA-256 d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca).
+ASIO SDK (c) 2025, Steinberg Media Technologies GmbH.
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
+
 The factory patches, the logo and the documentation are not covered by the licence of the code.
 See ASSET-LICENSES.md.
 

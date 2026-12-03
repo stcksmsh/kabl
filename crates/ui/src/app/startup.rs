@@ -87,7 +87,9 @@ pub(crate) fn run() -> eframe::Result<()> {
     if let Some(n) = midi_missing {
         log::info!(target: "midi", "remembered input \"{n}\" not found: connecting when it appears");
     }
-    let outputs = output_names();
+    let asio = asio_outputs();
+    let mut outputs = output_names();
+    outputs.extend(asio.iter().cloned());
     let (device, output_missing) = remembered_output(&remembered.output, &outputs);
     if let Some(n) = &output_missing {
         log::warn!(target: "audio", "remembered output \"{n}\" not found: using the system default");
@@ -112,6 +114,13 @@ pub(crate) fn run() -> eframe::Result<()> {
         false,
         peaks.clone(),
     );
+    audio.asio = asio;
+    // A remembered ASIO output that does not open falls back to the system default.
+    let asio_fallback = request
+        .device
+        .as_ref()
+        .is_some_and(|(_, n)| asio_name(n).is_some())
+        .then_some(None);
     delivery.async_compile = true;
     delivery.compile_delay_ms = std::env::var("KABL_COMPILE_DELAY_MS")
         .ok()
@@ -189,6 +198,8 @@ pub(crate) fn run() -> eframe::Result<()> {
                 health: Health::new(),
                 request,
                 outputs,
+                asio_fallback,
+                asio_failed: None,
                 output_scanned: std::time::Instant::now(),
                 phase,
                 retry: None,

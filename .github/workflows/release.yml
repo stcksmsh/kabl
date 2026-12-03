@@ -21,7 +21,18 @@ jobs:
           echo "KABL_VERSION=$tag" >> "$GITHUB_ENV"
           echo "BASE_VERSION=$version" >> "$GITHUB_ENV"
       - name: Release notes from CHANGELOG.md
-        run: .github/scripts/changelog-section.sh "$BASE_VERSION" > "$RUNNER_TEMP/notes.md"
+        run: |
+          .github/scripts/changelog-section.sh "$BASE_VERSION" > "$RUNNER_TEMP/notes.md"
+          cat >> "$RUNNER_TEMP/notes.md" <<'TXT'
+
+          ### ASIO in the Windows build
+          The Windows build of kabl-ui plays through ASIO drivers. It is built with the Steinberg
+          ASIO SDK 2.3.4 (2025-10-15), used under the GNU GPL version 3 only, so that build is
+          distributed under GPL-3.0-only; kabl's source, the plugins and the Linux build stay
+          GPL-3.0-or-later. ASIO SDK (c) 2025, Steinberg Media Technologies GmbH. ASIO is a
+          registered trademark of Steinberg Media Technologies GmbH. Corresponding Source for the
+          SDK: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip (SHA-256 `d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca`).
+          TXT
       - name: System libraries
         run: sudo apt-get update && sudo apt-get install -y libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libgl1-mesa-dri xvfb
       - name: Workspace tests
