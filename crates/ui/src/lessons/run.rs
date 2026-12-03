@@ -1,6 +1,8 @@
 //! The lesson runner: start, follow the open document, check a step's conditions, advance,
 //! remember progress. View only: it never edits the patch.
 
+use std::collections::BTreeSet;
+
 use kabl_core::{ModuleId, PatchState, PortRef};
 
 use super::{all, AutomationLane, Cond, Lesson, Step, Target, START_PATCH};
@@ -277,7 +279,122 @@ pub fn holds(c: &Cond, editor: &PatchEditor, ui: &UiState, base: &Baseline) -> b
                     (l.value - from).abs() >= *by
                 })
         }),
+        Cond::ModuleRemoved { id } => !state.modules.contains_key(id),
+        Cond::Connected {
+            from,
+            port,
+            to,
+            input,
+        } => state.cables.values().any(|c| {
+            matches!(&c.from, PortRef::Module { id, port: p } if p == port && kind_ok(state, *id, from))
+                && matches!(&c.to, PortRef::Module { id, port: p } if p == input && kind_ok(state, *id, to))
+        }),
+        Cond::Path { from, to } => path(state, from, to),
+        Cond::Modulates {
+            from,
+            port,
+            to,
+            param,
+        } => state.cables.values().any(|c| {
+            matches!(&c.from, PortRef::Module { id, port: p } if p == port && kind_ok(state, *id, from))
+                && matches!(&c.to, PortRef::Param { id, param: p } if p == param && kind_ok(state, *id, to))
+                && c.params.get("bypass").is_none_or(|b| *b < 0.5)
+        }),
+        Cond::KindMoved { kind, param, by } => of_kind(state, kind).any(|id| {
+            let then = param_value(&base.state, id, param)
+                .or_else(|| explain::param_of(state, id, param).map(|i| i.default));
+            match (param_value(state, id, param), then) {
+                (Some(now), Some(then)) => (now - then).abs() >= *by,
+                _ => false,
+            }
+        }),
+        // A run state the audio thread has not reported yet is running.
+        Cond::ClockRunning => {
+            of_kind(state, "clock").any(|id| ui.clock_running.get(&id) != Some(&false))
+        }
+        Cond::Encapsulated { ids } => own_composites(state).any(|(cid, _)| {
+            let leaves = kabl_core::composite::leaves(state, cid);
+            ids.iter().all(|id| leaves.contains(id))
+        }),
+        // Encapsulating already makes a control of each pinned knob; count only the others, which
+        // the user exposed. Not measured from the step's start: later steps are also checked
+        // from the lesson's start, when the pinned controls would count.
+        Cond::Exposed { controls, ports } => {
+            let pinned = crate::perform::pins(state);
+            own_composites(state).any(|(_, c)| {
+                let own = c.controls.values().filter(|e| {
+                    !matches!(&e.target, PortRef::Param { id, param }
+                        if pinned.iter().any(|p| p.id == *id && p.key == *param))
+                });
+                own.count() >= *controls && c.ports.len() >= *ports
+            })
+        }
+        Cond::Published => {
+            let root = ui
+                .library
+                .as_ref()
+                .map_or_else(crate::library::default_user_root, |l| l.user_root.clone());
+            own_composites(state).any(|(_, c)| {
+                std::fs::read_dir(root.join("composites").join(&c.definition.id)).is_ok_and(|d| {
+                    d.flatten().any(|f| {
+                        f.file_name()
+                            .to_str()
+                            .is_some_and(|n| n.starts_with('v') && n.ends_with(".json"))
+                    })
+                })
+            })
+        }
+        Cond::CompositeOpen { definition } => ui.composites.open.iter().any(|cid| {
+            state
+                .composites
+                .get(cid)
+                .is_some_and(|c| c.definition.id == *definition)
+        }),
     }
+}
+
+fn of_kind<'a>(state: &'a PatchState, kind: &'a str) -> impl Iterator<Item = ModuleId> + 'a {
+    state
+        .modules
+        .iter()
+        .filter(move |(_, m)| m.kind == kind)
+        .map(|(&id, _)| id)
+}
+
+/// Composites whose definition is the user's, not a factory one.
+fn own_composites(
+    state: &PatchState,
+) -> impl Iterator<Item = (kabl_core::CompositeId, &kabl_core::Composite)> {
+    state
+        .composites
+        .iter()
+        .filter(|(_, c)| {
+            !c.definition
+                .id
+                .starts_with(crate::composites::FACTORY_PREFIX)
+        })
+        .map(|(&id, c)| (id, c))
+}
+
+/// Whether a module of kind `from` has a signal cable path to one of kind `to`. Like
+/// `explain::path_to_output`, modulation routes are not followed; each module is visited once.
+fn path(state: &PatchState, from: &str, to: &str) -> bool {
+    let mut seen: BTreeSet<ModuleId> = of_kind(state, from).collect();
+    let mut queue: Vec<ModuleId> = seen.iter().copied().collect();
+    while let Some(m) = queue.pop() {
+        for c in state.cables.values() {
+            if let (PortRef::Module { id: f, .. }, PortRef::Module { id: t, .. }) = (&c.from, &c.to)
+            {
+                if *f == m && seen.insert(*t) {
+                    if kind_ok(state, *t, to) {
+                        return true;
+                    }
+                    queue.push(*t);
+                }
+            }
+        }
+    }
+    false
 }
 
 /// Whether the lesson runs in a plugin here (`UiState::devices` is `None` only there).

@@ -100,6 +100,16 @@ undo position saved when the step was entered.
 | `"host_clock"` | Host clock is on (plugin only) |
 | `{ automation_target = { kind } }` | a plugin automation lane targets a parameter of a module of `kind` that no lane targeted when the step began (the plugin fills its slots on its own, so those do not count) |
 | `{ automation_moved = { kind, by } }` | the host value of a lane on a module of `kind` is at least `by` (normalized, 0 to 1) away from its value when the step began (the document's value for a lane new since then) |
+| `{ module_removed = { id } }` | module `id` is no longer in the patch |
+| `{ connected = { from, port, to, input } }` | a cable runs from `port` of a module of kind `from` to `input` of a module of kind `to`. This and the conditions below go by kind: a lesson cannot know the ids of modules the user adds |
+| `{ path = { from, to } }` | a module of kind `from` reaches one of kind `to` through signal cables (routes into params are not followed) |
+| `{ modulates = { from, port, to, param } }` | a route from `port` of a module of kind `from` into `param` of a module of kind `to` exists and is not bypassed |
+| `{ kind_moved = { kind, param, by } }` | `param` of some module of `kind` is at least `by` away from its value when the step began, or from its default on a module added since |
+| `"clock_running"` | a `clock` module in the patch is running |
+| `{ encapsulated = { ids } }` | a composite of the user's own (its definition id does not start with `kabl.`) holds all modules `ids` |
+| `{ exposed = { controls, ports } }` | a composite of the user's own exposes at least `controls` controls besides the ones encapsulating made from pinned knobs, and at least `ports` ports |
+| `"published"` | a composite of the user's own in the patch has a `v*.json` under the user library's `composites/<definition id>/` |
+| `{ composite_open = { definition } }` | the insides of a composite of definition `definition` (for example `kabl.analog-voice`) are open in the rack |
 
 The plugin editor copies its lanes and their host values into `UiState::automation` every
 frame (`automation::lesson_lanes` in `crates/clap`); the standalone leaves it empty.
@@ -148,7 +158,7 @@ cable that was never unplugged.
 
 Unknown fields, unknown conditions, a missing `id`/`title`/`start`/`end`, no steps, empty `text`, an empty (or blank) `plugin_text`,
 an empty `anchor`, an `include` step with any other field, a `play_note` out of range, a `param_moved.by` or `any_param_moved.by` that is not above 0, an empty `any_param_moved.params`, a `recorded.secs` that is not above 0, an
-`automation_moved.by` outside (0, 1], and a
+`automation_moved.by` outside (0, 1], a `kind_moved.by` that is not above 0, an empty `encapsulated.ids`, and a
 `route.amount_below` that is not a number are all
 rejected. The error names the file and the reason. The unit tests parse every embedded file, so
 a bad file fails CI. `crates/ui/tests/signal_inspection.rs` also opens each lesson and checks
