@@ -108,3 +108,12 @@ make with kabl is yours, with no conditions. Dependency licences:
 [`THIRD-PARTY-NOTICES.md`](THIRD-PARTY-NOTICES.md). Fonts, wavetables, logo, patches and docs:
 [`ASSET-LICENSES.md`](ASSET-LICENSES.md). Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md). Audit:
 [`docs/licensing/AUDIT.md`](docs/licensing/AUDIT.md).
+
+ASIO (Windows): the Windows build of `kabl-ui` plays through ASIO drivers. It is built with the
+Steinberg ASIO SDK 2.3.4 (2025-10-15), which kabl uses under the GNU GPL version 3 only, so that
+Windows build is distributed under GPL-3.0-only. kabl's own source stays GPL-3.0-or-later, and the
+plugins and the Linux build do not contain the SDK. ASIO SDK (c) 2025, Steinberg Media
+Technologies GmbH. ASIO is a registered trademark of Steinberg Media Technologies GmbH.
+Corresponding Source for the SDK: <https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip> (SHA-256 `d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca`). To build
+it: `cargo build --release -p kabl-ui --features asio` on Windows with LLVM installed and
+`CPAL_ASIO_DIR` set to the unpacked `ASIOSDK` folder.

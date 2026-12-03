@@ -109,3 +109,26 @@ Notes on this job:
   the release page next to the asset.
 - Not run on a Windows host yet. The first run is the check that the MSVC CLAP passes the
   same 36 tests as Linux with the same 8 skips.
+
+## ASIO in the standalone (W11a)
+
+`kabl-ui` has an `asio` cargo feature (Windows only; it does nothing elsewhere) that turns on
+cpal's ASIO host. The `windows` and `windows-installer` jobs build with it; Linux, lint and the
+plugin jobs never do, so they need neither the SDK nor LLVM.
+
+- The step "Steinberg ASIO SDK 2.3.4, pinned and hash-checked" downloads
+  `https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip` into the runner
+  temp dir, checks it with `sha256sum -c` (a different file fails the job), unpacks it and sets
+  `CPAL_ASIO_DIR` to its `ASIOSDK` folder and `LIBCLANG_PATH` to the runner's LLVM. Without
+  `CPAL_ASIO_DIR`, asio-sys would download an unpinned SDK. The SDK is never committed.
+- SHA-256 `d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca`: computed on
+  2026-12-03 with `curl -fsSL -o asiosdk.zip <url>` and `sha256sum asiosdk.zip` (8 910 208
+  bytes; the archive's `changes.txt` heads "Changes in ASIO 2.3.4", its `LICENSE.txt` is the
+  Steinberg ASIO License / GPL v3 dual licence).
+- The SDK is used under the GPL v3 only, so `kabl-ui.exe` built with it is GPL-3.0-only
+  (notices: `README.md`, `COPYRIGHT`, the package's `README.txt`, release notes).
+- In the app, ASIO outputs are listed in the output dropdown after the system (WASAPI) outputs,
+  as `ASIO: <driver>`; WASAPI stays the default. ASIO uses the buffer size set in the driver's
+  control panel unless `--frames` asks for one. Drivers are listed when audio starts or
+  restarts (listing loads each driver), not on the 2-second rescan. An ASIO output that does
+  not open falls back to the output used before it, with the reason in the status bar.
