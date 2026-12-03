@@ -17,7 +17,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 113] = [
+const SCENES: [&str; 116] = [
     "rack",
     "patch-face",
     "composites",
@@ -51,6 +51,9 @@ const SCENES: [&str; 113] = [
     "learn-perform",
     "learn-daw-plugin",
     "learn-daw-standalone",
+    "learn-voice",
+    "learn-movement",
+    "learn-reusable",
     "cable-routes-drawer",
     "cable-routes-rest",
     "cable-routes-opening",
@@ -823,6 +826,9 @@ impl App {
                 | "learn-perform"
                 | "learn-daw-plugin"
                 | "learn-daw-standalone"
+                | "learn-voice"
+                | "learn-movement"
+                | "learn-reusable"
         ) {
             ui.drawer_open = true;
         }
@@ -1836,11 +1842,15 @@ impl eframe::App for App {
         // The design page opens once the first frames, which reset its state, are past.
         let scene = self.jobs[self.i].scene;
         // Lesson 6 on "Launch a scene" with Perform docked; lesson 8 on its lane step in the
-        // plugin, and on its one standalone step in the app.
+        // plugin, and on its one standalone step in the app; lessons 4, 5 and 7 on one step each,
+        // lesson 7 with the Composites window open.
         if let Some((id, step)) = match scene {
             "learn-perform" => Some(("perform", 1)),
             "learn-daw-plugin" => Some(("kabl-in-a-daw", 2)),
             "learn-daw-standalone" => Some(("kabl-in-a-daw", 4)),
+            "learn-voice" => Some(("build-a-voice", 3)),
+            "learn-movement" => Some(("movement", 1)),
+            "learn-reusable" => Some(("reusable-modules", 0)),
             _ => None,
         } {
             if self.f == 6 {
@@ -1855,6 +1865,7 @@ impl eframe::App for App {
                     a.step = step;
                 }
                 self.ui.perform_open = scene == "learn-perform";
+                self.ui.composites.panel = scene == "learn-reusable";
             }
         }
         if self.f == 6 && scene.starts_with("design-page") {

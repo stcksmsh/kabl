@@ -1,0 +1,51 @@
+# Lesson 4 (docs/pivot/firstrun-learning-design.md §4 row 4) on Init Keyboard: clear it down to
+# MIDI In and Output, build the voice again, then open the Analog Voice composite. Conditions on
+# modules the user adds go by kind, never by id. Format: docs/learning/LESSON-FORMAT.md
+id = "build-a-voice"
+title = "Build a voice"
+summary = "From MIDI In and Output: oscillator, VCA and envelope, filter. Then see Analog Voice."
+start = { sound = "factory:init-keyboard" }
+
+[[step]]
+title = "Clear the bench"
+text = """
+Remove the VA Oscillator, SVF Filter, VCA and ADSR Envelope (right-click each, \
+Remove module). MIDI In and Output stay: you build the rest yourself."""
+show = { module = { id = 2, kind = "osc.va" } }
+done = [{ module_removed = { id = 2 } }, { module_removed = { id = 3 } }, { module_removed = { id = 4 } }, { module_removed = { id = 6 } }]
+
+[[step]]
+title = "A drone you can play"
+text = """
+Add a VA Oscillator and cable its Out to Output's In: a drone. Cable MIDI In's \
+Pitch to the VA Oscillator's Pitch and play a few keys: the drone follows."""
+done = [{ path = { from = "osc.va", to = "out" } }, { connected = { from = "midi.in", port = "pitch", to = "osc.va", input = "pitch" } }, "notes_played"]
+
+[[step]]
+title = "Notes that start and stop"
+text = """
+Add a VCA and an ADSR Envelope. VA Oscillator Out to VCA In, VCA Out to Output \
+(drop the direct cable), MIDI In's Gate to ADSR Envelope Gate, ADSR Envelope \
+Out to VCA CV. Play: each note now starts and stops."""
+done = [{ connected = { from = "midi.in", port = "gate", to = "env.adsr", input = "gate" } }, { connected = { from = "env.adsr", port = "out", to = "vca", input = "cv" } }, { path = { from = "osc.va", to = "vca" } }, { path = { from = "vca", to = "out" } }, "notes_played"]
+
+[[step]]
+title = "A filter that moves"
+text = """
+Add an SVF Filter between the VA Oscillator and the VCA (VA Oscillator Out to \
+SVF Filter In, SVF Filter LP to VCA In). Then drag from ADSR Envelope Out onto \
+the SVF Filter's Cutoff knob: each note opens the filter and closes it again."""
+done = [{ path = { from = "osc.va", to = "filter.svf" } }, { path = { from = "filter.svf", to = "out" } }, { modulates = { from = "env.adsr", port = "out", to = "filter.svf", param = "cutoff_hz" } }]
+
+[[step]]
+title = "The same, packaged"
+text = """
+Open Sounds, choose the Composites filter, select Analog Voice and press \
+Insert v1. On its face press Inspect internals: oscillators, filter, VCA and \
+envelopes, the voice you just built with more parts."""
+done = [{ composite_open = { definition = "kabl.analog-voice" } }]
+
+[end]
+unguided = """
+On your own: shape your voice's ADSR (a slow Attack, a long Release) and save \
+it as your own sound."""
