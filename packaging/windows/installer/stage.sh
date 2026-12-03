@@ -39,8 +39,15 @@ cp -r composites "$dir/share/kabl/factory-composites"
 # CRLF so Notepad on older Windows shows the lines.
 sed 's/$/\r/' > "$dir/README.txt" <<TXT
 kabl $VERSION (Windows, x64), built from $(git rev-parse --short HEAD).
-License: GPL-3.0-or-later (LICENSE; owner and notice: COPYRIGHT; name and logo: TRADEMARKS.md;
-third parties and assets: THIRD-PARTY-NOTICES.md, ASSET-LICENSES.md).
+License: kabl-ui.exe GPL-3.0-only, the plugins GPL-3.0-or-later (LICENSE; owner and notice:
+COPYRIGHT; name and logo: TRADEMARKS.md; third parties and assets: THIRD-PARTY-NOTICES.md,
+ASSET-LICENSES.md).
+ASIO: kabl-ui.exe plays through ASIO drivers. It is built with the Steinberg ASIO SDK 2.3.4
+(2025-10-15), used under the GNU GPL version 3 only, so kabl-ui.exe is distributed under
+GPL-3.0-only. ASIO SDK (c) 2025, Steinberg Media Technologies GmbH. Corresponding Source for the
+SDK: https://download.steinberg.net/sdk_downloads/ASIO-SDK_2.3.4_2025-10-15.zip
+(SHA-256 d5ebf0c20dd2c5f43771fd0c1418f4b361bf52434ee670097cfa6b3a335e2eca).
+ASIO is a registered trademark of Steinberg Media Technologies GmbH.
 VST is a registered trademark of Steinberg Media Technologies GmbH.
 Source code for this exact build: https://github.com/stcksmsh/kabl, commit $(git rev-parse HEAD).
 This build is not code-signed: Windows SmartScreen may warn before the first run.
