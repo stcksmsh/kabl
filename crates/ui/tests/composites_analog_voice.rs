@@ -1,7 +1,7 @@
 //! The factory composite `kabl.analog-voice` v1 (docs/composites/ANALOG-VOICE.md): it is what
 //! its generator writes, has the catalogue's interface, plays notes in tune and keeps silence
 //! silent, renders Cinder Block's voice when set to its values, moves its filter with Env
-//! Amount (a cable parameter, G1) as a port and as the face's Env Amt knob, and plays the same
+//! Amount (a cable parameter, G1) as a port and as the face's Env Depth knob, and plays the same
 //! inside a parent composite.
 use kabl_core::{CableId, CompositeId, ModuleId, PatchState, PortRef, Vec2};
 use kabl_ui::{composites, PatchEditor};
@@ -298,7 +298,7 @@ fn analog_voice_has_the_catalogue_interface() {
     .into_iter()
     .map(|(l, k, n, lo, hi, d)| (l.to_string(), k.to_string(), n.to_string(), lo, hi, d))
     .chain([(
-        "Env Amt".to_string(),
+        "Env Depth".to_string(),
         "cable".to_string(),
         format!("{route}.amount"),
         -1.0,
@@ -561,7 +561,7 @@ fn frame(
     let _ = ctx.end_pass();
 }
 
-/// The Env Amt knob on the closed face sets the Env Amount route: an upward drag raises the
+/// The Env Depth knob on the closed face sets the Env Amount route: an upward drag raises the
 /// amount as one undo step, a second drag is a second step, and the voice is brighter for it.
 #[test]
 fn the_env_amt_knob_sets_the_route_one_step_per_drag() {
@@ -572,7 +572,7 @@ fn the_env_amt_knob_sets_the_route_one_step_per_drag() {
     let key = *c
         .controls
         .iter()
-        .find(|(_, x)| x.label == "Env Amt")
+        .find(|(_, x)| x.label == "Env Depth")
         .unwrap()
         .0;
     assert_eq!(

@@ -818,6 +818,8 @@ pub static clap_entry: clap_plugin_entry = clap_plugin_entry {
 mod vst3_tests;
 
 #[cfg(test)]
+mod input_tests;
+#[cfg(test)]
 mod tests {
     use super::*;
     use assert_no_alloc::assert_no_alloc;

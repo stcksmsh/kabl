@@ -14,9 +14,10 @@
 //! patch state only, never the log's wall-clock timestamps.
 //!
 //! `cargo run --release -p kabl-tools --example glue_bus_composite -- wav DIR` renders eight
-//! seconds of a clock at 120 BPM into Drum Kit into Glue Bus into the output, offline: to
-//! `DIR/glue-bus.wav` with Drum Kit's Kick on Duck In, and to `DIR/glue-bus-no-duck.wav`
-//! without, beside the dry loop in `DIR/drum-kit.wav`. It prints peak and RMS of each.
+//! seconds of an Analog Voice bass line through Glue Bus, mixed with Drum Kit dry on a clock at
+//! 125 BPM, offline: to `DIR/glue-bus.wav` with Drum Kit's Kick on Duck In, and to
+//! `DIR/glue-bus-no-duck.wav` without, beside Drum Kit's own loop in `DIR/drum-kit.wav`. It
+//! prints peak and RMS of each.
 //!
 //! The captures are scenes of `chrome_capture`: `glue-bus-rack`, `glue-bus-face`,
 //! `glue-bus-design`.
@@ -84,7 +85,7 @@ fn package() -> composites::Package {
         784.0,
         20.0,
         &[
-            ("threshold_db", -34.0),
+            ("threshold_db", -20.0),
             ("ratio", 4.0),
             ("attack_ms", 1.0),
             ("release_ms", 180.0),
@@ -204,12 +205,15 @@ mod tool {
         println!("wrote {}", path.display());
     }
 
-    /// A clock at 120 BPM into Drum Kit, its Out into Glue Bus, Glue Bus into the output; with
-    /// `duck`, Drum Kit's Kick on Duck In.
-    fn drums(duck: bool) -> PatchEditor {
+    /// The intended use: an Analog Voice bass line through Glue Bus, mixed with Drum Kit dry
+    /// (on a clock at 125 BPM); with `duck`, Drum Kit's Kick on Duck In, so the bass makes room
+    /// for the kick.
+    fn bass_and_drums(duck: bool) -> PatchEditor {
         let mut e = PatchEditor::new();
         let clock = e.add_module("clock", Vec2 { x: 24.0, y: 20.0 });
-        e.set_param(clock, "bpm", 120.0);
+        e.set_param(clock, "bpm", 125.0);
+        let keys = e.add_module("midi.in", Vec2 { x: 24.0, y: 420.0 });
+        let mix = e.add_module("mixer", Vec2 { x: 1100.0, y: 20.0 });
         let out = e.add_module(
             "out",
             Vec2 {
@@ -218,15 +222,55 @@ mod tool {
             },
         );
         let kit = composite_gen::insert(&mut e, "drum-kit");
+        let voice = composite_gen::insert(&mut e, "analog-voice");
         let bus = composite_gen::insert(&mut e, "glue-bus");
         e.connect(jack(clock, "gate"), port(&e, kit, "Clock"));
         e.connect(jack(clock, "reset"), port(&e, kit, "Reset"));
-        e.connect(port(&e, kit, "Out"), port(&e, bus, "In"));
+        // Pitch and Gate fan out to several modules inside; `composites::connect` wires them all.
+        let (pitch, gate) = (port(&e, voice, "Pitch"), port(&e, voice, "Gate"));
+        composites::connect(&mut e, &Default::default(), jack(keys, "pitch"), pitch);
+        composites::connect(&mut e, &Default::default(), jack(keys, "gate"), gate);
+        // One note of the eight voices reaches the bus at an eighth of its level (voices are
+        // averaged into global modules), so the voice's Level goes up to sit with the kit.
+        let level = e.state().composites[&voice]
+            .controls
+            .values()
+            .find(|c| c.label == "Level")
+            .expect("Analog Voice has a Level control")
+            .target
+            .clone();
+        let kabl_core::PortRef::Param { id, param } = level else {
+            panic!("Level is a module parameter");
+        };
+        e.set_param(id, &param, 12.0);
+        e.connect(port(&e, voice, "Out"), port(&e, bus, "In"));
         if duck {
             e.connect(port(&e, kit, "Kick"), port(&e, bus, "Duck In"));
         }
-        e.connect(port(&e, bus, "Out"), jack(out, "in"));
+        e.connect(port(&e, bus, "Out"), jack(mix, "in1"));
+        e.connect(port(&e, kit, "Out"), jack(mix, "in2"));
+        e.connect(jack(mix, "out"), jack(out, "in"));
         e
+    }
+
+    /// Eight seconds of `patch` with a two-bar bass line in eighths at 125 BPM on its keys.
+    fn bass_line(patch: &kabl_core::PatchState, path: &Path) {
+        const LINE: [f32; 16] = [
+            -24.0, -24.0, -12.0, -24.0, -21.0, -24.0, -17.0, -19.0, -24.0, -24.0, -12.0, -24.0,
+            -17.0, -19.0, -21.0, -22.0,
+        ];
+        // 0.24 s per eighth, gated for 0.18 s, at 48 kHz; the engine's 64-frame blocks divide
+        // both.
+        const STEP: usize = 11520;
+        const HELD: usize = 8640;
+        composite_gen::render_with(patch, path, |c, frame| {
+            let (step, at) = (frame / STEP, frame % STEP);
+            if at == 0 {
+                c.note_on(0, LINE[step % LINE.len()], 0.8);
+            } else if at == HELD {
+                c.note_off(0);
+            }
+        });
     }
 
     pub(super) fn main() {
@@ -237,8 +281,11 @@ mod tool {
             Some("wav") => {
                 // The loop dry, for comparison.
                 composite_gen::wav(&dir, "drum-kit");
-                composite_gen::render(drums(true).state(), &dir.join("glue-bus.wav"));
-                composite_gen::render(drums(false).state(), &dir.join("glue-bus-no-duck.wav"));
+                bass_line(bass_and_drums(true).state(), &dir.join("glue-bus.wav"));
+                bass_line(
+                    bass_and_drums(false).state(),
+                    &dir.join("glue-bus-no-duck.wav"),
+                );
             }
             _ => eprintln!("usage: glue_bus_composite write|wav DIR"),
         }
