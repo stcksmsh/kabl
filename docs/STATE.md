@@ -16,7 +16,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## In flight (12-03 evening: shutdown for machine move; builders told to commit+push WIP)
 - #311 `claude/l78-lessons` head e55f28a7: lessons 4, 5, 7 (all start factory:init-keyboard; 5-step cap; Learn cards 72->52 px for 12 entries). verify ok, review clean at that head. CI was 10 pass / 2 pending: check `gh pr checks 311`; merge when green (auto).
 - `claude/cue-morph` (brief .claude/tmp/coord1202/brief-cue-morph.md): click always morphs, unset/0 morph = 4 beats default at launch, double-click = instant (quantization kept). WIP; resume branch.
-- `claude/w10-release` (brief .claude/tmp/coord1202/brief-w10.md): Windows installer+zip in release.yml, one SHA256SUMS, VST logo check. CI-only; GATE FILES, Kosta merges. WIP; resume branch.
+- #313 `claude/w10-release` head c60cba4b WIP: reusable .github/workflows/windows-package.yml (ci + release call it; required-check names change to "windows-package / windows-installer", "windows-package / windows-vst3": check branch protection); release.yml prepare -> linux+windows -> publish (one SHA256SUMS, workflow_dispatch = dry run). Remaining: read dry run https://github.com/stcksmsh/kabl/actions/runs/47105211687, PR body via gh api, CI green. VST logo finding in docs/RELEASING.md. GATE FILES, Kosta merges. Delete .claude/tmp/w10.
 - Next after cue-morph: pads slice (Kosta "pads a"): KeyLab Essential mk3 pads 1-8 launch cues 1-8 (sourced built-in map + MIDI learn of notes), double-tap = instant.
 - #285 this state branch (never merged). #203 promo parked.
 
