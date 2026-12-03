@@ -1998,14 +1998,14 @@ impl eframe::App for App {
             let (&id, c) = self.editor.state().composites.iter().next_back().unwrap();
             kabl_ui::panels::open(&mut self.ui, id, c);
         }
-        // Analog Voice's design page with its Env Amt knob taken off the face, so the palette
+        // Analog Voice's design page with its Env Depth knob taken off the face, so the palette
         // offers that route amount again; the palette is scrolled to it below.
         if self.f == 6 && scene == "analog-voice-design-env" {
             let (&id, c) = self.editor.state().composites.iter().next_back().unwrap();
             let key = *c
                 .controls
                 .iter()
-                .find(|(_, e)| e.label == "Env Amt")
+                .find(|(_, e)| e.label == "Env Depth")
                 .unwrap()
                 .0;
             kabl_ui::panels::open(&mut self.ui, id, c);
