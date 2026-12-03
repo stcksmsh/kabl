@@ -2011,7 +2011,7 @@ fn render(
                 // Launch half a bar early so the cue lands on its bar line (a bar is 2 s).
                 if t1 > at + 0.5 - 1.0 {
                     let mut cmds = Vec::new();
-                    cues::launch(&mut cmds, state, id, next_cue + 1).expect("launch");
+                    cues::launch_stored(&mut cmds, state, id, next_cue + 1).expect("launch");
                     for mut c in cmds {
                         if let Command::Launch(l) = &mut c {
                             if next_cue == 0 {

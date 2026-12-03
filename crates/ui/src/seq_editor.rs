@@ -796,7 +796,7 @@ pub(crate) fn cues_panel(
                 }
                 cue_row(ui, st, "Morph", |ui| {
                     let mut beats = f64::from(c.morph_beats);
-                    let readout = format!("{:.1} beats", c.morph_beats);
+                    let readout = cues::morph_readout(c.morph_beats);
                     let w = ui.available_width() - 110.0;
                     ui.allocate_ui(vec2(w.max(80.0), st.metrics.slider_h), |ui| {
                         let d = kit::slider(
@@ -808,7 +808,7 @@ pub(crate) fn cues_panel(
                             &readout,
                         )
                         .on_hover_text(
-                            "Time the macros take to reach this cue's values, on the clock; 0 jumps",
+                            "Time the macros take to reach this cue's values on a click; 0 uses the default. A double-click jumps",
                         );
                         ui_state.record(format!("cue-morph:{id}.{}", c.n), d.rect);
                         if d.changed() {

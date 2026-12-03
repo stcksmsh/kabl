@@ -178,7 +178,7 @@ fn main() {
         for (k, c) in cue_list.iter().enumerate() {
             let at = if k == 0 { 0.05 } else { k as f32 * span - 1.0 };
             let mut cmds = Vec::new();
-            if kabl_ui::cues::launch(&mut cmds, &state, id, c.n).is_ok() {
+            if kabl_ui::cues::launch_stored(&mut cmds, &state, id, c.n).is_ok() {
                 sections.push(Section {
                     at,
                     name: c.name.clone(),
