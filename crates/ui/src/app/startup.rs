@@ -115,12 +115,6 @@ pub(crate) fn run() -> eframe::Result<()> {
         peaks.clone(),
     );
     audio.asio = asio;
-    // A remembered ASIO output that does not open falls back to the system default.
-    let asio_fallback = request
-        .device
-        .as_ref()
-        .is_some_and(|(_, n)| asio_name(n).is_some())
-        .then_some(None);
     delivery.async_compile = true;
     delivery.compile_delay_ms = std::env::var("KABL_COMPILE_DELAY_MS")
         .ok()
@@ -198,7 +192,8 @@ pub(crate) fn run() -> eframe::Result<()> {
                 health: Health::new(),
                 request,
                 outputs,
-                asio_fallback,
+                // A remembered ASIO output that does not open falls back to the system default.
+                asio_fallback: Some(None),
                 asio_failed: None,
                 output_scanned: std::time::Instant::now(),
                 phase,

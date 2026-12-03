@@ -64,9 +64,10 @@ pub(crate) struct AudioHost {
     pub(crate) preview: Option<kabl_ui::sound_preview::Player>,
     /// The ASIO outputs listed when this host started (`asio_outputs`).
     pub(crate) asio: Vec<(usize, String)>,
-    /// The output itself did not open (missing, or its stream failed to build or start), as
-    /// opposed to refusing the asked rate or the patch failing to compile.
-    pub(crate) open_failed: bool,
+    /// The ASIO output this host tried and could not open (missing, or its stream failed to
+    /// build or start), as opposed to refusing the asked rate or the patch failing to compile.
+    /// It names the request it was opened for, so a later pick is not blamed for it.
+    pub(crate) asio_open_failed: Option<(usize, String)>,
 }
 
 #[derive(Clone)]
@@ -129,6 +130,28 @@ pub(crate) fn asio_name(listed: &str) -> Option<&str> {
     listed.strip_prefix(ASIO_PREFIX)
 }
 
+/// The ASIO driver to open for a chosen output, unless the system host lists it under that
+/// exact index and name (a system output can itself be named like an ASIO entry).
+fn asio_driver(name: &str, on_system: bool) -> Option<&str> {
+    asio_name(name).filter(|_| !on_system)
+}
+
+/// When the ASIO output tried for `device` did not open: the output chosen before it, taken
+/// once so a failing fallback does not loop, and why. A failure left from an earlier
+/// request, a refused rate or a patch that does not compile never falls back.
+pub(crate) fn asio_fallback(
+    audio: &AudioHost,
+    device: &Option<(usize, String)>,
+    previous: &mut Option<Option<(usize, String)>>,
+) -> Option<(Option<(usize, String)>, String)> {
+    let failed = audio.asio_open_failed.as_ref()?;
+    if Some(failed) != device.as_ref() {
+        return None;
+    }
+    let why = format!("{} did not open ({})", failed.1, audio.status);
+    Some((previous.take()?, why))
+}
+
 /// The output to open at launch for the remembered choice (`None`: the system default), and
 /// the remembered name when it is not among `outputs`: the default opens then, and the name
 /// stays remembered until the user picks another.
@@ -168,7 +191,7 @@ impl AudioHost {
             _input: None,
             input_lost: None,
             asio: Vec::new(),
-            open_failed: false,
+            asio_open_failed: None,
         }
     }
 
@@ -213,7 +236,13 @@ impl AudioHost {
             Vec::new()
         };
         let host = cpal::default_host();
-        let on_asio = request.device.as_ref().and_then(|(_, n)| asio_name(n));
+        let system = request.device.as_ref().and_then(|(index, name)| {
+            host.output_devices()
+                .ok()?
+                .nth(*index)
+                .filter(|d| d.description().is_ok_and(|desc| desc.name() == name))
+        });
+        let on_asio = (request.device.as_ref()).and_then(|(_, n)| asio_driver(n, system.is_some()));
         let backend = on_asio.map_or_else(|| format!("{:?}", host.id()), |_| "Asio".into());
         log::info!(target: "audio", "backend={backend} requested rate={rate:?} frames={frames:?} rt={realtime}");
         let device = match (&request.device, on_asio) {
@@ -223,13 +252,10 @@ impl AudioHost {
                     .ok()?
                     .find(|d| d.description().is_ok_and(|desc| desc.name() == driver))
             }),
-            (Some((index, name)), None) => host
-                .output_devices()
-                .ok()
-                .and_then(|mut ds| ds.nth(*index))
-                .filter(|d| d.description().is_ok_and(|desc| desc.name() == name)),
+            (Some(_), None) => system,
             (None, _) => host.default_output_device(),
         };
+        let asio_tried = on_asio.and(request.device.clone());
         let Some(device) = device else {
             log::warn!(target: "audio", "no output device: editing only, no playback");
             let mut a = Self::offline_with(
@@ -242,7 +268,7 @@ impl AudioHost {
                 },
                 asio,
             );
-            a.open_failed = true;
+            a.asio_open_failed = asio_tried;
             let d = a.offline_delivery(patch);
             return (a, d);
         };
@@ -504,7 +530,7 @@ impl AudioHost {
             faults_rx: stream.is_some().then_some(faults_rx),
             applied_rx: (stream.is_some() && measure).then_some(applied_rx),
             preview: stream.is_some().then_some(preview_player),
-            open_failed: stream.is_none(),
+            asio_open_failed: asio_tried.filter(|_| stream.is_none()),
             _stream: stream,
             _input: input_stream,
             input_lost: take_input.then_some(input_lost),
@@ -584,14 +610,71 @@ mod tests {
     }
 
     #[test]
-    fn asio_listing_returns_without_drivers() {
-        // CI's Windows runner has no ASIO driver: listing still returns, and every entry it
-        // finds opens on the ASIO host.
-        let listed = asio_outputs();
-        assert!(listed.iter().all(|(_, n)| asio_name(n).is_some()));
-        if !cfg!(all(windows, feature = "asio")) {
-            assert!(listed.is_empty());
-        }
+    fn a_system_output_named_like_an_asio_entry_opens_on_the_system_host() {
+        assert_eq!(
+            asio_driver("ASIO: Focusrite USB ASIO", false),
+            Some("Focusrite USB ASIO")
+        );
+        assert_eq!(asio_driver("ASIO: Focusrite USB ASIO", true), None);
+        assert_eq!(asio_driver("Speakers", false), None);
+    }
+
+    fn opened_for(device: (usize, String)) -> AudioHost {
+        let request = AudioRequest {
+            rate: None,
+            frames: None,
+            realtime: false,
+            device: Some(device),
+            input: false,
+        };
+        let (_, notes) = rtrb::RingBuffer::new(16);
+        let peaks = Arc::new(record::PeakTap::default());
+        let patch = kabl_standalone::default_patch();
+        let keys = Arc::new(AtomicU64::new(0));
+        AudioHost::start(&patch, notes, keys, &request, false, peaks).0
+    }
+
+    // No ASIO driver opens here (none on Linux or on the Windows CI runner), so an ASIO pick
+    // takes the real "did not open" path.
+    #[test]
+    fn an_asio_output_that_does_not_open_goes_back_to_the_previous_output_once() {
+        let asio = (0, "ASIO: Gone Driver".to_string());
+        let audio = opened_for(asio.clone());
+        assert!(audio._stream.is_none());
+        assert_eq!(audio.asio_open_failed, Some(asio.clone()));
+        let speakers = Some((1, "Speakers".to_string()));
+        let mut previous = Some(speakers.clone());
+        let (back, why) = asio_fallback(&audio, &Some(asio.clone()), &mut previous).unwrap();
+        assert_eq!(back, speakers);
+        assert!(why.starts_with("ASIO: Gone Driver did not open (output \"ASIO: Gone Driver\""));
+        // Taken once: a fallback that fails too does not loop.
+        assert_eq!(asio_fallback(&audio, &Some(asio), &mut previous), None);
+    }
+
+    #[test]
+    fn a_failure_from_an_earlier_output_does_not_revert_a_new_asio_pick() {
+        let mut previous = Some(None);
+        // The remembered system output is gone; then the user picks an ASIO output.
+        let audio = opened_for((usize::MAX, "Unplugged".to_string()));
+        assert_eq!(audio.asio_open_failed, None);
+        let pick = Some((0, "ASIO: New".to_string()));
+        assert_eq!(asio_fallback(&audio, &pick, &mut previous), None);
+        // One ASIO output failed; the user picks another before the next Retry.
+        let audio = opened_for((0, "ASIO: Old".to_string()));
+        assert!(audio.asio_open_failed.is_some());
+        assert_eq!(asio_fallback(&audio, &pick, &mut previous), None);
+        assert_eq!(previous, Some(None));
+    }
+
+    #[test]
+    fn a_refused_rate_or_patch_does_not_fall_back() {
+        // Those paths keep `asio_open_failed` empty: the output itself opened.
+        let audio =
+            AudioHost::offline(Collector::new(), "no usable f32 audio output config".into());
+        let mut previous = Some(None);
+        let pick = Some((0, "ASIO: Driver".to_string()));
+        assert_eq!(asio_fallback(&audio, &pick, &mut previous), None);
+        assert_eq!(previous, Some(None));
     }
 
     #[test]

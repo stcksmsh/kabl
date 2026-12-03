@@ -183,18 +183,14 @@ impl eframe::App for App {
 }
 
 impl App {
+    /// The output picked before this one is where a failing ASIO output falls back to.
     fn choose_output(&mut self, dev: Option<(usize, String)>) {
         let previous = std::mem::replace(&mut self.request.device, dev);
-        if self.on_asio() && previous != self.request.device {
+        // An ASIO output that just failed is no place to fall back to.
+        let failed = previous.is_some() && previous == self.audio.asio_open_failed;
+        if previous != self.request.device && !failed {
             self.asio_fallback = Some(previous);
         }
-    }
-
-    fn on_asio(&self) -> bool {
-        self.request
-            .device
-            .as_ref()
-            .is_some_and(|(_, n)| asio_name(n).is_some())
     }
 
     /// The chosen ASIO output did not open (its driver is gone or another app holds it): say
@@ -209,15 +205,11 @@ impl App {
             }
             return;
         }
-        // A refused rate or a patch that does not compile stays put, as on the system host.
-        if !self.on_asio() || !self.audio.open_failed {
-            return;
-        }
-        let Some(previous) = self.asio_fallback.take() else {
+        let Some((previous, why)) =
+            asio_fallback(&self.audio, &self.request.device, &mut self.asio_fallback)
+        else {
             return;
         };
-        let failed = self.request.device.take().map_or(String::new(), |(_, n)| n);
-        let why = format!("{failed} did not open ({})", self.audio.status);
         log::warn!(target: "audio", "{why}; back on the previous output");
         kabl_ui::first_run::devices::remember_output(
             &mut core.ui,
