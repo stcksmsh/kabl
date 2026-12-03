@@ -9,20 +9,23 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-02: Linux icon #305 (`claude/linux-icon`, head 2adefbd2): window icon 256 px -> 128 px (256 px = 65538 longs, over the 65536 `_NET_WM_ICON` read limit), `with_app_id("kabl")`, test; install.sh always refreshes icon cache (-f -t) + desktop db. Merged 0a525959 (review minor: install.sh:29 `touch "$icons"` unguarded under set -e). Follow-up minor: when gtk-update-icon-cache fails it leaves a temp `.icon-theme.cache` in hicolor; install.sh should remove it.
 - 12-02: master 0a525959 (incl. #305) built and INSTALLED on Kosta's machine (`~/.local/bin/kabl-ui`, `~/.clap/kabl.clap`, desktop entry + hicolor icons). Uninstall: `.claude/tmp/install/kabl-1.0.0-linux-x86_64/install.sh --uninstall` (folder kept for that).
 
-## In flight
-- L6 lessons 6+8: `claude/l6-lessons`, draft #306, builder fixing review must-fix round 1 (AutomationTarget/automation_moved must baseline lanes at step entry; default clap slots already hold macros). Brief .claude/tmp/coord1202/brief-l6.md. Captures .claude/tmp/l6b/cap/.
-- #285 this state branch: open, never merged by design (state lives here).
-- #203 promo v2: parked.
+- 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
-## Next (order; Kosta 12-02 "continue implementation until v1.0.0", hold lifted; one builder at a time)
-1. Sample-rate cap 384 kHz (refuse above); re-run VST3 validator, drop the one-failure allowlist if a clean refusal passes.
-2. Decision bundle: knob "Env Amt" -> "Env Depth"; Glue Bus duck -20 dB (golden change intended); remove legacy input passthrough.
-3. CI5 slider fix (print range ends, stronger track).
-4. Slot names: variant with descriptive slot names on one composite vs "Slot N", captures side by side for Kosta.
+## In flight (12-03 shutdown for machine move; builders told to commit+push WIP)
+- #307 `claude/owner-decisions-1202` head 8b5af14c: Env Depth, Glue Bus duck -20, passthrough removed, uses_audio_in removed, Glue Bus demo = Analog Voice bass through bus, kick on Duck In, kit dry (Kosta: "better with the duck"). verify ok, review minor (test name keeps env_amt; renames forbidden) at that head. CI was running: check `gh pr checks 307`; if all green, merge (auto policy).
+- `claude/ci5-slider` (brief .claude/tmp/coord1202/brief-ci5-slider.md, scope incl. panels.rs: mapped sliders draw in panels::face_mapped, unmapped in routing::face_slider). WIP; resume branch, never redispatch.
+- `claude/r1-acceptance` docs only (brief .claude/tmp/coord1202/brief-r1.md). WIP; resume branch.
+- `nonslop status` after restart to see what got pushed. #285 this state branch (never merged). #203 promo parked.
+
+## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
+1. Finish #307, CI5 slider, R1.
+2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
+3. (dropped) sample-rate: already refused outside 1 kHz-768 kHz; validator counts refusal as failure; awaiting Kosta "384" or keep.
+4. Glue Bus capture scenes (composite_gen/scene.rs:44-75) still wire kit through the bus: fix if Kosta wants.
 5. L7+L8 lessons as one slice.
 6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
 7. W10 Windows release job (+ VST logo check), W11a standalone ASIO (licence check first; required for 1.0), WA Kosta real-Windows pass.
-8. R1 acceptance doc, rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
+8. rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
 9. Polish follow-ups: CP1 defect list (#304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions); "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 minor touch guard; WM_CLASS option A if icons still missing. Older minors: `git show 22b81734:docs/STATE.md` Next 5.
 
 ## Waiting on owner
