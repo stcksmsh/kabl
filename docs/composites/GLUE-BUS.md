@@ -102,8 +102,10 @@ page's list and in Inspect internals. No artwork.
 
 `cargo run -p kabl-tools --example glue_bus_composite -- write composites` writes
 `composites/glue-bus/v1.json`; two runs write the same bytes. `wav DIR` renders eight seconds of
-a clock at 120 BPM into Drum Kit into Glue Bus into the output: `glue-bus.wav` with Drum Kit's
-Kick on Duck In, `glue-bus-no-duck.wav` without, and the dry loop as `drum-kit.wav`. The
+the intended use: an Analog Voice bass line in eighths through Glue Bus, mixed with Drum Kit dry
+(not through the bus) on a clock at 125 BPM. `glue-bus.wav` has Drum Kit's Kick on Duck In, so
+the bass ducks under the kick; `glue-bus-no-duck.wav` is the same with Duck In open; Drum Kit's
+own loop at 120 BPM is `drum-kit.wav`. The
 captures are the `chrome_capture` scenes `glue-bus-rack`, `glue-bus-face` and
 `glue-bus-design`: Drum Kit with Glue Bus stacked under it.
 
