@@ -33,7 +33,7 @@ As `groove` in `tools/examples/presets_groove.rs` builds the bus, with Corner St
 - `gain` (Trim): −2 dB;
 - `compressor`: threshold −24 dB, 4:1, attack 4 ms, release 110 ms, knee 4 dB, makeup 4 dB;
 - `gain` (Duck In's feed): 0 dB, into the second compressor's `sc`;
-- `compressor` (the duck): threshold −34 dB, 4:1, attack 1 ms, release 180 ms, knee 3 dB, no
+- `compressor` (the duck): threshold −20 dB, 4:1, attack 1 ms, release 180 ms, knee 3 dB, no
   makeup. Its `out` is Out.
 
 The grooves store the duck's ratio at 1:1 and let their Pump macro raise it; here it is 4:1, so
@@ -62,7 +62,7 @@ Controls (interface keys 4–12):
 | Ratio | 4 | 1–20 | :1 | first `compressor.ratio` |
 | Attack | 4 | 0.1–200 (exponential) | ms | first `compressor.attack_ms` |
 | Release | 110 | 5–2000 (exponential) | ms | first `compressor.release_ms` |
-| Duck | −34 | −60–0 | dB | the duck `compressor.threshold_db` |
+| Duck | −20 | −60–0 | dB | the duck `compressor.threshold_db` |
 
 Every control uses its parameter's own range and curve, so no control needs a mapping (G2). A
 stored value outside a control's range loads as stored, unclamped (test
@@ -102,8 +102,10 @@ page's list and in Inspect internals. No artwork.
 
 `cargo run -p kabl-tools --example glue_bus_composite -- write composites` writes
 `composites/glue-bus/v1.json`; two runs write the same bytes. `wav DIR` renders eight seconds of
-a clock at 120 BPM into Drum Kit into Glue Bus into the output: `glue-bus.wav` with Drum Kit's
-Kick on Duck In, `glue-bus-no-duck.wav` without, and the dry loop as `drum-kit.wav`. The
+the intended use: an Analog Voice bass line in eighths through Glue Bus, mixed with Drum Kit dry
+(not through the bus) on a clock at 125 BPM. `glue-bus.wav` has Drum Kit's Kick on Duck In, so
+the bass ducks under the kick; `glue-bus-no-duck.wav` is the same with Duck In open; Drum Kit's
+own loop at 120 BPM is `drum-kit.wav`. The
 captures are the `chrome_capture` scenes `glue-bus-rack`, `glue-bus-face` and
 `glue-bus-design`: Drum Kit with Glue Bus stacked under it.
 
