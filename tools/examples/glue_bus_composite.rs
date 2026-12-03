@@ -84,7 +84,7 @@ fn package() -> composites::Package {
         784.0,
         20.0,
         &[
-            ("threshold_db", -34.0),
+            ("threshold_db", -20.0),
             ("ratio", 4.0),
             ("attack_ms", 1.0),
             ("release_ms", 180.0),

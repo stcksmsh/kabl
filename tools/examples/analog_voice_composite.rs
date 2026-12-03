@@ -150,9 +150,9 @@ fn package() -> composites::Package {
         expose("Amp Release", param(aenv, "release_ms")),
         expose("Level", param(level, "gain_db")),
         // The same route amount as the Env Amount port: the knob sets it, the port modulates it.
-        // Labels are unique across ports and controls, so the knob is "Env Amt".
+        // Labels are unique across ports and controls, so the knob is "Env Depth".
         expose(
-            "Env Amt",
+            "Env Depth",
             PortRef::CableParam {
                 cable: fenv_cable,
                 param: "amount".into(),

@@ -33,7 +33,7 @@ As `groove` in `tools/examples/presets_groove.rs` builds the bus, with Corner St
 - `gain` (Trim): −2 dB;
 - `compressor`: threshold −24 dB, 4:1, attack 4 ms, release 110 ms, knee 4 dB, makeup 4 dB;
 - `gain` (Duck In's feed): 0 dB, into the second compressor's `sc`;
-- `compressor` (the duck): threshold −34 dB, 4:1, attack 1 ms, release 180 ms, knee 3 dB, no
+- `compressor` (the duck): threshold −20 dB, 4:1, attack 1 ms, release 180 ms, knee 3 dB, no
   makeup. Its `out` is Out.
 
 The grooves store the duck's ratio at 1:1 and let their Pump macro raise it; here it is 4:1, so
@@ -62,7 +62,7 @@ Controls (interface keys 4–12):
 | Ratio | 4 | 1–20 | :1 | first `compressor.ratio` |
 | Attack | 4 | 0.1–200 (exponential) | ms | first `compressor.attack_ms` |
 | Release | 110 | 5–2000 (exponential) | ms | first `compressor.release_ms` |
-| Duck | −34 | −60–0 | dB | the duck `compressor.threshold_db` |
+| Duck | −20 | −60–0 | dB | the duck `compressor.threshold_db` |
 
 Every control uses its parameter's own range and curve, so no control needs a mapping (G2). A
 stored value outside a control's range loads as stored, unclamped (test
