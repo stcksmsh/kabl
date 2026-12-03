@@ -4,8 +4,8 @@ One sitting, about an hour, run alone: standalone (20 min), REAPER (15), bank (1
 Tick each box when the expected result happens; note anything off next to the item.
 
 ## 1. Install and first run
-- [ ] Install the release build (or `cargo build --release`) with a clean config dir and launch `kabl-ui`. The Sounds browser is open over the default patch (Pluck line), and a toast says to press play on any sound.
-- [ ] The Pluck line patch plays a plucked line by itself; it does not wait for a key press. Load a sound and follow the short first-run tour (Esc skips it). Relaunch: the tour does not return.
+- [ ] Install the release build (or `cargo build --release`) with a clean config dir and launch `kabl-ui`. Pluck line is already playing by itself, with the Start card (lesson 00, "STEP 1 OF 4") at the bottom right. There is no key press to wait for.
+- [ ] On the Start card press Next through the steps (Skip or Esc closes it): turn the Cutoff knob, drag the Brightness or Space macro, open Sounds. Relaunch: the Start card does not return.
 - [ ] In lesson 00's first step, pick your audio output and MIDI input in the Sound-check strip; the strip's meter moves with Pluck line. Quit and relaunch: both are reopened without asking. Unplug the controller and relaunch: no error, and it connects when plugged back in.
 
 ## 2. Standalone
