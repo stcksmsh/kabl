@@ -21,7 +21,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-04: #316 Glue Bus capture scene merged 41b5b7ca (two-row layout, glue face pan (-704,-740); captures .claude/tmp/glue-scene-captures/, sent to Kosta). Review minor: bus Out cable grazes top of Duck display; kit-into-In guard is an assert in the generator, not a cargo test; cables cross other faces (Drum Kit, Clock labels).
 
 ## In flight (12-04)
-- `claude/slot-names`: builder dispatched 12-04, brief `.claude/tmp/coord/brief-slot-names.md` (variant a static / b "Slot N: target" behind a switch, REAPER captures to .claude/tmp/slot-names-captures/). If session dies: check branch, resume with same brief.
+- #317 `claude/slot-names` head 84bb21f3: variants a (static) / b ("Slot N: <target>", env KABL_SLOT_NAMES=bound, rescan INFO from main thread). verify ok, review CLEAN, CI 12/12 green. Captures .claude/tmp/slot-names-captures/ sent to Kosta. HOLD merge for "slots a/b": then builder folds the choice in (drop switch), re-verify/review/CI, merge. Review minor: automation.rs targets `.lock().unwrap()` in get_info. VST3 rename unverified.
 - Worktrees to remove (merged; check clean first): agent-acfcdab8210b10f61, agent-a7cd34d59c0209c9f, agent-aca239fddc53dd21c (#315), agent-af8451584a88e4d0a + agent-a425249b6642c8d53 + agent-a3a6142dd001405ae (WIP, obsolete) (#316).
 - #285 this state branch (never merged). #203 promo parked.
 
