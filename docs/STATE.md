@@ -1,4 +1,4 @@
-# State 2026-12-03 (19, saved for clear; all work stopped)
+# State 2026-12-04 (20)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -16,9 +16,10 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-03: #314 KeyLab mk3 pads launch cues 1-8 (double-tap 0.3 s = jump) + note learn (standalone and plugin) merged 146c1242. Review minor: app/midi.rs:71 tap path no request_repaint (other notes dropped up to ~50 ms after a learn); clap notes.rs:148 apply_midi runs CCs before notes within one 5 ms batch.
 - 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
-## In flight (12-03 late)
-- #315 `claude/pad-minors` head 41f4390b: #314 review minors (tap path request_repaint; clap apply_midi arrival order). verify ok, review CLEAN at 41f4390b. CI 10 pass / 2 pending at stop. Next: `gh pr checks 315`; all green -> `gh pr ready 315`, `gh pr merge 315 --merge`, `nonslop slice close claude/pad-minors merged`. Builder stopped (done).
-- #316 `claude/glue-scene` head 0bac97a1: Glue Bus capture scene = voice Out->bus In, Kick->Duck In, kit dry + bus Out into an added mixer (matches #307 demo; assert_eq! in factory_patch). verify ok; review MUST-FIX round 1: cables cross the bus face (voice Out over Trim, kit Out over Threshold..Duck knobs, Kick over "Duck In" label) though scene.rs doc promises no cable crosses a face. Builder BLOCKED: impossible while chrome_capture.rs pins glue face pan at (0,-370). Coordinator chose option a: scope widened (record replaced with --force) to tools/examples/chrome_capture.rs, Glue Bus framing only. Builder stopped before any change; worktree .claude/worktrees/agent-af8451584a88e4d0a clean. Resume: fresh builder, brief .claude/tmp/coord/brief-glue-scene.md + the must-fix + option a; captures to .claude/tmp/glue-scene-captures/ (18 old PNGs there). Then verify + review new head.
+- 12-04: #315 pad-minors (#314 review minors) merged by coordinator (verify ok, review clean, CI 12/12).
+
+## In flight (12-04)
+- #316 `claude/glue-scene` (base head 0bac97a1): Glue Bus capture scene wiring done (matches #307 demo). Review MUST-FIX round 1: cables cross the bus face. Option a chosen: may change Glue Bus framing in chrome_capture.rs + scene positions. 12-04 builder dispatched with brief `.claude/tmp/coord/brief-glue-scene.md` + `resume-glue-scene.md` (worktree .claude/worktrees/agent-af8451584a88e4d0a; captures to .claude/tmp/glue-scene-captures/). Kosta leaving ~25 min after dispatch: if the session ended, the builder died. Resume: `nonslop status` on the branch; fresh builder with same two files + "continue from pushed commits". Then verify + review new head.
 - Worktrees to remove (merged, clean): .claude/worktrees/agent-acfcdab8210b10f61 (stale local claude/cue-pads), agent-a7cd34d59c0209c9f (cue-pads-item4); agent-aca239fddc53dd21c after #315 merges.
 - #285 this state branch (never merged). #203 promo parked.
 
