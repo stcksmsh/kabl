@@ -39,7 +39,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Open asks: "slots a/b" (after captures).
 - Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
-- Plug in KeyLab Essential mk3 (User 1) to confirm #288 map.
+- Plug in KeyLab Essential mk3 (User 1) to confirm #288 map, and #314 pad checklist. KeyLab away until Mon 12-07 evening: do not ask before then.
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
