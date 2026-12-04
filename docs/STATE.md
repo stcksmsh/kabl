@@ -18,15 +18,17 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 - 12-04: #315 pad-minors (#314 review minors) merged by coordinator (verify ok, review clean, CI 12/12).
 
+- 12-04: #316 Glue Bus capture scene merged 41b5b7ca (two-row layout, glue face pan (-704,-740); captures .claude/tmp/glue-scene-captures/, sent to Kosta). Review minor: bus Out cable grazes top of Duck display; kit-into-In guard is an assert in the generator, not a cargo test; cables cross other faces (Drum Kit, Clock labels).
+
 ## In flight (12-04)
-- #316 `claude/glue-scene` (base head 0bac97a1): Glue Bus capture scene wiring done (matches #307 demo). Review MUST-FIX round 1: cables cross the bus face. Option a chosen: may change Glue Bus framing in chrome_capture.rs + scene positions. 12-04 builder dispatched with brief `.claude/tmp/coord/brief-glue-scene.md` + `resume-glue-scene.md` (worktree .claude/worktrees/agent-af8451584a88e4d0a; captures to .claude/tmp/glue-scene-captures/). 12-04 ~08:30 builder STOPPED by coordinator (Kosta leaving) before any commit; branch still 0bac97a1, not merged with master. Its uncommitted WIP (chrome_capture.rs + scene.rs, unreviewed, untested) is in worktree .claude/worktrees/agent-a3a6142dd001405ae (branch worktree-agent-a3a6142dd001405ae; do not remove) and saved as `.claude/tmp/coord/glue-scene-wip.patch`. Resume: fresh builder, same two brief files + "continue from 0bac97a1; optionally start from the WIP patch, judge it yourself". Then verify + review new head.
-- Worktrees to remove (merged, clean): .claude/worktrees/agent-acfcdab8210b10f61 (stale local claude/cue-pads), agent-a7cd34d59c0209c9f (cue-pads-item4); agent-aca239fddc53dd21c after #315 merges.
+- None.
+- Worktrees to remove (merged; check clean first): agent-acfcdab8210b10f61, agent-a7cd34d59c0209c9f, agent-aca239fddc53dd21c (#315), agent-af8451584a88e4d0a + agent-a425249b6642c8d53 + agent-a3a6142dd001405ae (WIP, obsolete) (#316).
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
 1. Kosta: KeyLab pad check list in #314 body (standalone + plugin note learn).
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
-- After #316: slot-name captures of both variants (Kosta 12-02 asked to judge them).
+- NEXT: slot-name captures of both variants (Kosta 12-02 asked to judge them).
 5. Lesson 3 text says "Osc #2" (rack shows no ids): polish.
 - v1.1 ideas (Kosta 12-03): performance timeline (record cue launches/macros/notes, replay, edit; standalone users; DAW covers it for plugin users).
 6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
