@@ -5,16 +5,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Done
 - Up to 12-01: faces slices 1-11, CB2-CB5, CI5 mapping #294, breadth composites Tone Stage #295 / Amp Env #296 / Dual Osc #297 / Stereo Sum #298, CM1a-e migration #299-#303 (render hashes unchanged), W6-W9c Windows (VST3, editor, installer, icon), W8b-d keys, MIDI M1/M2 #287/#288, Composites browser #292, L5 lessons 1-3. Detail: `git show 22b81734:docs/STATE.md`.
-- 12-02: CP1 captures #304 merged (91e4a2d2; review minor: chrome_capture.rs:1950 bare index panics if face composite absent; migrated_rack test checks hit rects, not painted shapes). Defect list for Kosta in the #304 PR body.
-- 12-02: Linux icon #305 (`claude/linux-icon`, head 2adefbd2): window icon 256 px -> 128 px (256 px = 65538 longs, over the 65536 `_NET_WM_ICON` read limit), `with_app_id("kabl")`, test; install.sh always refreshes icon cache (-f -t) + desktop db. Merged 0a525959 (review minor: install.sh:29 `touch "$icons"` unguarded under set -e). Follow-up minor: when gtk-update-icon-cache fails it leaves a temp `.icon-theme.cache` in hicolor; install.sh should remove it.
-- 12-02: master 0a525959 (incl. #305) built and INSTALLED on Kosta's machine (`~/.local/bin/kabl-ui`, `~/.clap/kabl.clap`, desktop entry + hicolor icons). Uninstall: `.claude/tmp/install/kabl-1.0.0-linux-x86_64/install.sh --uninstall` (folder kept for that).
+- 12-02/03: CP1 #304, Linux icon #305 (installed on Kosta's machine), lessons 00-08 #306/#311, cue morphs #312, CI5 slider #309, ASIO #310, decisions #307, R1 doc #308, W10 #313, KeyLab pads #314. 12-02/03 detail and review minors: `git show 44a59b8f:docs/STATE.md`.
 
-- 12-03: #311 lessons 4/5/7 merged 7034b5df (lessons 00-08 complete); #312 cue click morphs (unset = 4 beats), double-click jumps macros only (banks untouched), scripted renders use cues::launch_stored; merged f38a12de.
-- 12-03: #309 CI5 slider merged c0b847e5; #310 ASIO (W11a) merged 88107ac7 by Kosta.
-- 12-03: #307 decisions bundle merged 5c616ea9; #308 R1 acceptance doc merged af10a309 (§9-13 added).
-- 12-03: #313 W10 Windows installer+zip in release merged 654e2ab9 (Kosta's gate edits 1cae04ca: linux timeout 150, version via env). master has no branch protection or rulesets.
-- 12-03: #314 KeyLab mk3 pads launch cues 1-8 (double-tap 0.3 s = jump) + note learn (standalone and plugin) merged 146c1242. Review minor: app/midi.rs:71 tap path no request_repaint (other notes dropped up to ~50 ms after a learn); clap notes.rs:148 apply_midi runs CCs before notes within one 5 ms batch.
-- 12-03: L6 lessons 6+8 #306 merged fe15b9c3 (review clean after 1 must-fix: lanes baselined at step entry).
 
 - 12-04: #315 pad-minors (#314 review minors) merged by coordinator (verify ok, review clean, CI 12/12).
 
