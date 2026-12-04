@@ -1,0 +1,3 @@
+# Slot names in the host
+
+The plugin offers sixteen host-automatable slots. A bound slot is named after its target, `Slot 3: Ladder #4 Cutoff` (module as the drawer titles it, then the param's label), and an unbound slot is `Slot 3`. When a binding changes, the plugin renames the slot and asks the host to rescan parameter info (`clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)`; the VST3 build relies on clap-wrapper relaying that as a title change, which has not been checked in a VST3 host). Names longer than CLAP's 256-byte buffer are cut on a character boundary. Parameter IDs, saved state and automation do not depend on the names.

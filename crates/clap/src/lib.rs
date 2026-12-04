@@ -443,6 +443,7 @@ struct Shared {
     /// The host's transport is playing (published by `process`, read by the editor): a Sounds
     /// preview is silent then.
     host_playing: AtomicBool,
+    slot_names: automation::SlotNames,
 }
 
 impl Shared {
@@ -964,6 +965,7 @@ impl Default for Instrument {
             cc_values: std::array::from_fn(|i| AtomicU32::new(initial_values[i].to_bits())),
             start_reset: AtomicBool::new(false),
             host_playing: AtomicBool::new(false),
+            slot_names: automation::SlotNames::default(),
             tail_samples: AtomicU64::new(tail::samples(&kabl_standalone::default_patch(), 48000.0)),
         });
         let (event_tx, events) = rtrb::RingBuffer::new(4096);
@@ -1020,6 +1022,9 @@ impl Default for Instrument {
                                 .tail_samples
                                 .store(tail::samples(&c.patch, c.rate), Ordering::Relaxed);
                             worker_shared.dirty.store(true, Ordering::Release);
+                            state_bridge::request_main(&worker_shared);
+                        }
+                        if worker_shared.slot_names.sync(&c.lanes) {
                             state_bridge::request_main(&worker_shared);
                         }
                         c.collector.collect();

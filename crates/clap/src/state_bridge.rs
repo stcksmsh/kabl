@@ -28,7 +28,7 @@ use clap_sys::{
         },
         params::{
             clap_host_params, clap_param_info, clap_plugin_params, CLAP_EXT_PARAMS,
-            CLAP_PARAM_RESCAN_VALUES,
+            CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_VALUES,
         },
         render::{clap_plugin_render, clap_plugin_render_mode, CLAP_EXT_RENDER},
         state::{clap_host_state, clap_plugin_state, CLAP_EXT_STATE},
@@ -75,6 +75,7 @@ struct Outer {
     reset: unsafe extern "C" fn(*const clap_plugin),
     cc_open: UnsafeCell<u32>,
     params: clap_plugin_params,
+    get_info: unsafe extern "C" fn(*const clap_plugin, u32, *mut clap_param_info) -> bool,
     flush: unsafe extern "C" fn(
         *const clap_plugin,
         *const clap_input_events,
@@ -145,6 +146,7 @@ unsafe extern "C" fn create(
     let mut bounded_params = *parameters;
     bounded_params.flush = Some(flush_bridge);
     bounded_params.get_value = Some(get_value_bridge);
+    bounded_params.get_info = Some(get_info_bridge);
     let mut outer = Box::new(Outer {
         plugin: original,
         callback: nice_plug::wrapper::clap::strict::Owner::new(()),
@@ -163,6 +165,7 @@ unsafe extern "C" fn create(
         reset: original.reset.expect("reset"),
         cc_open: UnsafeCell::new(0),
         params: bounded_params,
+        get_info: parameters.get_info.expect("parameter info"),
         flush: parameters.flush.expect("parameter flush"),
     });
     outer.plugin.on_main_thread = Some(on_main_bridge);
@@ -225,6 +228,34 @@ unsafe extern "C" fn get_value_bridge(
         return false;
     };
     *value = outer.bridge.shared.native_value(index, true) as f64;
+    true
+}
+// Slots (indices 1..=16) take their name from `SlotNames`; everything else is the wrapper's.
+unsafe extern "C" fn get_info_bridge(
+    plugin: *const clap_plugin,
+    index: u32,
+    info: *mut clap_param_info,
+) -> bool {
+    let Some(outer) = (unsafe { plugin.cast::<Outer>().as_ref() }) else {
+        return false;
+    };
+    if !unsafe { (outer.get_info)(plugin, index, info) } {
+        return false;
+    }
+    let slot = index as usize;
+    if (1..=super::automation::SLOTS).contains(&slot) {
+        let name = outer.bridge.shared.slot_names.name(slot - 1);
+        let info = unsafe { &mut *info };
+        info.name.fill(0);
+        // Keep the terminating NUL and cut on a character boundary.
+        let mut end = name.len().min(info.name.len() - 1);
+        while !name.is_char_boundary(end) {
+            end -= 1;
+        }
+        for (to, from) in info.name.iter_mut().zip(&name.as_bytes()[..end]) {
+            *to = *from as c_char;
+        }
+    }
     true
 }
 unsafe extern "C" fn reset_bridge(plugin: *const clap_plugin) {
@@ -669,7 +700,7 @@ unsafe fn read_exact(stream: *const clap_istream, dst: &mut [u8]) -> bool {
     }
     true
 }
-fn rescan_params(plugin: *const clap_plugin) {
+fn rescan_params(plugin: *const clap_plugin, flags: u32) {
     let Some(b) = bridge(plugin) else {
         return;
     };
@@ -679,7 +710,7 @@ fn rescan_params(plugin: *const clap_plugin) {
     };
     let ext = unsafe { get_extension(host, CLAP_EXT_PARAMS.as_ptr()) } as *const clap_host_params;
     if let Some(rescan) = (unsafe { ext.as_ref() }).and_then(|p| p.rescan) {
-        unsafe { rescan(host, CLAP_PARAM_RESCAN_VALUES) };
+        unsafe { rescan(host, flags) };
     }
 }
 unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istream) -> bool {
@@ -704,7 +735,7 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
     if b.shared.load(state).is_err() {
         return false;
     }
-    rescan_params(plugin);
+    rescan_params(plugin, CLAP_PARAM_RESCAN_VALUES);
     true
 }
 
@@ -719,6 +750,13 @@ unsafe extern "C" fn on_main_bridge(plugin: *const clap_plugin) {
         return;
     };
     unsafe { (b.on_main)(plugin) };
+    if b.shared
+        .slot_names
+        .changed
+        .swap(false, std::sync::atomic::Ordering::AcqRel)
+    {
+        rescan_params(plugin, CLAP_PARAM_RESCAN_INFO);
+    }
     if b.shared
         .dirty
         .swap(false, std::sync::atomic::Ordering::AcqRel)
@@ -819,6 +857,8 @@ mod vst3_tests;
 
 #[cfg(test)]
 mod input_tests;
+#[cfg(test)]
+mod slot_name_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
