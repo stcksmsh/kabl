@@ -71,30 +71,20 @@ pub fn slot_name(i: usize, target: Option<&Target>) -> String {
         .map_or_else(|| t.param.clone(), kabl_ui::routing::param_label);
     format!("Slot {}: {module} #{} {param}", i + 1, t.module)
 }
-/// The slot names the host sees. Static `Slot N` by default; with `KABL_SLOT_NAMES=bound`
-/// (docs/plugin/slot-names.md) a bound slot is named after its target.
+/// The slot names the host sees: a bound slot is named after its target, an unbound one is
+/// `Slot N` (docs/plugin/slot-names.md).
 #[derive(Default)]
 pub struct SlotNames {
-    pub bound: AtomicBool,
     /// The targets the host was last told about; `get_info` names slots from these.
     targets: Mutex<[Option<Target>; SLOTS]>,
     /// A name changed: the next main-thread callback asks the host to rescan param info.
     pub changed: AtomicBool,
 }
 impl SlotNames {
-    pub fn from_env() -> Self {
-        let names = Self::default();
-        let bound = std::env::var_os("KABL_SLOT_NAMES").is_some_and(|v| v == "bound");
-        names.bound.store(bound, Ordering::Relaxed);
-        names
-    }
     /// Publishes the lanes' targets when they changed. True when the host must be asked for
     /// a main-thread callback to rescan parameter info.
     pub fn sync(&self, lanes: &[Lane; SLOTS]) -> bool {
-        if !self.bound.load(Ordering::Relaxed) {
-            return false;
-        }
-        let mut named = self.targets.lock().unwrap();
+        let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
         if named.iter().zip(lanes).all(|(n, l)| *n == l.target) {
             return false;
         }
@@ -103,11 +93,7 @@ impl SlotNames {
         true
     }
     pub fn name(&self, slot: usize) -> String {
-        let target = if self.bound.load(Ordering::Relaxed) {
-            self.targets.lock().unwrap()[slot].clone()
-        } else {
-            None
-        };
+        let target = self.targets.lock().unwrap_or_else(|e| e.into_inner())[slot].clone();
         slot_name(slot, target.as_ref())
     }
 }

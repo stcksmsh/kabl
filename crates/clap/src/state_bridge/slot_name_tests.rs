@@ -52,12 +52,11 @@ unsafe fn names(plugin: *const clap_plugin) -> Vec<String> {
         .collect()
 }
 
-/// Off (the default), the slots stay `Slot 1`..`Slot 16` whatever is bound and the host is
-/// never asked to rescan. On, a bound slot is named after its target, two slots bound to one
-/// target both show it, an unbound one stays `Slot N`, and a rebind renames the slot and asks
-/// the host to rescan parameter info.
+/// Unbound slots are `Slot 1`..`Slot 16` and the host is not asked to rescan. A bound slot is
+/// named after its target, two slots bound to one target both show it, an unbound one stays
+/// `Slot N`, and a rebind renames the slot and asks the host to rescan parameter info.
 #[test]
-fn slot_names_are_static_unless_switched_to_bound_names() {
+fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
     let host = host();
     let fixed: Vec<String> = (1..=SLOTS).map(|i| format!("Slot {i}")).collect();
     unsafe {
@@ -67,9 +66,8 @@ fn slot_names_are_static_unless_switched_to_bound_names() {
         assert!(p.init.unwrap()(plugin));
         let shared = &(*plugin.cast::<Outer>()).bridge.shared;
         shared.stop.store(true, Ordering::Release);
-        shared.slot_names.bound.store(false, Ordering::Relaxed);
-        // The control worker syncs its lanes under this lock; holding it while the lanes and
-        // the switch change keeps its last sync from racing the assertions.
+        // The control worker syncs its lanes under this lock; holding it while the lanes
+        // change keeps its last sync from racing the assertions.
         let mut c = shared.control.lock().unwrap();
         let targets = automation::candidates(&c.patch);
         assert!(targets.len() >= 3);
@@ -77,14 +75,18 @@ fn slot_names_are_static_unless_switched_to_bound_names() {
         lanes[0].target = Some(targets[0].clone());
         lanes[2].target = Some(targets[1].clone());
         lanes[5].target = Some(targets[0].clone());
-        c.lanes = lanes.clone();
 
-        assert!(!shared.slot_names.sync(&lanes));
+        // The worker may already have published auto-bound lanes; unbinding everything
+        // must give back the plain names.
+        shared.slot_names.sync(&Default::default());
+        p.on_main_thread.unwrap()(plugin);
+        RESCANS.store(0, Ordering::SeqCst);
         assert_eq!(names(plugin), fixed);
+        assert!(!shared.slot_names.sync(&Default::default()));
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.load(Ordering::SeqCst), 0);
 
-        shared.slot_names.bound.store(true, Ordering::Relaxed);
+        c.lanes = lanes.clone();
         assert!(shared.slot_names.sync(&lanes));
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.swap(0, Ordering::SeqCst), CLAP_PARAM_RESCAN_INFO);
@@ -141,7 +143,6 @@ fn a_long_slot_name_is_cut_to_the_clap_buffer_on_a_character_boundary() {
         let c = shared.control.lock().unwrap();
         let mut lanes: [Lane; SLOTS] = Default::default();
         lanes[0].target = Some(target);
-        shared.slot_names.bound.store(true, Ordering::Relaxed);
         assert!(shared.slot_names.sync(&lanes));
         let cut = &names(plugin)[0];
         // 18 ASCII bytes, then two-byte characters: 255 bytes would split one.

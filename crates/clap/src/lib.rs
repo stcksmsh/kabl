@@ -965,7 +965,7 @@ impl Default for Instrument {
             cc_values: std::array::from_fn(|i| AtomicU32::new(initial_values[i].to_bits())),
             start_reset: AtomicBool::new(false),
             host_playing: AtomicBool::new(false),
-            slot_names: automation::SlotNames::from_env(),
+            slot_names: automation::SlotNames::default(),
             tail_samples: AtomicU64::new(tail::samples(&kabl_standalone::default_patch(), 48000.0)),
         });
         let (event_tx, events) = rtrb::RingBuffer::new(4096);
