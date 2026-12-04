@@ -23,6 +23,7 @@ pub mod compare;
 pub mod composites;
 pub mod control;
 pub mod cues;
+pub mod daw_name;
 pub mod design_page;
 pub mod desktop;
 pub mod displays;
@@ -344,6 +345,8 @@ pub struct UiState {
     pub not_exposed: Option<((ModuleId, String), &'static str)>,
     /// The hint's link was clicked: the plugin editor opens its "Exposed to DAW" setting.
     pub open_exposed: bool,
+    /// "Rename for DAW…" being typed: (module, param, text, focus the field this frame).
+    daw_rename: Option<(ModuleId, String, String, bool)>,
     /// Transport commands for `main.rs` to send to the audio thread. Runtime only: never in the
     /// op log, so undo and reload can't replay them.
     pub transport: Vec<(ModuleId, Transport)>,
@@ -608,6 +611,7 @@ impl Default for UiState {
             automation: Vec::new(),
             not_exposed: None,
             open_exposed: false,
+            daw_rename: None,
             transport: Vec::new(),
             delay_status: HashMap::new(),
             lfo_status: HashMap::new(),
@@ -4735,6 +4739,7 @@ fn draw_control(
                 look,
             );
             drawn.plugs.extend(plugs);
+            daw_name::menu(editor, ui_state, ui, m.id, m.info.kind, c.param);
             if ui_state.flash_on(m.id, c.param.name, now) {
                 painter.circle_stroke(xf.p(cen), (r + 20.0) * z, Stroke::new(3.0 * z, th.sel));
             }

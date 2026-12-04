@@ -96,6 +96,7 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         // must give back the plain names.
         shared.slot_names.sync(
             &automation::per_slot(|_| Lane::default()),
+            &automation::per_slot(|_| None),
             automation::Mask::all(),
         );
         p.on_main_thread.unwrap()(plugin);
@@ -103,13 +104,18 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         assert_eq!(names(plugin), fixed);
         assert!(!shared.slot_names.sync(
             &automation::per_slot(|_| Lane::default()),
+            &automation::per_slot(|_| None),
             automation::Mask::all()
         ));
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.load(Ordering::SeqCst), 0);
 
         c.lanes = lanes.clone();
-        assert!(shared.slot_names.sync(&lanes, automation::Mask::default()));
+        assert!(shared.slot_names.sync(
+            &lanes,
+            &automation::per_slot(|_| None),
+            automation::Mask::default()
+        ));
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.swap(0, Ordering::SeqCst), CLAP_PARAM_RESCAN_INFO);
         let bound = names(plugin);
@@ -127,7 +133,11 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
 
         lanes[0].target = Some(targets[2].clone());
         c.lanes = lanes.clone();
-        assert!(shared.slot_names.sync(&lanes, automation::Mask::default()));
+        assert!(shared.slot_names.sync(
+            &lanes,
+            &automation::per_slot(|_| None),
+            automation::Mask::default()
+        ));
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.swap(0, Ordering::SeqCst), CLAP_PARAM_RESCAN_INFO);
         let rebound = names(plugin);
@@ -135,7 +145,11 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         assert_ne!(rebound[0], bound[0]);
         assert_eq!(rebound[1..], bound[1..]);
 
-        assert!(!shared.slot_names.sync(&lanes, automation::Mask::default()));
+        assert!(!shared.slot_names.sync(
+            &lanes,
+            &automation::per_slot(|_| None),
+            automation::Mask::default()
+        ));
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.load(Ordering::SeqCst), 0);
         drop(c);
@@ -165,7 +179,11 @@ fn a_long_slot_name_is_cut_to_the_clap_buffer_on_a_character_boundary() {
         let c = shared.control.lock().unwrap();
         let mut lanes = automation::per_slot(|_| Lane::default());
         lanes[0].target = Some(target);
-        assert!(shared.slot_names.sync(&lanes, automation::Mask::default()));
+        assert!(shared.slot_names.sync(
+            &lanes,
+            &automation::per_slot(|_| None),
+            automation::Mask::default()
+        ));
         let cut = &names(plugin)[0];
         // 18 ASCII bytes, then two-byte characters: 255 bytes would split one.
         assert_eq!(cut.len(), 254);
@@ -248,11 +266,7 @@ fn unused_and_unexposed_slots_are_hidden_and_the_host_rescans() {
         c.lanes[0].target = Some(face);
         c.lanes[1].target = Some(advanced);
         c.expose = automation::Expose::default();
-        let sync = |c: &crate::Control| {
-            shared
-                .slot_names
-                .sync(&c.lanes, automation::hidden(&c.patch, &c.lanes, &c.expose))
-        };
+        let sync = |c: &crate::Control| shared.slot_names.sync_all(&c.patch, &c.lanes, &c.expose);
         // A sync from the worker before it stopped may still be pending.
         p.on_main_thread.unwrap()(plugin);
         sync(&c);
@@ -398,6 +412,77 @@ fn a_state_load_rescans_the_slot_names_at_once() {
         let name = CStr::from_ptr(slot.name.as_ptr()).to_str().unwrap();
         assert_eq!(name, format!("Slot {}", bound + 1));
         assert_ne!(slot.flags & CLAP_PARAM_IS_HIDDEN, 0);
+        p.destroy.unwrap()(plugin);
+    }
+}
+
+static RENAME_RESCANS: AtomicU32 = AtomicU32::new(0);
+unsafe extern "C" fn rename_rescan(_: *const clap_host, flags: u32) {
+    RENAME_RESCANS.fetch_or(flags, Ordering::SeqCst);
+}
+static RENAME_HOST_PARAMS: clap_host_params = clap_host_params {
+    rescan: Some(rename_rescan),
+    clear: Some(clear),
+    request_flush: Some(ignore),
+};
+
+/// "Rename for DAW…" names the control's slot `Slot N: <custom>` in `get_info` and asks the
+/// host to rescan parameter info; an empty name gives the automatic one back.
+#[test]
+fn a_custom_name_names_the_slot_and_the_host_rescans() {
+    let mut host = host();
+    host.host_data = (&RENAME_HOST_PARAMS as *const clap_host_params)
+        .cast_mut()
+        .cast();
+    unsafe {
+        let plugin = create(&FACTORY, &host, descriptor().clap_id().as_ptr());
+        assert!(!plugin.is_null());
+        let p = &*plugin;
+        assert!(p.init.unwrap()(plugin));
+        let shared = &(*plugin.cast::<Outer>()).bridge.shared;
+        shared.stop.store(true, Ordering::Release);
+        let mut c = shared.control.lock().unwrap();
+        let sync = |c: &crate::Control| shared.slot_names.sync_all(&c.patch, &c.lanes, &c.expose);
+        // A sync from the worker before it stopped may still be pending.
+        p.on_main_thread.unwrap()(plugin);
+        sync(&c);
+        p.on_main_thread.unwrap()(plugin);
+        RENAME_RESCANS.store(0, Ordering::SeqCst);
+        let slot = (0..SLOTS).find(|&i| c.lanes[i].target.is_some()).unwrap();
+        let target = c.lanes[slot].target.clone().unwrap();
+        let automatic = automation::slot_name(slot, Some(&target));
+        assert_eq!(names(plugin)[slot], automatic);
+
+        assert!(kabl_ui::daw_name::rename(
+            &mut c.editor,
+            target.module,
+            &target.param,
+            "Bass cut"
+        ));
+        assert!(c.pump());
+        assert!(sync(&c));
+        p.on_main_thread.unwrap()(plugin);
+        assert_eq!(
+            RENAME_RESCANS.swap(0, Ordering::SeqCst),
+            CLAP_PARAM_RESCAN_INFO
+        );
+        assert_eq!(names(plugin)[slot], format!("Slot {}: Bass cut", slot + 1));
+
+        assert!(kabl_ui::daw_name::rename(
+            &mut c.editor,
+            target.module,
+            &target.param,
+            ""
+        ));
+        assert!(c.pump());
+        assert!(sync(&c));
+        p.on_main_thread.unwrap()(plugin);
+        assert_eq!(
+            RENAME_RESCANS.swap(0, Ordering::SeqCst),
+            CLAP_PARAM_RESCAN_INFO
+        );
+        assert_eq!(names(plugin)[slot], automatic);
+        drop(c);
         p.destroy.unwrap()(plugin);
     }
 }
