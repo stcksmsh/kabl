@@ -302,3 +302,52 @@ fn a_load_publishes_its_slot_names_and_hidden_slots() {
         );
     }
 }
+
+#[test]
+fn the_hint_names_why_an_inspected_control_is_not_exposed_and_is_absent_when_it_is() {
+    use automation::Unexposed;
+    let p = tests::instrument();
+    let mut c = p.shared.control.lock().unwrap();
+    let advanced = unbound(&c, Category::Advanced, 0);
+    c.lanes = automation::per_slot_serde::empty();
+    let face: Vec<Target> = (0..2).map(|n| unbound(&c, Category::Face, n)).collect();
+    c.lanes[0].target = Some(face[0].clone());
+    c.lanes[1].target = Some(advanced.clone());
+    let why = |c: &Control, t: &Target| {
+        automation::why_unexposed(&c.patch, &c.lanes, &c.expose, t.module, &t.param)
+    };
+    let hint = |c: &mut Control, t: &Target| {
+        c.view.inspected = Some((t.module, t.param.clone()));
+        c.not_exposed()
+    };
+
+    assert_eq!(why(&c, &face[0]), None);
+    assert_eq!(hint(&mut c, &face[0]), None);
+    // Bound, but its category is off: hidden from the host.
+    assert_eq!(why(&c, &advanced), Some(Unexposed::Off(Category::Advanced)));
+    assert_eq!(
+        hint(&mut c, &advanced),
+        Some((
+            (advanced.module, advanced.param.clone()),
+            "advanced controls are off"
+        ))
+    );
+    assert_eq!(why(&c, &face[1]), Some(Unexposed::NoSlot));
+    for lane in c.lanes[2..].iter_mut() {
+        lane.retired = true;
+    }
+    assert_eq!(why(&c, &face[1]), Some(Unexposed::Full));
+    assert_eq!(hint(&mut c, &face[1]).unwrap().1, "all slots are used");
+
+    // Turned on, the bound advanced control is exposed: the hint goes with it.
+    c.set_exposed(Category::Advanced, true);
+    assert_eq!(hint(&mut c, &advanced), None);
+    // A param the host could never automate, and no inspected control: no hint.
+    let missing = Target {
+        param: "no such param".into(),
+        ..face[0].clone()
+    };
+    assert_eq!(why(&c, &missing), None);
+    c.view.inspected = None;
+    assert_eq!(c.not_exposed(), None);
+}

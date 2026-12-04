@@ -23,7 +23,8 @@ Each patch has an "Exposed to DAW" setting, next to "Automation slots" in the pl
 - A new control (a module added to the patch, a category turned on, a control pinned into an exposed category) takes the first slot that has never been used.
 - A slot that had a control (retired when its module was removed or unassigned by hand, or hidden because its category is off) is never given to another control automatically. Host automation recorded on it therefore never starts moving a different control.
 - Turning a category off hides its slots; turning it back on shows the same slot numbers again.
-- A control in an exposed category that has no slot (no never-used slot was left, or it was unassigned by hand) is counted in the "Exposed to DAW" menu.
+- A control in an exposed category that has no slot (no never-used slot was left, or it was unassigned by hand) is counted in the "Exposed to DAW" menu when "Free hidden slots…" would give it one; a control whose name is too long for a slot is not.
+- A control the host cannot see (its category is off, or it has no slot) says so in the plugin's control drawer when it is selected: "Not exposed to DAW (reason), check Exposed to DAW". The link opens the "Exposed to DAW" menu. The standalone app has no host and never shows it.
 
 A state saved before this setting existed loads with the same 16 bindings, and every other slot is empty. Its setting is the default plus every category its lanes need, so every lane keeps playing. Its unbound slots among the first 16 count as used, so a host envelope on one stays inert.
 

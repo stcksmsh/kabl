@@ -240,6 +240,66 @@ pub fn unexposed(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Vec<Targ
         })
         .collect()
 }
+/// How many of the targets waiting for a slot "Free hidden slots" would give one: those whose
+/// name fits the state, at most one per slot it would leave never-used.
+pub fn freeable(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> usize {
+    let waiting = unexposed(patch, lanes, expose)
+        .into_iter()
+        .filter(assignable)
+        .count();
+    waiting.min(hidden(patch, lanes, expose).ones().count())
+}
+/// Why a control the host could automate is not shown to it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Unexposed {
+    /// Its category is turned off in "Exposed to DAW".
+    Off(Category),
+    /// Every slot is or was taken.
+    Full,
+    /// Never-used slots remain, but it has none (unassigned by hand, or its name is too long).
+    NoSlot,
+}
+impl Unexposed {
+    /// The short clause the editor's hint names the reason with.
+    pub fn reason(self) -> &'static str {
+        match self {
+            Self::Off(Category::Pinned) => "pinned controls and macros are off",
+            Self::Off(Category::Face) => "module face controls are off",
+            Self::Off(Category::Advanced) => "advanced controls are off",
+            Self::Off(Category::Sequencer) => "sequencer and cue controls are off",
+            Self::Full => "all slots are used",
+            Self::NoSlot => "it has no slot",
+        }
+    }
+}
+/// Why control `param` of module `module` is not shown to the host; `None` when it is, or when
+/// it is no target at all (the host could never automate it).
+pub fn why_unexposed(
+    patch: &PatchState,
+    lanes: &Lanes,
+    expose: &Expose,
+    module: u64,
+    param: &str,
+) -> Option<Unexposed> {
+    let target = Target {
+        module,
+        kind: patch.modules.get(&module)?.kind.clone(),
+        param: param.into(),
+    };
+    resolve(patch, &target)?;
+    let category = category(patch, &target);
+    if !expose.shows(category) {
+        return Some(Unexposed::Off(category));
+    }
+    if lanes.iter().any(|l| l.target.as_ref() == Some(&target)) {
+        return None;
+    }
+    if lanes.iter().any(|l| l.target.is_none() && !l.retired) {
+        Some(Unexposed::NoSlot)
+    } else {
+        Some(Unexposed::Full)
+    }
+}
 /// "Free hidden slots": every hidden slot becomes never-used, so new targets may take it.
 /// Returns how many slots were freed.
 pub fn free_hidden(patch: &PatchState, lanes: &mut Lanes, expose: &Expose) -> usize {

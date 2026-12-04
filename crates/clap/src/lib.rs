@@ -366,8 +366,17 @@ impl Control {
         self.bank_dirty |= !filled.is_empty();
     }
     /// Exposed targets with no slot, so the host does not see them.
+    #[cfg(test)]
     fn unexposed(&self) -> Vec<automation::Target> {
         automation::unexposed(&self.patch, &self.lanes, &self.expose)
+    }
+    /// The inspected control and why the host does not see it, for the editor's hint
+    /// (`UiState::not_exposed`); `None` when it is exposed or nothing is inspected.
+    fn not_exposed(&self) -> Option<((u64, String), &'static str)> {
+        let (module, param) = self.view.inspected.clone()?;
+        let why =
+            automation::why_unexposed(&self.patch, &self.lanes, &self.expose, module, &param)?;
+        Some(((module, param), why.reason()))
     }
 
     /// Turns one category of "Exposed to DAW" on or off. Bound slots keep their numbers: off
@@ -932,7 +941,7 @@ impl NiceEguiApp for RackApp {
                         }
                     });
             });
-            ui.menu_button("Exposed to DAW", |ui| {
+            let exposed = ui.menu_button("Exposed to DAW", |ui| {
                 ui.set_min_width(340.0);
                 for (category, label) in [
                     (automation::Category::Pinned, "Pinned controls and macros"),
@@ -948,10 +957,10 @@ impl NiceEguiApp for RackApp {
                     }
                 }
                 ui.label("A category turned off hides its slots from the host. They keep their numbers and come back when it is turned on.");
-                let unexposed = c.unexposed().len();
-                if unexposed > 0 {
+                let freeable = automation::freeable(&c.patch, &c.lanes, &c.expose);
+                if freeable > 0 {
                     ui.label(format!(
-                        "{unexposed} controls of these categories have no slot. Freeing hidden slots gives them one."
+                        "Freeing hidden slots gives {freeable} controls of these categories a slot."
                     ));
                 }
                 ui.separator();
@@ -971,8 +980,14 @@ impl NiceEguiApp for RackApp {
                     c.ask_free();
                 }
             });
+            // The hint on an unexposed control asked for this setting last frame.
+            if std::mem::take(&mut c.view.open_exposed) {
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&exposed.response));
+                ui.ctx().request_repaint();
+            }
         });
         self.shared.copy_lanes(&mut c);
+        c.view.not_exposed = c.not_exposed();
         let Control {
             editor,
             view,
