@@ -75,6 +75,11 @@ pub(crate) fn on_message(s: &mut MidiSink, data: &[u8]) {
         if let Some(p) = &s.pump {
             p.unpark();
         }
+        // The pump may be learning this note: a frame ends the learn (`sync_pads`), until
+        // when the sink swallows every other note-on.
+        if let Some(ctx) = &s.ctx {
+            ctx.request_repaint();
+        }
         return;
     }
     if let Some(e) = MidiEvent::parse(Source::Controller, data) {
