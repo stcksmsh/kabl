@@ -3,6 +3,8 @@ use kabl_core::PatchState;
 use kabl_engine::runtime::{param_class, ParamClass, RuntimeTarget};
 use kabl_modules::{registry, ParamInfo, Taper};
 use serde::{Deserialize, Serialize};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 pub const SLOTS: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -52,6 +54,62 @@ pub fn resolve(patch: &PatchState, target: &Target) -> Option<Resolved> {
         param,
         base: kabl_ui::routing::base_value(patch, target.module, param),
     })
+}
+/// The host's name for slot `i` (0-based): `Slot 3`, or with a target `Slot 3: Ladder #4
+/// Cutoff`, the module written as the drawer titles it and the param as its face labels it.
+pub fn slot_name(i: usize, target: Option<&Target>) -> String {
+    let Some(t) = target else {
+        return format!("Slot {}", i + 1);
+    };
+    let info = registry::info_for(&t.kind);
+    let module = match kabl_ui::routing::short_name(&t.kind) {
+        "?" => info.map_or("Module", |i| i.name),
+        s => s,
+    };
+    let param = info
+        .and_then(|i| i.params.iter().find(|p| p.name == t.param))
+        .map_or_else(|| t.param.clone(), kabl_ui::routing::param_label);
+    format!("Slot {}: {module} #{} {param}", i + 1, t.module)
+}
+/// The slot names the host sees. Static `Slot N` by default; with `KABL_SLOT_NAMES=bound`
+/// (docs/plugin/slot-names.md) a bound slot is named after its target.
+#[derive(Default)]
+pub struct SlotNames {
+    pub bound: AtomicBool,
+    /// The targets the host was last told about; `get_info` names slots from these.
+    targets: Mutex<[Option<Target>; SLOTS]>,
+    /// A name changed: the next main-thread callback asks the host to rescan param info.
+    pub changed: AtomicBool,
+}
+impl SlotNames {
+    pub fn from_env() -> Self {
+        let names = Self::default();
+        let bound = std::env::var_os("KABL_SLOT_NAMES").is_some_and(|v| v == "bound");
+        names.bound.store(bound, Ordering::Relaxed);
+        names
+    }
+    /// Publishes the lanes' targets when they changed. True when the host must be asked for
+    /// a main-thread callback to rescan parameter info.
+    pub fn sync(&self, lanes: &[Lane; SLOTS]) -> bool {
+        if !self.bound.load(Ordering::Relaxed) {
+            return false;
+        }
+        let mut named = self.targets.lock().unwrap();
+        if named.iter().zip(lanes).all(|(n, l)| *n == l.target) {
+            return false;
+        }
+        *named = std::array::from_fn(|i| lanes[i].target.clone());
+        self.changed.store(true, Ordering::Release);
+        true
+    }
+    pub fn name(&self, slot: usize) -> String {
+        let target = if self.bound.load(Ordering::Relaxed) {
+            self.targets.lock().unwrap()[slot].clone()
+        } else {
+            None
+        };
+        slot_name(slot, target.as_ref())
+    }
 }
 pub fn bank(patch: &PatchState, lanes: &[Lane; SLOTS]) -> Bank {
     std::array::from_fn(|i| lanes[i].target.as_ref().and_then(|t| resolve(patch, t)))
