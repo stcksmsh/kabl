@@ -11,9 +11,14 @@ const KIND: &str = "test.scope";
 /// A voice-rate module that outputs the constant `level` whatever its input (a stand-in passes
 /// the input through instead), so each version is told apart by the level it renders.
 fn module(kind: &str, version: u32, level: f32) -> Vec<u8> {
+    module_with(kind, version, level, "gain")
+}
+
+/// [`module`] with its one param named `param`.
+fn module_with(kind: &str, version: u32, level: f32, param: &str) -> Vec<u8> {
     let meta = format!(
         "kind {kind}\\nversion {version}\\nabi_minor 1\\nname T\\nexplain Test fixture.\\ncategory filter\\n\
-         rate voice\\nwidth 4\\nport in audio in 1\\nport out audio out 1\\nparam gain 0 4 1 linear 0 x\\n"
+         rate voice\\nwidth 4\\nport in audio in 1\\nport out audio out 1\\nparam {param} 0 4 1 linear 0 x\\n"
     );
     wat::parse_str(format!(
         r#"(module
@@ -267,4 +272,50 @@ fn a_state_whose_code_exceeds_the_load_cap_does_not_validate() {
     let mut state = state_with(module(KIND, 1, 0.25), 1);
     state.code = Some("0".repeat(2 * sound_state::MAX_CODE_BYTES + 2));
     assert!(state.validate().is_err());
+}
+
+/// A code module param name over the state's cap.
+fn long_param() -> String {
+    "p".repeat(200)
+}
+
+#[test]
+fn a_code_param_named_over_the_cap_gets_no_slot_and_the_state_still_saves() {
+    let p = tests::instrument();
+    let mut state = state_with(module_with(KIND, 1, 0.25, &long_param()), 1);
+    state.patch.modules.get_mut(&3).unwrap().params.clear();
+    p.shared.load(state).unwrap();
+    let mut c = p.shared.control.lock().unwrap();
+    c.fill_with(|_| true);
+    let long = |t: &crate::automation::Target| t.module == 3 && t.param == long_param();
+    assert!(c.lanes.iter().all(|l| !l.target.as_ref().is_some_and(long)));
+    assert!(c.unexposed().iter().any(long));
+    drop(c);
+    // The checks `save` makes before it writes.
+    let (saved, scope) = p.shared.snapshot_for_save();
+    assert!(saved.validate_in(&scope).is_ok());
+    assert!(serde_json::to_vec(&saved).unwrap().len() <= sound_state::MAX_STATE_BYTES);
+}
+
+#[test]
+fn a_saved_lane_on_a_param_named_over_the_cap_is_dropped_and_the_rest_loads() {
+    let p = tests::instrument();
+    let mut state = state_with(module_with(KIND, 1, 0.25, &long_param()), 1);
+    state.patch.modules.get_mut(&3).unwrap().params.clear();
+    let normal = crate::automation::candidates(&state.patch)
+        .into_iter()
+        .find(|t| t.module == 2)
+        .unwrap();
+    state.lanes[0].target = Some(crate::automation::Target {
+        module: 3,
+        kind: KIND.into(),
+        param: long_param(),
+    });
+    state.lanes[1].target = Some(normal.clone());
+    let bytes = serde_json::to_vec(&state).unwrap();
+    p.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+    let c = p.shared.control.lock().unwrap();
+    assert_eq!(c.lanes[0].target, None);
+    assert!(c.lanes[0].retired);
+    assert_eq!(c.lanes[1].target, Some(normal));
 }

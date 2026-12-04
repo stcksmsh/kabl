@@ -12,8 +12,9 @@ pub const MAX_CODE_BYTES: usize = 8 * 1024 * 1024;
 const ENVELOPE_BYTES: usize = 384 * 1024;
 /// The longest module kind a patch may hold, and so a lane target may name.
 const MAX_TARGET_KIND: usize = 64;
-/// The longest param key a module may hold, and so a lane target may name.
-const MAX_TARGET_PARAM: usize = 128;
+/// The longest param key a module may hold, and so a lane target may name. A code module
+/// may declare a longer param name: it gets no slot (`automation::candidates`).
+pub(crate) const MAX_TARGET_PARAM: usize = 128;
 pub const MAX_STATE_BYTES: usize = 2 * 1024 * 1024 + ENVELOPE_BYTES + 2 * MAX_CODE_BYTES;
 const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024 - 1024;
 #[derive(Debug, Serialize, Deserialize)]
@@ -74,7 +75,22 @@ impl SoundState {
         if bytes.is_empty() || bytes.len() > MAX_STATE_BYTES {
             return Err("State size limit".into());
         }
-        let state: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        let mut state: Self = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
+        // A lane bound to a param name over the cap (a code module may declare one) is
+        // dropped rather than refusing the state; its slot stays retired so a host envelope
+        // on it never moves another control.
+        for lane in state.lanes.iter_mut() {
+            if lane
+                .target
+                .as_ref()
+                .is_some_and(|t| t.param.len() > MAX_TARGET_PARAM)
+            {
+                *lane = crate::automation::Lane {
+                    target: None,
+                    retired: true,
+                };
+            }
+        }
         // A state with embedded code is checked by `load` against its own code scope.
         if state.code.is_none() {
             state.validate()?;

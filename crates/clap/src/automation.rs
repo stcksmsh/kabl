@@ -216,19 +216,24 @@ pub fn fill(
         .map(|(i, _)| i)
         .collect::<Vec<_>>();
     let mut slots = Vec::new();
-    for (target, i) in waiting.into_iter().filter(|t| keep(t)).zip(free) {
+    for (target, i) in waiting
+        .into_iter()
+        .filter(|t| assignable(t) && keep(t))
+        .zip(free)
+    {
         lanes[i].target = Some(target);
         slots.push(i);
     }
     slots
 }
-/// The targets of exposed categories that have no slot, in [`candidates`] order.
+/// The targets of exposed categories that have no slot, in [`targets`] order, including
+/// those no slot may take.
 pub fn unexposed(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Vec<Target> {
     let bound: std::collections::HashSet<(u64, &str)> = lanes
         .iter()
         .filter_map(|l| l.target.as_ref().map(|t| (t.module, t.param.as_str())))
         .collect();
-    candidates(patch)
+    targets(patch)
         .into_iter()
         .filter(|t| {
             expose.shows(category(patch, t)) && !bound.contains(&(t.module, t.param.as_str()))
@@ -373,7 +378,16 @@ pub fn bank(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Bank {
             .and_then(|t| resolve(patch, t))
     })
 }
+/// The targets a slot may take: [`targets`] whose param name fits the saved state.
 pub fn candidates(patch: &PatchState) -> Vec<Target> {
+    targets(patch).into_iter().filter(assignable).collect()
+}
+/// A target whose param name is over the state's cap would make the state unsavable.
+fn assignable(target: &Target) -> bool {
+    target.param.len() <= crate::sound_state::MAX_TARGET_PARAM
+}
+/// Every automatable target of the patch, in fill order.
+fn targets(patch: &PatchState) -> Vec<Target> {
     let mut targets = Vec::new();
     for (&id, module) in &patch.modules {
         if let Some(info) = registry::info_for(&module.kind) {
