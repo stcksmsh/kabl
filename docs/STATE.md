@@ -1,4 +1,4 @@
-# State 2026-12-04 (20)
+# State 2026-12-04 (21, saved for clear)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -23,7 +23,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-04: #317 slot names b (always "Slot N: <target>") merged cf86416e. Review minor: no test of rescan count at instance start; VST3 rename unverified.
 
 ## In flight (12-04)
-- `claude/expose-daw`: builder dispatched 12-04, brief `.claude/tmp/coord/brief-expose-daw.md` (PR 1 of 2: 1024 sticky slots, category setting, hidden flag; captures .claude/tmp/expose-daw-captures/). If session dies: check branch, resume with same brief + "continue from pushed commits". PR 2 after: "not exposed" hint + link (crates/ui).
+- `claude/expose-daw`: builder dispatched 12-04, brief `.claude/tmp/coord/brief-expose-daw.md` (PR 1 of 2: 1024 sticky slots, category setting, hidden flag; captures .claude/tmp/expose-daw-captures/). Builder BLOCKED once: engine overlay arrays fixed at 16 (patch_engine.rs:68, compile.rs:599; clap schedule.rs:171 automate per lane per block). Coordinator chose option a: scope widened (record --force) to crates/engine/src/{patch_engine,compile}.rs + crates/engine/tests/**: engine constant 1024, overlay re-applied on graph swap, automate only changed slots, golden renders bit-identical. Same builder resumed 12-04 in worktree .claude/worktrees/agent-a7478c26921181ecb. On restart: `nonslop status` for the branch; if builder gone and no PR, fresh builder with the brief (it already holds option a) + "continue from pushed commits". PR 2 after: "not exposed" hint + link (crates/ui).
 - Worktrees to remove (merged; check clean first): agent-acfcdab8210b10f61, agent-a7cd34d59c0209c9f, agent-aca239fddc53dd21c (#315), agent-af8451584a88e4d0a + agent-a425249b6642c8d53 + agent-a3a6142dd001405ae (WIP, obsolete) (#316).
 - #285 this state branch (never merged). #203 promo parked.
 
