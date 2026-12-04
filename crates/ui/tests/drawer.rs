@@ -110,3 +110,26 @@ fn the_inspect_tab_toggles_the_inspector() {
     h.click("routing-tab");
     assert!(!h.ui.inspect.open);
 }
+
+/// The plugin's "Not exposed to DAW" hint: shown under the inspected control it names, its
+/// link asks the plugin to open the setting, and nothing shows without it (standalone).
+#[test]
+fn the_not_exposed_hint_links_to_the_setting_and_shows_only_when_set() {
+    let mut h = H::new();
+    let key = (4, "decay_ms".to_string());
+    let hit = "not-exposed:4.decay_ms";
+    h.ui.selected_module = Some(key.0);
+    h.ui.inspected = Some(key.clone());
+    h.frames(2);
+    assert!(!h.ui.hits.contains_key(hit));
+
+    h.ui.not_exposed = Some(((key.0, "attack_ms".into()), "advanced controls are off"));
+    h.frames(2);
+    assert!(!h.ui.hits.contains_key(hit), "another control's hint");
+
+    h.ui.not_exposed = Some((key, "advanced controls are off"));
+    h.frames(2);
+    assert!(!h.ui.open_exposed);
+    h.click(hit);
+    assert!(h.ui.open_exposed);
+}

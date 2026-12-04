@@ -290,6 +290,12 @@ fn a_code_param_named_over_the_cap_gets_no_slot_and_the_state_still_saves() {
     let long = |t: &crate::automation::Target| t.module == 3 && t.param == long_param();
     assert!(c.lanes.iter().all(|l| !l.target.as_ref().is_some_and(long)));
     assert!(c.unexposed().iter().any(long));
+    // Freeing hidden slots would not help it: "Exposed to DAW" does not count it.
+    assert!(c.unexposed().iter().all(long));
+    assert_eq!(
+        crate::automation::freeable(&c.patch, &c.lanes, &c.expose),
+        0
+    );
     drop(c);
     // The checks `save` makes before it writes.
     let (saved, scope) = p.shared.snapshot_for_save();

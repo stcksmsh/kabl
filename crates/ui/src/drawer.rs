@@ -85,6 +85,45 @@ pub fn current(ui_state: &UiState) -> Tab {
     }
 }
 
+/// The plugin's hint under the inspected control `(id, param)` when the host does not see it:
+/// the reason and a link that opens the "Exposed to DAW" setting. Standalone never sets
+/// `not_exposed`, so it never shows.
+pub(crate) fn not_exposed(
+    ui_state: &mut UiState,
+    ui: &mut egui::Ui,
+    st: &Style,
+    id: ModuleId,
+    param: &str,
+) {
+    let Some(reason) = ui_state
+        .not_exposed
+        .as_ref()
+        .filter(|((m, p), _)| *m == id && p == param)
+        .map(|(_, reason)| *reason)
+    else {
+        return;
+    };
+    ui.horizontal_wrapped(|ui| {
+        kit::label(
+            ui,
+            st,
+            Role::Caption,
+            Tone::Text2,
+            format!("Not exposed to DAW ({reason}), check"),
+        );
+        let r = ui.add(
+            kit::Button::new(st, "Exposed to DAW")
+                .ghost()
+                .small()
+                .tone(Tone::Accent),
+        );
+        ui_state.record(format!("not-exposed:{id}.{param}"), r.rect);
+        if r.clicked() {
+            ui_state.open_exposed = true;
+        }
+    });
+}
+
 /// Shows `tab` and closes the others.
 pub fn open(ui_state: &mut UiState, tab: Tab) {
     if tab != Tab::Learn {
