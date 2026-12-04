@@ -14,8 +14,10 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 - 12-04: #317 slot names b (always "Slot N: <target>") merged cf86416e. Review minor: no test of rescan count at instance start; VST3 rename unverified.
 
+- 12-04: #318 Exposed to DAW PR 1 (1024 sticky slots, categories, hidden) merged d1232bd6 (CI 12/12, review minor). REAPER: hidden slots absent from FX param view, greyed in envelope menu; load 147 vs 142 ms. VST3 kIsHidden fixed at init (clap-wrapper RESCAN_INFO updates titles only).
+
 ## In flight (12-04)
-- #318 `claude/expose-daw` (PR 1 of 2) head a93bffc9: verify ok, review minor (recorded), CI watch running. Flaky clap-validator race fixed (SlotNames built at init; 100/100 local), host.cpp minors closed. On restart: `gh pr checks 318`; all green -> `gh pr ready 318` then merge (auto policy), `nonslop slice close claude/expose-daw merged`, remove worktree .claude/worktrees/agent-a1f13f88a4014900d if clean. If CI red: builder (resume from pushed head, brief .claude/tmp/coord/brief-expose-daw.md, scope incl. packaging/windows/vst3/host/host.cpp). Open minor for PR 2: 'Free gives them a slot' label counts over-long targets. PR 2 next: 'not exposed' hint + link (crates/ui). REAPER: hidden slots absent from FX param view, greyed in envelope menu; load 147 vs 142 ms. VST3 kIsHidden fixed at init (clap-wrapper RESCAN_INFO updates titles only).
+- `claude/expose-hint` (PR 2 of 2: "Not exposed to DAW" hint + link; plus #318 minor "Free gives them a slot" count): builder (opus) dispatched, brief .claude/tmp/coord/brief-expose-hint.md. On restart: `nonslop status`; resume from pushed branch, never redispatch from scratch.
 - Follow-ups: CodeMeta::validate has no param-name length cap; knob on a >128-byte code param name fails save (pre-existing on master, crates/modules). Advisory: lib.rs 2212, state_bridge.rs 1565, compile.rs 3420 lines (split slice). Locked worktree agent-a9cfd9467533dab86 (slot-names, merged).
 - #285 this state branch (never merged). #203 promo parked.
 
