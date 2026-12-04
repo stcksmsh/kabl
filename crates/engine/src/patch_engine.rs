@@ -64,8 +64,13 @@ pub struct PatchEngine {
     deferred_preview: Option<Command>,
     /// Cue macro morphs, outside the graphs for the same reason (`morph.rs`).
     morphs: Morphs,
-    /// The last host value of each automation lane, to tell a new one from a repeat.
-    automated: [Option<(crate::runtime::RuntimeTarget, f32)>; 16],
+    /// The last host value of each automation lane: tells a new one from a repeat, and is
+    /// re-applied to every graph received or reset, so the host need only send changes.
+    /// Allocated once at construction (`AUTOMATION_SLOTS` long).
+    automated: Box<[Option<(crate::runtime::RuntimeTarget, f32)>]>,
+    /// The lanes `automated` holds a value for, so re-applying costs the bound lanes only.
+    /// Capacity `AUTOMATION_SLOTS`, set at construction: a push never allocates.
+    live: Vec<u16>,
     /// `launches` packed, for `process_block_with`.
     packed: [PendingLaunch; MAX_PENDING],
     /// One keyboard per `midi.in` of the playing graph, outside the graphs like the launches
@@ -108,6 +113,8 @@ pub const MAX_PREVIEW_SECS: f32 = 10.0;
 pub const MAX_KEYBOARDS: usize = 8;
 
 pub const MAX_PENDING: usize = 32;
+/// Host automation lanes an engine holds (the plugin's slot parameters).
+pub const AUTOMATION_SLOTS: usize = 1024;
 /// Sequencers one launch command can name.
 pub const MAX_TARGETS: usize = 16;
 
@@ -218,7 +225,6 @@ impl PatchEngine {
         self.launches.fill(None);
         self.deferred_launches.fill(None);
         self.morphs.clear();
-        self.automated = [None; 16];
         self.deferred_preview = None;
         self.held_preview = 0;
         self.preview_blocks = 0;
@@ -227,6 +233,8 @@ impl PatchEngine {
         self.rendered = 0;
         self.report = None;
         self.sync_keyboards();
+        // Host lanes outlive a reset: the host sends a value only when it changes.
+        Self::reapply(&self.automated, &self.live, &mut self.active);
     }
 
     /// Control-thread call: compiles `patch` and wraps it for deferred drop. Allocates.
@@ -261,7 +269,8 @@ impl PatchEngine {
             deferred_launches: [None; MAX_PENDING],
             deferred_preview: None,
             morphs: Morphs::default(),
-            automated: [None; 16],
+            automated: vec![None; AUTOMATION_SLOTS].into_boxed_slice(),
+            live: Vec::with_capacity(AUTOMATION_SLOTS),
             packed: [NO_LAUNCH; MAX_PENDING],
             keyboards: Default::default(),
             held_preview: 0,
@@ -296,7 +305,8 @@ impl PatchEngine {
             deferred_launches: [None; MAX_PENDING],
             deferred_preview: None,
             morphs: Morphs::default(),
-            automated: [None; 16],
+            automated: vec![None; AUTOMATION_SLOTS].into_boxed_slice(),
+            live: Vec::with_capacity(AUTOMATION_SLOTS),
             packed: [NO_LAUNCH; MAX_PENDING],
             keyboards: Default::default(),
             held_preview: 0,
@@ -562,6 +572,7 @@ impl PatchEngine {
             self.deferred_preview = None;
             self.preview_stop();
         }
+        Self::reapply(&self.automated, &self.live, &mut new_patch);
         if self.incoming.is_some() {
             self.pending = Some(new_patch);
         } else {
@@ -1257,7 +1268,12 @@ impl PatchEngine {
     /// and `pending` (set, it has not started). A graph of a document a Load replaced takes
     /// nothing. Returns whether it resolved in any of them. No allocation.
     /// Host playback is transient, independent of document revision and undo history.
+    /// The host calls it only when a lane's value or target changes: the engine keeps the
+    /// value and re-applies it to graphs it receives later (`receive_swap`, `reset`).
     pub fn automate(&mut self, slot: usize, target: crate::runtime::RuntimeTarget, value: f32) {
+        if slot >= AUTOMATION_SLOTS {
+            return;
+        }
         self.active.automate(slot, target, value);
         if let Some((g, _)) = &mut self.incoming {
             g.automate(slot, target, value);
@@ -1268,8 +1284,33 @@ impl PatchEngine {
         // Only a new host value takes a macro from a cue: the host sends the same one every
         // block, and a recompiled graph sees it again.
         if self.automated[slot] != Some((target, value)) {
+            if self.automated[slot].is_none() && self.live.len() < self.live.capacity() {
+                self.live.push(slot as u16);
+            }
             self.automated[slot] = Some((target, value));
             self.morphs.release(target);
+        }
+    }
+
+    /// Audio-thread call: the lane no longer drives anything, so its last value is not
+    /// re-applied to later graphs. No allocation.
+    pub fn release_slot(&mut self, slot: usize) {
+        if slot < AUTOMATION_SLOTS && self.automated[slot].take().is_some() {
+            if let Some(i) = self.live.iter().position(|&s| s as usize == slot) {
+                self.live.swap_remove(i);
+            }
+        }
+    }
+
+    fn reapply(
+        automated: &[Option<(crate::runtime::RuntimeTarget, f32)>],
+        live: &[u16],
+        graph: &mut CompiledPatch,
+    ) {
+        for &slot in live {
+            if let Some((target, value)) = automated[slot as usize] {
+                graph.automate(slot as usize, target, value);
+            }
         }
     }
 
@@ -1301,6 +1342,21 @@ impl PatchEngine {
         }
         if hit {
             self.morphs.release(s.target);
+            // A document edit does not take a lane's target from the host: its value applies
+            // again, as it did when the host sent it every block.
+            for &slot in &self.live {
+                if let Some((target, value)) = self.automated[slot as usize] {
+                    if target == s.target {
+                        self.active.automate(slot as usize, target, value);
+                        if let Some((g, _)) = self.incoming.as_mut() {
+                            g.automate(slot as usize, target, value);
+                        }
+                        if let Some(g) = self.pending.as_mut() {
+                            g.automate(slot as usize, target, value);
+                        }
+                    }
+                }
+            }
         }
         hit
     }
