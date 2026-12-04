@@ -1991,9 +1991,10 @@ impl eframe::App for App {
             self.ui.zoom = 1.0;
             self.ui.drawer_open = false;
             self.ui.pan = egui::Vec2::ZERO;
-            // Glue Bus's rack row, under Drum Kit's, starts 370 points further down.
+            // Glue Bus sits two rack rows down, under the bass voice (`scene::GLUE`): bring its
+            // card to where the other faces' cards are.
             if glue {
-                self.ui.pan = egui::vec2(0.0, -370.0);
+                self.ui.pan = egui::vec2(-1074.0, -740.0);
             }
         }
         // "patch-face": composite KABL_CAPTURE_FACE of the loaded patch, opened, its whole card
