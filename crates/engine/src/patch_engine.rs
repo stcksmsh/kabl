@@ -71,6 +71,8 @@ pub struct PatchEngine {
     /// The lanes `automated` holds a value for, so re-applying costs the bound lanes only.
     /// Capacity `AUTOMATION_SLOTS`, set at construction: a push never allocates.
     live: Vec<u16>,
+    /// Each slot's index in `live`, while it is there: a release costs O(1).
+    live_at: Box<[u16]>,
     /// `launches` packed, for `process_block_with`.
     packed: [PendingLaunch; MAX_PENDING],
     /// One keyboard per `midi.in` of the playing graph, outside the graphs like the launches
@@ -271,6 +273,7 @@ impl PatchEngine {
             morphs: Morphs::default(),
             automated: vec![None; AUTOMATION_SLOTS].into_boxed_slice(),
             live: Vec::with_capacity(AUTOMATION_SLOTS),
+            live_at: vec![0; AUTOMATION_SLOTS].into_boxed_slice(),
             packed: [NO_LAUNCH; MAX_PENDING],
             keyboards: Default::default(),
             held_preview: 0,
@@ -307,6 +310,7 @@ impl PatchEngine {
             morphs: Morphs::default(),
             automated: vec![None; AUTOMATION_SLOTS].into_boxed_slice(),
             live: Vec::with_capacity(AUTOMATION_SLOTS),
+            live_at: vec![0; AUTOMATION_SLOTS].into_boxed_slice(),
             packed: [NO_LAUNCH; MAX_PENDING],
             keyboards: Default::default(),
             held_preview: 0,
@@ -1285,6 +1289,7 @@ impl PatchEngine {
         // block, and a recompiled graph sees it again.
         if self.automated[slot] != Some((target, value)) {
             if self.automated[slot].is_none() && self.live.len() < self.live.capacity() {
+                self.live_at[slot] = self.live.len() as u16;
                 self.live.push(slot as u16);
             }
             self.automated[slot] = Some((target, value));
@@ -1296,8 +1301,10 @@ impl PatchEngine {
     /// re-applied to later graphs. No allocation.
     pub fn release_slot(&mut self, slot: usize) {
         if slot < AUTOMATION_SLOTS && self.automated[slot].take().is_some() {
-            if let Some(i) = self.live.iter().position(|&s| s as usize == slot) {
-                self.live.swap_remove(i);
+            let i = self.live_at[slot] as usize;
+            self.live.swap_remove(i);
+            if let Some(&moved) = self.live.get(i) {
+                self.live_at[moved as usize] = i as u16;
             }
         }
     }

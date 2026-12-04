@@ -61,7 +61,7 @@ struct SlotParam {
 struct InstrumentParams {
     #[id = "output_gain"]
     gain: FloatParam,
-    #[nested(array, group = "Automation")]
+    #[nested(array)]
     slots: Box<[SlotParam]>,
     #[id = "host_clock"]
     host_clock: BoolParam,
@@ -113,8 +113,6 @@ struct Control {
     lanes: automation::Lanes,
     /// The "Exposed to DAW" setting.
     expose: automation::Expose,
-    /// Exposed targets that found no never-used slot, so the host does not see them.
-    unexposed: Vec<automation::Target>,
     /// "Free hidden slots" was asked for and waits for its confirmation.
     free_asked: bool,
     /// Slots that took a target since the bank was last published: the audio thread starts
@@ -272,7 +270,6 @@ impl Control {
                 lane.target = None;
             }
             self.patch = self.editor.state().clone();
-            self.unexposed.clear();
             self.fresh = automation::Mask::default();
             self.fill_with(|_| true);
             self.bank_dirty = true;
@@ -327,15 +324,15 @@ impl Control {
         if changed {
             let previous = std::mem::replace(&mut self.patch, self.editor.state().clone());
             automation::retire_missing(&self.patch, &mut self.lanes);
-            let patch = &self.patch;
-            self.unexposed
-                .retain(|t| automation::resolve(patch, t).is_some());
-            // Modules added by this edit bring new targets.
+            // Modules added by this edit bring new targets, and so do controls it moved into
+            // an exposed category (a pinned advanced control).
+            let expose = self.expose;
             self.fill_with(|t| {
                 previous
                     .modules
                     .get(&t.module)
                     .is_none_or(|m| m.kind != t.kind)
+                    || !expose.shows(automation::category(&previous, t))
             });
             self.bank_dirty = true;
             self.rejected = None;
@@ -363,15 +360,14 @@ impl Control {
     /// Puts the exposed targets `keep` accepts on never-used slots (`automation::fill`).
     fn fill_with(&mut self, keep: impl Fn(&automation::Target) -> bool) {
         let filled = automation::fill(&self.patch, &mut self.lanes, &self.expose, keep);
-        for &slot in &filled.slots {
+        for &slot in &filled {
             self.fresh.set(slot);
         }
-        for target in filled.unexposed {
-            if !self.unexposed.contains(&target) {
-                self.unexposed.push(target);
-            }
-        }
-        self.bank_dirty |= !filled.slots.is_empty();
+        self.bank_dirty |= !filled.is_empty();
+    }
+    /// Exposed targets with no slot, so the host does not see them.
+    fn unexposed(&self) -> Vec<automation::Target> {
+        automation::unexposed(&self.patch, &self.lanes, &self.expose)
     }
 
     /// Turns one category of "Exposed to DAW" on or off. Bound slots keep their numbers: off
@@ -391,10 +387,6 @@ impl Control {
         if on {
             let patch = self.patch.clone();
             self.fill_with(|t| automation::category(&patch, t) == category);
-        } else {
-            let patch = &self.patch;
-            self.unexposed
-                .retain(|t| automation::category(patch, t) != category);
         }
     }
 
@@ -412,8 +404,7 @@ impl Control {
             return 0;
         }
         let freed = automation::free_hidden(&self.patch, &mut self.lanes, &self.expose);
-        let waiting = std::mem::take(&mut self.unexposed);
-        self.fill_with(|t| waiting.contains(t));
+        self.fill_with(|_| true);
         freed
     }
 }
@@ -673,21 +664,15 @@ impl Shared {
         for note in scope.take_notes() {
             c.view.last_message = Some(note);
         }
-        // A state from before "Exposed to DAW" keeps every lane it had playing. Its slots,
-        // bound or not, stay as they were (a host envelope on an unbound one must not start
-        // driving a target), so new targets take the slots past them.
+        // A state from before "Exposed to DAW" loads with the bindings it had, every lane
+        // playing, and every other slot empty. Its unbound slots stay out of reach of new
+        // targets: a host envelope on one must not start driving a target.
         let expose = state
             .expose
             .unwrap_or_else(|| automation::Expose::covering(&state.patch, &state.lanes));
         if state.expose.is_none() {
             for lane in state.lanes.iter_mut().take(automation::LEGACY_SLOTS) {
                 lane.retired |= lane.target.is_none();
-            }
-            let filled = automation::fill(&state.patch, &mut state.lanes, &expose, |_| true);
-            for slot in filled.slots {
-                if let Some(target) = &state.lanes[slot].target {
-                    state.slot_values[slot] = automation::normalized(&state.patch, target);
-                }
             }
         }
         let published_bank = automation::bank(&state.patch, &state.lanes, &expose);
@@ -704,7 +689,6 @@ impl Shared {
         c.banks = banks;
         c.lanes = state.lanes;
         c.expose = expose;
-        c.unexposed.clear();
         c.free_asked = false;
         c.fresh = automation::Mask::default();
         c.bank_dirty = false;
@@ -962,10 +946,10 @@ impl NiceEguiApp for RackApp {
                     }
                 }
                 ui.label("A category turned off hides its slots from the host. They keep their numbers and come back when it is turned on.");
-                if !c.unexposed.is_empty() {
+                let unexposed = c.unexposed().len();
+                if unexposed > 0 {
                     ui.label(format!(
-                        "{} controls are not exposed: every slot is in use or reserved.",
-                        c.unexposed.len()
+                        "{unexposed} controls of these categories have no slot. Freeing hidden slots gives them one."
                     ));
                 }
                 ui.separator();
@@ -1065,7 +1049,7 @@ impl Default for Instrument {
         let mut lanes = automation::per_slot(|_| automation::Lane::default());
         let filled = automation::fill(&patch, &mut lanes, &expose, |_| true);
         let mut fresh = automation::Mask::default();
-        for &slot in &filled.slots {
+        for &slot in &filled {
             fresh.set(slot);
         }
         let initial_values = automation::per_slot(|i| {
@@ -1103,7 +1087,6 @@ impl Default for Instrument {
                 reports,
                 lanes,
                 expose,
-                unexposed: filled.unexposed,
                 free_asked: false,
                 fresh,
                 banks,

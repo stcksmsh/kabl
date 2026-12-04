@@ -95,3 +95,38 @@ fn slots_past_the_last_are_ignored() {
     run(&mut e, 200);
     assert_eq!(value(&mut e), 0.2);
 }
+
+#[test]
+fn released_lanes_in_any_order_leave_the_others_playing() {
+    let c = Collector::new();
+    let h = c.handle();
+    let mut e = PatchEngine::new(&h, &patch(0.2), 48000.0, 8).unwrap();
+    let macro_param = |index: usize| RuntimeTarget::Param {
+        id: MACRO,
+        kind: "macro",
+        index: index as u16,
+    };
+    // Lane `slots[i]` drives macro knob i; the patch has m1 at 0.2 and the rest at 0.
+    let slots = [0, 5, 9, AUTOMATION_SLOTS - 1];
+    for (index, &slot) in slots.iter().enumerate() {
+        assert_no_alloc(|| e.automate(slot, macro_param(index), 0.9));
+    }
+    let mut released = vec![];
+    for slot in [5, 0, AUTOMATION_SLOTS - 1, 9] {
+        assert_no_alloc(|| e.release_slot(slot));
+        released.push(slot);
+        let g = e.build_swap(&h, &patch(0.2)).unwrap();
+        assert_no_alloc(|| e.receive_swap(g));
+        run(&mut e, 400);
+        for (index, &lane) in slots.iter().enumerate() {
+            let document = if index == 0 { 0.2 } else { 0.0 };
+            let want = if released.contains(&lane) {
+                document
+            } else {
+                0.9
+            };
+            let got = e.active_mut().runtime_value(macro_param(index)).unwrap();
+            assert_eq!(got, want, "slot {lane} after releasing {released:?}");
+        }
+    }
+}

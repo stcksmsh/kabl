@@ -126,7 +126,58 @@ fn a_new_target_takes_the_first_never_used_slot_and_never_a_retired_or_hidden_on
     let lanes = c.lanes.clone();
     c.fill_with(|t| *t == face[2]);
     assert_eq!(c.lanes, lanes);
-    assert_eq!(c.unexposed, [face[2].clone()]);
+    let unexposed = c.unexposed();
+    assert!(unexposed.contains(&face[2]));
+    assert!(!unexposed.contains(&face[0]) && !unexposed.contains(&face[1]));
+    assert!(!unexposed.contains(&advanced));
+}
+
+#[test]
+fn a_control_moved_into_an_exposed_category_takes_a_slot_or_is_recorded() {
+    let p = tests::instrument();
+    let mut c = p.shared.control.lock().unwrap();
+    let pin = |c: &mut Control, t: &Target| {
+        kabl_ui::perform::toggle_pin(&mut c.editor, t.module, &t.param);
+        c.pump();
+        assert_eq!(automation::category(&c.patch, t), Category::Pinned);
+    };
+    let first = unbound(&c, Category::Advanced, 0);
+    let second = unbound(&c, Category::Advanced, 1);
+    let lanes = c.lanes.clone();
+    let slot = lanes.iter().position(|l| *l == Lane::default()).unwrap();
+
+    pin(&mut c, &first);
+    assert_eq!(c.lanes[slot].target.as_ref(), Some(&first));
+    assert!((0..SLOTS)
+        .filter(|&i| i != slot)
+        .all(|i| c.lanes[i] == lanes[i]));
+
+    // No never-used slot left: the pinned control is recorded as having none.
+    for lane in c.lanes.iter_mut().filter(|l| l.target.is_none()) {
+        lane.retired = true;
+    }
+    let lanes = c.lanes.clone();
+    pin(&mut c, &second);
+    assert_eq!(c.lanes, lanes);
+    assert_eq!(c.unexposed(), [second]);
+}
+
+#[test]
+fn the_controls_with_no_slot_are_the_same_after_a_reopen() {
+    let p = tests::instrument();
+    let mut c = p.shared.control.lock().unwrap();
+    for lane in c.lanes.iter_mut().filter(|l| l.target.is_none()) {
+        lane.retired = true;
+    }
+    c.set_exposed(Category::Advanced, true);
+    let waiting = c.unexposed();
+    assert!(!waiting.is_empty());
+    drop(c);
+    let saved = SoundState::decode(&serde_json::to_vec(&p.shared.snapshot()).unwrap()).unwrap();
+
+    let reopened = tests::instrument();
+    reopened.shared.load(saved).unwrap();
+    assert_eq!(reopened.shared.control.lock().unwrap().unexposed(), waiting);
 }
 
 #[test]
@@ -170,8 +221,10 @@ fn a_16_lane_state_from_before_the_setting_loads_with_the_same_bindings() {
     // Every lane it had keeps playing, the advanced one included.
     let bank = automation::bank(&c.patch, &c.lanes, &c.expose);
     assert!(bank[0].is_some() && bank[3].is_some() && bank[15].is_some());
-    // New targets take slots past the old sixteen.
-    assert!((16..SLOTS).any(|i| c.lanes[i].target.is_some()));
+    // Every other slot is empty, and the old unbound ones are out of reach of new targets.
+    assert!((16..SLOTS).all(|i| c.lanes[i] == Lane::default()));
+    assert!(c.lanes[1].retired && c.lanes[5].retired);
+    assert!(!c.unexposed().is_empty());
 }
 
 #[test]
@@ -185,7 +238,7 @@ fn free_hidden_slots_changes_nothing_until_confirmed() {
         lane.retired = true;
     }
     c.set_exposed(Category::Advanced, true);
-    let waiting = c.unexposed.clone();
+    let waiting = c.unexposed();
     assert!(!waiting.is_empty());
     c.set_exposed(Category::Face, false);
     let lanes = c.lanes.clone();
@@ -195,14 +248,14 @@ fn free_hidden_slots_changes_nothing_until_confirmed() {
     c.cancel_free();
     assert_eq!(c.confirm_free(), 0);
     assert_eq!(c.lanes, lanes);
-    assert_eq!(c.unexposed, waiting);
+    assert_eq!(c.unexposed(), waiting);
 
     c.ask_free();
     assert_eq!(c.lanes, lanes);
     let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
     assert!(c.confirm_free() >= face.len());
     // The waiting targets took freed slots; slots of exposed lanes did not move.
-    assert!(c.unexposed.is_empty());
+    assert!(c.unexposed().is_empty());
     for target in &waiting {
         let i = c
             .lanes

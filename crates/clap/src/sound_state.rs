@@ -6,8 +6,14 @@ use serde::{Deserialize, Serialize};
 // Keep the D07 patch bound unchanged; reserve bounded space for the new envelope.
 /// Embedded custom-module code (binary, before hex): every blob, reference and kept setting.
 pub const MAX_CODE_BYTES: usize = 8 * 1024 * 1024;
-/// Room for the envelope beside the patch: up to `SLOTS` lanes with their values.
-const ENVELOPE_BYTES: usize = 256 * 1024;
+/// Room for the envelope beside the patch: `SLOTS` lanes bound to targets with the longest
+/// kind and param a state may name (`MAX_TARGET_KIND`, `MAX_TARGET_PARAM`) and the longest
+/// values, about 300 KiB (`envelope_tests`), with room to spare.
+const ENVELOPE_BYTES: usize = 384 * 1024;
+/// The longest module kind a patch may hold, and so a lane target may name.
+const MAX_TARGET_KIND: usize = 64;
+/// The longest param key a module may hold, and so a lane target may name.
+const MAX_TARGET_PARAM: usize = 128;
 pub const MAX_STATE_BYTES: usize = 2 * 1024 * 1024 + ENVELOPE_BYTES + 2 * MAX_CODE_BYTES;
 const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024 - 1024;
 #[derive(Debug, Serialize, Deserialize)]
@@ -116,6 +122,8 @@ impl SoundState {
             }
             if let Some(target) = &lane.target {
                 if lane.retired
+                    || target.kind.len() > MAX_TARGET_KIND
+                    || target.param.len() > MAX_TARGET_PARAM
                     || crate::automation::resolve(&self.patch, target).is_none()
                     || !seen.insert((target.module, &target.param))
                 {
@@ -154,13 +162,13 @@ pub fn validate_patch_in(
         return Err("Patch effect limit (8)".into());
     }
     for m in p.modules.values() {
-        if m.kind.len() > 64
+        if m.kind.len() > MAX_TARGET_KIND
             || m.params.len() > 256
             || !m.pos.x.is_finite()
             || !m.pos.y.is_finite()
             || m.params
                 .iter()
-                .any(|(k, v)| k.len() > 128 || !v.is_finite())
+                .any(|(k, v)| k.len() > MAX_TARGET_PARAM || !v.is_finite())
         {
             return Err("Invalid module data".into());
         }
@@ -378,5 +386,97 @@ mod panel_tests {
             .png
             .truncate(33);
         assert!(SoundState::decode(&serde_json::to_vec(&state).unwrap()).is_err());
+    }
+}
+
+#[cfg(test)]
+mod envelope_tests {
+    use super::*;
+    use crate::automation::{per_slot, Lane, Target, SLOTS};
+
+    fn state(patch: PatchState, lanes: crate::automation::Lanes) -> SoundState {
+        SoundState {
+            version: 6,
+            patch,
+            output_gain: 1.0,
+            lanes,
+            slot_values: per_slot(|_| f32::MIN_POSITIVE),
+            expose: Some(Default::default()),
+            host_clock: true,
+            code: None,
+        }
+    }
+
+    #[test]
+    fn every_slot_bound_to_the_longest_target_names_fits_the_envelope() {
+        let lanes = per_slot(|i| Lane {
+            target: Some(Target {
+                module: u64::MAX - 1 - i as u64,
+                kind: "k".repeat(MAX_TARGET_KIND),
+                param: "p".repeat(MAX_TARGET_PARAM),
+            }),
+            retired: false,
+        });
+        let patch = PatchState::new();
+        let patch_bytes = serde_json::to_vec(&patch).unwrap().len();
+        let bytes = serde_json::to_vec(&state(patch, lanes)).unwrap().len();
+        let envelope = bytes - patch_bytes;
+        assert!(
+            envelope <= ENVELOPE_BYTES && envelope > ENVELOPE_BYTES / 2,
+            "{envelope} bytes"
+        );
+    }
+
+    #[test]
+    fn a_state_with_every_slot_bound_saves_and_loads_back() {
+        // The built-in kind whose eight longest params make the longest targets, on as many
+        // modules as a patch may hold: eight lanes each fill every slot.
+        let per_module = SLOTS / 128;
+        let longest = |info: &kabl_modules::ModuleInfo| {
+            let mut names: Vec<&str> = info.params.iter().map(|p| p.name).collect();
+            names.sort_by_key(|n| std::cmp::Reverse(n.len()));
+            names.truncate(per_module);
+            names
+        };
+        let info = kabl_modules::registry::all_infos()
+            .iter()
+            .filter(|i| i.params.len() >= per_module)
+            .filter(|i| !matches!(i.kind, "delay" | "reverb" | "chorus"))
+            .max_by_key(|i| {
+                longest(i)
+                    .iter()
+                    .map(|n| i.kind.len() + n.len())
+                    .sum::<usize>()
+            })
+            .unwrap();
+        let mut patch = PatchState::new();
+        let mut lanes = crate::automation::per_slot_serde::empty();
+        for m in 0..128u64 {
+            let module = u64::MAX - 1 - m;
+            patch.modules.insert(
+                module,
+                kabl_core::ModuleState {
+                    kind: info.kind.into(),
+                    pos: Default::default(),
+                    params: Default::default(),
+                },
+            );
+            for (j, name) in longest(info).into_iter().enumerate() {
+                lanes[m as usize * per_module + j] = Lane {
+                    target: Some(Target {
+                        module,
+                        kind: info.kind.into(),
+                        param: name.into(),
+                    }),
+                    retired: false,
+                };
+            }
+        }
+        assert!(lanes.iter().all(|l| l.target.is_some()));
+        let saved = state(patch, lanes);
+        let bytes = serde_json::to_vec(&saved).unwrap();
+        let back = SoundState::decode(&bytes).unwrap();
+        assert_eq!(back.lanes, saved.lanes);
+        assert_eq!(back.slot_values, saved.slot_values);
     }
 }

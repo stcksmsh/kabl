@@ -198,51 +198,42 @@ pub fn hidden(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Mask {
     }
     mask
 }
-/// What [`fill`] did.
-#[derive(Debug, Default, PartialEq)]
-pub struct Filled {
-    /// Slots that took a target.
-    pub slots: Vec<usize>,
-    /// Exposed targets with no never-used slot left: not exposed to the host.
-    pub unexposed: Vec<Target>,
-}
 /// Puts every exposed target that `keep` accepts and that has no slot yet on the first
-/// never-used slot, in [`candidates`] order. A slot that ever had a target (retired or hidden)
-/// is never taken.
+/// never-used slot, in [`candidates`] order, and returns the slots it took. A slot that ever
+/// had a target (retired or hidden) is never taken; a target left without one shows in
+/// [`unexposed`].
 pub fn fill(
     patch: &PatchState,
     lanes: &mut Lanes,
     expose: &Expose,
     keep: impl Fn(&Target) -> bool,
-) -> Filled {
-    let bound: std::collections::HashSet<(u64, String)> = lanes
-        .iter()
-        .filter_map(|l| l.target.as_ref().map(|t| (t.module, t.param.clone())))
-        .collect();
-    let mut free = lanes
+) -> Vec<usize> {
+    let waiting = unexposed(patch, lanes, expose);
+    let free = lanes
         .iter()
         .enumerate()
         .filter(|(_, l)| l.target.is_none() && !l.retired)
         .map(|(i, _)| i)
-        .collect::<Vec<_>>()
-        .into_iter();
-    let mut filled = Filled::default();
-    for target in candidates(patch) {
-        if !expose.shows(category(patch, &target))
-            || !keep(&target)
-            || bound.contains(&(target.module, target.param.clone()))
-        {
-            continue;
-        }
-        match free.next() {
-            Some(i) => {
-                lanes[i].target = Some(target);
-                filled.slots.push(i);
-            }
-            None => filled.unexposed.push(target),
-        }
+        .collect::<Vec<_>>();
+    let mut slots = Vec::new();
+    for (target, i) in waiting.into_iter().filter(|t| keep(t)).zip(free) {
+        lanes[i].target = Some(target);
+        slots.push(i);
     }
-    filled
+    slots
+}
+/// The targets of exposed categories that have no slot, in [`candidates`] order.
+pub fn unexposed(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Vec<Target> {
+    let bound: std::collections::HashSet<(u64, &str)> = lanes
+        .iter()
+        .filter_map(|l| l.target.as_ref().map(|t| (t.module, t.param.as_str())))
+        .collect();
+    candidates(patch)
+        .into_iter()
+        .filter(|t| {
+            expose.shows(category(patch, t)) && !bound.contains(&(t.module, t.param.as_str()))
+        })
+        .collect()
 }
 /// "Free hidden slots": every hidden slot becomes never-used, so new targets may take it.
 /// Returns how many slots were freed.
