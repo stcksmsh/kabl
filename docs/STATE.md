@@ -45,7 +45,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
-- 12-04: slots b ("names should reflect what is going on, MAXIMUM LEGIBILITY"): bound names always on, switch removed. Asked why only 16 (Surge exposes all): slot count open.
+- 12-04: slots b ("names should reflect what is going on, MAXIMUM LEGIBILITY"): bound names always on, switch removed.
+- 12-04: "Exposed to DAW" design (next slice after #317 merges): plugin declares 256 slots always (IDs fixed); per-patch multi-select categories (pins+macros, face controls on; advanced, seq/cue off) fill them; unused slots flagged hidden (DAW support varies: "check and try to make them happy, it is what it is"; if a host needs reload, the setting says so). Sticky slots: a target keeps its slot forever; category off = hidden + reserved, back on = same slot; new targets take first never-used slot; reusing a reserved slot only after a warning naming it; "free hidden slots" button with warning. Unexposed control in UI -> "Not exposed to DAW, check Exposed to DAW" with link that opens the setting. 2 PRs: (1) setting + 256 + fill + sticky + hidden, (2) not-exposed hint + link. Captures of dropdown and hint.
 - 12-04: mid-morph cue behaviour stays as is (jump cue interrupts; morph cue respects). Cue redesign idea (sections > groups per part > alternative cues; cues below macros; Gantry as whole-song demo): Kosta ideating with a web agent; zip `.claude/tmp/cue-ideation/kabl-cue-ideation.zip`. 1.0 vs 1.1 open.
 - 12-03: sample rate keep 1 kHz-768 kHz (no 384 cap); Glue Bus capture scenes fix; unmapped vertical slider without end labels accepted; 4-beat default cue morph ok; double-click keeps launch quantization; Arturia PDF deleted.
 - 12-03: #314 pad notes option a: learned notes stored in the existing btn.<action> param as 2048 + ch*128 + note (no new param).
