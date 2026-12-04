@@ -8,6 +8,28 @@ use kabl_ui::{record, PatchEditor, UiState};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+/// A tap (a pad or a learned note) wakes the UI like a CC does, so a learn the pump finishes
+/// ends on the next frame instead of swallowing the notes that follow it.
+#[test]
+fn a_tap_requests_a_repaint() {
+    let (notes, _notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+    let (mut midi, _cc, _taps) = Midi::new(notes);
+    midi.port = Some("KL Essential 49 mk3 MIDI 24:0".into());
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
+    let editor = PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+    midi.sync_pads(editor.state(), &UiState::default());
+    let ctx = egui::Context::default();
+    let n = Arc::new(AtomicU64::new(0));
+    let n2 = n.clone();
+    ctx.set_request_repaint_callback(move |_| {
+        n2.fetch_add(1, Ordering::Relaxed);
+    });
+    let mut sink = midi.sink.lock().unwrap();
+    sink.ctx = Some(ctx);
+    on_message(&mut sink, &[0x99, 40, 100]);
+    assert_eq!(n.load(Ordering::Relaxed), 1, "a pad tap asks for a frame");
+}
+
 /// D06: CC 1 is the wheel for the audio thread and still a learnable CC for mappings
 /// (soft takeover unchanged); bend and CC 121 go only to the audio thread; other CCs
 /// only to the control thread; a disconnect ends the controller source, not everything.

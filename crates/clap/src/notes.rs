@@ -117,22 +117,28 @@ impl Control {
         last_tap: &mut kabl_ui::perform::LastTap,
         now: f64,
     ) {
+        // Arrival order, so a note button and a CC button in one batch fire as played; a run
+        // of CCs stays one call (a knob setup takes them together).
         let mut ccs = Vec::new();
-        let mut notes = Vec::new();
         for _ in 0..256 {
             let Ok([status, a, b]) = self.cc.pop() else {
                 break;
             };
             if status & 0xF0 == 0x90 {
-                notes.push((status & 15, a));
+                kabl_ui::perform::apply_cc(&mut self.editor, &mut self.view, &ccs, now);
+                ccs.clear();
+                kabl_ui::perform::note_on(
+                    &mut self.editor,
+                    &mut self.view,
+                    last_tap,
+                    (status & 15, a),
+                    now,
+                );
             } else {
                 ccs.push((status & 15, a, b));
             }
         }
         kabl_ui::perform::apply_cc(&mut self.editor, &mut self.view, &ccs, now);
-        for note in notes {
-            kabl_ui::perform::note_on(&mut self.editor, &mut self.view, last_tap, note, now);
-        }
         buttons.sync(self.editor.state(), &self.view);
     }
 }
@@ -255,6 +261,59 @@ mod tests {
         assert_eq!(worker(&p, 2.1), want(kabl_ui::cues::jump));
         assert_eq!(block(&mut p, [0x99, 37, 100]), 1, "other notes play");
         assert!(worker(&p, 3.0).is_empty());
+    }
+
+    /// A note button and a CC button in one batch fire in the order they arrived.
+    #[test]
+    fn a_note_button_and_a_cc_button_in_one_batch_fire_in_arrival_order() {
+        let p = instrument();
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
+        let editor = kabl_ui::PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+        let module = *editor
+            .state()
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "cues")
+            .unwrap()
+            .0;
+        let (mut cc, rx) = rtrb::RingBuffer::new(16);
+        let mut c = p.shared.control.lock().unwrap();
+        c.cc = rx;
+        c.editor = editor;
+        let mut last = None;
+        let buttons = &p.shared.note_buttons;
+        for (action, msg) in [
+            ("btn.cue.1", [0x99, 36, 100]),
+            ("btn.cue.2", [0xB0, 20, 127]),
+        ] {
+            c.view.learn = Some((module, action.into()));
+            cc.push(msg).unwrap();
+            c.apply_midi(buttons, &mut last, 0.0);
+        }
+        // A press needs the button low first; the learning CC left it high.
+        let mut run = |c: &mut Control, msgs: &[[u8; 3]], now| {
+            for m in [[0xB0, 20, 0]].iter().chain(msgs) {
+                cc.push(*m).unwrap();
+            }
+            c.view.launches.clear();
+            c.apply_midi(buttons, &mut last, now);
+            std::mem::take(&mut c.view.launches)
+        };
+        let note = run(&mut c, &[[0x99, 36, 100]], 10.0);
+        let button = run(&mut c, &[[0xB0, 20, 127]], 20.0);
+        assert!(!note.is_empty() && !button.is_empty() && note != button);
+        let mut note_first = note.clone();
+        note_first.extend(button.clone());
+        let mut button_first = button;
+        button_first.extend(note);
+        assert_eq!(
+            run(&mut c, &[[0x99, 36, 100], [0xB0, 20, 127]], 30.0),
+            note_first
+        );
+        assert_eq!(
+            run(&mut c, &[[0xB0, 20, 127], [0x99, 36, 100]], 40.0),
+            button_first
+        );
     }
 
     /// Closing the editor (or loading a sound) while the audio thread is stalled and the ring
