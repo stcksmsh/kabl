@@ -35,7 +35,7 @@ type PreparedSession = (
     Delivery,
     rtrb::Consumer<[u8; 3]>,
     rtrb::Consumer<RuntimeReport>,
-    rtrb::Producer<(automation::Bank, automation::Bank)>,
+    rtrb::Producer<automation::BankChange>,
 );
 // Fixed 256-slot queue (about 640 KiB, allocated once). Inline probe and face snapshots keep
 // audio allocation-free.
@@ -61,11 +61,14 @@ struct SlotParam {
 struct InstrumentParams {
     #[id = "output_gain"]
     gain: FloatParam,
-    #[nested(array, group = "Automation")]
-    slots: [SlotParam; automation::SLOTS],
+    #[nested(array)]
+    slots: Box<[SlotParam]>,
     #[id = "host_clock"]
     host_clock: BoolParam,
 }
+/// Parameter indices: 0 is the output gain, `1..=SLOTS` the slots, then the host clock.
+const HOST_CLOCK: usize = automation::SLOTS + 1;
+const PARAMS: usize = automation::SLOTS + 2;
 
 /// A state load replaces this entire session, including the old command queue. Destruction
 /// of the old session (graphs, queue storage and feedback Arc) is deferred, never on audio.
@@ -76,12 +79,20 @@ struct Session {
     epoch: u64,
     gain: f32,
     host_clock: bool,
-    slot_values: [f32; automation::SLOTS],
+    slot_values: automation::PerSlot<f32>,
     /// CCs and button note-ons, as MIDI bytes, for the control worker.
     cc: rtrb::Producer<[u8; 3]>,
     reports: rtrb::Producer<RuntimeReport>,
     bank: automation::Bank,
-    banks: rtrb::Consumer<(automation::Bank, automation::Bank)>,
+    /// The slots of `bank` with a target, so the audio thread need not count them.
+    bound: usize,
+    banks: rtrb::Consumer<automation::BankChange>,
+}
+impl Session {
+    fn set_bank(&mut self, bank: automation::Bank) {
+        self.bound = bank.iter().filter(|r| r.is_some()).count();
+        self.bank = bank;
+    }
 }
 
 struct Control {
@@ -99,8 +110,15 @@ struct Control {
     epoch: u64,
     cc: rtrb::Consumer<[u8; 3]>,
     reports: rtrb::Consumer<RuntimeReport>,
-    lanes: [automation::Lane; automation::SLOTS],
-    banks: rtrb::Producer<(automation::Bank, automation::Bank)>,
+    lanes: automation::Lanes,
+    /// The "Exposed to DAW" setting.
+    expose: automation::Expose,
+    /// "Free hidden slots" was asked for and waits for its confirmation.
+    free_asked: bool,
+    /// Slots that took a target since the bank was last published: the audio thread starts
+    /// them from their target's document value.
+    fresh: automation::Mask,
+    banks: rtrb::Producer<automation::BankChange>,
     bank_dirty: bool,
     published_bank: automation::Bank,
     /// The editor's key strip into the audio path (`notes`).
@@ -246,13 +264,15 @@ impl Control {
             self.cc = cc;
             self.reports = reports;
             self.banks = banks;
-            self.bank_dirty = false;
-            self.published_bank = [None; automation::SLOTS];
-            for lane in &mut self.lanes {
+            self.published_bank = automation::per_slot(|_| None);
+            for lane in self.lanes.iter_mut() {
                 lane.retired |= lane.target.is_some();
                 lane.target = None;
             }
             self.patch = self.editor.state().clone();
+            self.fresh = automation::Mask::default();
+            self.fill_with(|_| true);
+            self.bank_dirty = true;
             self.editor.take_dirty();
             self.rejected = None;
             self.clear_reports();
@@ -302,20 +322,90 @@ impl Control {
             return false;
         }
         if changed {
-            self.patch = self.editor.state().clone();
+            let previous = std::mem::replace(&mut self.patch, self.editor.state().clone());
             automation::retire_missing(&self.patch, &mut self.lanes);
+            // Modules added by this edit bring new targets, and so do controls it moved into
+            // an exposed category (a pinned advanced control).
+            let expose = self.expose;
+            self.fill_with(|t| {
+                previous
+                    .modules
+                    .get(&t.module)
+                    .is_none_or(|m| m.kind != t.kind)
+                    || !expose.shows(automation::category(&previous, t))
+            });
             self.bank_dirty = true;
             self.rejected = None;
         }
-        if self.bank_dirty {
-            let next = automation::bank(&self.patch, &self.lanes);
-            let restored = automation::release_bases(&self.patch, self.published_bank);
-            if self.banks.push((next, restored)).is_ok() {
-                self.bank_dirty = false;
-                self.published_bank = next;
-            }
-        }
+        self.publish_bank();
         changed
+    }
+
+    /// Sends the audio thread the slots whose target changed, all in one commit.
+    fn publish_bank(&mut self) {
+        if !self.bank_dirty {
+            return;
+        }
+        let next = automation::bank(&self.patch, &self.lanes, &self.expose);
+        let changes =
+            automation::bank_changes(&self.patch, &self.published_bank, &next, self.fresh);
+        if let Ok(chunk) = self.banks.write_chunk_uninit(changes.len()) {
+            chunk.fill_from_iter(changes);
+            self.bank_dirty = false;
+            self.published_bank = next;
+            self.fresh = automation::Mask::default();
+        }
+    }
+
+    /// Puts the exposed targets `keep` accepts on never-used slots (`automation::fill`).
+    fn fill_with(&mut self, keep: impl Fn(&automation::Target) -> bool) {
+        let filled = automation::fill(&self.patch, &mut self.lanes, &self.expose, keep);
+        for &slot in &filled {
+            self.fresh.set(slot);
+        }
+        self.bank_dirty |= !filled.is_empty();
+    }
+    /// Exposed targets with no slot, so the host does not see them.
+    fn unexposed(&self) -> Vec<automation::Target> {
+        automation::unexposed(&self.patch, &self.lanes, &self.expose)
+    }
+
+    /// Turns one category of "Exposed to DAW" on or off. Bound slots keep their numbers: off
+    /// hides them, on shows them again, and only targets with no slot take new ones.
+    fn set_exposed(&mut self, category: automation::Category, on: bool) {
+        let flag = match category {
+            automation::Category::Pinned => &mut self.expose.pinned,
+            automation::Category::Face => &mut self.expose.face,
+            automation::Category::Advanced => &mut self.expose.advanced,
+            automation::Category::Sequencer => &mut self.expose.sequencer,
+        };
+        if *flag == on {
+            return;
+        }
+        *flag = on;
+        self.bank_dirty = true;
+        if on {
+            let patch = self.patch.clone();
+            self.fill_with(|t| automation::category(&patch, t) == category);
+        }
+    }
+
+    /// "Free hidden slots", first step: only asks. Nothing changes until `confirm_free`.
+    fn ask_free(&mut self) {
+        self.free_asked = true;
+    }
+    fn cancel_free(&mut self) {
+        self.free_asked = false;
+    }
+    /// Frees the hidden slots when that was asked for, and gives the targets waiting for a
+    /// slot the freed ones. Returns how many slots were freed.
+    fn confirm_free(&mut self) -> usize {
+        if !std::mem::take(&mut self.free_asked) {
+            return 0;
+        }
+        let freed = automation::free_hidden(&self.patch, &mut self.lanes, &self.expose);
+        self.fill_with(|_| true);
+        freed
     }
 }
 
@@ -383,7 +473,8 @@ fn prepare(
     delivery.scope = Some(scope.clone());
     let (cc_tx, cc_rx) = rtrb::RingBuffer::new(256);
     let (reports_tx, reports_rx) = rtrb::RingBuffer::new(256);
-    let (banks_tx, banks_rx) = rtrb::RingBuffer::new(4);
+    // Room for two complete banks of changes.
+    let (banks_tx, banks_rx) = rtrb::RingBuffer::new(2 * automation::SLOTS);
     Ok((
         Owned::new(
             handle,
@@ -394,10 +485,11 @@ fn prepare(
                 epoch,
                 gain,
                 host_clock: false,
-                slot_values: [0.0; automation::SLOTS],
+                slot_values: automation::per_slot(|_| 0.0),
                 cc: cc_tx,
                 reports: reports_tx,
-                bank: [None; automation::SLOTS],
+                bank: automation::per_slot(|_| None),
+                bound: 0,
                 banks: banks_rx,
             },
         ),
@@ -414,7 +506,7 @@ struct Shared {
     /// Published after the complete transaction (queue, document, parameter) is ready.
     committed: Arc<AtomicU64>,
     native_epoch: AtomicU64,
-    recalled: [AtomicU32; 18],
+    recalled: [AtomicU32; PARAMS],
     stop: AtomicBool,
     host: AtomicU64,
     dirty: AtomicBool,
@@ -430,13 +522,13 @@ struct Shared {
     /// (`notes::reset`), so nothing waits for a free ring or a reopened window.
     ui_notes_reset: AtomicBool,
     event_drops: AtomicU64,
-    gestures: AtomicU32,
+    gestures: automation::AtomicMask,
     gesture_values: [AtomicU32; automation::SLOTS],
     flushed_values: [AtomicU32; automation::SLOTS],
-    value_notify: AtomicU32,
+    value_notify: automation::AtomicMask,
     flushed_modulation: [AtomicU32; automation::SLOTS],
-    modulation_notify: AtomicU32,
-    cc_notify: AtomicU32,
+    modulation_notify: automation::AtomicMask,
+    cc_notify: automation::AtomicMask,
     cc_epochs: [AtomicU64; automation::SLOTS],
     cc_values: [AtomicU32; automation::SLOTS],
     start_reset: AtomicBool,
@@ -454,12 +546,12 @@ impl Shared {
     }
     fn gesture(&self, slot: usize, value: f32) {
         self.gesture_values[slot].store(value.to_bits(), Ordering::Relaxed);
-        self.gestures.fetch_or(1 << slot, Ordering::Release);
+        self.gestures.set(slot, Ordering::Release);
     }
     fn native_ptr(&self, index: usize) -> nice_plug::prelude::ParamPtr {
         match index {
             0 => self.params.gain.as_ptr(),
-            17 => self.params.host_clock.as_ptr(),
+            HOST_CLOCK => self.params.host_clock.as_ptr(),
             i => self.params.slots[i - 1].value.as_ptr(),
         }
     }
@@ -484,7 +576,7 @@ impl Shared {
         if !epoch.is_multiple_of(2) || epoch == self.native_epoch.load(Ordering::Acquire) {
             return;
         }
-        let values: [f32; 18] =
+        let values: [f32; PARAMS] =
             std::array::from_fn(|i| f32::from_bits(self.recalled[i].load(Ordering::Acquire)));
         if self.committed.load(Ordering::SeqCst) != epoch {
             return;
@@ -510,8 +602,9 @@ impl Shared {
             patch: c.patch.clone(),
             output_gain: self.native_value(0, false),
             lanes: c.lanes.clone(),
-            slot_values: std::array::from_fn(|i| self.native_value(i + 1, false)),
-            host_clock: self.native_value(17, false) >= 0.5,
+            slot_values: automation::per_slot(|i| self.native_value(i + 1, false)),
+            expose: Some(c.expose),
+            host_clock: self.native_value(HOST_CLOCK, false) >= 0.5,
             code: None,
         }
     }
@@ -540,7 +633,7 @@ impl Shared {
 
     /// Main-thread CLAP state load. All validation, compilation and queue checks precede
     /// mutation. Session publication is the single audible transaction boundary.
-    fn load(&self, state: SoundState) -> Result<(), String> {
+    fn load(&self, mut state: SoundState) -> Result<(), String> {
         // Nothing is registered for a state that is refused for a reason unrelated to its code.
         state.validate_envelope()?;
         let code = state.embedded()?;
@@ -571,10 +664,21 @@ impl Shared {
         for note in scope.take_notes() {
             c.view.last_message = Some(note);
         }
-        session.bank = automation::bank(&state.patch, &state.lanes);
-        let published_bank = session.bank;
+        // A state from before "Exposed to DAW" loads with the bindings it had, every lane
+        // playing, and every other slot empty. Its unbound slots stay out of reach of new
+        // targets: a host envelope on one must not start driving a target.
+        let expose = state
+            .expose
+            .unwrap_or_else(|| automation::Expose::covering(&state.patch, &state.lanes));
+        if state.expose.is_none() {
+            for lane in state.lanes.iter_mut().take(automation::LEGACY_SLOTS) {
+                lane.retired |= lane.target.is_none();
+            }
+        }
+        let published_bank = automation::bank(&state.patch, &state.lanes, &expose);
+        session.set_bank(published_bank.clone());
         session.host_clock = state.host_clock;
-        session.slot_values = state.slot_values;
+        session.slot_values = state.slot_values.clone();
         let editor = PatchEditor::seed_from(&state.patch);
         c.tx.push(session)
             .map_err(|_| "State queue full".to_string())?;
@@ -584,6 +688,9 @@ impl Shared {
         c.reports = reports;
         c.banks = banks;
         c.lanes = state.lanes;
+        c.expose = expose;
+        c.free_asked = false;
+        c.fresh = automation::Mask::default();
         c.bank_dirty = false;
         c.published_bank = published_bank;
         c.clear_reports();
@@ -591,6 +698,8 @@ impl Shared {
         c.scope = scope;
         c.editor = editor;
         c.rejected = None;
+        // The host may read parameter info right after the load (the state bridge rescans).
+        self.slot_names.sync_all(&c.patch, &c.lanes, &c.expose);
         // Keep library and view preferences; discard commands, keys and CC pickup.
         c.view.loaded = false;
         c.view.load_stopped = false;
@@ -609,16 +718,17 @@ impl Shared {
         for (i, value) in state.slot_values.iter().enumerate() {
             self.recalled[i + 1].store(value.to_bits(), Ordering::Relaxed);
         }
-        self.recalled[17].store((state.host_clock as u8 as f32).to_bits(), Ordering::Relaxed);
+        self.recalled[HOST_CLOCK]
+            .store((state.host_clock as u8 as f32).to_bits(), Ordering::Relaxed);
         for (i, value) in state.slot_values.iter().enumerate() {
             self.gesture_values[i].store(value.to_bits(), Ordering::Relaxed);
             self.flushed_values[i].store(value.to_bits(), Ordering::Relaxed);
             self.flushed_modulation[i].store(0, Ordering::Relaxed);
         }
-        self.value_notify.store(0, Ordering::Release);
-        self.gestures.store(0, Ordering::Release);
-        self.modulation_notify.store(0, Ordering::Release);
-        self.cc_notify.store(0, Ordering::Release);
+        self.value_notify.clear_all(Ordering::Release);
+        self.gestures.clear_all(Ordering::Release);
+        self.modulation_notify.clear_all(Ordering::Release);
+        self.cc_notify.clear_all(Ordering::Release);
         self.committed.store(epoch * 2, Ordering::SeqCst);
         Ok(())
     }
@@ -683,10 +793,10 @@ impl NiceEguiApp for RackApp {
                 .as_ref()
                 .map(|t| automation::normalized(c.editor.state(), t))
         });
-        c.view.host_clock = self.shared.native_value(17, false) >= 0.5;
+        c.view.host_clock = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
         let candidates = automation::candidates(c.editor.state());
         ui.horizontal(|ui| {
-            let old = self.shared.native_value(17, false) >= 0.5;
+            let old = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
             let mut host = old;
             ui.checkbox(&mut host, "Host clock (off = Free)");
             if host != old {
@@ -699,10 +809,19 @@ impl NiceEguiApp for RackApp {
             }
             ui.menu_button("Automation slots", |ui| {
                 ui.set_min_width(420.0);
+                let hidden = automation::hidden(c.editor.state(), &c.lanes, &c.expose);
+                // The slots that have or had a target, then the first never-used one.
+                let first_free = c
+                    .lanes
+                    .iter()
+                    .position(|l| *l == automation::Lane::default());
                 egui::ScrollArea::vertical()
                     .max_height(470.0)
                     .show(ui, |ui| {
                         for i in 0..automation::SLOTS {
+                            if c.lanes[i] == automation::Lane::default() && Some(i) != first_free {
+                                continue;
+                            }
                             let old_target = c.lanes[i].target.clone();
                             let label = old_target.as_ref().map_or_else(
                                 || {
@@ -712,7 +831,10 @@ impl NiceEguiApp for RackApp {
                                         "Unassigned".into()
                                     }
                                 },
-                                |t| format!("{} #{} · {}", t.kind, t.module, t.param),
+                                |t| {
+                                    let note = if hidden.has(i) { " (hidden)" } else { "" };
+                                    format!("{} #{} · {}{note}", t.kind, t.module, t.param)
+                                },
                             );
                             ui.horizontal(|ui| {
                                 ui.label(format!("Slot {}", i + 1));
@@ -725,7 +847,10 @@ impl NiceEguiApp for RackApp {
                                             "Unassigned",
                                         );
                                         for target in &candidates {
-                                            if c.lanes.iter().enumerate().any(|(j, l)| {
+                                            if !c.expose.shows(automation::category(
+                                                c.editor.state(),
+                                                target,
+                                            )) || c.lanes.iter().enumerate().any(|(j, l)| {
                                                 j != i && l.target.as_ref() == Some(target)
                                             }) {
                                                 continue;
@@ -779,7 +904,11 @@ impl NiceEguiApp for RackApp {
                                 }
                             }
                             if c.lanes[i].target != old_target {
-                                c.lanes[i].retired = false;
+                                // Unassigned by hand: no new target takes the slot by itself.
+                                c.lanes[i].retired = c.lanes[i].target.is_none();
+                                if c.lanes[i].target.is_some() {
+                                    c.fresh.set(i);
+                                }
                                 c.bank_dirty = true;
                                 self.shared.dirty.store(true, Ordering::Release);
                                 state_bridge::request_main(&self.shared);
@@ -802,6 +931,45 @@ impl NiceEguiApp for RackApp {
                             }
                         }
                     });
+            });
+            ui.menu_button("Exposed to DAW", |ui| {
+                ui.set_min_width(340.0);
+                for (category, label) in [
+                    (automation::Category::Pinned, "Pinned controls and macros"),
+                    (automation::Category::Face, "Module face controls"),
+                    (automation::Category::Advanced, "Advanced controls"),
+                    (automation::Category::Sequencer, "Sequencer and cue controls"),
+                ] {
+                    let mut on = c.expose.shows(category);
+                    if ui.checkbox(&mut on, label).changed() {
+                        c.set_exposed(category, on);
+                        self.shared.dirty.store(true, Ordering::Release);
+                        state_bridge::request_main(&self.shared);
+                    }
+                }
+                ui.label("A category turned off hides its slots from the host. They keep their numbers and come back when it is turned on.");
+                let unexposed = c.unexposed().len();
+                if unexposed > 0 {
+                    ui.label(format!(
+                        "{unexposed} controls of these categories have no slot. Freeing hidden slots gives them one."
+                    ));
+                }
+                ui.separator();
+                if c.free_asked {
+                    ui.label("Freeing hidden slots lets other controls take them. Automation the host recorded on those slots will then move different controls. This cannot be undone.");
+                    ui.horizontal(|ui| {
+                        if ui.button("Free hidden slots").clicked() {
+                            c.confirm_free();
+                            self.shared.dirty.store(true, Ordering::Release);
+                            state_bridge::request_main(&self.shared);
+                        }
+                        if ui.button("Cancel").clicked() {
+                            c.cancel_free();
+                        }
+                    });
+                } else if ui.button("Free hidden slots…").clicked() {
+                    c.ask_free();
+                }
             });
         });
         self.shared.copy_lanes(&mut c);
@@ -857,6 +1025,10 @@ pub struct Instrument {
     ui_notes: rtrb::Consumer<kabl_engine::keyboard::KeyEvent>,
     events: rtrb::Consumer<(u32, schedule::Event)>,
     schedule: schedule::Schedule,
+    /// The UI's and the host's latest slot values, read for the slots set in the masks
+    /// `live_params` and `live_flush` return.
+    gesture_values: automation::PerSlot<f32>,
+    flushed_values: automation::PerSlot<f32>,
     raw_position: Option<(schedule::Position, usize)>,
     pending: Option<Owned<Session>>,
     session: Option<Owned<Session>>,
@@ -875,19 +1047,22 @@ pub struct Instrument {
 impl Default for Instrument {
     fn default() -> Self {
         let patch = kabl_standalone::default_patch();
-        let candidates = automation::candidates(&patch);
-        let lanes: [automation::Lane; automation::SLOTS] =
-            std::array::from_fn(|i| automation::Lane {
-                target: candidates.get(i).cloned(),
-                retired: false,
-            });
-        let published_bank = automation::bank(&patch, &lanes);
-        let initial_values = std::array::from_fn(|i| {
+        let expose = automation::Expose::default();
+        let mut lanes = automation::per_slot(|_| automation::Lane::default());
+        let filled = automation::fill(&patch, &mut lanes, &expose, |_| true);
+        let mut fresh = automation::Mask::default();
+        for &slot in &filled {
+            fresh.set(slot);
+        }
+        let initial_values = automation::per_slot(|i| {
             lanes[i]
                 .target
                 .as_ref()
                 .map_or(0.0, |t| automation::normalized(&patch, t))
         });
+        // The host may read parameter info right after init: the slots it may automate must
+        // show from the start, not once the control worker first runs.
+        let slot_names = automation::SlotNames::new(&patch, &lanes, &expose);
         let collector = Collector::new();
         let handle = collector.handle();
         let scope = kabl_modules::code::CodeScope::new();
@@ -916,9 +1091,12 @@ impl Default for Instrument {
                 cc,
                 reports,
                 lanes,
+                expose,
+                free_asked: false,
+                fresh,
                 banks,
                 bank_dirty: true,
-                published_bank,
+                published_bank: automation::per_slot(|_| None),
                 ui_notes: ui_notes_tx,
             }),
             params: Arc::new(InstrumentParams {
@@ -927,13 +1105,15 @@ impl Default for Instrument {
                     1.0,
                     FloatRange::Linear { min: 0.0, max: 1.0 },
                 ),
-                slots: std::array::from_fn(|i| SlotParam {
-                    value: FloatParam::new(
-                        format!("Slot {}", i + 1),
-                        initial_values[i],
-                        FloatRange::Linear { min: 0.0, max: 1.0 },
-                    ),
-                }),
+                slots: (0..automation::SLOTS)
+                    .map(|i| SlotParam {
+                        value: FloatParam::new(
+                            format!("Slot {}", i + 1),
+                            initial_values[i],
+                            FloatRange::Linear { min: 0.0, max: 1.0 },
+                        ),
+                    })
+                    .collect(),
                 host_clock: BoolParam::new("Host clock", false),
             }),
             committed: Arc::new(AtomicU64::new(0)),
@@ -941,7 +1121,7 @@ impl Default for Instrument {
             recalled: std::array::from_fn(|i| {
                 AtomicU32::new(match i {
                     0 => 1.0_f32.to_bits(),
-                    17 => 0,
+                    HOST_CLOCK => 0,
                     i => initial_values[i - 1].to_bits(),
                 })
             }),
@@ -954,18 +1134,18 @@ impl Default for Instrument {
             note_buttons: Default::default(),
             ui_notes_reset: AtomicBool::new(false),
             event_drops: AtomicU64::new(0),
-            gestures: AtomicU32::new(0),
+            gestures: Default::default(),
             gesture_values: std::array::from_fn(|i| AtomicU32::new(initial_values[i].to_bits())),
             flushed_values: std::array::from_fn(|i| AtomicU32::new(initial_values[i].to_bits())),
-            value_notify: AtomicU32::new(0),
+            value_notify: Default::default(),
             flushed_modulation: std::array::from_fn(|_| AtomicU32::new(0)),
-            modulation_notify: AtomicU32::new(0),
-            cc_notify: AtomicU32::new(0),
+            modulation_notify: Default::default(),
+            cc_notify: Default::default(),
             cc_epochs: std::array::from_fn(|_| AtomicU64::new(0)),
             cc_values: std::array::from_fn(|i| AtomicU32::new(initial_values[i].to_bits())),
             start_reset: AtomicBool::new(false),
             host_playing: AtomicBool::new(false),
-            slot_names: automation::SlotNames::default(),
+            slot_names,
             tail_samples: AtomicU64::new(tail::samples(&kabl_standalone::default_patch(), 48000.0)),
         });
         let (event_tx, events) = rtrb::RingBuffer::new(4096);
@@ -990,13 +1170,25 @@ impl Default for Instrument {
                                 .as_ref()
                                 .map(|t| automation::normalized(c.editor.state(), t))
                         });
-                        c.view.host_clock = worker_shared.native_value(17, false) >= 0.5;
+                        c.view.host_clock = worker_shared.native_value(HOST_CLOCK, false) >= 0.5;
                         c.view.host_playing = worker_shared.host_playing.load(Ordering::Relaxed);
                         c.apply_midi(
                             &worker_shared.note_buttons,
                             &mut last_tap,
                             start.elapsed().as_secs_f64(),
                         );
+                        c.receive_reports(
+                            start.elapsed().as_secs_f64(),
+                            worker_shared.audio_clock.load(Ordering::Relaxed),
+                        );
+                        if c.pump() {
+                            worker_shared
+                                .tail_samples
+                                .store(tail::samples(&c.patch, c.rate), Ordering::Relaxed);
+                            worker_shared.dirty.store(true, Ordering::Release);
+                            state_bridge::request_main(&worker_shared);
+                        }
+                        // After `pump`, so slots it gave a target tell the host their value.
                         for (i, previous) in before.iter().enumerate() {
                             let after = c.lanes[i]
                                 .target
@@ -1009,22 +1201,14 @@ impl Default for Instrument {
                                         .store(value.to_bits(), Ordering::Release);
                                     worker_shared.cc_epochs[i]
                                         .store(c.epoch * 2, Ordering::Release);
-                                    worker_shared.cc_notify.fetch_or(1 << i, Ordering::Release);
+                                    worker_shared.cc_notify.set(i, Ordering::Release);
                                 }
                             }
                         }
-                        c.receive_reports(
-                            start.elapsed().as_secs_f64(),
-                            worker_shared.audio_clock.load(Ordering::Relaxed),
-                        );
-                        if c.pump() {
-                            worker_shared
-                                .tail_samples
-                                .store(tail::samples(&c.patch, c.rate), Ordering::Relaxed);
-                            worker_shared.dirty.store(true, Ordering::Release);
-                            state_bridge::request_main(&worker_shared);
-                        }
-                        if worker_shared.slot_names.sync(&c.lanes) {
+                        if worker_shared
+                            .slot_names
+                            .sync_all(&c.patch, &c.lanes, &c.expose)
+                        {
                             state_bridge::request_main(&worker_shared);
                         }
                         c.collector.collect();
@@ -1040,7 +1224,9 @@ impl Default for Instrument {
             midi,
             ui_notes,
             events,
-            schedule: schedule::Schedule::new(initial_values),
+            schedule: schedule::Schedule::new(&initial_values),
+            gesture_values: automation::per_slot(|_| 0.0),
+            flushed_values: automation::per_slot(|_| 0.0),
             raw_position: None,
             pending: None,
             session: None,
@@ -1078,37 +1264,35 @@ impl Instrument {
             self.timeline.reset();
             self.raw_position = None;
             if let Some(session) = &self.session {
-                self.schedule = schedule::Schedule::new(session.slot_values);
+                self.schedule = schedule::Schedule::new(&session.slot_values);
             }
         }
     }
-    fn live_params(&mut self) -> (u32, [f32; automation::SLOTS]) {
-        let gestures = self.shared.gestures.swap(0, Ordering::Acquire);
-        let mut values = [0.0; automation::SLOTS];
+    fn live_params(&mut self) -> automation::Mask {
+        let gestures = self.shared.gestures.take(Ordering::Acquire);
         let Some(session) = &mut self.session else {
-            return (0, values);
+            return automation::Mask::default();
         };
         let expected = session.epoch * 2;
         if self.shared.committed.load(Ordering::SeqCst) == expected
             && self.shared.native_epoch.load(Ordering::Acquire) == expected
         {
-            let mode = self.shared.native_value(17, false) >= 0.5;
-            for (i, value) in values.iter_mut().enumerate() {
-                if gestures & (1 << i) != 0 {
-                    *value = f32::from_bits(self.shared.gesture_values[i].load(Ordering::Acquire));
-                }
+            let mode = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
+            for i in gestures.ones() {
+                self.gesture_values[i] =
+                    f32::from_bits(self.shared.gesture_values[i].load(Ordering::Acquire));
             }
             if self.shared.committed.load(Ordering::SeqCst) == expected
                 && self.shared.native_epoch.load(Ordering::Acquire) == expected
             {
                 session.host_clock = mode;
-                return (gestures, values);
+                return gestures;
             }
         }
-        self.shared.gestures.fetch_or(gestures, Ordering::Release);
-        (0, [0.0; automation::SLOTS])
+        self.shared.gestures.or(gestures, Ordering::Release);
+        automation::Mask::default()
     }
-    fn live_flush(&mut self, modulation: bool) -> (u32, [f32; automation::SLOTS]) {
+    fn live_flush(&mut self, modulation: bool) -> automation::Mask {
         let (notify, source) = if modulation {
             (
                 &self.shared.modulation_notify,
@@ -1117,15 +1301,17 @@ impl Instrument {
         } else {
             (&self.shared.value_notify, &self.shared.flushed_values)
         };
-        let mask = notify.swap(0, Ordering::Acquire);
+        let mask = notify.take(Ordering::Acquire);
         let expected = self.session.as_ref().map(|s| s.epoch * 2);
         let epoch = self.shared.committed.load(Ordering::SeqCst);
-        let values = std::array::from_fn(|i| f32::from_bits(source[i].load(Ordering::Acquire)));
-        if expected == Some(epoch) && self.shared.committed.load(Ordering::SeqCst) == epoch {
-            return (mask, values);
+        for i in mask.ones() {
+            self.flushed_values[i] = f32::from_bits(source[i].load(Ordering::Acquire));
         }
-        notify.fetch_or(mask, Ordering::Release);
-        (0, [0.0; automation::SLOTS])
+        if expected == Some(epoch) && self.shared.committed.load(Ordering::SeqCst) == epoch {
+            return mask;
+        }
+        notify.or(mask, Ordering::Release);
+        automation::Mask::default()
     }
     /// The Sounds preview, on top of the rendered rack (no allocation). While the host's
     /// transport plays it is silent and a clip still sounding ends: the host's music is the
@@ -1166,12 +1352,13 @@ impl Instrument {
                 s.gain = gain;
             }
         }
-        for _ in 0..4 {
-            if let Ok((bank, restored)) = s.banks.pop() {
-                automation::replace_bank(&mut s.engine, &mut s.bank, bank, restored);
-            } else {
-                break;
-            }
+        // At most two banks of changes are queued: bounded by the slots that changed.
+        while let Ok(change) = s.banks.pop() {
+            let slot = change.slot as usize;
+            let was = usize::from(s.bank[slot].is_some());
+            automation::apply_change(&mut s.engine, &mut s.bank, &change);
+            s.bound = s.bound + usize::from(change.next.is_some()) - was;
+            self.schedule.assign(slot, change.value);
         }
         // Lane removal restores old bases first; later document edits/graphs retain their
         // normal FIFO precedence. Mapped overlays are reapplied after document delivery.
@@ -1281,12 +1468,13 @@ impl Plugin for Instrument {
         ) else {
             return false;
         };
-        session.bank = automation::bank(&c.patch, &c.lanes);
-        let published_bank = session.bank;
-        session.host_clock = self.shared.native_value(17, false) >= 0.5;
-        session.slot_values = std::array::from_fn(|i| self.shared.native_value(i + 1, false));
+        let published_bank = automation::bank(&c.patch, &c.lanes, &c.expose);
+        session.set_bank(published_bank.clone());
+        session.host_clock = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
+        session.slot_values = automation::per_slot(|i| self.shared.native_value(i + 1, false));
         c.banks = banks;
         c.bank_dirty = false;
+        c.fresh = automation::Mask::default();
         c.published_bank = published_bank;
         c.rate = config.sample_rate;
         self.shared
@@ -1309,7 +1497,7 @@ impl Plugin for Instrument {
         }
         c.collector.collect();
         self.timeline.reset();
-        self.schedule = schedule::Schedule::new(std::array::from_fn(|i| {
+        self.schedule = schedule::Schedule::new(&std::array::from_fn(|i| {
             self.shared.native_value(i + 1, false)
         }));
         self.raw_position = None;
@@ -1363,10 +1551,10 @@ impl Plugin for Instrument {
         // Raw CLAP MIDI bypasses the framework's unbounded VecDeque. The outer callback
         // gives full host-buffer offsets; Timeline retains them across automation subblocks.
         let frames = self.shared.host_frames.load(Ordering::Relaxed) as usize;
-        let (gestures, gesture_values) = self.live_params();
+        let gestures = self.live_params();
         let host_clock = self.session.as_ref().is_some_and(|s| s.host_clock);
-        let mut raw_values = 0;
-        let mut raw_modulation = 0;
+        let mut raw_values = automation::Mask::default();
+        let mut raw_modulation = automation::Mask::default();
         for _ in 0..4096 {
             let Ok((offset, event)) = self.events.pop() else {
                 break;
@@ -1377,9 +1565,9 @@ impl Plugin for Instrument {
                 } = event
                 {
                     if modulation {
-                        raw_modulation |= 1 << slot;
+                        raw_modulation.set(slot);
                     } else {
-                        raw_values |= 1 << slot;
+                        raw_values.set(slot);
                     }
                 }
                 if let schedule::Event::Position(position) = event {
@@ -1407,31 +1595,26 @@ impl Plugin for Instrument {
                 .push(self.timeline.now() + offset as u64, event);
         }
         for (modulation, raw) in [(false, raw_values), (true, raw_modulation)] {
-            let (mask, values) = self.live_flush(modulation);
-            for (i, value) in values.iter().enumerate() {
-                if mask & !raw & (1 << i) != 0 {
-                    self.schedule.push(
-                        self.timeline.now(),
-                        schedule::Event::Value {
-                            slot: i,
-                            value: *value,
-                            modulation,
-                        },
-                    );
-                }
-            }
-        }
-        for (i, value) in gesture_values.iter().enumerate() {
-            if gestures & (1 << i) != 0 {
+            for i in self.live_flush(modulation).and_not(raw).ones() {
                 self.schedule.push(
                     self.timeline.now(),
                     schedule::Event::Value {
                         slot: i,
-                        value: *value,
-                        modulation: false,
+                        value: self.flushed_values[i],
+                        modulation,
                     },
                 );
             }
+        }
+        for i in gestures.ones() {
+            self.schedule.push(
+                self.timeline.now(),
+                schedule::Event::Value {
+                    slot: i,
+                    value: self.gesture_values[i],
+                    modulation: false,
+                },
+            );
         }
         self.take_midi(frames);
         // Only bounded parameter events reach the wrapper. No native-note dialect advertised.
@@ -1459,11 +1642,7 @@ impl Plugin for Instrument {
             .fetch_add(self.schedule.dropped - dropped_before, Ordering::Relaxed);
         // Host lanes may open a silent route or extend a release/effect beyond document bases.
         // A mapped instrument stays active; legacy unassigned projects keep finite-tail logic.
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.bank.iter().any(Option::is_some))
-        {
+        if self.session.as_ref().is_some_and(|s| s.bound > 0) {
             return ProcessStatus::KeepAlive;
         }
         match self.shared.tail_samples.load(Ordering::Relaxed) {
@@ -1841,7 +2020,7 @@ mod tests {
             .find(|(_, m)| m.kind == "macro")
             .unwrap()
             .0;
-        state.lanes = std::array::from_fn(|_| automation::Lane::default());
+        state.lanes = automation::per_slot(|_| automation::Lane::default());
         state.lanes[0].target = Some(automation::Target {
             module: knob,
             kind: "macro".into(),
@@ -2032,6 +2211,8 @@ mod tests {
 mod code_tests;
 #[cfg(test)]
 mod editor_tests;
+#[cfg(test)]
+mod expose_tests;
 #[cfg(test)]
 mod host_tests;
 #[cfg(test)]

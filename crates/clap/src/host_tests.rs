@@ -2,6 +2,13 @@ use super::*;
 use assert_no_alloc::assert_no_alloc;
 use kabl_core::Vec2;
 
+/// `slot` alone.
+fn one(slot: usize) -> automation::Mask {
+    let mut mask = automation::Mask::default();
+    mask.set(slot);
+    mask
+}
+
 #[test]
 fn stable_lanes_legacy_state_and_atomic_rejection() {
     let p = Instrument::default();
@@ -14,10 +21,13 @@ fn stable_lanes_legacy_state_and_atomic_rejection() {
         .collect();
     assert_eq!(ids[0], "output_gain");
     assert_eq!(
-        &ids[1..17],
-        &(1..=16).map(|i| format!("slot_{i}")).collect::<Vec<_>>()
+        &ids[1..=automation::SLOTS],
+        &(1..=automation::SLOTS)
+            .map(|i| format!("slot_{i}"))
+            .collect::<Vec<_>>()
     );
-    assert_eq!(ids[17], "host_clock");
+    assert_eq!(ids[HOST_CLOCK], "host_clock");
+    assert_eq!(ids.len(), PARAMS);
     let original = serde_json::to_vec(&p.shared.snapshot()).unwrap();
     let mut invalid = p.shared.snapshot();
     invalid.lanes[1] = invalid.lanes[0].clone();
@@ -60,11 +70,11 @@ fn scheduled_render(partitions: &[usize]) -> Vec<f32> {
         kind: "filter.svf".into(),
         param: "cutoff_hz".into(),
     };
-    let mut bank = [None; automation::SLOTS];
+    let mut bank = automation::per_slot(|_| None);
     bank[0] = Some(automation::resolve(&patch, &target).unwrap());
-    let mut values = [0.0; automation::SLOTS];
+    let mut values = automation::per_slot(|_| 0.0);
     values[0] = 0.4;
-    let mut schedule = schedule::Schedule::new(values);
+    let mut schedule = schedule::Schedule::new(&values);
     schedule.mode(true);
     let position = |seconds, beats, tempo, playing| {
         schedule::Event::Position(schedule::Position {
@@ -147,16 +157,17 @@ fn missing_transport_stops_host_clocks_but_free_clock_keeps_running() {
     );
     let collector = Collector::new();
     let mut engine = PatchEngine::new(&collector.handle(), &patch, 48000.0, VOICES).unwrap();
-    let mut schedule = schedule::Schedule::new([0.0; automation::SLOTS]);
+    let mut schedule = schedule::Schedule::new(&automation::per_slot(|_| 0.0));
+    let empty = automation::per_slot(|_| None);
     let mut running = false;
     engine.clocks(|_, run, _| running = run);
     assert!(running);
     schedule.mode(true);
-    assert_no_alloc(|| schedule.block(&mut engine, 0, &[None; automation::SLOTS], 48000.0));
+    assert_no_alloc(|| schedule.block(&mut engine, 0, &empty, 48000.0));
     engine.clocks(|_, run, _| running = run);
     assert!(!running);
     schedule.mode(false);
-    assert_no_alloc(|| schedule.block(&mut engine, 64, &[None; automation::SLOTS], 48000.0));
+    assert_no_alloc(|| schedule.block(&mut engine, 64, &empty, 48000.0));
     engine.clocks(|_, run, _| running = run);
     assert!(running);
 }
@@ -182,7 +193,7 @@ fn unassigning_a_lane_restores_its_document_base_without_allocations() {
         },
     )
     .unwrap();
-    let mut bank = [None; automation::SLOTS];
+    let mut bank = automation::per_slot(|_| None);
     bank[0] = Some(resolved);
     engine.key_at(MidiEvent::parse(Source::Host, &[0x90, 60, 100]).unwrap(), 0);
     engine.automate(0, resolved.target, 0.0);
@@ -192,9 +203,16 @@ fn unassigning_a_lane_restores_its_document_base_without_allocations() {
         assert_no_alloc(|| engine.process_block(&mut left, &mut right));
     }
     assert!(left.iter().all(|v| v.abs() < 1e-6));
-    let restored = bank;
+    let changes = automation::bank_changes(
+        &patch,
+        &bank,
+        &automation::per_slot(|_| None),
+        automation::Mask::default(),
+    );
     assert_no_alloc(|| {
-        automation::replace_bank(&mut engine, &mut bank, [None; automation::SLOTS], restored)
+        for change in &changes {
+            automation::apply_change(&mut engine, &mut bank, change);
+        }
     });
     let mut peak = 0.0f32;
     for _ in 0..100 {
@@ -224,13 +242,16 @@ fn live_mode_and_values_wait_for_complete_scene_publication() {
             ._internal_set_normalized_value(0.9);
     }
     p.shared.gesture(0, 0.9);
-    let (gestures, _) = assert_no_alloc(|| p.live_params());
-    assert_eq!(gestures, 0);
+    let gestures = assert_no_alloc(|| p.live_params());
+    assert_eq!(gestures, automation::Mask::default());
     assert!(!p.session.as_ref().unwrap().host_clock);
-    assert_eq!(p.shared.gestures.load(Ordering::Acquire), 1);
+    assert_eq!(p.shared.gestures.load(Ordering::Acquire), one(0));
     // A completed new epoch must not leak into the old session either.
     p.shared.committed.store(expected + 2, Ordering::SeqCst);
-    assert_eq!(assert_no_alloc(|| p.live_params()).0, 0);
+    assert_eq!(
+        assert_no_alloc(|| p.live_params()),
+        automation::Mask::default()
+    );
     assert!(!p.session.as_ref().unwrap().host_clock);
     p.shared.committed.store(expected, Ordering::SeqCst);
     let state = p.shared.snapshot();
@@ -255,7 +276,7 @@ fn fresh_browser_load_does_not_restore_old_bases_into_reused_module_ids() {
         kind: "vca".into(),
         param: "gain".into(),
     };
-    let mut bank = [None; automation::SLOTS];
+    let mut bank = automation::per_slot(|_| None);
     bank[0] = automation::resolve(&old, &target);
     let mut fresh = old.clone();
     fresh
@@ -267,12 +288,14 @@ fn fresh_browser_load_does_not_restore_old_bases_into_reused_module_ids() {
     let mut engine = PatchEngine::new(&collector.handle(), &fresh, 48000.0, VOICES).unwrap();
     let mut reference = PatchEngine::new(&collector.handle(), &fresh, 48000.0, VOICES).unwrap();
     assert_no_alloc(|| {
-        automation::replace_bank(
-            &mut engine,
-            &mut bank,
-            [None; automation::SLOTS],
-            [None; automation::SLOTS],
-        )
+        // A fresh load releases the slot without restoring the old document's base.
+        let change = automation::BankChange {
+            slot: 0,
+            next: None,
+            restored: None,
+            value: None,
+        };
+        automation::apply_change(&mut engine, &mut bank, &change)
     });
     let note = MidiEvent::parse(Source::Host, &[0x90, 60, 100]).unwrap();
     engine.key_at(note, 0);
@@ -313,10 +336,18 @@ fn rejected_browser_load_keeps_previous_automation_bank() {
         .insert("base_hz".into(), 330.0);
     c.editor = PatchEditor::seed_from(&valid);
     assert!(c.pump());
-    assert!(c.lanes.iter().all(|lane| lane.target.is_none()));
+    // The old document's lanes are retired: their slots never take the new targets.
+    let old: Vec<usize> = (0..automation::SLOTS)
+        .filter(|&i| lanes[i].target.is_some())
+        .collect();
+    assert!(!old.is_empty());
+    for &i in &old {
+        assert!(c.lanes[i].target.is_none() && c.lanes[i].retired, "{i}");
+    }
     drop(c);
     p.accept_loads();
-    assert!(p.session.as_ref().unwrap().bank.iter().all(Option::is_none));
+    let bank = &p.session.as_ref().unwrap().bank;
+    assert!(old.iter().all(|&i| bank[i].is_none()));
 }
 
 #[test]
@@ -354,8 +385,8 @@ fn queued_old_banks_cannot_change_fresh_browser_document() {
             session
                 .engine
                 .drain(&mut session.rx, kabl_ui::control::QUEUE, &session.feedback);
-            while let Ok((bank, restored)) = session.banks.pop() {
-                automation::replace_bank(&mut session.engine, &mut session.bank, bank, restored);
+            while let Ok(change) = session.banks.pop() {
+                automation::apply_change(&mut session.engine, &mut session.bank, &change);
             }
             session.engine.process_block(&mut left, &mut right);
             reference.process_block(&mut expected, &mut expected_right);
@@ -369,14 +400,14 @@ fn requested_rack_value_does_not_wait_for_native_host_echo() {
     let mut p = tests::instrument();
     let native = p.shared.params.slots[0].value.unmodulated_plain_value();
     p.shared.gesture(0, 0.91);
-    let (mask, values) = assert_no_alloc(|| p.live_params());
-    assert_eq!(mask, 1);
-    assert_eq!(values[0], 0.91);
+    let mask = assert_no_alloc(|| p.live_params());
+    assert_eq!(mask, one(0));
+    assert_eq!(p.gesture_values[0], 0.91);
     assert_eq!(
         p.shared.params.slots[0].value.unmodulated_plain_value(),
         native
     );
-    assert_eq!(p.live_params().0, 0);
+    assert_eq!(p.live_params(), automation::Mask::default());
 }
 
 #[test]
@@ -384,26 +415,27 @@ fn state_load_replaces_pending_exact_values_even_if_old_mask_is_retried() {
     let mut p = tests::instrument();
     p.shared.gesture(0, 0.91);
     p.shared.flushed_values[0].store(0.92f32.to_bits(), Ordering::Relaxed);
-    p.shared.value_notify.store(1, Ordering::Release);
+    p.shared.value_notify.set(0, Ordering::Release);
     p.shared.flushed_modulation[0].store(0.5f32.to_bits(), Ordering::Relaxed);
-    p.shared.modulation_notify.store(1, Ordering::Release);
-    let gesture = p.shared.gestures.swap(0, Ordering::Acquire);
-    let value = p.shared.value_notify.swap(0, Ordering::Acquire);
-    let modulation = p.shared.modulation_notify.swap(0, Ordering::Acquire);
+    p.shared.modulation_notify.set(0, Ordering::Release);
+    let gesture = p.shared.gestures.take(Ordering::Acquire);
+    let value = p.shared.value_notify.take(Ordering::Acquire);
+    let modulation = p.shared.modulation_notify.take(Ordering::Acquire);
     let mut loaded = p.shared.snapshot();
     loaded.slot_values[0] = 0.2;
     p.shared.load(loaded).unwrap();
     // Force old audio callback's retry after main thread has completed replacement.
-    p.shared.gestures.fetch_or(gesture, Ordering::Release);
-    p.shared.value_notify.fetch_or(value, Ordering::Release);
-    p.shared
-        .modulation_notify
-        .fetch_or(modulation, Ordering::Release);
+    p.shared.gestures.or(gesture, Ordering::Release);
+    p.shared.value_notify.or(value, Ordering::Release);
+    p.shared.modulation_notify.or(modulation, Ordering::Release);
     assert_no_alloc(|| p.shared.apply_recall());
     assert_no_alloc(|| p.accept_loads());
-    assert_eq!(p.live_params().1[0], 0.2);
-    assert_eq!(p.live_flush(false).1[0], 0.2);
-    assert_eq!(p.live_flush(true).1[0], 0.0);
+    assert_eq!(p.live_params(), one(0));
+    assert_eq!(p.gesture_values[0], 0.2);
+    assert_eq!(p.live_flush(false), one(0));
+    assert_eq!(p.flushed_values[0], 0.2);
+    assert_eq!(p.live_flush(true), one(0));
+    assert_eq!(p.flushed_values[0], 0.0);
 }
 
 #[test]
@@ -454,10 +486,14 @@ fn unassignment_base_edit(saturated: bool) {
     p.accept_loads();
     let mut c = p.shared.control.lock().unwrap();
     if saturated {
-        for _ in 0..4 {
-            c.bank_dirty = true;
-            c.pump();
-        }
+        // Fill the queue with changes to an unbound slot, which change nothing.
+        let idle = automation::BankChange {
+            slot: (automation::SLOTS - 1) as u16,
+            next: None,
+            restored: None,
+            value: None,
+        };
+        while c.banks.push(idle).is_ok() {}
         assert_eq!(c.banks.slots(), 0);
     }
     for lane in &mut c.lanes {
@@ -530,7 +566,7 @@ fn recall_after_native_sync_cannot_be_overwritten_by_old_callback() {
     let mut recalled = p.shared.snapshot();
     recalled.output_gain = 0.61;
     recalled.host_clock = true;
-    recalled.slot_values = [0.37; automation::SLOTS];
+    recalled.slot_values = automation::per_slot(|_| 0.37);
     let barriers = std::sync::Barrier::new(2);
     let shared = p.shared.clone();
     std::thread::scope(|scope| {
@@ -540,7 +576,9 @@ fn recall_after_native_sync_cannot_be_overwritten_by_old_callback() {
             barriers.wait();
             assert_no_alloc(|| unsafe {
                 shared.native_ptr(0)._internal_set_normalized_value(0.2);
-                shared.native_ptr(17)._internal_set_normalized_value(0.0);
+                shared
+                    .native_ptr(HOST_CLOCK)
+                    ._internal_set_normalized_value(0.0);
                 shared.native_ptr(1)._internal_set_normalized_value(0.9);
             });
         });
@@ -552,9 +590,9 @@ fn recall_after_native_sync_cannot_be_overwritten_by_old_callback() {
     let observed = p.shared.snapshot();
     assert_eq!(observed.output_gain, 0.61);
     assert!(observed.host_clock);
-    assert_eq!(observed.slot_values, [0.37; automation::SLOTS]);
+    assert_eq!(observed.slot_values, automation::per_slot(|_| 0.37));
     assert_no_alloc(|| p.accept_loads());
-    assert_eq!(p.live_params().0, 0);
+    assert_eq!(p.live_params(), automation::Mask::default());
     assert_eq!(p.session.as_ref().unwrap().gain, 0.61);
     assert!(p.session.as_ref().unwrap().host_clock);
     assert_no_alloc(|| p.shared.apply_recall());

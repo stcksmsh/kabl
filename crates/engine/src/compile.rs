@@ -596,7 +596,11 @@ pub struct CompiledPatch {
     /// Its capacity, set at compile, is every rampable target of the graph, so any number of
     /// targets can ramp at once and a push never allocates.
     ramps: Vec<Ramp>,
-    automation: [Option<(RuntimeTarget, f32)>; 16],
+    /// The host overlay per automation lane, `AUTOMATION_SLOTS` long (allocated at compile).
+    automation: Box<[Option<(RuntimeTarget, f32)>]>,
+    /// The lanes `automation` holds a value for, so a UI set checks the bound lanes only.
+    /// Capacity `AUTOMATION_SLOTS`, set at compile: a push never allocates.
+    automated: Vec<u16>,
     /// Blocks a ramp takes (`RAMP_MS`).
     ramp_blocks: u16,
 }
@@ -2121,7 +2125,8 @@ fn compile_inner(
         param_slots,
         route_slots,
         cable_steps,
-        automation: [None; 16],
+        automation: vec![None; crate::patch_engine::AUTOMATION_SLOTS].into_boxed_slice(),
+        automated: Vec::with_capacity(crate::patch_engine::AUTOMATION_SLOTS),
         ramps: Vec::with_capacity(rampable),
         ramp_blocks: ((RAMP_MS / 1000.0 * sample_rate / BLOCK as f32).round() as u16).max(1),
     })
@@ -2140,7 +2145,9 @@ impl CompiledPatch {
         for buffer in &mut self.buffers {
             buffer.fill(0.0);
         }
-        self.automation.fill(None);
+        for slot in self.automated.drain(..) {
+            self.automation[slot as usize] = None;
+        }
         self.started = false;
         self.tap.reset_window();
         self.faces.reset_window();
@@ -2157,8 +2164,13 @@ impl CompiledPatch {
 
     /// Reapply overlays to new graphs; unchanged values must not restart smoothing ramps.
     pub fn automate(&mut self, slot: usize, target: RuntimeTarget, value: f32) {
+        // One lane per target: only this lane's cached value needs replacing, so the
+        // `AUTOMATION_SLOTS`-long scan of `set_runtime` stays off the per-change path.
         if self.automation[slot] != Some((target, value)) {
-            self.set_runtime(target, value, self.started);
+            self.set_runtime_with(target, value, self.started, false);
+            if self.automation[slot].is_none() {
+                self.automated.push(slot as u16);
+            }
             self.automation[slot] = Some((target, value));
         }
     }
@@ -2980,11 +2992,15 @@ impl CompiledPatch {
             return found;
         }
         if forget_automation {
-            for cached in &mut self.automation {
-                if cached.is_some_and(|(t, _)| t == target) {
+            let automation = &mut self.automation;
+            self.automated.retain(|&slot| {
+                let cached = &mut automation[slot as usize];
+                let forget = cached.is_some_and(|(t, _)| t == target);
+                if forget {
                     *cached = None;
                 }
-            }
+                !forget
+            });
         }
         let (on, from, to) = match target {
             RuntimeTarget::Cable { .. } => return false,

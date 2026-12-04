@@ -1,5 +1,5 @@
 //! Bounded raw host schedule. Parameter and transport changes land on next 64-frame boundary.
-use crate::automation::{Bank, SLOTS};
+use crate::automation::{Bank, Mask, SLOTS};
 use kabl_engine::{
     keyboard::{KeyEvent, MidiEvent, Source},
     patch_engine::PatchEngine,
@@ -65,10 +65,13 @@ pub struct Schedule {
     mode_changed: bool,
     values: [f32; SLOTS],
     modulation: [f32; SLOTS],
+    /// Slots whose value or target changed since the engine last heard: only these are sent
+    /// (`PatchEngine` keeps the rest).
+    dirty: Mask,
     pub dropped: u64,
 }
 impl Schedule {
-    pub fn new(values: [f32; SLOTS]) -> Self {
+    pub fn new(values: &[f32; SLOTS]) -> Self {
         Self {
             queue: [EMPTY; 4096],
             head: 0,
@@ -76,8 +79,9 @@ impl Schedule {
             anchor: None,
             host: false,
             mode_changed: false,
-            values,
+            values: *values,
             modulation: [0.0; SLOTS],
+            dirty: Mask::all(),
             dropped: 0,
         }
     }
@@ -92,6 +96,18 @@ impl Schedule {
             self.mode_changed = true;
             self.anchor = None;
         }
+    }
+    /// A slot changed target: the next block sends it. A newly assigned target starts from
+    /// the host value `value` with no modulation; `None` keeps the slot's host value.
+    pub fn assign(&mut self, slot: usize, value: Option<f32>) {
+        if slot >= SLOTS {
+            return;
+        }
+        if let Some(value) = value.filter(|v| v.is_finite()) {
+            self.values[slot] = value.clamp(0.0, 1.0);
+            self.modulation[slot] = 0.0;
+        }
+        self.dirty.set(slot);
     }
     pub fn push(&mut self, time: u64, event: Event) {
         if self.len == self.queue.len() {
@@ -128,6 +144,7 @@ impl Schedule {
                     } else {
                         self.values[slot] = value.clamp(0.0, 1.0);
                     }
+                    self.dirty.set(slot);
                 }
                 Event::Position(position) => {
                     if self.host {
@@ -168,8 +185,8 @@ impl Schedule {
             None
         };
         engine.host_clock(position);
-        for (i, resolved) in bank.iter().enumerate() {
-            if let Some(r) = resolved {
+        for i in std::mem::take(&mut self.dirty).ones() {
+            if let Some(r) = bank[i] {
                 let normalized = (self.values[i] + self.modulation[i]).clamp(0.0, 1.0);
                 engine.automate(i, r.target, r.param.from_norm(normalized));
             }
