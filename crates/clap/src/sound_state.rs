@@ -15,6 +15,8 @@ const MAX_TARGET_KIND: usize = 64;
 /// The longest param key a module may hold, and so a lane target may name. A code module
 /// may declare a longer param name: it gets no slot (`automation::candidates`).
 pub(crate) const MAX_TARGET_PARAM: usize = 128;
+// A control's custom DAW name is held to the same cap as the param name a slot may carry.
+const _: () = assert!(kabl_ui::daw_name::MAX == MAX_TARGET_PARAM);
 pub const MAX_STATE_BYTES: usize = 2 * 1024 * 1024 + ENVELOPE_BYTES + 2 * MAX_CODE_BYTES;
 const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024 - 1024;
 #[derive(Debug, Serialize, Deserialize)]

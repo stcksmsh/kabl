@@ -1088,20 +1088,33 @@ pub(crate) fn face_menu(
         egui::Sense::hover(),
     );
     let open = resp.contains_pointer() && ui.input(|i| i.pointer.secondary_clicked());
+    if open {
+        ui_state.daw_rename = None;
+    }
+    let renamable = (editor.state().modules.get(&leaf))
+        .and_then(|m| registry::info_for(&m.kind))
+        .and_then(|i| Some((i.kind, i.params.iter().find(|p| p.name == param)?)))
+        .is_some_and(|(kind, p)| crate::daw_name::renamable(kind, p));
     let st = ui_state.style.clone();
-    egui::Popup::menu(&resp)
+    let shown = egui::Popup::menu(&resp)
         .open_memory(open.then_some(egui::SetOpenCommand::Bool(true)))
         .at_pointer_fixed()
         .frame(crate::kit::popover_frame(&st))
-        .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+        // The rename field takes clicks, so the menu closes itself after the other items.
+        .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
         .width(220.0)
         .show(|ui| {
             let mut on = is_pinned(editor.state(), leaf, param);
             let r = crate::kit::toggle(ui, &st, &mut on, "Pin to Perform");
             ui_state.record("menu:face-pin".into(), r.rect);
+            if renamable {
+                crate::kit::menu_rule(ui, &st);
+                crate::daw_name::items(editor, ui_state, ui, leaf, param);
+            }
             if !r.clicked() {
                 return;
             }
+            ui.close();
             if is_pinned(editor.state(), leaf, param) {
                 toggle_pin(editor, leaf, param);
                 return;
@@ -1129,6 +1142,10 @@ pub(crate) fn face_menu(
             ui_state.perform_open = true;
             ui_state.pin_reveal = Some((leaf, param.to_string()));
         });
+    let typing = (ui_state.daw_rename.as_ref()).is_some_and(|r| r.0 == leaf && r.1 == param);
+    if shown.is_none() && typing {
+        ui_state.daw_rename = None;
+    }
 }
 
 /// Renames a pin (empty = back to the control's own name). One undo step, no audio rebuild.

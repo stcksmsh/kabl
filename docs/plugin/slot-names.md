@@ -4,7 +4,11 @@ The plugin offers 1024 host-automatable slots. Slots 1 to 16 keep the parameter 
 
 ## Names
 
-A bound slot is named after its target, `Slot 3: Ladder #4 Cutoff` (module as the drawer titles it, then the param's label), and an unbound slot is `Slot 3`. When a binding changes, the plugin renames the slot and asks the host to rescan parameter info (`clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)`; the VST3 build relies on clap-wrapper relaying that as a title change, which has not been checked in a VST3 host). Names longer than CLAP's 256-byte buffer are cut on a character boundary.
+A bound slot is named after its target, `Slot 3: Ladder #4 Cutoff` (module as the drawer titles it, then the param's label), and an unbound slot is `Slot 3`. When a binding changes, the plugin renames the slot and asks the host to rescan parameter info (`clap_host_params.rescan(CLAP_PARAM_RESCAN_INFO)`; the VST3 build relays it as a title change, and REAPER 7.86 shows the new name at once). Names longer than CLAP's 256-byte buffer are cut on a character boundary.
+
+### Custom names
+
+Right-click a control and choose "Rename for DAW…" to give it a short name of at most 128 bytes. The host then shows its slot as `Slot 3: Bass cut`. The name belongs to the control, not to the slot: it is saved with the patch (the module label `daw.<param>`), follows the control's slot, goes away with its module, and is one undo step. Renaming never changes a binding. An empty name gives back the automatic one. When two shown slots have the same custom name, the later ones read `Bass cut (2)`, `Bass cut (3)` in the host only; kabl shows the name as typed, in the control drawer ("DAW name: …") and in "Automation slots". A control whose category is off keeps its name and shows it again when the category is turned back on.
 
 ## Exposed to DAW
 

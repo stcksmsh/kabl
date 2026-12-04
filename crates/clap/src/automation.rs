@@ -378,18 +378,43 @@ pub fn slot_name(i: usize, target: Option<&Target>) -> String {
         .map_or_else(|| t.param.clone(), kabl_ui::routing::param_label);
     format!("Slot {}: {module} #{} {param}", i + 1, t.module)
 }
+/// The host's name for slot `i` (0-based) with `custom`, the control's own name ("Rename for
+/// DAW…"): `Slot 3: Bass cut`, or the automatic [`slot_name`] when there is none.
+pub fn host_name(i: usize, target: Option<&Target>, custom: Option<&str>) -> String {
+    match custom.filter(|c| !c.is_empty() && target.is_some()) {
+        Some(c) => format!("Slot {}: {c}", i + 1),
+        None => slot_name(i, target),
+    }
+}
+/// The custom names of the lanes' targets as the host shows them: a name an earlier shown
+/// slot already has gets ` (2)`, ` (3)`… Hidden slots get none.
+pub fn custom_names(patch: &PatchState, lanes: &Lanes, hidden: Mask) -> PerSlot<Option<String>> {
+    let mut seen = std::collections::HashMap::<&str, usize>::new();
+    per_slot(|i| {
+        let t = lanes[i].target.as_ref().filter(|_| !hidden.has(i))?;
+        let name = kabl_ui::daw_name::name(patch, t.module, &t.param)?;
+        let n = seen.entry(name).or_default();
+        *n += 1;
+        Some(match *n {
+            1 => name.to_string(),
+            n => format!("{name} ({n})"),
+        })
+    })
+}
 /// The slot names the host sees: a bound slot is named after its target, an unbound one is
 /// `Slot N` (docs/plugin/slot-names.md).
 pub struct SlotNames {
-    /// The targets and hidden slots the host was last told about; `get_info` reads these.
-    targets: Mutex<(PerSlot<Option<Target>>, Mask)>,
+    /// The targets, custom names and hidden slots the host was last told about; `get_info`
+    /// reads these.
+    targets: Mutex<Published>,
     /// A name changed: the next main-thread callback asks the host to rescan param info.
     pub changed: AtomicBool,
 }
+type Published = (PerSlot<Option<Target>>, PerSlot<Option<String>>, Mask);
 impl Default for SlotNames {
     fn default() -> Self {
         Self {
-            targets: Mutex::new((per_slot(|_| None), Mask::all())),
+            targets: Mutex::new((per_slot(|_| None), per_slot(|_| None), Mask::all())),
             changed: AtomicBool::new(false),
         }
     }
@@ -398,9 +423,10 @@ impl SlotNames {
     /// Publishes the lanes' targets and hidden slots when they changed. True when the host
     /// must be asked for a main-thread callback to rescan parameter info (a name and the
     /// hidden flag both change under `CLAP_PARAM_RESCAN_INFO`).
-    pub fn sync(&self, lanes: &Lanes, hidden: Mask) -> bool {
+    pub fn sync(&self, lanes: &Lanes, custom: &PerSlot<Option<String>>, hidden: Mask) -> bool {
         let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
-        if named.1 == hidden
+        if named.2 == hidden
+            && named.1 == *custom
             && named
                 .0
                 .iter()
@@ -412,7 +438,8 @@ impl SlotNames {
         for (n, l) in named.0.iter_mut().zip(lanes.iter()) {
             n.clone_from(&l.target);
         }
-        named.1 = hidden;
+        named.1.clone_from(custom);
+        named.2 = hidden;
         self.changed.store(true, Ordering::Release);
         true
     }
@@ -424,19 +451,20 @@ impl SlotNames {
         names.changed.store(false, Ordering::Relaxed);
         names
     }
-    /// [`sync`](Self::sync) with the hidden slots of `lanes` under `expose`.
+    /// [`sync`](Self::sync) with the custom names and hidden slots of `lanes` under `expose`.
     pub fn sync_all(&self, patch: &PatchState, lanes: &Lanes, expose: &Expose) -> bool {
-        self.sync(lanes, hidden(patch, lanes, expose))
+        let hidden = hidden(patch, lanes, expose);
+        self.sync(lanes, &custom_names(patch, lanes, hidden), hidden)
     }
     pub fn name(&self, slot: usize) -> String {
-        let target = self.targets.lock().unwrap_or_else(|e| e.into_inner()).0[slot].clone();
-        slot_name(slot, target.as_ref())
+        let named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
+        host_name(slot, named.0[slot].as_ref(), named.1[slot].as_deref())
     }
     pub fn hidden(&self, slot: usize) -> bool {
         self.targets
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .1
+            .2
             .has(slot)
     }
 }

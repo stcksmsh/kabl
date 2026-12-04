@@ -842,7 +842,10 @@ impl NiceEguiApp for RackApp {
                                 },
                                 |t| {
                                     let note = if hidden.has(i) { " (hidden)" } else { "" };
-                                    format!("{} #{} · {}{note}", t.kind, t.module, t.param)
+                                    let named =
+                                        kabl_ui::daw_name::name(c.editor.state(), t.module, &t.param)
+                                            .map_or(String::new(), |n| format!(" “{n}”"));
+                                    format!("{} #{} · {}{named}{note}", t.kind, t.module, t.param)
                                 },
                             );
                             ui.horizontal(|ui| {
@@ -2224,6 +2227,8 @@ mod tests {
 
 #[cfg(test)]
 mod code_tests;
+#[cfg(test)]
+mod daw_name_tests;
 #[cfg(test)]
 mod editor_tests;
 #[cfg(test)]

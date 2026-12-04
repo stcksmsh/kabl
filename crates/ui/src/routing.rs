@@ -1809,6 +1809,7 @@ pub(crate) fn drawer(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut 
     if std::mem::take(&mut ui_state.explain.scroll_to_routes) {
         ui.scroll_to_rect(head.response.rect, Some(egui::Align::TOP));
     }
+    crate::daw_name::drawer_line(editor.state(), ui_state, ui, id, &pname);
     crate::drawer::not_exposed(ui_state, ui, st, id, &pname);
     if ui_state.explain.help {
         if let Some(h) = crate::help::param_help(&kind, param.name) {
