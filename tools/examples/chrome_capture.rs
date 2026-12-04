@@ -1994,7 +1994,7 @@ impl eframe::App for App {
             // Glue Bus sits two rack rows down, under the bass voice (`scene::GLUE`): bring its
             // card to where the other faces' cards are.
             if glue {
-                self.ui.pan = egui::vec2(-1074.0, -740.0);
+                self.ui.pan = egui::vec2(-704.0, -740.0);
             }
         }
         // "patch-face": composite KABL_CAPTURE_FACE of the loaded patch, opened, its whole card

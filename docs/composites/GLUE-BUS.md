@@ -108,9 +108,9 @@ the bass ducks under the kick; `glue-bus-no-duck.wav` is the same with Duck In o
 own loop at 120 BPM is `drum-kit.wav`. The
 captures are the `chrome_capture` scenes `glue-bus-rack`, `glue-bus-face` and
 `glue-bus-design`: wired as the demo is. Drum Kit's Kick is on Duck In and its Out goes dry to a
-mixer; an Analog Voice bass, played by a midi.in in a row under the bus, goes through In; the
-bus's Out is the mixer's other input, and the mixer feeds the output. The scene panics if Drum
-Kit is ever wired into In.
+mixer; an Analog Voice bass, played by a midi.in beside it in the top row, goes through In two
+rows down; the bus's Out is the mixer's other input, and the mixer feeds the output. The scene
+panics if Drum Kit is ever wired into In.
 
 ## Tests
 

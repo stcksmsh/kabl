@@ -17,7 +17,12 @@ pub(crate) fn factory_patch(name: &str) -> PatchEditor {
     let source = if voice {
         e.add_module("midi.in", kabl_core::Vec2 { x: 24.0, y: 20.0 })
     } else {
-        let clock = e.add_module("clock", kabl_core::Vec2 { x: 24.0, y: 20.0 });
+        let pos = if name == "glue-bus" {
+            GLUE.clock
+        } else {
+            kabl_core::Vec2 { x: 24.0, y: 20.0 }
+        };
+        let clock = e.add_module("clock", pos);
         e.set_param(clock, "bpm", 120.0);
         clock
     };
@@ -115,6 +120,7 @@ pub(crate) fn factory_patch(name: &str) -> PatchEditor {
 
 /// Where the Glue Bus scene puts each card, in world points.
 struct GlueLayout {
+    clock: kabl_core::Vec2,
     kit: kabl_core::Vec2,
     voice: kabl_core::Vec2,
     keys: kabl_core::Vec2,
@@ -126,16 +132,22 @@ struct GlueLayout {
 /// A cable hangs from both ends, so it always reaches a jack from below; Glue Bus's jacks sit
 /// at the top of its face, over its displays and knobs. Each cable into the bus is therefore
 /// long and falls steeply: Drum Kit (Kick) and the bass voice (Out) share the top row and the
-/// bus is two rows down, under the voice, with only the mixer in the row between. Kick comes from the
-/// far left so it dips between Trim's display and Duck In's label; the voice's Out sits just
-/// right of In. The bus's Out climbs to a mixer far to the right of it, so its dip clears the
-/// Duck display. Positions found by sampling the cable curve (`cable_look::points`) against the
-/// face's labels, displays and knobs; moving any of them can lay a cable across the face.
+/// bus is two rows down, under the voice. Kick comes from the far left so it dips between the
+/// Drive display and Duck In's label; the voice's Out sits just right of In. The bus's Out has to
+/// leave the face sideways over the Duck display, which takes a long, flat cable: it climbs to a
+/// mixer at the top row's right end. The clock and the output sit in the bus's row, left and right
+/// of it, so the whole rack fits a 1180-point window at the smallest zoom. Positions found by
+/// sampling the cable curve (`cable_look::points`) against the face's labels, displays and knobs;
+/// moving any of them can lay a cable across the face.
 const GLUE: GlueLayout = GlueLayout {
-    kit: kabl_core::Vec2 { x: 294.0, y: 20.0 },
-    voice: kabl_core::Vec2 { x: 1254.0, y: 20.0 },
-    keys: kabl_core::Vec2 { x: 2124.0, y: 20.0 },
-    bus: kabl_core::Vec2 { x: 1284.0, y: 760.0 },
-    mixer: kabl_core::Vec2 { x: 2604.0, y: 390.0 },
-    out: kabl_core::Vec2 { x: 2340.0, y: 20.0 },
+    clock: kabl_core::Vec2 { x: 420.0, y: 760.0 },
+    kit: kabl_core::Vec2 { x: 24.0, y: 20.0 },
+    voice: kabl_core::Vec2 { x: 884.0, y: 20.0 },
+    keys: kabl_core::Vec2 { x: 1744.0, y: 20.0 },
+    bus: kabl_core::Vec2 { x: 914.0, y: 760.0 },
+    mixer: kabl_core::Vec2 { x: 2012.0, y: 20.0 },
+    out: kabl_core::Vec2 {
+        x: 2100.0,
+        y: 760.0,
+    },
 };
