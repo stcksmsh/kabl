@@ -29,6 +29,10 @@ A state saved before this setting existed loads with the same 16 bindings, and e
 
 ## Hidden slots
 
-Slots that have no control, or whose category is off, carry `CLAP_PARAM_IS_HIDDEN`. Whenever that changes, the plugin asks the host to rescan parameter info. REAPER 7.86 still counts hidden slots (`TrackFX_GetNumParams` reports all 1029 parameters) and still lists them; it shows them greyed out.
+Slots that have no control, or whose category is off, carry `CLAP_PARAM_IS_HIDDEN`. Whenever that changes, the plugin asks the host to rescan parameter info. The slots are one flat list with no submenu. In REAPER 7.86:
+
+- the generic FX parameter view ("UI" button) leaves hidden slots out;
+- the "Show track envelope" menu still lists every hidden slot, greyed out, in slot order; slots fill from the lowest number, so the bound ones sit near the top and the rest needs scrolling;
+- `TrackFX_GetNumParams` still counts all 1029 parameters.
 
 "Free hidden slots…" makes every hidden slot never-used again, so the controls with no slot can take them. Host automation on a freed slot will then move a different control, so the button first shows a warning and acts only after a second click.
