@@ -28,7 +28,7 @@ use clap_sys::{
         },
         params::{
             clap_host_params, clap_param_info, clap_plugin_params, CLAP_EXT_PARAMS,
-            CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_VALUES,
+            CLAP_PARAM_IS_HIDDEN, CLAP_PARAM_RESCAN_INFO, CLAP_PARAM_RESCAN_VALUES,
         },
         render::{clap_plugin_render, clap_plugin_render_mode, CLAP_EXT_RENDER},
         state::{clap_host_state, clap_plugin_state, CLAP_EXT_STATE},
@@ -69,11 +69,14 @@ struct Outer {
     bridge: Bridge,
     process: unsafe extern "C" fn(*const clap_plugin, *const clap_process) -> clap_process_status,
     midi: UnsafeCell<rtrb::Producer<(u32, [u8; 3])>>,
-    param_ids: [u32; 18],
+    /// Parameter IDs by index: gain, the slots, host clock.
+    param_ids: Box<[u32]>,
+    /// `(id, index)`, sorted by ID, for lookups on the audio thread.
+    by_id: Box<[(u32, u32)]>,
     events: UnsafeCell<rtrb::Producer<(u32, crate::schedule::Event)>>,
     start: unsafe extern "C" fn(*const clap_plugin) -> bool,
     reset: unsafe extern "C" fn(*const clap_plugin),
-    cc_open: UnsafeCell<u32>,
+    cc_open: UnsafeCell<crate::automation::Mask>,
     params: clap_plugin_params,
     get_info: unsafe extern "C" fn(*const clap_plugin, u32, *mut clap_param_info) -> bool,
     flush: unsafe extern "C" fn(
@@ -81,6 +84,21 @@ struct Outer {
         *const clap_input_events,
         *const clap_output_events,
     ),
+}
+impl Outer {
+    /// The parameter index of `id`: a binary search, no allocation.
+    fn index(&self, id: u32) -> Option<usize> {
+        self.by_id
+            .binary_search_by_key(&id, |&(id, _)| id)
+            .ok()
+            .map(|i| self.by_id[i].1 as usize)
+    }
+    /// The slot of a slot parameter's `id`.
+    fn slot(&self, id: u32) -> Option<usize> {
+        self.index(id)
+            .filter(|i| (1..=crate::automation::SLOTS).contains(i))
+            .map(|i| i - 1)
+    }
 }
 static DESCRIPTOR: OnceLock<PluginDescriptor> = OnceLock::new();
 fn bridge<'a>(plugin: *const clap_plugin) -> Option<&'a Bridge> {
@@ -136,13 +154,19 @@ unsafe extern "C" fn create(
     if !unsafe { parameters.get_info.expect("gain info")(&original, 0, &mut gain) } {
         return ptr::null();
     }
-    let mut param_ids = [u32::MAX; 18];
+    let mut param_ids = vec![u32::MAX; crate::PARAMS].into_boxed_slice();
     for (index, id) in param_ids.iter_mut().enumerate() {
         let mut info: clap_param_info = unsafe { std::mem::zeroed() };
         if unsafe { parameters.get_info.unwrap()(&original, index as u32, &mut info) } {
             *id = info.id;
         }
     }
+    let mut by_id: Box<[(u32, u32)]> = param_ids
+        .iter()
+        .enumerate()
+        .map(|(index, &id)| (id, index as u32))
+        .collect();
+    by_id.sort_unstable();
     let mut bounded_params = *parameters;
     bounded_params.flush = Some(flush_bridge);
     bounded_params.get_value = Some(get_value_bridge);
@@ -160,10 +184,11 @@ unsafe extern "C" fn create(
         process,
         midi: UnsafeCell::new(midi),
         param_ids,
+        by_id,
         events: UnsafeCell::new(events),
         start: original.start_processing.expect("start processing"),
         reset: original.reset.expect("reset"),
-        cc_open: UnsafeCell::new(0),
+        cc_open: UnsafeCell::new(Default::default()),
         params: bounded_params,
         get_info: parameters.get_info.expect("parameter info"),
         flush: parameters.flush.expect("parameter flush"),
@@ -220,17 +245,15 @@ unsafe extern "C" fn get_value_bridge(
     let Some(value) = (unsafe { value.as_mut() }) else {
         return false;
     };
-    let Some(index) = outer
-        .param_ids
-        .iter()
-        .position(|&candidate| candidate == id)
-    else {
+    let Some(index) = outer.index(id) else {
         return false;
     };
     *value = outer.bridge.shared.native_value(index, true) as f64;
     true
 }
-// Slots (indices 1..=16) take their name from `SlotNames`; everything else is the wrapper's.
+// Slots (indices 1..=SLOTS) take their name and hidden flag from `SlotNames`; everything else
+// is the wrapper's. Hidden is a `CLAP_PARAM_RESCAN_INFO` change (`on_main_bridge`), so the
+// flags that would need a restart (read-only and the like) stay as they are.
 unsafe extern "C" fn get_info_bridge(
     plugin: *const clap_plugin,
     index: u32,
@@ -246,6 +269,9 @@ unsafe extern "C" fn get_info_bridge(
     if (1..=super::automation::SLOTS).contains(&slot) {
         let name = outer.bridge.shared.slot_names.name(slot - 1);
         let info = unsafe { &mut *info };
+        if outer.bridge.shared.slot_names.hidden(slot - 1) {
+            info.flags |= CLAP_PARAM_IS_HIDDEN;
+        }
         info.name.fill(0);
         // Keep the terminating NUL and cut on a character boundary.
         let mut end = name.len().min(info.name.len() - 1);
@@ -363,7 +389,7 @@ unsafe extern "C" fn flush_bridge(
                 };
                 if header.space_id == CLAP_CORE_EVENT_SPACE_ID && header.size as usize >= bytes {
                     let id = unsafe { (*event.cast::<clap_event_param_value>()).param_id };
-                    if outer.param_ids.contains(&id) {
+                    if outer.index(id).is_some() {
                         unsafe { parameters.push(event) };
                     }
                 }
@@ -376,10 +402,7 @@ unsafe extern "C" fn flush_bridge(
     }
     for &event in &parameters.events[..parameters.len] {
         let id = unsafe { (*event.cast::<clap_event_param_value>()).param_id };
-        if let Some(slot) = outer.param_ids[1..17]
-            .iter()
-            .position(|&candidate| candidate == id)
-        {
+        if let Some(slot) = outer.slot(id) {
             if unsafe { (*event).type_ == CLAP_EVENT_PARAM_VALUE } {
                 let value = unsafe { (*event.cast::<clap_event_param_value>()).value as f32 };
                 if value.is_finite() {
@@ -389,7 +412,7 @@ unsafe extern "C" fn flush_bridge(
                     );
                     shared
                         .value_notify
-                        .fetch_or(1 << slot, std::sync::atomic::Ordering::Release);
+                        .set(slot, std::sync::atomic::Ordering::Release);
                 }
             } else {
                 let value = unsafe { (*event.cast::<clap_event_param_mod>()).amount as f32 };
@@ -398,7 +421,7 @@ unsafe extern "C" fn flush_bridge(
                         .store(value.to_bits(), std::sync::atomic::Ordering::Relaxed);
                     shared
                         .modulation_notify
-                        .fetch_or(1 << slot, std::sync::atomic::Ordering::Release);
+                        .set(slot, std::sync::atomic::Ordering::Release);
                 }
             }
         }
@@ -487,7 +510,7 @@ unsafe extern "C" fn process_bridge(
                             } else {
                                 unsafe { (*event.cast::<clap_event_param_mod>()).param_id }
                             };
-                            if outer.param_ids.contains(&id) {
+                            if outer.index(id).is_some() {
                                 unsafe {
                                     parameters.push(event);
                                 }
@@ -517,10 +540,7 @@ unsafe extern "C" fn process_bridge(
         .store(overflow, std::sync::atomic::Ordering::Relaxed);
     for &event in &parameters.events[..parameters.len] {
         let id = unsafe { (*event.cast::<clap_event_param_value>()).param_id };
-        if let Some(slot) = outer.param_ids[1..17]
-            .iter()
-            .position(|&candidate| candidate == id)
-        {
+        if let Some(slot) = outer.slot(id) {
             let modulation = unsafe { (*event).type_ == CLAP_EVENT_PARAM_MOD };
             let value = if modulation {
                 unsafe { (*event.cast::<clap_event_param_mod>()).amount }
@@ -547,27 +567,21 @@ unsafe extern "C" fn process_bridge(
     );
     // Mapped physical/virtual CC gestures record with the editor closed. UI gestures already
     // go through the framework setter. Failed output pushes retain their notification.
-    let notifications = shared
-        .cc_notify
-        .swap(0, std::sync::atomic::Ordering::Acquire);
+    let notifications = shared.cc_notify.take(std::sync::atomic::Ordering::Acquire);
     let mut remaining = notifications;
-    let pending = notifications | unsafe { *outer.cc_open.get() };
+    let pending = notifications.or(unsafe { *outer.cc_open.get() });
     if let Some(output) = unsafe { input.out_events.as_ref() } {
         if let Some(push) = output.try_push {
-            for i in 0..crate::automation::SLOTS {
-                if pending & (1 << i) == 0 {
-                    continue;
-                }
-                let bit = 1 << i;
+            for i in pending.ones() {
                 let epoch = shared.committed.load(std::sync::atomic::Ordering::SeqCst);
                 let event_epoch = shared.cc_epochs[i].load(std::sync::atomic::Ordering::Acquire);
                 let stale = event_epoch != epoch || !epoch.is_multiple_of(2);
                 if stale {
-                    remaining &= !bit;
-                    if unsafe { *outer.cc_open.get() } & bit == 0 {
+                    remaining.clear(i);
+                    if !unsafe { &*outer.cc_open.get() }.has(i) {
                         continue;
                     }
-                } else if notifications & bit != 0
+                } else if notifications.has(i)
                     && epoch
                         != shared
                             .native_epoch
@@ -580,7 +594,7 @@ unsafe extern "C" fn process_bridge(
                 if !stale && shared.committed.load(std::sync::atomic::Ordering::SeqCst) != epoch {
                     continue;
                 }
-                let send_value = !stale && notifications & bit != 0;
+                let send_value = !stale && notifications.has(i);
                 if send_value {
                     unsafe {
                         shared
@@ -613,25 +627,23 @@ unsafe extern "C" fn process_bridge(
                     value: exact as f64,
                 };
                 let open = unsafe { &mut *outer.cc_open.get() };
-                let began = *open & bit != 0 || unsafe { push(output, &gesture.header) };
+                let began = open.has(i) || unsafe { push(output, &gesture.header) };
                 if began {
-                    *open |= bit;
+                    open.set(i);
                 }
                 let accepted = began && (!send_value || unsafe { push(output, &value.header) });
                 gesture.header.type_ = CLAP_EVENT_PARAM_GESTURE_END;
                 let ended = accepted && unsafe { push(output, &gesture.header) };
                 if ended {
-                    *open &= !bit;
-                }
-                if ended {
-                    remaining &= !bit;
+                    open.clear(i);
+                    remaining.clear(i);
                 }
             }
         }
     }
     shared
         .cc_notify
-        .fetch_or(remaining, std::sync::atomic::Ordering::Release);
+        .or(remaining, std::sync::atomic::Ordering::Release);
     let filtered = clap_input_events {
         ctx: (&mut parameters as *mut ParamEvents).cast(),
         size: Some(filtered_size),
@@ -866,6 +878,14 @@ mod tests {
     use clap_sys::audio_buffer::clap_audio_buffer;
     use clap_sys::ext::params::{clap_param_info, clap_plugin_params};
     use std::sync::atomic::Ordering;
+    /// Slot 1 alone, or no slot.
+    fn first(on: bool) -> crate::automation::Mask {
+        let mut mask = crate::automation::Mask::default();
+        if on {
+            mask.set(0);
+        }
+        mask
+    }
 
     struct OutputProbe {
         reject: u16,
@@ -996,7 +1016,7 @@ mod tests {
                 .cast::<clap_plugin_params>());
             let mut info: clap_param_info = std::mem::zeroed();
             assert!(params.get_info.unwrap()(plugin, 0, &mut info));
-            assert_eq!(params.count.unwrap()(plugin), 18);
+            assert_eq!(params.count.unwrap()(plugin), crate::PARAMS as u32);
             let mut value = 0.0;
             assert!(params.get_value.unwrap()(plugin, info.id, &mut value));
             assert_eq!(value, 1.0);
@@ -1139,7 +1159,8 @@ mod tests {
             probe.values = 0;
             probe.ends = 0;
             shared.cc_epochs[0].store(shared.committed.load(Ordering::Acquire), Ordering::Release);
-            shared.cc_notify.store(1, Ordering::Release);
+            shared.cc_notify.clear_all(Ordering::Release);
+            shared.cc_notify.or(first(true), Ordering::Release);
             for rejected in [
                 CLAP_EVENT_PARAM_GESTURE_BEGIN,
                 CLAP_EVENT_PARAM_VALUE,
@@ -1152,7 +1173,7 @@ mod tests {
                 });
                 assert_eq!(
                     shared.cc_notify.load(Ordering::Acquire),
-                    u32::from(rejected != u16::MAX)
+                    first(rejected != u16::MAX)
                 );
             }
             assert_eq!(probe.begins, 1);
@@ -1165,7 +1186,8 @@ mod tests {
                 ends: 0,
             };
             shared.cc_epochs[0].store(shared.committed.load(Ordering::Acquire), Ordering::Release);
-            shared.cc_notify.store(1, Ordering::Release);
+            shared.cc_notify.clear_all(Ordering::Release);
+            shared.cc_notify.or(first(true), Ordering::Release);
             assert_no_alloc(|| {
                 p.process.unwrap()(plugin, &process);
             });
@@ -1174,7 +1196,7 @@ mod tests {
             shared.load(recalled).unwrap();
             // Old callback can retry its consumed mask after publication. Epoch retires its
             // value, but the already accepted Begin must still receive exactly one End.
-            shared.cc_notify.fetch_or(1, Ordering::Release);
+            shared.cc_notify.or(first(true), Ordering::Release);
             probe.reject = u16::MAX;
             assert_no_alloc(|| {
                 p.process.unwrap()(plugin, &process);

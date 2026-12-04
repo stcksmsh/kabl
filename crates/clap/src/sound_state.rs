@@ -6,7 +6,9 @@ use serde::{Deserialize, Serialize};
 // Keep the D07 patch bound unchanged; reserve bounded space for the new envelope.
 /// Embedded custom-module code (binary, before hex): every blob, reference and kept setting.
 pub const MAX_CODE_BYTES: usize = 8 * 1024 * 1024;
-pub const MAX_STATE_BYTES: usize = 2 * 1024 * 1024 + 8192 + 2 * MAX_CODE_BYTES;
+/// Room for the envelope beside the patch: up to `SLOTS` lanes with their values.
+const ENVELOPE_BYTES: usize = 256 * 1024;
+pub const MAX_STATE_BYTES: usize = 2 * 1024 * 1024 + ENVELOPE_BYTES + 2 * MAX_CODE_BYTES;
 const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024 - 1024;
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -14,10 +16,20 @@ pub struct SoundState {
     pub version: u32,
     pub patch: PatchState,
     pub output_gain: f32,
-    #[serde(default)]
-    pub lanes: [crate::automation::Lane; crate::automation::SLOTS],
-    #[serde(default)]
-    pub slot_values: [f32; crate::automation::SLOTS],
+    #[serde(
+        default = "crate::automation::per_slot_serde::empty",
+        with = "crate::automation::per_slot_serde"
+    )]
+    pub lanes: crate::automation::Lanes,
+    #[serde(
+        default = "crate::automation::per_slot_serde::empty",
+        with = "crate::automation::per_slot_serde"
+    )]
+    pub slot_values: crate::automation::PerSlot<f32>,
+    /// Which target categories fill slots and are shown to the host. Absent in states from
+    /// before the setting: loading derives it from the lanes (`Expose::covering`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub expose: Option<crate::automation::Expose>,
     #[serde(default)]
     pub host_clock: bool,
     /// Version 6: the custom-module code the patch uses and its module settings, as the
@@ -97,6 +109,7 @@ impl SoundState {
         if self.code.is_some() && self.version < 6 {
             return Err("Code state requires version 6".into());
         }
+        let mut seen = std::collections::HashSet::new();
         for (i, lane) in self.lanes.iter().enumerate() {
             if !self.slot_values[i].is_finite() || !(0.0..=1.0).contains(&self.slot_values[i]) {
                 return Err("Invalid automation value".into());
@@ -104,9 +117,7 @@ impl SoundState {
             if let Some(target) = &lane.target {
                 if lane.retired
                     || crate::automation::resolve(&self.patch, target).is_none()
-                    || self.lanes[..i]
-                        .iter()
-                        .any(|l| l.target.as_ref() == Some(target))
+                    || !seen.insert((target.module, &target.param))
                 {
                     return Err("Invalid automation mapping".into());
                 }
@@ -207,8 +218,9 @@ mod table_tests {
             version,
             patch,
             output_gain: 0.5,
-            lanes: Default::default(),
-            slot_values: [0.; crate::automation::SLOTS],
+            lanes: crate::automation::per_slot_serde::empty(),
+            slot_values: crate::automation::per_slot(|_| 0.),
+            expose: Default::default(),
             host_clock: false,
             code: None,
         }
@@ -305,8 +317,9 @@ mod panel_tests {
             version: 5,
             patch: e.state().clone(),
             output_gain: 0.4,
-            lanes: Default::default(),
-            slot_values: [0.; crate::automation::SLOTS],
+            lanes: crate::automation::per_slot_serde::empty(),
+            slot_values: crate::automation::per_slot(|_| 0.),
+            expose: Default::default(),
             host_clock: false,
             code: None,
         };

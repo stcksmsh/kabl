@@ -3,9 +3,259 @@ use kabl_core::PatchState;
 use kabl_engine::runtime::{param_class, ParamClass, RuntimeTarget};
 use kabl_modules::{registry, ParamInfo, Taper};
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
-pub const SLOTS: usize = 16;
+/// Slot parameters the plugin declares. Slot `i` has the parameter ID of `slot_{i + 1}`, so
+/// the IDs of the first sixteen are those of the 16-slot builds.
+pub const SLOTS: usize = kabl_engine::patch_engine::AUTOMATION_SLOTS;
+/// One value per slot, on the heap: `SLOTS` lanes are too large to move on a host's stack.
+pub type PerSlot<T> = Box<[T; SLOTS]>;
+pub fn per_slot<T>(f: impl FnMut(usize) -> T) -> PerSlot<T> {
+    let all: Box<[T]> = (0..SLOTS).map(f).collect();
+    all.try_into().ok().expect("SLOTS values")
+}
+/// A [`PerSlot`] in a saved state: its trailing default entries are left out, and a shorter
+/// list (a 16-slot build's) loads padded with defaults.
+pub mod per_slot_serde {
+    use super::{PerSlot, SLOTS};
+    use serde::{de::Error, Deserialize, Deserializer, Serialize, Serializer};
+    pub fn serialize<S: Serializer, T: Serialize + Default + PartialEq>(
+        v: &PerSlot<T>,
+        s: S,
+    ) -> Result<S::Ok, S::Error> {
+        let empty = T::default();
+        let len = v.iter().rposition(|x| *x != empty).map_or(0, |i| i + 1);
+        s.collect_seq(&v[..len])
+    }
+    pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de> + Default>(
+        d: D,
+    ) -> Result<PerSlot<T>, D::Error> {
+        let mut v = Vec::<T>::deserialize(d)?;
+        if v.len() > SLOTS {
+            return Err(D::Error::custom(
+                "More automation slots than this build has",
+            ));
+        }
+        v.resize_with(SLOTS, T::default);
+        Ok(v.into_boxed_slice()
+            .try_into()
+            .ok()
+            .expect("padded to SLOTS"))
+    }
+    pub fn empty<T: Default>() -> PerSlot<T> {
+        super::per_slot(|_| T::default())
+    }
+}
+
+/// The slots a state saved before "Exposed to DAW" has.
+pub const LEGACY_SLOTS: usize = 16;
+const WORDS: usize = SLOTS / 64;
+/// A set of slots, one bit each.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Debug)]
+pub struct Mask(pub [u64; WORDS]);
+impl Mask {
+    pub fn all() -> Self {
+        Self([u64::MAX; WORDS])
+    }
+    pub fn set(&mut self, slot: usize) {
+        self.0[slot / 64] |= 1 << (slot % 64);
+    }
+    pub fn clear(&mut self, slot: usize) {
+        self.0[slot / 64] &= !(1 << (slot % 64));
+    }
+    pub fn has(&self, slot: usize) -> bool {
+        self.0[slot / 64] & (1 << (slot % 64)) != 0
+    }
+    pub fn or(self, other: Self) -> Self {
+        Self(std::array::from_fn(|w| self.0[w] | other.0[w]))
+    }
+    pub fn and_not(self, other: Self) -> Self {
+        Self(std::array::from_fn(|w| self.0[w] & !other.0[w]))
+    }
+    /// The slots in the set, in order: costs the set bits, not `SLOTS`. No allocation.
+    pub fn ones(self) -> impl Iterator<Item = usize> {
+        (0..WORDS).flat_map(move |w| {
+            let mut bits = self.0[w];
+            std::iter::from_fn(move || {
+                (bits != 0).then(|| {
+                    let b = bits.trailing_zeros() as usize;
+                    bits &= bits - 1;
+                    w * 64 + b
+                })
+            })
+        })
+    }
+}
+/// A [`Mask`] shared between threads.
+#[derive(Default)]
+pub struct AtomicMask([AtomicU64; WORDS]);
+impl AtomicMask {
+    pub fn set(&self, slot: usize, order: Ordering) {
+        self.0[slot / 64].fetch_or(1 << (slot % 64), order);
+    }
+    pub fn or(&self, mask: Mask, order: Ordering) {
+        for (word, bits) in self.0.iter().zip(mask.0) {
+            if bits != 0 {
+                word.fetch_or(bits, order);
+            }
+        }
+    }
+    pub fn take(&self, order: Ordering) -> Mask {
+        Mask(std::array::from_fn(|w| self.0[w].swap(0, order)))
+    }
+    #[cfg(test)]
+    pub fn load(&self, order: Ordering) -> Mask {
+        Mask(std::array::from_fn(|w| self.0[w].load(order)))
+    }
+    pub fn clear_all(&self, order: Ordering) {
+        for word in &self.0 {
+            word.store(0, order);
+        }
+    }
+}
+
+/// What a target is, for the "Exposed to DAW" setting, in the order slots are filled.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Category {
+    /// Pinned controls and macros.
+    Pinned,
+    /// Controls on a module's face.
+    Face,
+    /// A module's advanced controls.
+    Advanced,
+    /// Sequencer and cue controls.
+    Sequencer,
+}
+/// Modules whose controls are "sequencer and cue controls".
+const SEQUENCER_KINDS: [&str; 3] = ["seq", "drum.grid", "cues"];
+pub fn category(patch: &PatchState, t: &Target) -> Category {
+    if t.kind == "macro" || kabl_ui::perform::is_pinned(patch, t.module, &t.param) {
+        Category::Pinned
+    } else if SEQUENCER_KINDS.contains(&t.kind.as_str()) {
+        Category::Sequencer
+    } else if registry::info_for(&t.kind).is_some_and(|i| i.advanced.contains(&t.param.as_str())) {
+        Category::Advanced
+    } else {
+        Category::Face
+    }
+}
+/// The "Exposed to DAW" setting: which categories fill slots and are shown to the host.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Expose {
+    pub pinned: bool,
+    pub face: bool,
+    pub advanced: bool,
+    pub sequencer: bool,
+}
+impl Default for Expose {
+    fn default() -> Self {
+        Self {
+            pinned: true,
+            face: true,
+            advanced: false,
+            sequencer: false,
+        }
+    }
+}
+impl Expose {
+    pub fn shows(&self, category: Category) -> bool {
+        match category {
+            Category::Pinned => self.pinned,
+            Category::Face => self.face,
+            Category::Advanced => self.advanced,
+            Category::Sequencer => self.sequencer,
+        }
+    }
+    /// The default setting, with every category a bound lane has turned on: a state from
+    /// before the setting keeps all its lanes playing.
+    pub fn covering(patch: &PatchState, lanes: &Lanes) -> Self {
+        let mut expose = Self::default();
+        for t in lanes.iter().filter_map(|l| l.target.as_ref()) {
+            match category(patch, t) {
+                Category::Pinned => expose.pinned = true,
+                Category::Face => expose.face = true,
+                Category::Advanced => expose.advanced = true,
+                Category::Sequencer => expose.sequencer = true,
+            }
+        }
+        expose
+    }
+    /// Whether the target on `lane`, if any, is exposed to the host.
+    pub fn exposes(&self, patch: &PatchState, lane: &Lane) -> bool {
+        lane.target
+            .as_ref()
+            .is_some_and(|t| self.shows(category(patch, t)))
+    }
+}
+/// The slots the host should not list: no target, or a target of a category not exposed.
+pub fn hidden(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Mask {
+    let mut mask = Mask::default();
+    for (i, lane) in lanes.iter().enumerate() {
+        if !expose.exposes(patch, lane) {
+            mask.set(i);
+        }
+    }
+    mask
+}
+/// What [`fill`] did.
+#[derive(Debug, Default, PartialEq)]
+pub struct Filled {
+    /// Slots that took a target.
+    pub slots: Vec<usize>,
+    /// Exposed targets with no never-used slot left: not exposed to the host.
+    pub unexposed: Vec<Target>,
+}
+/// Puts every exposed target that `keep` accepts and that has no slot yet on the first
+/// never-used slot, in [`candidates`] order. A slot that ever had a target (retired or hidden)
+/// is never taken.
+pub fn fill(
+    patch: &PatchState,
+    lanes: &mut Lanes,
+    expose: &Expose,
+    keep: impl Fn(&Target) -> bool,
+) -> Filled {
+    let bound: std::collections::HashSet<(u64, String)> = lanes
+        .iter()
+        .filter_map(|l| l.target.as_ref().map(|t| (t.module, t.param.clone())))
+        .collect();
+    let mut free = lanes
+        .iter()
+        .enumerate()
+        .filter(|(_, l)| l.target.is_none() && !l.retired)
+        .map(|(i, _)| i)
+        .collect::<Vec<_>>()
+        .into_iter();
+    let mut filled = Filled::default();
+    for target in candidates(patch) {
+        if !expose.shows(category(patch, &target))
+            || !keep(&target)
+            || bound.contains(&(target.module, target.param.clone()))
+        {
+            continue;
+        }
+        match free.next() {
+            Some(i) => {
+                lanes[i].target = Some(target);
+                filled.slots.push(i);
+            }
+            None => filled.unexposed.push(target),
+        }
+    }
+    filled
+}
+/// "Free hidden slots": every hidden slot becomes never-used, so new targets may take it.
+/// Returns how many slots were freed.
+pub fn free_hidden(patch: &PatchState, lanes: &mut Lanes, expose: &Expose) -> usize {
+    let mut freed = 0;
+    for i in hidden(patch, lanes, expose).ones() {
+        if lanes[i] != Lane::default() {
+            lanes[i] = Lane::default();
+            freed += 1;
+        }
+    }
+    freed
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -27,7 +277,8 @@ pub struct Resolved {
     pub param: &'static ParamInfo,
     pub base: f32,
 }
-pub type Bank = [Option<Resolved>; SLOTS];
+pub type Bank = PerSlot<Option<Resolved>>;
+pub type Lanes = PerSlot<Lane>;
 pub fn resolve(patch: &PatchState, target: &Target) -> Option<Resolved> {
     let module = patch.modules.get(&target.module)?;
     if module.kind != target.kind {
@@ -73,32 +324,63 @@ pub fn slot_name(i: usize, target: Option<&Target>) -> String {
 }
 /// The slot names the host sees: a bound slot is named after its target, an unbound one is
 /// `Slot N` (docs/plugin/slot-names.md).
-#[derive(Default)]
 pub struct SlotNames {
-    /// The targets the host was last told about; `get_info` names slots from these.
-    targets: Mutex<[Option<Target>; SLOTS]>,
+    /// The targets and hidden slots the host was last told about; `get_info` reads these.
+    targets: Mutex<(PerSlot<Option<Target>>, Mask)>,
     /// A name changed: the next main-thread callback asks the host to rescan param info.
     pub changed: AtomicBool,
 }
+impl Default for SlotNames {
+    fn default() -> Self {
+        Self {
+            targets: Mutex::new((per_slot(|_| None), Mask::all())),
+            changed: AtomicBool::new(false),
+        }
+    }
+}
 impl SlotNames {
-    /// Publishes the lanes' targets when they changed. True when the host must be asked for
-    /// a main-thread callback to rescan parameter info.
-    pub fn sync(&self, lanes: &[Lane; SLOTS]) -> bool {
+    /// Publishes the lanes' targets and hidden slots when they changed. True when the host
+    /// must be asked for a main-thread callback to rescan parameter info (a name and the
+    /// hidden flag both change under `CLAP_PARAM_RESCAN_INFO`).
+    pub fn sync(&self, lanes: &Lanes, hidden: Mask) -> bool {
         let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
-        if named.iter().zip(lanes).all(|(n, l)| *n == l.target) {
+        if named.1 == hidden
+            && named
+                .0
+                .iter()
+                .zip(lanes.iter())
+                .all(|(n, l)| *n == l.target)
+        {
             return false;
         }
-        *named = std::array::from_fn(|i| lanes[i].target.clone());
+        for (n, l) in named.0.iter_mut().zip(lanes.iter()) {
+            n.clone_from(&l.target);
+        }
+        named.1 = hidden;
         self.changed.store(true, Ordering::Release);
         true
     }
     pub fn name(&self, slot: usize) -> String {
-        let target = self.targets.lock().unwrap_or_else(|e| e.into_inner())[slot].clone();
+        let target = self.targets.lock().unwrap_or_else(|e| e.into_inner()).0[slot].clone();
         slot_name(slot, target.as_ref())
     }
+    pub fn hidden(&self, slot: usize) -> bool {
+        self.targets
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .1
+            .has(slot)
+    }
 }
-pub fn bank(patch: &PatchState, lanes: &[Lane; SLOTS]) -> Bank {
-    std::array::from_fn(|i| lanes[i].target.as_ref().and_then(|t| resolve(patch, t)))
+/// What the audio thread plays: exposed lanes only.
+pub fn bank(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Bank {
+    per_slot(|i| {
+        let lane = &lanes[i];
+        lane.target
+            .as_ref()
+            .filter(|_| expose.exposes(patch, lane))
+            .and_then(|t| resolve(patch, t))
+    })
 }
 pub fn candidates(patch: &PatchState) -> Vec<Target> {
     let mut targets = Vec::new();
@@ -116,13 +398,13 @@ pub fn candidates(patch: &PatchState) -> Vec<Target> {
             }
         }
     }
-    // Pins and macros first, then face controls before advanced ones (a module's growing
-    // advanced list must not push the next module's controls out of the sixteen slots);
-    // deterministic module/name ordering breaks ties.
+    // By category (pins and macros, face, advanced, sequencer), pins before macros, face
+    // controls before advanced ones; deterministic module/name ordering breaks ties.
     targets.sort_by_key(|t| {
         let advanced =
             registry::info_for(&t.kind).is_some_and(|i| i.advanced.contains(&t.param.as_str()));
         (
+            category(patch, t),
             !kabl_ui::perform::is_pinned(patch, t.module, &t.param),
             t.kind != "macro",
             advanced,
@@ -135,7 +417,7 @@ pub fn candidates(patch: &PatchState) -> Vec<Target> {
 /// Each lane with a target and the host's value for it (`value(slot)`, normalized), for
 /// `UiState::automation`, where lesson conditions read them.
 pub fn lesson_lanes(
-    lanes: &[Lane; SLOTS],
+    lanes: &Lanes,
     value: impl Fn(usize) -> f32,
 ) -> Vec<kabl_ui::lessons::AutomationLane> {
     lanes
@@ -152,9 +434,9 @@ pub fn lesson_lanes(
         })
         .collect()
 }
-pub fn retire_missing(patch: &PatchState, lanes: &mut [Lane; SLOTS]) -> bool {
+pub fn retire_missing(patch: &PatchState, lanes: &mut Lanes) -> bool {
     let mut changed = false;
-    for lane in lanes {
+    for lane in lanes.iter_mut() {
         if lane
             .target
             .as_ref()
@@ -174,39 +456,71 @@ pub fn normalized(patch: &PatchState, target: &Target) -> f32 {
     })
 }
 
-/// Removing or moving a lane restores the former target's document base.
-pub fn replace_bank(
-    engine: &mut kabl_engine::patch_engine::PatchEngine,
-    current: &mut Bank,
-    next: Bank,
-    restored: Bank,
-) {
-    for (i, previous) in current.iter().enumerate() {
-        if let Some(previous) = previous {
-            if next[i].is_none_or(|new| new.target != previous.target) {
-                if let Some(restored) = restored[i].filter(|r| r.target == previous.target) {
-                    engine.automate(i, restored.target, restored.base);
-                }
-            }
-        }
-    }
-    *current = next;
+/// One slot of the bank changing target, as the control thread sends it to the audio thread.
+#[derive(Clone, Copy)]
+pub struct BankChange {
+    pub slot: u16,
+    pub next: Option<Resolved>,
+    /// The former target with its document base, which it returns to.
+    pub restored: Option<Resolved>,
+    /// The host value (normalized) a newly assigned target starts from: its document base.
+    pub value: Option<f32>,
 }
 
-/// Resolve release values from the latest accepted document, including publication retries.
-pub fn release_bases(patch: &PatchState, previous: Bank) -> Bank {
-    previous.map(|previous| {
-        previous.and_then(|mut resolved| {
-            let RuntimeTarget::Param { id, kind, .. } = resolved.target else {
-                return None;
-            };
-            let module = patch.modules.get(&id)?;
-            if module.kind != kind {
-                return None;
-            }
-            resolved.base = kabl_ui::routing::base_value(patch, id, resolved.param);
-            Some(resolved)
+/// The slots whose target differs between `published` and `next`, in slot order. A slot in
+/// `fresh` took its target just now and starts from the target's document value; any other
+/// slot keeps the host value it has (a hidden lane shown again).
+pub fn bank_changes(
+    patch: &PatchState,
+    published: &Bank,
+    next: &Bank,
+    fresh: Mask,
+) -> Vec<BankChange> {
+    let target = |r: &Option<Resolved>| r.map(|r| r.target);
+    (0..SLOTS)
+        .filter(|&i| target(&published[i]) != target(&next[i]))
+        .map(|i| BankChange {
+            slot: i as u16,
+            next: next[i],
+            restored: release_base(patch, published[i]),
+            value: next[i]
+                .filter(|_| fresh.has(i))
+                .map(|r| r.param.to_norm(r.base)),
         })
+        .collect()
+}
+
+/// Audio thread: applies one change. Removing or moving a lane restores the former target's
+/// document base, and the engine stops re-applying the lane. No allocation.
+pub fn apply_change(
+    engine: &mut kabl_engine::patch_engine::PatchEngine,
+    current: &mut Bank,
+    change: &BankChange,
+) {
+    let i = change.slot as usize;
+    if let Some(previous) = current[i] {
+        if change.next.is_none_or(|new| new.target != previous.target) {
+            if let Some(restored) = change.restored.filter(|r| r.target == previous.target) {
+                engine.automate(i, restored.target, restored.base);
+            }
+            engine.release_slot(i);
+        }
+    }
+    current[i] = change.next;
+}
+
+/// Resolve a release value from the latest accepted document, including publication retries.
+pub fn release_base(patch: &PatchState, previous: Option<Resolved>) -> Option<Resolved> {
+    previous.and_then(|mut resolved| {
+        let RuntimeTarget::Param { id, kind, .. } = resolved.target else {
+            return None;
+        };
+        let module = patch.modules.get(&id)?;
+        if module.kind != kind {
+            return None;
+        }
+        resolved.base = kabl_ui::routing::base_value(patch, id, resolved.param);
+        Some(resolved)
     })
 }
 

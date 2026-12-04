@@ -1,0 +1,220 @@
+//! "Exposed to DAW": slots keep their numbers, new targets take never-used slots, states from
+//! the 16-slot builds load as they were, and "Free hidden slots" waits for its confirmation.
+use super::*;
+use automation::{Category, Lane, Target, SLOTS};
+
+const CATEGORIES: [Category; 4] = [
+    Category::Pinned,
+    Category::Face,
+    Category::Advanced,
+    Category::Sequencer,
+];
+
+/// Adds a macro and a sequencer, so the patch has targets of every category.
+fn add_macro_and_seq(patch: &mut kabl_core::PatchState) {
+    for kind in ["macro", "seq"] {
+        let id = patch.modules.keys().max().unwrap() + 1;
+        patch.modules.insert(
+            id,
+            kabl_core::ModuleState {
+                kind: kind.into(),
+                pos: Default::default(),
+                params: Default::default(),
+            },
+        );
+    }
+}
+
+/// The test instrument with every category in its patch, exposed and filled.
+fn all_exposed() -> Instrument {
+    let p = tests::instrument();
+    let mut state = p.shared.snapshot();
+    add_macro_and_seq(&mut state.patch);
+    state.lanes = automation::per_slot_serde::empty();
+    state.expose = Some(automation::Expose {
+        pinned: true,
+        face: true,
+        advanced: true,
+        sequencer: true,
+    });
+    p.shared.load(state).unwrap();
+    p.shared.control.lock().unwrap().fill_with(|_| true);
+    p
+}
+
+fn slots_of(c: &Control, category: Category) -> Vec<usize> {
+    (0..SLOTS)
+        .filter(|&i| {
+            c.lanes[i]
+                .target
+                .as_ref()
+                .is_some_and(|t| automation::category(&c.patch, t) == category)
+        })
+        .collect()
+}
+
+/// One candidate of `category` with no slot.
+fn unbound(c: &Control, category: Category, skip: usize) -> Target {
+    automation::candidates(&c.patch)
+        .into_iter()
+        .filter(|t| automation::category(&c.patch, t) == category)
+        .filter(|t| c.lanes.iter().all(|l| l.target.as_ref() != Some(t)))
+        .nth(skip)
+        .unwrap()
+}
+
+#[test]
+fn a_category_turned_off_then_on_keeps_its_slot_numbers() {
+    let p = all_exposed();
+    let mut c = p.shared.control.lock().unwrap();
+    let before = c.lanes.clone();
+    for category in CATEGORIES {
+        let slots = slots_of(&c, category);
+        assert!(!slots.is_empty(), "{category:?}");
+
+        c.set_exposed(category, false);
+        assert_eq!(c.lanes, before, "{category:?}");
+        let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
+        let bank = automation::bank(&c.patch, &c.lanes, &c.expose);
+        for &i in &slots {
+            assert!(hidden.has(i) && bank[i].is_none(), "{category:?} {i}");
+        }
+
+        c.set_exposed(category, true);
+        assert_eq!(c.lanes, before, "{category:?}");
+        assert_eq!(slots_of(&c, category), slots);
+        let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
+        let bank = automation::bank(&c.patch, &c.lanes, &c.expose);
+        for &i in &slots {
+            assert!(!hidden.has(i) && bank[i].is_some(), "{category:?} {i}");
+        }
+    }
+}
+
+#[test]
+fn a_new_target_takes_the_first_never_used_slot_and_never_a_retired_or_hidden_one() {
+    let p = tests::instrument();
+    let mut c = p.shared.control.lock().unwrap();
+    let advanced = unbound(&c, Category::Advanced, 0);
+    c.lanes = automation::per_slot_serde::empty();
+    let face: Vec<Target> = (0..3).map(|n| unbound(&c, Category::Face, n)).collect();
+    c.lanes[0].retired = true;
+    // Advanced controls are not exposed by default: slot 2 is bound and hidden.
+    c.lanes[1].target = Some(advanced.clone());
+    c.fresh = automation::Mask::default();
+    let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
+    assert!(hidden.has(0) && hidden.has(1));
+
+    c.fill_with(|t| *t == face[0]);
+    c.fill_with(|t| *t == face[1]);
+    assert_eq!(c.lanes[2].target.as_ref(), Some(&face[0]));
+    assert_eq!(c.lanes[3].target.as_ref(), Some(&face[1]));
+    assert_eq!(
+        c.lanes[0],
+        Lane {
+            target: None,
+            retired: true
+        }
+    );
+    assert_eq!(c.lanes[1].target.as_ref(), Some(&advanced));
+    assert_eq!(c.fresh.ones().collect::<Vec<_>>(), [2, 3]);
+
+    // No never-used slot left: the target is recorded, not exposed.
+    for lane in c.lanes[4..].iter_mut() {
+        lane.retired = true;
+    }
+    let lanes = c.lanes.clone();
+    c.fill_with(|t| *t == face[2]);
+    assert_eq!(c.lanes, lanes);
+    assert_eq!(c.unexposed, [face[2].clone()]);
+}
+
+#[test]
+fn a_16_lane_state_from_before_the_setting_loads_with_the_same_bindings() {
+    let p = tests::instrument();
+    let mut state = p.shared.snapshot();
+    add_macro_and_seq(&mut state.patch);
+    let first = |category| {
+        automation::candidates(&state.patch)
+            .into_iter()
+            .find(|t| automation::category(&state.patch, t) == category)
+            .unwrap()
+    };
+    let (face, advanced, pinned) = (
+        first(Category::Face),
+        first(Category::Advanced),
+        first(Category::Pinned),
+    );
+    state.lanes = automation::per_slot_serde::empty();
+    state.lanes[0].target = Some(face);
+    state.lanes[3].target = Some(advanced);
+    state.lanes[15].target = Some(pinned);
+    state.lanes[5].retired = true;
+    state.slot_values = automation::per_slot(|i| i as f32 / 32.0);
+    let mut json = serde_json::to_value(&state).unwrap();
+    json["lanes"] = (0..16)
+        .map(|i| serde_json::to_value(&state.lanes[i]).unwrap())
+        .collect();
+    json["slot_values"] = state.slot_values[..16].to_vec().into();
+    json.as_object_mut().unwrap().remove("expose");
+    let legacy = SoundState::decode(&serde_json::to_vec(&json).unwrap()).unwrap();
+    assert!(legacy.expose.is_none());
+
+    p.shared.load(legacy).unwrap();
+    let loaded = p.shared.snapshot();
+    assert_eq!(loaded.slot_values[..16], state.slot_values[..16]);
+    let c = p.shared.control.lock().unwrap();
+    for i in 0..16 {
+        assert_eq!(c.lanes[i].target, state.lanes[i].target, "{i}");
+    }
+    // Every lane it had keeps playing, the advanced one included.
+    let bank = automation::bank(&c.patch, &c.lanes, &c.expose);
+    assert!(bank[0].is_some() && bank[3].is_some() && bank[15].is_some());
+    // New targets take slots past the old sixteen.
+    assert!((16..SLOTS).any(|i| c.lanes[i].target.is_some()));
+}
+
+#[test]
+fn free_hidden_slots_changes_nothing_until_confirmed() {
+    let p = tests::instrument();
+    let mut c = p.shared.control.lock().unwrap();
+    let face = slots_of(&c, Category::Face);
+    assert!(!face.is_empty());
+    // No never-used slot left, so advanced controls turned on wait for one.
+    for lane in c.lanes.iter_mut().filter(|l| l.target.is_none()) {
+        lane.retired = true;
+    }
+    c.set_exposed(Category::Advanced, true);
+    let waiting = c.unexposed.clone();
+    assert!(!waiting.is_empty());
+    c.set_exposed(Category::Face, false);
+    let lanes = c.lanes.clone();
+
+    assert_eq!(c.confirm_free(), 0);
+    c.ask_free();
+    c.cancel_free();
+    assert_eq!(c.confirm_free(), 0);
+    assert_eq!(c.lanes, lanes);
+    assert_eq!(c.unexposed, waiting);
+
+    c.ask_free();
+    assert_eq!(c.lanes, lanes);
+    let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
+    assert!(c.confirm_free() >= face.len());
+    // The waiting targets took freed slots; slots of exposed lanes did not move.
+    assert!(c.unexposed.is_empty());
+    for target in &waiting {
+        let i = c
+            .lanes
+            .iter()
+            .position(|l| l.target.as_ref() == Some(target));
+        assert!(i.is_some_and(|i| hidden.has(i)), "{target:?}");
+    }
+    for i in (0..SLOTS).filter(|&i| !hidden.has(i)) {
+        assert_eq!(c.lanes[i], lanes[i], "{i}");
+    }
+    // The confirmation is spent.
+    let lanes = c.lanes.clone();
+    assert_eq!(c.confirm_free(), 0);
+    assert_eq!(c.lanes, lanes);
+}

@@ -91,7 +91,7 @@ fn state_with(bytes: Vec<u8>, version: u32) -> SoundState {
     let host = tests::instrument();
     let mut state = host.shared.snapshot();
     state.patch = song().state().clone();
-    state.lanes = Default::default();
+    state.lanes = crate::automation::per_slot_serde::empty();
     let mut code = Embedded::new();
     let hash = code.add_blob(KIND, version, bytes).unwrap();
     code.bind(3, hash).unwrap();
