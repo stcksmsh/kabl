@@ -271,3 +271,34 @@ fn free_hidden_slots_changes_nothing_until_confirmed() {
     assert_eq!(c.confirm_free(), 0);
     assert_eq!(c.lanes, lanes);
 }
+
+/// A loaded state's slot names and hidden flags reach `get_info` with the load itself, not
+/// once the control worker (stopped here) runs again.
+#[test]
+fn a_load_publishes_its_slot_names_and_hidden_slots() {
+    let p = all_exposed();
+    let mut state = p.shared.snapshot();
+    let bound: Vec<usize> = (0..SLOTS)
+        .filter(|&i| state.lanes[i].target.is_some())
+        .collect();
+    assert!(bound.len() >= 2);
+    state.lanes[bound[0]].target = None;
+    state.lanes[bound[0]].retired = true;
+    p.shared.load(state).unwrap();
+    let c = p.shared.control.lock().unwrap();
+    let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
+    assert!(hidden.has(bound[0]) && !hidden.has(bound[1]));
+    for i in 0..SLOTS {
+        assert_eq!(
+            p.shared.slot_names.hidden(i),
+            hidden.has(i),
+            "slot {}",
+            i + 1
+        );
+        let target = c.lanes[i].target.as_ref();
+        assert_eq!(
+            p.shared.slot_names.name(i),
+            automation::slot_name(i, target)
+        );
+    }
+}

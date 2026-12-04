@@ -287,3 +287,117 @@ fn unused_and_unexposed_slots_are_hidden_and_the_host_rescans() {
         p.destroy.unwrap()(plugin);
     }
 }
+
+static FIRST_RESCANS: AtomicU32 = AtomicU32::new(0);
+unsafe extern "C" fn first_rescan(_: *const clap_host, flags: u32) {
+    FIRST_RESCANS.fetch_or(flags, Ordering::SeqCst);
+}
+static FIRST_HOST_PARAMS: clap_host_params = clap_host_params {
+    rescan: Some(first_rescan),
+    clear: Some(clear),
+    request_flush: Some(ignore),
+};
+
+/// The host may read parameter info right after init: the bound slots show and the rest are
+/// hidden from the start, so the control worker's first pass changes nothing and asks for no
+/// rescan. A host that fuzzes the visible params (clap-validator's param-set tests) must see
+/// the same set in every fresh instance, however soon it asks.
+#[test]
+fn the_slots_are_named_and_hidden_from_the_first_get_info() {
+    let mut host = host();
+    host.host_data = (&FIRST_HOST_PARAMS as *const clap_host_params)
+        .cast_mut()
+        .cast();
+    unsafe {
+        let plugin = create(&FACTORY, &host, descriptor().clap_id().as_ptr());
+        assert!(!plugin.is_null());
+        let p = &*plugin;
+        assert!(p.init.unwrap()(plugin));
+        // The worker runs every 5 ms; give it several passes.
+        std::thread::sleep(std::time::Duration::from_millis(100));
+        p.on_main_thread.unwrap()(plugin);
+        assert_eq!(FIRST_RESCANS.load(Ordering::SeqCst), 0);
+        let seen: Vec<(String, bool)> = (1..=SLOTS as u32)
+            .map(|index| {
+                let info = info(plugin, index);
+                let name = CStr::from_ptr(info.name.as_ptr()).to_str().unwrap();
+                (name.to_owned(), info.flags & CLAP_PARAM_IS_HIDDEN != 0)
+            })
+            .collect();
+        let shared = &(*plugin.cast::<Outer>()).bridge.shared;
+        let c = shared.control.lock().unwrap();
+        let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
+        assert!(
+            (0..SLOTS).any(|i| !hidden.has(i)),
+            "the default patch binds slots"
+        );
+        for (i, (name, flag)) in seen.into_iter().enumerate() {
+            assert_eq!(flag, hidden.has(i), "slot {}", i + 1);
+            assert_eq!(name, automation::slot_name(i, c.lanes[i].target.as_ref()));
+        }
+        drop(c);
+        p.destroy.unwrap()(plugin);
+    }
+}
+
+static LOAD_RESCANS: AtomicU32 = AtomicU32::new(0);
+unsafe extern "C" fn load_rescan(_: *const clap_host, flags: u32) {
+    LOAD_RESCANS.fetch_or(flags, Ordering::SeqCst);
+}
+static LOAD_HOST_PARAMS: clap_host_params = clap_host_params {
+    rescan: Some(load_rescan),
+    clear: Some(clear),
+    request_flush: Some(ignore),
+};
+unsafe extern "C" fn read_bytes(stream: *const clap_istream, to: *mut c_void, size: u64) -> i64 {
+    let (bytes, at) = unsafe { &mut *(*stream).ctx.cast::<(Vec<u8>, usize)>() };
+    let n = (size as usize).min(bytes.len() - *at);
+    unsafe { ptr::copy_nonoverlapping(bytes[*at..].as_ptr(), to.cast(), n) };
+    *at += n;
+    n as i64
+}
+
+/// A state load that changes the lanes tells the host their names in the same call (VST3
+/// hosts through clap-wrapper keep the titles from that rescan), and the slots' names and
+/// hidden flags are those of the loaded lanes.
+#[test]
+fn a_state_load_rescans_the_slot_names_at_once() {
+    let mut host = host();
+    host.host_data = (&LOAD_HOST_PARAMS as *const clap_host_params)
+        .cast_mut()
+        .cast();
+    unsafe {
+        let plugin = create(&FACTORY, &host, descriptor().clap_id().as_ptr());
+        assert!(!plugin.is_null());
+        let p = &*plugin;
+        assert!(p.init.unwrap()(plugin));
+        let shared = &(*plugin.cast::<Outer>()).bridge.shared;
+        let mut state = shared.snapshot();
+        let bound = (0..SLOTS)
+            .find(|&i| state.lanes[i].target.is_some())
+            .unwrap();
+        state.lanes[bound] = Lane {
+            target: None,
+            retired: true,
+        };
+        let data = serde_json::to_vec(&state).unwrap();
+        let mut bytes = (data.len() as u64).to_le_bytes().to_vec();
+        bytes.extend(data);
+        let mut source = (bytes, 0usize);
+        let stream = clap_istream {
+            ctx: (&mut source as *mut (Vec<u8>, usize)).cast(),
+            read: Some(read_bytes),
+        };
+        LOAD_RESCANS.store(0, Ordering::SeqCst);
+        assert!(load(plugin, &stream));
+        assert_eq!(
+            LOAD_RESCANS.load(Ordering::SeqCst),
+            CLAP_PARAM_RESCAN_VALUES | CLAP_PARAM_RESCAN_INFO
+        );
+        let slot = info(plugin, bound as u32 + 1);
+        let name = CStr::from_ptr(slot.name.as_ptr()).to_str().unwrap();
+        assert_eq!(name, format!("Slot {}", bound + 1));
+        assert_ne!(slot.flags & CLAP_PARAM_IS_HIDDEN, 0);
+        p.destroy.unwrap()(plugin);
+    }
+}

@@ -698,6 +698,8 @@ impl Shared {
         c.scope = scope;
         c.editor = editor;
         c.rejected = None;
+        // The host may read parameter info right after the load (the state bridge rescans).
+        self.slot_names.sync_all(&c.patch, &c.lanes, &c.expose);
         // Keep library and view preferences; discard commands, keys and CC pickup.
         c.view.loaded = false;
         c.view.load_stopped = false;
@@ -1058,6 +1060,9 @@ impl Default for Instrument {
                 .as_ref()
                 .map_or(0.0, |t| automation::normalized(&patch, t))
         });
+        // The host may read parameter info right after init: the slots it may automate must
+        // show from the start, not once the control worker first runs.
+        let slot_names = automation::SlotNames::new(&patch, &lanes, &expose);
         let collector = Collector::new();
         let handle = collector.handle();
         let scope = kabl_modules::code::CodeScope::new();
@@ -1140,7 +1145,7 @@ impl Default for Instrument {
             cc_values: std::array::from_fn(|i| AtomicU32::new(initial_values[i].to_bits())),
             start_reset: AtomicBool::new(false),
             host_playing: AtomicBool::new(false),
-            slot_names: automation::SlotNames::default(),
+            slot_names,
             tail_samples: AtomicU64::new(tail::samples(&kabl_standalone::default_patch(), 48000.0)),
         });
         let (event_tx, events) = rtrb::RingBuffer::new(4096);
@@ -1200,8 +1205,10 @@ impl Default for Instrument {
                                 }
                             }
                         }
-                        let hidden = automation::hidden(&c.patch, &c.lanes, &c.expose);
-                        if worker_shared.slot_names.sync(&c.lanes, hidden) {
+                        if worker_shared
+                            .slot_names
+                            .sync_all(&c.patch, &c.lanes, &c.expose)
+                        {
                             state_bridge::request_main(&worker_shared);
                         }
                         c.collector.collect();

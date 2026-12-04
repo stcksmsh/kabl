@@ -111,6 +111,15 @@ const Expected kFrozen[18] = {
     {"slot_15", 34232325},       {"slot_16", 34232326},   {"host_clock", 1371428535},
 };
 
+// nice-plug's hash_param_id: the ids of slots 17 and on, which no saved project predates.
+ParamID hashParamId(const std::string& key)
+{
+    uint32_t hash = 0;
+    for (unsigned char c : key)
+        hash = hash * 31 + c;
+    return hash & 0x7fffffffu;
+}
+
 struct Host
 {
     IPtr<IComponent> component;
@@ -792,15 +801,18 @@ int main(int argc, char* argv[])
         std::printf("  id %u '%s' flags 0x%x unit %d\n", p.id, utf8(p.title).c_str(), p.flags, p.unitId);
     check(params.size() == kParamCount, fmt("kabl lists %.0f parameters (found %.0f)", double(kParamCount),
                                             double(params.size())));
-    // Output gain first, slots 1 to 16 next, host clock last, and no id twice.
+    // Output gain first, slots 1 to 16 next, the rest of the slots with the same scheme's ids,
+    // host clock last, and no id twice.
     bool ids = params.size() == kParamCount && params.front().id == kFrozen[0].id &&
                params.back().id == kFrozen[17].id;
     for (size_t i = 1; ids && i <= 16; ++i)
-        ids = params[i].id == kFrozen[i].id;
+        ids = params[i].id == kFrozen[i].id && params[i].id == hashParamId(kFrozen[i].key);
+    for (size_t i = 17; ids && i <= kSlots; ++i)
+        ids = params[i].id == hashParamId("slot_" + std::to_string(i));
     std::set<ParamID> seenIds;
     for (auto& p : params)
         seenIds.insert(p.id);
-    check(ids && seenIds.size() == params.size(), "the parameter ids are the frozen ones, in order");
+    check(ids && seenIds.size() == params.size(), "the parameter ids are the frozen ones and nice-plug hashes, in order");
 
     FUnknownPtr<IUnitInfo> unitInfo(controller);
     require(unitInfo, "the controller implements IUnitInfo");
@@ -833,7 +845,7 @@ int main(int argc, char* argv[])
     }
     // A bound slot is named "Slot N: <target>" and shown; an unbound one is "Slot N" and hidden.
     // Slots 1 to 16 get a line each; the rest are counted, with the first that is wrong.
-    size_t bound = 0, unbound = 0, wrong = 0;
+    size_t wrong = 0;
     std::string firstWrong;
     for (size_t n = 1; n <= kSlots && n < params.size(); ++n)
     {
@@ -844,8 +856,6 @@ int main(int argc, char* argv[])
         const bool isBound = title.rfind(name + ": ", 0) == 0 && title.size() > name.size() + 2;
         const bool isUnbound = title == name;
         const bool ok = (isBound && flagged(p, shown)) || (isUnbound && flagged(p, hidden));
-        bound += isBound ? 1 : 0;
-        unbound += isUnbound ? 1 : 0;
         if (n <= 16)
         {
             check(ok, key + " '" + title + "' is " +
@@ -861,8 +871,6 @@ int main(int argc, char* argv[])
     check(wrong == 0, fmt("slots 17 to %.0f are named, flagged and in the root unit (%.0f wrong)", double(kSlots),
                           double(wrong)) +
                           (wrong ? ", first " + firstWrong : ""));
-    check(bound > 0 && unbound > 0,
-          fmt("the fixture has bound and unbound slots (%.0f bound, %.0f unbound)", double(bound), double(unbound)));
 
     ParamID wheel = kNoParamId, sustain = kNoParamId, bend = kNoParamId, cc74 = kNoParamId;
     const bool mapped = mapping->getMidiControllerAssignment(0, 0, kCtrlModWheel, wheel) == kResultTrue &&
@@ -888,6 +896,24 @@ int main(int argc, char* argv[])
             "state stream");
     state.seek(0, IBStream::kIBSeekSet, nullptr);
     check(component->setState(&state) == kResultOk, "IComponent::setState loads the fixture");
+    // The load renames the slots in the same call: the fixture's lanes are bound, the rest not.
+    size_t bound = 0, unbound = 0;
+    for (int32 i = 0; i < controller->getParameterCount(); ++i)
+    {
+        ParameterInfo info {};
+        require(controller->getParameterInfo(i, info) == kResultOk, "getParameterInfo");
+        for (size_t n = 1; n <= kSlots && n < params.size(); ++n)
+        {
+            if (info.id != params[n].id)
+                continue;
+            const std::string title = utf8(info.title);
+            const std::string name = "Slot " + std::to_string(n);
+            bound += title.rfind(name + ": ", 0) == 0 && title.size() > name.size() + 2 ? 1 : 0;
+            unbound += title == name ? 1 : 0;
+        }
+    }
+    check(bound > 0 && unbound > 0,
+          fmt("the fixture has bound and unbound slots (%.0f bound, %.0f unbound)", double(bound), double(unbound)));
 
     Host host;
     host.component = component;

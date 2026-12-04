@@ -747,7 +747,14 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
     if b.shared.load(state).is_err() {
         return false;
     }
-    rescan_params(plugin, CLAP_PARAM_RESCAN_VALUES);
+    // The loaded lanes' names reach the host with the load, not on a later main-thread tick.
+    let renamed = b
+        .shared
+        .slot_names
+        .changed
+        .swap(false, std::sync::atomic::Ordering::AcqRel);
+    let info = if renamed { CLAP_PARAM_RESCAN_INFO } else { 0 };
+    rescan_params(plugin, CLAP_PARAM_RESCAN_VALUES | info);
     true
 }
 

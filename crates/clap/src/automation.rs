@@ -356,6 +356,18 @@ impl SlotNames {
         self.changed.store(true, Ordering::Release);
         true
     }
+    /// The names and hidden slots of a new instance's lanes. The host has read nothing yet, so
+    /// it is not asked to rescan.
+    pub fn new(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Self {
+        let names = Self::default();
+        names.sync_all(patch, lanes, expose);
+        names.changed.store(false, Ordering::Relaxed);
+        names
+    }
+    /// [`sync`](Self::sync) with the hidden slots of `lanes` under `expose`.
+    pub fn sync_all(&self, patch: &PatchState, lanes: &Lanes, expose: &Expose) -> bool {
+        self.sync(lanes, hidden(patch, lanes, expose))
+    }
     pub fn name(&self, slot: usize) -> String {
         let target = self.targets.lock().unwrap_or_else(|e| e.into_inner()).0[slot].clone();
         slot_name(slot, target.as_ref())
