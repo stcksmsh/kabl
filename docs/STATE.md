@@ -17,7 +17,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-04: #318 Exposed to DAW PR 1 (1024 sticky slots, categories, hidden) merged d1232bd6 (CI 12/12, review minor). REAPER: hidden slots absent from FX param view, greyed in envelope menu; load 147 vs 142 ms. VST3 kIsHidden fixed at init (clap-wrapper RESCAN_INFO updates titles only).
 
 ## In flight (12-05)
-- claude/vst3-hidden: Kosta chose (a) 12-05, builder resumed. Was blocked: REAPER 7.86 ignores VST3 kIsHidden in its generic view (init too, any flag combo); clap-wrapper RESCAN_INFO syncs titles only (fix: clap-wrapper v0.18.0 src/wrapasvst3.cpp param_rescan RESCAN_INFO loop also syncs kIsHidden from info.flags, ~5 lines; patch file lost with auto-removed worktree, redo). Asked Kosta a/b/c.
+- claude/vst3-hidden: #322 head 4c282ed6, verify ok; review + CI running 12-05.
+- claude/gantry-song: Gantry full-piece pilot, builder (opus) dispatched 12-05, brief .claude/tmp/coord1205/brief-gantry-song.md. Up to 8 cues; Kosta asked 8 vs pads 9-16 vs groups (open).
 - Done 12-05: #321 Lesson 3 names merged cdcbc580 (CI 12/12, review clean). Also renamed ids in r2-filter-movement.toml (included by Lesson 3). Follow-up: other lessons (00,01,02,07,08,r1,r3) and explain.rs "Why no sound?" path text still use "#n" ids the rack lacks.
 - None. Done 12-05: #320 Rename for DAW merged 868a4745 (CI 12/12, review minor: " (2)" suffix can equal a real custom name; no clap test for deleted/unexposed control names; VST3 "live" capture single-frame). Captures sent. Pre-existing: REAPER VST3 generic view lists unbound slots (CLAP hides them) -> follow-up slice candidate. Worktree agent-a071549a31d2b678e (merged).
 - Done 12-04: #319 expose hint merged 751d1b55 (CI 12/12, review minor: no positive `freeable` test; no hint test on macro/composite leaf; `Control::unexposed` test-only). Captures sent. Worktree agent-a332c92895f112172 locked (merged; clean).
