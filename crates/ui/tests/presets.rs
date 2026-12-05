@@ -1,7 +1,8 @@
 //! The factory presets under `patches/presets/` keep to docs/presets/BRIEF.md: one macro
-//! module whose macros are named for what they do (on CC 20 and up, pinned in order), a
-//! keyboard input, a category from the library vocabulary and a description. The level
-//! rule is `factory_levels_hold_the_target` in `factory_bank.rs`, which renders every patch.
+//! module whose macros are named for what they do (on CC 20 and up, pinned in order; a piece
+//! may add a second for its part levels), a keyboard input, a category from the library
+//! vocabulary and a description. The level rule is `factory_levels_hold_the_target` in
+//! `factory_bank.rs`, which renders every patch.
 
 use std::path::Path;
 
@@ -26,8 +27,18 @@ fn every_preset_keeps_to_the_brief() {
             .iter()
             .filter(|(_, m)| m.kind == "macro")
             .collect();
-        assert_eq!(macros.len(), 1, "{name}: exactly one macro module");
-        let (&id, module) = macros[0];
+        // A piece may add a second macro module for its part levels, which its cues morph.
+        let most = if meta.category == "Piece" { 2 } else { 1 };
+        assert!(
+            (1..=most).contains(&macros.len()),
+            "{name}: {} macro modules, allowed 1 to {most}",
+            macros.len()
+        );
+        // The preset's own macros are the module on the Perform panel and CC 20 and up.
+        let (&id, module) = *macros
+            .iter()
+            .find(|(_, m)| m.params.contains_key("pin.m1"))
+            .unwrap_or(&macros[0]);
         // Each preset names its own macros after what they do: four is typical, more is
         // discouraged, and the module holds four. Named ones come first, on CC 20 and up.
         let named: Vec<String> = (1..=4)

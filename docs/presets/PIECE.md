@@ -18,7 +18,9 @@ that move the macros only while every sequencer keeps playing. The recipe for a 
 - **Part levels.** A second macro module sets each part's level, from silent at 0 to its place in the mix at
   1 (stored). Cues move it with the four sound macros, so a section brings parts in and out. Keep the
   kick off it: the factory level test turns every macro down to 0.15, and a techno piece's loudness is
-  mostly its kick, so the grid banks take the kick out instead.
+  mostly its kick, so the grid banks take the kick out instead. A piece has at most these two macro
+  modules: the sound macros (pinned, CC 20 and up) and the unpinned part levels; a sound preset has
+  exactly one (`every_preset_keeps_to_the_brief` in `crates/ui/tests/presets.rs`).
 - **Every cue sets everything.** Each cue sets the bank of every part and every macro of both modules, so a
   cue launched in any order, or while another one is still morphing, lands on its whole sound; nothing
   can be left silent with no cue that brings it back.
