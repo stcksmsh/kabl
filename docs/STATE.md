@@ -1,4 +1,4 @@
-# State 2026-12-05 (5)
+# State 2026-12-05 (6, saved for clear)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -10,7 +10,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## In flight (12-05 evening)
 - Done 12-05: #327 label-dim merged 79a9ec37 (MIN 0.24, review clean, CI 12/12). #326 cg1-layout merged 0fa1a952 (must-fix fixed: cues card sized per row, 20-cue test; review clean, CI 12/12; capture sent). #325 cg2-model merged 9b21c616. #324 CP1 polish merged 4bfbb16b (keep worktree agent-ac97d6a7498b7a014 until Kosta judges captures). #322 VST3 hidden 476d31cf, #321 Lesson 3 names cdcbc580: minors in `git show 06353e36:docs/STATE.md`.
 - Done 12-05: #328 cg3-runtime merged 9e345190 (review minor after 1 must-fix round; minors in PR comment: UI infers landing from lagging clock report -> follow-up: engine reports per-cue morph state; clap seek-back reads as restart). Capture sent.
-- cg4-picks (slice 4, section picks): registered + builder dispatched 12-05 (opus), brief coord1205/brief-cg4-picks.md (scope pre-widened to lib/panels/seq_editor/browser/clap). Then verify, review, CI, merge; then slices 5 (cues card) || 6 (editor).
+- cg4-picks (slice 4, section picks): builder running (opus) since 12-05 ~21:00, brief coord1205/brief-cg4-picks.md (scope pre-widened to lib/panels/seq_editor/browser/clap). On its DONE: verify, review, CI, merge. If the clear killed it: `nonslop status`, then a fresh builder with the same brief + "continue branch claude/cg4-picks".
+- selector-min (Kosta selectors b): builder running (sonnet) in parallel, brief coord1205/brief-selector-min.md (routing.rs stepped_selector ~1476, min 10 px text at low zoom, 4 captures 50/100% before/after -> send to Kosta). Then verify, review, CI, merge.
+- NEXT after cg4 merges: engine per-morph cancel slice (Kosta cancel b): new targeted morph cancel in the engine, `cues::cancel` uses it instead of `Cancel(None)`, so one group's cancel leaves other groups' queued cues; golden hashes unchanged; brief to write. Then cue-groups slices 5 (cues card) || 6 (editor).
 - Follow-ups from cg3: chrome_capture.rs sets only last_cue (Perform captures lose Playing/ties); cg1 "Next bar" text overlaps ? and ... icons on cues card; pending-window/stale-position bar-off display edge (cues.rs:622, needs bpm+sr).
 - #323 Gantry song: parked draft; cue-groups slice 9 continues branch claude/gantry-song.
 - Rust 1.100.0 installed 12-05 (matches CI); 1.93.0/1.98.1/1.99 removed (Kosta). 1.93.0 is pinned by sdk/template and reinstalls on first local template build. Kosta to change `.nonslop.toml` lint `+1.99.0` -> `+1.100.0` (gate file).
