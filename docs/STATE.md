@@ -16,14 +16,15 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 - 12-04: #318 Exposed to DAW PR 1 (1024 sticky slots, categories, hidden) merged d1232bd6 (CI 12/12, review minor). REAPER: hidden slots absent from FX param view, greyed in envelope menu; load 147 vs 142 ms. VST3 kIsHidden fixed at init (clap-wrapper RESCAN_INFO updates titles only).
 
-## In flight (12-04)
+## In flight (12-05)
+- claude/vst3-hidden: builder (opus) dispatched 12-05, brief .claude/tmp/coord1205/brief-vst3-hidden.md.
 - None. Done 12-05: #320 Rename for DAW merged 868a4745 (CI 12/12, review minor: " (2)" suffix can equal a real custom name; no clap test for deleted/unexposed control names; VST3 "live" capture single-frame). Captures sent. Pre-existing: REAPER VST3 generic view lists unbound slots (CLAP hides them) -> follow-up slice candidate. Worktree agent-a071549a31d2b678e (merged).
 - Done 12-04: #319 expose hint merged 751d1b55 (CI 12/12, review minor: no positive `freeable` test; no hint test on macro/composite leaf; `Control::unexposed` test-only). Captures sent. Worktree agent-a332c92895f112172 locked (merged; clean).
 - Follow-ups: CodeMeta::validate has no param-name length cap; knob on a >128-byte code param name fails save (pre-existing on master, crates/modules). Advisory: lib.rs 2212, state_bridge.rs 1565, compile.rs 3420 lines (split slice). Locked worktree agent-a9cfd9467533dab86 (slot-names, merged).
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-0. Proposed to Kosta 12-05 (awaiting "go"): VST3 hide unbound slots in REAPER generic view (CLAP already hides); then Lesson 3 "Osc #2", CP1 polish, CM2 (after CP1 judged), rc.3.
+0. Kosta "go" 12-05: (a) VST3 hide unbound slots [in flight], (b) Lesson 3 "Osc #2", (c) CP1 polish, (d) CM2 (after CP1 judged), (e) rc.3.
 1. Kosta: KeyLab pad check list in #314 body (standalone + plugin note learn).
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
 - NEXT: slot-name captures of both variants (Kosta 12-02 asked to judge them).
@@ -43,6 +44,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-05: "go" on the 5-slice order (VST3 hidden, Lesson 3, CP1 polish, CM2, rc.3).
 - 12-04: DAW rename option a: "Rename for DAW…" on the control (right-click), saved with the patch, follows sticky slot; DAW shows "Slot N: <custom>"; kabl shows it too. Empty = auto name; same length cap; duplicates get " (2)". VST3 live update checked, else applies on reload. Slice after #319.
 - 12-04: arp A: arp controls are ordinary module controls (face/advanced), not in the "sequencer and cue" expose category.
 - 12-04: mod wheel: engine has it (CC1 -> midi.in "wheel" port) but most patches (incl. Gantry) don't cable it. Kosta: "wheel 1, later" = cable the wheel to something musical per factory patch, content work, after 1.0-critical items. No default CC1->macro.
