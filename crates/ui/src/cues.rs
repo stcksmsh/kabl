@@ -14,11 +14,11 @@
 
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::morph::{MacroTarget, MAX_MACRO_TARGETS};
-use kabl_engine::patch_engine::{Command, Launch, Timing, MAX_TARGETS};
+use kabl_engine::patch_engine::{Command, Launch, Timing, BAR_TICKS, MAX_TARGETS};
 use kabl_modules::builtins::CUES;
 
 use crate::banks::TIMINGS;
-use crate::PatchEditor;
+use crate::{PatchEditor, UiState};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cue {
@@ -41,6 +41,16 @@ pub struct Cue {
 pub struct Group {
     pub g: usize,
     pub name: String,
+}
+
+/// The cue last launched in a group (runtime, never saved): the one its pads show playing once
+/// its clock reaches `at`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Active {
+    pub n: usize,
+    pub clock: ModuleId,
+    /// Clock position (16ths since its restart) the launch lands on; `None` = landed at once.
+    pub at: Option<f64>,
 }
 
 /// Most part groups a cues module holds, besides Sections (group 0).
@@ -591,25 +601,84 @@ pub fn standing_now(
     }
 }
 
-/// `standing_now` for every cue of a module, with at most one cue playing and one queued.
-/// Cues that set the same banks (a piece whose scenes differ only in their macros) all stand
-/// the same against the sequencers, so a tie goes to the last launched cue (`last`), and to
-/// none when that is not one of them.
+/// Records cue `n` of module `id` as just launched: the module's last cue and the active cue of
+/// its group, replacing only that group's. It lands where the engine schedules it: the next
+/// tick or line on its clock as last reported, at once for `Now` or a stopped clock.
+pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
+    ui.last_cue.insert(id, n);
+    let Some((clock, timing)) = cues(state, id)
+        .into_iter()
+        .find(|c| c.n == n)
+        .and_then(|c| c.clock.map(|k| (k, c.timing)))
+    else {
+        return;
+    };
+    let running = ui.clock_running.get(&clock).copied().unwrap_or(true);
+    let at = ui
+        .clock_pos
+        .get(&clock)
+        .filter(|_| running)
+        .and_then(|&pos| {
+            let next = pos.floor() + 1.0;
+            let line = |ticks: u64| (next / ticks as f64).ceil() * ticks as f64;
+            match timing {
+                Timing::Now => None,
+                Timing::NextStep => Some(next),
+                Timing::NextBar => Some(line(BAR_TICKS)),
+                Timing::NextTwoBars => Some(line(2 * BAR_TICKS)),
+            }
+        });
+    ui.cue_active
+        .insert((id, group_of(state, id, n)), Active { n, clock, at });
+}
+
+/// `standing_now` for every cue of module `id`, with at most one cue playing and one queued in
+/// each group. A cue with no sequencer is queued from its launch until its clock reaches the
+/// boundary, then playing while it is its group's active cue. Cues that set the same banks (a
+/// piece whose scenes differ only in their macros) all stand the same against the sequencers,
+/// so a tie goes to the group's active cue, and to none when that is not one of them. An active
+/// cue that no longer exists or has left its group counts as none.
 pub fn standing_all(
+    state: &PatchState,
+    id: ModuleId,
     all: &[Cue],
     bank_of: &dyn Fn(ModuleId) -> (usize, Option<usize>),
-    last: Option<usize>,
+    ui: &UiState,
 ) -> Vec<(bool, bool)> {
-    let raw: Vec<(bool, bool)> = all.iter().map(|c| standing_now(c, bank_of, last)).collect();
-    let tie = |f: fn(&(bool, bool)) -> bool| raw.iter().filter(|s| f(s)).count() > 1;
-    let (playing_tie, queued_tie) = (tie(|s| s.0), tie(|s| s.1));
+    let group: Vec<usize> = all.iter().map(|c| group_of(state, id, c.n)).collect();
+    let active = |g: usize| {
+        ui.cue_active
+            .get(&(id, g))
+            .filter(|a| all.iter().zip(&group).any(|(c, &cg)| c.n == a.n && cg == g))
+    };
+    let landed = |a: &Active| {
+        a.at.is_none_or(|at| ui.clock_pos.get(&a.clock).is_none_or(|&p| p >= at))
+    };
+    let raw: Vec<(bool, bool)> = all
+        .iter()
+        .zip(&group)
+        .map(|(c, &g)| {
+            let a = active(g);
+            let (p, q) = standing_now(c, bank_of, a.filter(|a| landed(a)).map(|a| a.n));
+            let waiting = c.targets.is_empty() && a.is_some_and(|a| a.n == c.n && !landed(a));
+            (p, q || waiting)
+        })
+        .collect();
+    let tie = |g: usize, f: fn(&(bool, bool)) -> bool| {
+        raw.iter()
+            .zip(&group)
+            .filter(|&(s, &sg)| sg == g && f(s))
+            .count()
+            > 1
+    };
     all.iter()
-        .zip(raw.iter())
-        .map(|(c, &(p, q))| {
-            let is_last = last == Some(c.n);
+        .zip(&group)
+        .zip(&raw)
+        .map(|((c, &g), &(p, q))| {
+            let is_active = active(g).is_some_and(|a| a.n == c.n);
             (
-                p && (!playing_tie || is_last),
-                q && (!queued_tie || is_last),
+                p && (!tie(g, |s| s.0) || is_active),
+                q && (!tie(g, |s| s.1) || is_active),
             )
         })
         .collect()

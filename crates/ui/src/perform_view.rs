@@ -1063,7 +1063,7 @@ fn cues_card(
                 .copied()
                 .unwrap_or((crate::banks::startup(&state, s), None))
         };
-        crate::cues::standing_all(&all, &bank_of, ui_state.last_cue.get(&id).copied())
+        crate::cues::standing_all(&state, id, &all, &bank_of, ui_state)
     };
     let current = all.iter().zip(&standing).find(|(_, s)| s.0).map(|(c, _)| c);
     let any_queued = standing.iter().any(|s| s.1);
@@ -1198,9 +1198,7 @@ fn cues_card(
                                     crate::cues::launch
                                 };
                                 match launch(&mut ui_state.launches, &state, id, c.n) {
-                                    Ok(()) => {
-                                        ui_state.last_cue.insert(id, c.n);
-                                    }
+                                    Ok(()) => crate::cues::launched(ui_state, &state, id, c.n),
                                     Err(e) => ui_state.last_message = Some(e),
                                 }
                             }
