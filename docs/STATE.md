@@ -23,6 +23,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
+0. Proposed to Kosta 12-05 (awaiting "go"): VST3 hide unbound slots in REAPER generic view (CLAP already hides); then Lesson 3 "Osc #2", CP1 polish, CM2 (after CP1 judged), rc.3.
 1. Kosta: KeyLab pad check list in #314 body (standalone + plugin note learn).
 2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
 - NEXT: slot-name captures of both variants (Kosta 12-02 asked to judge them).
