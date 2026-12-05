@@ -17,7 +17,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Follow-ups: CodeMeta::validate has no param-name length cap; knob on a >128-byte code param name fails save (pre-existing on master, crates/modules). Advisory: lib.rs 2212, state_bridge.rs 1565, compile.rs 3420 lines (split slice). Locked worktree agent-a9cfd9467533dab86 (slot-names, merged).
 - #285 this state branch (never merged). #203 promo parked.
 
-## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
+## Next (cue groups slices 1-10 first, see Decisions 12-05; then the old list) (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
 1. Gantry pilot #323 (waiting on Kosta macro-module a/b), then the other 8 pieces as full pieces, one per PR, after Kosta approves the shape.
 2. CP1 polish (defect list in #304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions).
 3. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate, send as files).
@@ -36,6 +36,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-05: CUE GROUPS SPEC (ships in 1.0, then rc.3): docs/cue-groups/HANDOVER.md on this branch (copy at .claude/tmp/coord1205/cue-groups-handover.md; mockup HTML .claude/tmp/coord1205/cue-mockup/, artifact XN6eiPDNFGunwS3h95fauL page "1.0"). 10 slices, order 1||2 -> 3 -> 4 -> 5||6 -> 7 -> 8 -> 9 -> 10. Briefs cg1-layout, cg2-model registered (coord1205/brief-cg*.md). Local builds stay serial.
 - 12-05: cues: GROUPS IN 1.0 (cue redesign: sections > groups per part > alternative cues, cues below macros; ideation pack .claude/tmp/cue-ideation/). Design (data model, Perform layout, KeyLab pads, preset migration, slice plan) to settle with Kosta before any slice; format change. Gantry pilot proceeds on flat cues, migrated later.
 - 12-05: Gantry b: piece presets may have a second macro module for part levels (Drums/Bass/Lead/Pads-style), cues morph them so parts fade; relax crates/ui/tests/presets.rs:29 to at most two for piece presets only (sound presets keep exactly one) + docs/presets/BRIEF.md. Engine per-part level/mute as cue target = later idea, not 1.0.
 - 12-05 (after clear): "do it" = start CP1 polish while Gantry waits on Kosta.
