@@ -9,6 +9,7 @@
 //! `KABL_CAPTURE_PATCH=DIR` (or a `.kabl` file) captures that patch, named in the header as its
 //! metadata names it; with it, the `patch-face` scene opens composite `KABL_CAPTURE_FACE=ID`.
 //! `KABL_CAPTURE_CABLES=signal|neutral|contrast|modulation` sets the "Cable colours" setting.
+//! `KABL_CAPTURE_SIZE=WxH` captures one window size (at most 1440x900) instead of the three.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::RgbaImage;
@@ -2460,6 +2461,17 @@ fn main() {
             });
         }
     }
+    // KABL_CAPTURE_SIZE=WxH (at most 1440x900) captures that size instead of the three.
+    let sizes: Vec<(u32, u32)> = match std::env::var("KABL_CAPTURE_SIZE") {
+        Ok(s) => {
+            let (w, h) = s.split_once('x').expect("KABL_CAPTURE_SIZE=WxH");
+            vec![(
+                w.parse::<u32>().expect("width").min(1440),
+                h.parse::<u32>().expect("height").min(900),
+            )]
+        }
+        Err(_) => SIZES.to_vec(),
+    };
     for scene in SCENES.iter().copied().filter(|_| !anim) {
         if want != "all" && !want.split(',').any(|w| w == scene) {
             continue;
@@ -2469,7 +2481,7 @@ fn main() {
             continue;
         }
         for dark in [true, false] {
-            for size in SIZES {
+            for &size in &sizes {
                 jobs.push(Job { scene, dark, size });
             }
         }

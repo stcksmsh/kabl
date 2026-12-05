@@ -1,5 +1,5 @@
 //! With one sequencer and few other controls the Perform view is two columns: the transport
-//! over the scenes at the left, the macros over the sequences at the right, every card inside
+//! over the sequences at the left, the macros over the cues at the right, every card inside
 //! the window.
 use egui::{Pos2, RawInput, Rect};
 use kabl_ui::perform::{toggle_pin, BANKS};
@@ -24,7 +24,7 @@ fn frames(editor: &mut PatchEditor, ui: &mut UiState, size: egui::Vec2, n: usize
 }
 
 #[test]
-fn transport_over_scenes_and_macros_over_sequences() {
+fn transport_over_sequences_and_macros_over_cues() {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
     for (w, h) in [(1180.0, 680.0), (1280.0, 800.0), (1440.0, 900.0)] {
         let mut editor = PatchEditor::from_log(kabl_core::load(&dir).unwrap());
@@ -63,19 +63,19 @@ fn transport_over_scenes_and_macros_over_sequences() {
             assert!(screen.contains_rect(r), "{w}x{h}: {name} {r:?} outside");
         }
         assert!(
-            transport.bottom() <= scenes.top() + 0.5,
-            "{w}: transport over scenes"
+            transport.bottom() <= banks.top() + 0.5,
+            "{w}: transport over sequences"
         );
         assert!(
-            macros.bottom() <= banks.top() + 0.5,
-            "{w}: macros over sequences"
+            macros.bottom() <= scenes.top() + 0.5,
+            "{w}: macros over cues"
         );
         assert!(
             transport.right() <= macros.left() + 0.5,
             "{w}: left column before right"
         );
         assert!(
-            !transport.intersects(banks) && !scenes.intersects(banks),
+            !transport.intersects(scenes) && !scenes.intersects(banks),
             "{w}: no overlap"
         );
     }

@@ -1,4 +1,5 @@
-//! Perform's scene pads: exactly one cue reads "Playing" and at most one "Queued", also when
+//! Perform's scene pads: exactly one cue reads "Playing" and at most one "Queued" (an idle pad
+//! reads nothing), also when
 //! every cue sets the same sequencer banks (the promo Lichen, whose scenes differ only in their
 //! macros, showed every pad as Playing).
 use egui::epaint::{ClippedShape, Shape};
@@ -48,7 +49,7 @@ impl H {
         }
     }
 
-    /// Draws a frame; the scene pads' state words, in drawing order.
+    /// Draws a frame; each scene pad's state word in cue order, empty for a pad that says none.
     fn states(&mut self) -> Vec<String> {
         let size = egui::vec2(1440.0, 900.0);
         self.ctx.begin_pass(RawInput {
@@ -64,20 +65,44 @@ impl H {
         );
         show(&mut self.editor, &mut self.ui, &mut root);
         let out = self.ctx.end_pass();
-        let mut words = Vec::new();
-        fn walk(s: &Shape, out: &mut Vec<String>) {
+        let mut texts = Vec::new();
+        fn walk(s: &Shape, out: &mut Vec<(String, Rect)>) {
             match s {
-                Shape::Text(t) if ["Playing", "Queued", "Ready"].contains(&t.galley.text()) => {
-                    out.push(t.galley.text().to_string())
-                }
+                Shape::Text(t) => out.push((
+                    t.galley.text().to_string(),
+                    Rect::from_min_size(t.pos, t.galley.size()),
+                )),
                 Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
                 _ => {}
             }
         }
         out.shapes
             .iter()
-            .for_each(|c: &ClippedShape| walk(&c.shape, &mut words));
-        words
+            .for_each(|c: &ClippedShape| walk(&c.shape, &mut texts));
+        let mut pads: Vec<(u32, Rect)> = self
+            .ui
+            .hits
+            .iter()
+            .filter_map(|(k, r)| {
+                let n = k.strip_prefix("pcue:")?.rsplit_once('.')?.1.parse().ok()?;
+                Some((n, *r))
+            })
+            .collect();
+        pads.sort_by_key(|p| p.0);
+        pads.iter()
+            .map(|(_, pad)| {
+                let words: Vec<&str> = texts
+                    .iter()
+                    .filter(|(t, r)| {
+                        ["Playing", "Queued", "Ready"].contains(&t.as_str())
+                            && pad.contains_rect(*r)
+                    })
+                    .map(|(t, _)| t.as_str())
+                    .collect();
+                assert!(words.len() <= 1, "pad {pad:?} paints {words:?}");
+                words.first().copied().unwrap_or("").to_string()
+            })
+            .collect()
     }
 
     /// Presses a cue's MIDI button (Lichen maps cues 1-4 to CC 40-43).
@@ -115,19 +140,11 @@ fn only_the_launched_lichen_scene_is_playing() {
 
         h.launch(2);
         let words = h.states();
-        assert_eq!(
-            words,
-            ["Ready", "Playing", "Ready", "Ready"],
-            "Colony launched ({banks})"
-        );
+        assert_eq!(words, ["", "Playing", "", ""], "Colony launched ({banks})");
 
         h.launch(3);
         let words = h.states();
-        assert_eq!(
-            words,
-            ["Ready", "Ready", "Playing", "Ready"],
-            "Bloom launched ({banks})"
-        );
+        assert_eq!(words, ["", "", "Playing", ""], "Bloom launched ({banks})");
     }
 }
 
@@ -144,5 +161,5 @@ fn only_the_launched_scene_is_queued_when_scenes_share_banks() {
         }
     }
     let words = h.states();
-    assert_eq!(words, ["Ready", "Queued", "Ready", "Ready"]);
+    assert_eq!(words, ["", "Queued", "", ""]);
 }

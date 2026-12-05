@@ -353,17 +353,14 @@ pub fn pad(
     resp
 }
 
-/// A scene pad: the title top-left, the scene number top-right, the state (Ready / Playing /
-/// Queued) bottom-left and, while a cue arrives or waits for its bar, a short progress bar
-/// bottom-right. A playing pad is filled with the accent, a queued one pulses its outline.
-#[allow(clippy::too_many_arguments)]
+/// A scene pad: the title top-left and, bottom-left, the state word of a playing or queued
+/// pad (an idle pad says nothing). A playing pad is filled with the accent; a queued one pulses
+/// its outline and, while it waits for its bar, fills a bar along its bottom edge.
 pub fn scene_pad(
     ui: &mut Ui,
     st: &Style,
     size: egui::Vec2,
     title: &str,
-    number: usize,
-    state_text: &str,
     state: PadState,
     progress: Option<f32>,
 ) -> Response {
@@ -421,56 +418,37 @@ pub fn scene_pad(
         );
     }
     let pad = st.sp(2);
-    let avail = rect.width() - pad * 2.0 - st.sp(3);
+    let avail = rect.width() - pad * 2.0;
     let mut tr = p.layout(title.to_string(), st.font(Role::H3), ink, f32::INFINITY);
     if tr.size().x > avail {
         tr = p.layout(title.to_string(), st.font(Role::Label), ink, avail);
     }
     p.galley(rect.left_top() + vec2(pad, pad), tr, ink);
-    p.text(
-        rect.right_top() + vec2(-pad, pad),
-        egui::Align2::RIGHT_TOP,
-        number.to_string(),
-        st.font(Role::Caption),
-        ink2,
-    );
-    p.text(
-        rect.left_bottom() + vec2(pad, -pad),
-        egui::Align2::LEFT_BOTTOM,
-        state_text,
-        st.font(Role::Caption),
-        if state == PadState::Queued { hot } else { ink2 },
-    );
-    if let Some(f) = progress {
-        let h = st.sp(0) * 1.5;
+    let word = match state {
+        PadState::Playing => Some("Playing"),
+        PadState::Queued => Some("Queued"),
+        PadState::Idle => None,
+    };
+    if let Some(word) = word {
+        p.text(
+            rect.left_bottom() + vec2(pad, -pad),
+            egui::Align2::LEFT_BOTTOM,
+            word,
+            st.font(Role::Caption),
+            if state == PadState::Queued { hot } else { ink2 },
+        );
+    }
+    if let (PadState::Queued, Some(f)) = (state, progress) {
+        let h = st.sp(1);
         let bar = Rect::from_min_size(
-            pos2(
-                rect.right() - pad - rect.width() * 0.3,
-                rect.bottom() - pad - h,
-            ),
-            vec2(rect.width() * 0.3, h),
+            pos2(rect.left(), rect.bottom() - h),
+            vec2(rect.width() * f.clamp(0.0, 1.0), h),
         );
-        p.rect_filled(bar, h / 2.0, alpha(ink, 50));
-        p.rect_filled(
-            Rect::from_min_size(bar.min, vec2(bar.width() * f.clamp(0.0, 1.0), h)),
-            h / 2.0,
-            if state == PadState::Playing { ink } else { hot },
+        p.with_clip_rect(rect.intersect(p.clip_rect())).rect_filled(
+            bar,
+            egui::CornerRadius::ZERO,
+            hot,
         );
-    } else if state == PadState::Playing {
-        // Four bars that move while the scene plays (the mockup's sound bars).
-        let t = ui.input(|i| i.time);
-        ui.ctx()
-            .request_repaint_after(std::time::Duration::from_millis(33));
-        for k in 0..4 {
-            let h = 16.0 * (0.3 + 0.7 * ((t * 6.3 + k as f64 * 1.07).sin().abs() as f32));
-            let x = rect.right() - pad - 22.0 + k as f32 * 6.0;
-            let y = rect.bottom() - pad;
-            p.rect_filled(
-                Rect::from_min_max(pos2(x, y - h), pos2(x + 3.6, y)),
-                1.5,
-                ink,
-            );
-        }
     }
     resp
 }
