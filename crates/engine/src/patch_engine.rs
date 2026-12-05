@@ -190,6 +190,12 @@ pub enum Command {
     Morph(MorphPart),
     /// Cancel one sequencer's pending launch, or every one.
     Cancel(Option<kabl_core::ModuleId>),
+    /// Cancel the pending morph of macro output `index` of module `id`, if any; morphs of other
+    /// targets and a morph already running are kept. Recall morphs land.
+    CancelMacro {
+        id: kabl_core::ModuleId,
+        index: u8,
+    },
     /// Audition: press `notes[..count]` at `velocity` through the keyboards, release them
     /// after `blocks` blocks (at most `MAX_PREVIEW_SECS`). Replaces a preview still running.
     Preview {
@@ -811,6 +817,9 @@ impl PatchEngine {
             }
             Command::Morph(p) => self.morphs.part(p),
             Command::Cancel(s) => self.cancel(*s),
+            Command::CancelMacro { id, index } => {
+                self.morphs.cancel_target(crate::morph::target(*id, *index))
+            }
             Command::Preview {
                 notes,
                 count,

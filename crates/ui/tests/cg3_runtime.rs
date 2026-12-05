@@ -256,15 +256,15 @@ fn cancel_drops_a_queued_macro_only_cue_and_its_morph() {
     let all = cues::cues(r.editor.state(), r.id);
     let d = all.iter().find(|c| c.n == D).unwrap();
     cues::cancel(&mut r.ui, r.id, &[d]);
-    // The engine cancels morphs only all at once.
-    assert_eq!(r.ui.launches, vec![Command::Cancel(None)]);
+    let (mac, index, _) = d.macros[0];
+    assert_eq!(r.ui.launches, vec![Command::CancelMacro { id: mac, index }]);
     assert_eq!(r.active(1), None);
     r.ui.clock_pos.insert(r.clock, 16.0);
     assert_eq!((r.queued(), r.playing()), (vec![], vec![]));
 }
 
 #[test]
-fn a_full_cancel_drops_every_waiting_cue_in_every_group_and_module() {
+fn cancelling_one_groups_cue_keeps_the_other_waiting_cues() {
     let (mut r, seqs) = rig();
     let mac = r.editor.add_module("macro", Vec2 { x: 0.0, y: 0.0 });
     // A second macro-only cue, in group 2.
@@ -294,17 +294,49 @@ fn a_full_cancel_drops_every_waiting_cue_in_every_group_and_module() {
     };
     assert_eq!(r.queued(), vec![D, g]);
     assert_eq!(other_queued(&r), vec![(false, true)]);
-    // The rack face cancels the first queued cue; the full Cancel drops the rest too.
+    // The rack face cancels the first queued cue: only its own macro's morph is dropped.
     r.ui.launches.clear();
     let all = cues::cues(r.editor.state(), r.id);
     let d = all.iter().find(|c| c.n == D).unwrap();
     cues::cancel(&mut r.ui, r.id, &[d]);
-    assert_eq!(r.ui.launches, vec![Command::Cancel(None)]);
-    assert!(r.queued().is_empty(), "{:?}", r.pads());
-    assert_eq!(other_queued(&r), vec![(false, false)]);
+    let (dm, index, _) = d.macros[0];
+    assert_eq!(r.ui.launches, vec![Command::CancelMacro { id: dm, index }]);
+    assert_eq!(r.active(1), None);
+    assert_eq!(r.queued(), vec![g], "{:?}", r.pads());
+    assert_eq!(other_queued(&r), vec![(false, true)]);
     cues::clock_report(&mut r.ui, r.clock, true, 16.0);
-    assert!(r.playing().is_empty(), "{:?}", r.pads());
-    assert_eq!(other_queued(&r), vec![(false, false)]);
+    assert_eq!(
+        (r.queued(), r.playing()),
+        (vec![], vec![g]),
+        "{:?}",
+        r.pads()
+    );
+    assert_eq!(other_queued(&r), vec![(true, false)]);
+}
+
+#[test]
+fn cancelling_a_cue_with_sequencers_and_macros_cancels_both() {
+    let (mut r, seqs) = rig();
+    let all = cues::cues(r.editor.state(), r.id);
+    let (mac, _, _) = all.iter().find(|c| c.n == D).unwrap().macros[0];
+    cues::set_macro(&mut r.editor, r.id, A, mac, 3, Some(0.4));
+    cues::set_target(&mut r.editor, r.id, A, seqs[1], Some(1));
+    cues::clock_report(&mut r.ui, r.clock, true, 5.3);
+    r.launch(A);
+    assert_eq!(r.active(0), Some(A));
+    r.ui.launches.clear();
+    let all = cues::cues(r.editor.state(), r.id);
+    let a = all.iter().find(|c| c.n == A).unwrap();
+    cues::cancel(&mut r.ui, r.id, &[a]);
+    assert_eq!(
+        r.ui.launches,
+        vec![
+            Command::Cancel(Some(seqs[0])),
+            Command::Cancel(Some(seqs[1])),
+            Command::CancelMacro { id: mac, index: 3 },
+        ]
+    );
+    assert_eq!(r.active(0), None);
 }
 
 #[test]
