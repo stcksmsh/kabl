@@ -1082,11 +1082,13 @@ fn cues_card(
                 ui_state.record(format!("pcue-cancel:{id}"), r.rect);
             }
             if r.clicked() && any_queued {
-                for c in all.iter().zip(&standing).filter(|(_, s)| s.1) {
-                    for &(s, _) in &c.0.targets {
-                        ui_state.launches.push(Command::Cancel(Some(s)));
-                    }
-                }
+                let queued: Vec<_> = all
+                    .iter()
+                    .zip(&standing)
+                    .filter(|(_, s)| s.1)
+                    .map(|(c, _)| c)
+                    .collect();
+                crate::cues::cancel(ui_state, id, &queued);
                 ui.close();
             }
             let label = current.map_or_else(

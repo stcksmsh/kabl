@@ -4527,9 +4527,7 @@ fn draw_cues(
             now,
         );
         if resp.on_hover_text("Drop the queued cue").clicked() {
-            for &(s, _) in &q.targets {
-                ui_state.launches.push(Command::Cancel(Some(s)));
-            }
+            cues::cancel(ui_state, id, &[q]);
         }
     }
     if let Some(n) = launch {

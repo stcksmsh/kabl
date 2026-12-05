@@ -632,6 +632,37 @@ pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
         .insert((id, group_of(state, id, n)), Active { n, clock, at });
 }
 
+/// Takes a clock report: the clock's run state and position. A Restart (the position going
+/// back) starts a new epoch, which every boundary waiting on the clock has passed, as the
+/// engine counts it, so those cues land. A Stop freezes the position and so the wait: the
+/// engine's morphs wait for the next tick too (only sequencer launches arm on Stop, and a cue
+/// with sequencers reads them from the banks).
+pub fn clock_report(ui: &mut UiState, clock: ModuleId, running: bool, pos: f64) {
+    let back = ui.clock_pos.get(&clock).is_some_and(|&p| pos < p);
+    for a in ui.cue_active.values_mut().filter(|a| a.clock == clock) {
+        if back || a.at.is_some_and(|at| pos >= at) {
+            a.at = None;
+        }
+    }
+    ui.clock_running.insert(clock, running);
+    ui.clock_pos.insert(clock, pos);
+}
+
+/// Drops the queued cues `queued` of module `id`: their sequencer launches and, for a cue
+/// without sequencers, every pending morph (the engine cancels morphs only all at once). Their
+/// groups no longer count them as active.
+pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
+    for c in queued {
+        if c.targets.is_empty() {
+            ui.launches.push(Command::Cancel(None));
+        }
+        for &(s, _) in &c.targets {
+            ui.launches.push(Command::Cancel(Some(s)));
+        }
+        ui.cue_active.retain(|&(m, _), a| m != id || a.n != c.n);
+    }
+}
+
 /// `standing_now` for every cue of module `id`, with at most one cue playing and one queued in
 /// each group. A cue with no sequencer is queued from its launch until its clock reaches the
 /// boundary, then playing while it is its group's active cue. Cues that set the same banks (a

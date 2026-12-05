@@ -4,9 +4,10 @@
 
 use std::collections::HashMap;
 
+use egui::{Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::{ModuleId, Vec2};
-use kabl_engine::patch_engine::Timing;
-use kabl_ui::{browser, cues, PatchEditor, UiState};
+use kabl_engine::patch_engine::{Command, Timing};
+use kabl_ui::{browser, cues, show, PatchEditor, UiState};
 
 struct Rig {
     editor: PatchEditor,
@@ -243,4 +244,115 @@ fn undoing_a_group_change_while_a_cue_plays_follows_the_grouping() {
     assert!(r.editor.undo());
     assert_eq!(r.playing(), vec![D, F]);
     r.assert_one_per_group("undone");
+}
+
+#[test]
+fn cancel_drops_a_queued_macro_only_cue_and_its_morph() {
+    let (mut r, _) = rig();
+    r.ui.clock_pos.insert(r.clock, 5.3);
+    r.launch(D);
+    assert_eq!(r.queued(), vec![D]);
+    r.ui.launches.clear();
+    let all = cues::cues(r.editor.state(), r.id);
+    let d = all.iter().find(|c| c.n == D).unwrap();
+    cues::cancel(&mut r.ui, r.id, &[d]);
+    // The engine cancels morphs only all at once.
+    assert_eq!(r.ui.launches, vec![Command::Cancel(None)]);
+    assert_eq!(r.active(1), None);
+    r.ui.clock_pos.insert(r.clock, 16.0);
+    assert_eq!((r.queued(), r.playing()), (vec![], vec![]));
+}
+
+#[test]
+fn a_restart_lands_a_waiting_macro_only_cue() {
+    let (mut r, _) = rig();
+    cues::clock_report(&mut r.ui, r.clock, true, 5.3);
+    r.launch(D);
+    assert_eq!(r.queued(), vec![D]);
+    // The position goes back: a new epoch, past every boundary the engine waits for.
+    cues::clock_report(&mut r.ui, r.clock, true, 0.2);
+    assert_eq!((r.queued(), r.playing()), (vec![], vec![D]));
+    // And it stays landed as the new epoch passes the old position.
+    cues::clock_report(&mut r.ui, r.clock, true, 8.0);
+    assert_eq!((r.queued(), r.playing()), (vec![], vec![D]));
+}
+
+#[test]
+fn a_stop_holds_a_waiting_macro_only_cue_as_the_engine_holds_its_morph() {
+    let (mut r, _) = rig();
+    cues::clock_report(&mut r.ui, r.clock, true, 5.3);
+    r.launch(D);
+    // Stopped, the morph waits for the next tick, which Run starts at the frozen position.
+    cues::clock_report(&mut r.ui, r.clock, false, 5.4);
+    assert_eq!(r.queued(), vec![D]);
+    cues::clock_report(&mut r.ui, r.clock, true, 6.1);
+    assert_eq!(r.queued(), vec![D]);
+    cues::clock_report(&mut r.ui, r.clock, true, 16.0);
+    assert_eq!((r.queued(), r.playing()), (vec![], vec![D]));
+    // Landed for good: a later stop does not change it.
+    cues::clock_report(&mut r.ui, r.clock, false, 16.5);
+    assert_eq!((r.queued(), r.playing()), (vec![], vec![D]));
+}
+
+/// Draws the rack with the drawer on the cues module, `n` frames.
+fn frames(ctx: &egui::Context, r: &mut Rig, events: &mut Vec<Event>, n: usize) {
+    let size = egui::vec2(1440.0, 900.0);
+    for _ in 0..n {
+        ctx.begin_pass(RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            events: std::mem::take(events),
+            modifiers: Modifiers::NONE,
+            ..Default::default()
+        });
+        let mut root = egui::Ui::new(
+            ctx.clone(),
+            egui::Id::new("root"),
+            egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
+        );
+        show(&mut r.editor, &mut r.ui, &mut root);
+        // The test reads state and hit rects, not the painted output.
+        drop(ctx.end_pass());
+    }
+}
+
+fn click(ctx: &egui::Context, r: &mut Rig, key: &str) {
+    let p =
+        r.ui.hits
+            .get(key)
+            .unwrap_or_else(|| panic!("no {key}"))
+            .center();
+    let mut events = vec![Event::PointerMoved(p)];
+    frames(ctx, r, &mut events, 1);
+    for pressed in [true, false] {
+        events.push(Event::PointerButton {
+            pos: p,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        });
+        frames(ctx, r, &mut events, 1);
+    }
+    frames(ctx, r, &mut events, 4);
+}
+
+#[test]
+fn a_cue_deleted_in_the_drawer_and_recreated_in_its_group_is_not_playing() {
+    let (mut r, seqs) = rig();
+    let ctx = egui::Context::default();
+    r.launch(D);
+    assert_eq!(r.playing(), vec![D]);
+    r.ui.drawer_open = true;
+    r.ui.selected_module = Some(r.id);
+    frames(&ctx, &mut r, &mut Vec::new(), 4);
+    let id = r.id;
+    click(&ctx, &mut r, &format!("cue-card:{id}.{D}"));
+    click(&ctx, &mut r, &format!("cue-delete:{id}.{D}"));
+    assert!(cues::cues(r.editor.state(), r.id).iter().all(|c| c.n != D));
+    // Re-added under the same number, macro only again, and moved back into group 1.
+    assert_eq!(cues::add(&mut r.editor, r.id, &|_| 0), Some(D));
+    for s in seqs {
+        cues::set_target(&mut r.editor, r.id, D, s, None);
+    }
+    cues::set_group(&mut r.editor, r.id, D, 1);
+    assert!(r.playing().is_empty(), "{:?}", r.pads());
 }
