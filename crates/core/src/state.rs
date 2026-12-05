@@ -4,6 +4,10 @@ use serde::{Deserialize, Serialize};
 
 use crate::op::{CableId, ModuleId, Op, ParamTarget, PortRef, Vec2};
 
+/// Most params one module may store, for every module kind. Sized for a cues module with all
+/// 32 cues densely set (about 1350 keys).
+pub const MAX_MODULE_PARAMS: usize = 1536;
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ModuleState {
     pub kind: String,
