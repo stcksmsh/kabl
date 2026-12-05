@@ -11,6 +11,11 @@
 //! Groups: `group<G>.on` (G = 1..=4) makes part group G exist, named by label `group<G>`.
 //! `cue<N>.group` puts cue N in group G; absent, or naming a group that does not exist, means
 //! group 0 (Sections, which always exists). A key naming a missing group is kept, not dropped.
+//!
+//! Picks: `cue<N>.pick.<G>` on a section (a cue in group 0) names the cue of part group G it
+//! launches along with it. The section's launch carries the union of its own and its picks'
+//! targets, the section's value winning where both set one, on the section's clock, timing and
+//! morph. A pick naming no cue of group G, or a pick key on a cue outside group 0, is ignored.
 
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::morph::{MacroTarget, MAX_MACRO_TARGETS};
@@ -95,6 +100,10 @@ fn group_on(g: usize) -> String {
 
 pub fn group_label_key(g: usize) -> String {
     format!("group{g}")
+}
+
+fn pick_key(n: usize, g: usize) -> String {
+    key(n, &format!("pick.{g}"))
 }
 
 fn set(id: ModuleId, param: String, value: Option<f32>) -> Op {
@@ -236,6 +245,12 @@ pub fn delete_group(editor: &mut PatchEditor, id: ModuleId, g: usize) {
         .filter(|k| m.params.get(k).is_some_and(|v| v.round() as usize == g))
         .map(|k| set(id, k, None))
         .collect();
+    ops.extend(
+        (1..=CUES)
+            .map(|n| pick_key(n, g))
+            .filter(|k| m.params.contains_key(k))
+            .map(|k| set(id, k, None)),
+    );
     ops.push(set(id, group_on(g), None));
     ops.push(Op::SetLabel {
         id,
@@ -275,7 +290,7 @@ pub fn add(
     Some(n)
 }
 
-/// Removes cue `n` (params and name). One undo step.
+/// Removes cue `n` (params and name) and every section's pick of it. One undo step.
 pub fn delete(editor: &mut PatchEditor, id: ModuleId, n: usize) {
     let Some(m) = editor.state().modules.get(&id) else {
         return;
@@ -283,9 +298,9 @@ pub fn delete(editor: &mut PatchEditor, id: ModuleId, n: usize) {
     let prefix = format!("cue{n}.");
     let mut ops: Vec<Op> = m
         .params
-        .keys()
-        .filter(|k| k.starts_with(&prefix))
-        .map(|k| set(id, k.clone(), None))
+        .iter()
+        .filter(|(k, &v)| k.starts_with(&prefix) || (is_pick(k) && v.round() as usize == n))
+        .map(|(k, _)| set(id, k.clone(), None))
         .collect();
     ops.push(Op::SetLabel {
         id,
@@ -293,6 +308,101 @@ pub fn delete(editor: &mut PatchEditor, id: ModuleId, n: usize) {
         text: None,
     });
     editor.edit(ops);
+}
+
+fn is_pick(k: &str) -> bool {
+    k.starts_with("cue") && k.contains(".pick.")
+}
+
+/// The cue section `n` launches in part group `g` along with it; `None` = group left alone.
+pub fn set_pick(editor: &mut PatchEditor, id: ModuleId, n: usize, g: usize, cue: Option<usize>) {
+    editor.edit(vec![set(id, pick_key(n, g), cue.map(|c| c as f32))]);
+}
+
+/// The picks cue `n` launches with, in group order: (group, picked cue). Empty unless `n` is a
+/// section; a pick naming no cue of its group is left out.
+pub fn picks(state: &PatchState, id: ModuleId, n: usize) -> Vec<(usize, usize)> {
+    let Some(m) = state.modules.get(&id) else {
+        return Vec::new();
+    };
+    if group_of(state, id, n) != 0 {
+        return Vec::new();
+    }
+    (1..=GROUPS)
+        .filter_map(|g| {
+            let p = m.params.get(&pick_key(n, g))?.round() as usize;
+            (m.params.contains_key(&key(p, "on")) && group_of(state, id, p) == g).then_some((g, p))
+        })
+        .collect()
+}
+
+/// Adds `pick`'s targets to `union` where `union` does not set them yet. False, leaving `union`
+/// as it was, when the result would not fit one launch.
+fn merge(union: &mut Cue, pick: &Cue) -> bool {
+    let targets: Vec<_> = pick
+        .targets
+        .iter()
+        .filter(|&&(s, _)| !union.targets.iter().any(|&(u, _)| u == s))
+        .copied()
+        .collect();
+    let macros: Vec<_> = pick
+        .macros
+        .iter()
+        .filter(|&&(m, k, _)| !union.macros.iter().any(|&(um, uk, _)| (um, uk) == (m, k)))
+        .copied()
+        .collect();
+    let fits = |have: usize, add: usize, max: usize| add == 0 || have + add <= max;
+    if !fits(union.targets.len(), targets.len(), MAX_TARGETS)
+        || !fits(union.macros.len(), macros.len(), MAX_MACRO_TARGETS)
+    {
+        return false;
+    }
+    union.targets.extend(targets);
+    union.macros.extend(macros);
+    true
+}
+
+/// What section launch `n` carries: the cue with its picks' targets merged in, the picks that
+/// fit. A pick that does not is skipped whole, in group order.
+fn merged(state: &PatchState, id: ModuleId, n: usize) -> Option<(Cue, Vec<(usize, usize)>)> {
+    let all = cues(state, id);
+    let mut union = all.iter().find(|c| c.n == n)?.clone();
+    let fit = picks(state, id, n)
+        .into_iter()
+        .filter(|&(_, p)| {
+            all.iter()
+                .find(|c| c.n == p)
+                .is_some_and(|pick| merge(&mut union, pick))
+        })
+        .collect();
+    Some((union, fit))
+}
+
+/// Whether section `section` can pick cue `cue` in group `group`: its targets, its other picks'
+/// and `cue`'s together fit one launch (`MAX_TARGETS` sequencers, `MAX_MACRO_TARGETS` macros).
+pub fn pick_fits(
+    state: &PatchState,
+    id: ModuleId,
+    section: usize,
+    group: usize,
+    cue: usize,
+) -> bool {
+    let all = cues(state, id);
+    let (Some(mut union), Some(pick)) = (
+        all.iter().find(|c| c.n == section).cloned(),
+        all.iter().find(|c| c.n == cue),
+    ) else {
+        return false;
+    };
+    for (_, p) in picks(state, id, section)
+        .into_iter()
+        .filter(|&(g, _)| g != group)
+    {
+        if let Some(other) = all.iter().find(|c| c.n == p) {
+            merge(&mut union, other);
+        }
+    }
+    merge(&mut union, pick)
 }
 
 /// Bank for sequencer `seq` in cue `n`, or `None` = keep playing.
@@ -406,8 +516,8 @@ pub fn rename(editor: &mut PatchEditor, id: ModuleId, n: usize, text: &str) {
 }
 
 /// Moves cue `from` to cue `to`'s place in the list, shifting the cues between: each cue keeps
-/// its name, settings and MIDI button, under its new number. One undo step. Returns the moves
-/// (old number, new number); empty when nothing moves.
+/// its name, settings and MIDI button, under its new number, and sections' picks follow it. One
+/// undo step. Returns the moves (old number, new number); empty when nothing moves.
 pub fn reorder(
     editor: &mut PatchEditor,
     id: ModuleId,
@@ -454,12 +564,26 @@ pub fn reorder(
             key(n, rest)
         }
     };
-    let (mut unsets, mut sets, mut moves) = (Vec::new(), Vec::new(), Vec::new());
-    for (&dst, &src) in slots.iter().zip(&order) {
-        if src == dst {
-            continue;
+    let moves: Vec<(usize, usize)> = order
+        .iter()
+        .zip(&slots)
+        .filter(|(src, dst)| src != dst)
+        .map(|(&src, &dst)| (src, dst))
+        .collect();
+    // A pick names a cue by number: one naming a moved cue follows it.
+    let renumber = |rest: &str, v: f32| match moves.iter().find(|m| m.0 == v.round() as usize) {
+        Some(&(_, to)) if rest.starts_with("pick.") => to as f32,
+        _ => v,
+    };
+    let (mut unsets, mut sets) = (Vec::new(), Vec::new());
+    for &n in slots.iter().filter(|n| !moves.iter().any(|m| m.1 == **n)) {
+        for (rest, v) in owned(n) {
+            if renumber(&rest, v) != v {
+                sets.push(set(id, key(n, &rest), Some(renumber(&rest, v))));
+            }
         }
-        moves.push((src, dst));
+    }
+    for &(src, dst) in &moves {
         let incoming = owned(src);
         for (rest, _) in owned(dst) {
             if !incoming.iter().any(|(r, _)| *r == rest) {
@@ -467,7 +591,7 @@ pub fn reorder(
             }
         }
         for (rest, v) in incoming {
-            sets.push(set(id, full(dst, &rest), Some(v)));
+            sets.push(set(id, full(dst, &rest), Some(renumber(&rest, v))));
         }
         sets.push(Op::SetLabel {
             id,
@@ -528,10 +652,15 @@ fn launch_with(
     n: usize,
     morph: Morph,
 ) -> Result<(), String> {
-    let cue = cues(state, id)
+    let (cue, fit) = merged(state, id, n).ok_or("no such cue")?;
+    let skipped: Vec<usize> = picks(state, id, n)
         .into_iter()
-        .find(|c| c.n == n)
-        .ok_or("no such cue")?;
+        .filter(|p| !fit.contains(p))
+        .map(|(g, _)| g)
+        .collect();
+    if !skipped.is_empty() && !matches!(morph, Morph::Jump) {
+        log::warn!(target: "cues", "{}: picks of groups {skipped:?} left out, over the launch limit", cue.name);
+    }
     let clock = cue
         .clock
         .ok_or_else(|| format!("{}: choose a reference clock first", cue.name))?;
@@ -602,15 +731,15 @@ pub fn standing_now(
 }
 
 /// Records cue `n` of module `id` as just launched: the module's last cue and the active cue of
-/// its group, replacing only that group's. It lands where the engine schedules it: the next
-/// tick or line on its clock as last reported, at once for `Now` or a stopped clock.
+/// its group, replacing only that group's; a section's picks that its launch carried become the
+/// active cues of their groups. It lands where the engine schedules it: the next tick or line on
+/// its clock as last reported, at once for `Now` or a stopped clock.
 pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
     ui.last_cue.insert(id, n);
-    let Some((clock, timing)) = cues(state, id)
-        .into_iter()
-        .find(|c| c.n == n)
-        .and_then(|c| c.clock.map(|k| (k, c.timing)))
-    else {
+    let Some((cue, fit)) = merged(state, id, n) else {
+        return;
+    };
+    let Some((clock, timing)) = cue.clock.map(|k| (k, cue.timing)) else {
         return;
     };
     let running = ui.clock_running.get(&clock).copied().unwrap_or(true);
@@ -630,6 +759,9 @@ pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
         });
     ui.cue_active
         .insert((id, group_of(state, id, n)), Active { n, clock, at });
+    for (g, p) in fit {
+        ui.cue_active.insert((id, g), Active { n: p, clock, at });
+    }
 }
 
 /// Takes a clock report: the clock's run state and position. A Restart (the position going
