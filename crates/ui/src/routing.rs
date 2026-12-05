@@ -1424,6 +1424,9 @@ fn pill_faded(
     painter.galley(rect.min + EguiVec2::new(5.0, 2.0), galley, ink);
 }
 
+/// Smallest text a dropdown selector draws, however far the rack is zoomed out.
+const MIN_SELECTOR_TEXT: f32 = 10.0;
+
 /// Segmented selector for a `Taper::Stepped` param (envelope timing, waveforms) at screen
 /// `rect`, label above. Accepts routes like a knob (its whole rect is the drop target); returns
 /// its plug point for route cables. `icons` draws an icon per segment instead of its text: one
@@ -1476,15 +1479,19 @@ pub(crate) fn stepped_selector(
     if icons.is_none() && w < (7.2 * longest as f32 + 2.0) * z {
         let cur = ((value - param.min).max(0.0) as usize).min(n - 1);
         let opened = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
-            // Scaled with the rack, so a zoomed-out dropdown stays inside its face.
-            let s = ui.spacing_mut();
-            s.icon_width *= z;
-            s.icon_spacing *= z;
-            s.button_padding *= z;
-            s.interact_size *= z;
-            let size = egui::TextStyle::Monospace.resolve(ui.style()).size * z;
+            // Scaled with the rack, so a zoomed-out dropdown stays inside its face, but never
+            // below 10 px text; the face then clips what does not fit.
+            let base = egui::TextStyle::Monospace.resolve(ui.style()).size;
+            let s = z.max(MIN_SELECTOR_TEXT / base);
+            ui.set_clip_rect(ui.clip_rect().intersect(rect));
+            let sp = ui.spacing_mut();
+            sp.icon_width *= s;
+            sp.icon_spacing *= s;
+            sp.button_padding *= s;
+            sp.interact_size *= s;
+            let size = base * s;
             egui::ComboBox::from_id_salt(("kabl-sel", id, param.name))
-                .width(rect.width() - 24.0 * z)
+                .width((rect.width() - 24.0 * s).max(0.0))
                 .selected_text(egui::RichText::new(short_of(cur)).monospace().size(size))
                 .show_ui(ui, |ui| {
                     for k in 0..n {
