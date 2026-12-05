@@ -26,7 +26,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 7. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
 
 ## Waiting on owner
-- 12-05: (1) Gantry macro module a/b (above); (2) cues: "8 for now" vs "pads 9-16" vs "groups in 1.0"; (3) listen to Gantry song render. Next local slice after Gantry: CP1 polish.
+- rc3 plan: after cue-groups slice 10, rc.3 from master + short re-check, then hold for Kosta acceptance (a) vs skip rc.3 (b). Recommended a.
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
 - (none open; next: cue-groups slices continue)
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
@@ -34,6 +34,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-05 night: cancel b = per-morph cancel in the engine before 1.0 (one group's cancel must not drop other groups' queued cues); golden renders unchanged. selectors b = minimum ~10 px rack selectors at low zoom (#324 follow-up). rc3 question still open.
 - 12-05: cg1: macro "MIDI learn" in "…" menu until mapping view; pinned control cards untouched (Kosta ok).
 - 12-05: CAP B: one per-module stored-param limit 1536 for all kinds (sound_state.rs, composites.rs:41, rack_editor.rs); in cg2-model brief (item 5). Build order: cg1 -> cg2 -> label-dim.
 - 12-05 17:20: Kosta "We can have multiple builds now, just check ram/cpu": parallel builders OK (shared target, cargo lock serializes compiles); check free/uptime first. kabl.slice limits gone after reboot (12-05 ~12:00); Kosta: perf no concern, only no OOM -> set kabl.slice MemoryMax=22G MemorySwapMax=2G, no CPU cap (runtime; redo after reboot). Max 2 builders, each cargo in a 10G scope.
