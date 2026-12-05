@@ -1476,9 +1476,16 @@ pub(crate) fn stepped_selector(
     if icons.is_none() && w < (7.2 * longest as f32 + 2.0) * z {
         let cur = ((value - param.min).max(0.0) as usize).min(n - 1);
         let opened = ui.scope_builder(egui::UiBuilder::new().max_rect(rect), |ui| {
+            // Scaled with the rack, so a zoomed-out dropdown stays inside its face.
+            let s = ui.spacing_mut();
+            s.icon_width *= z;
+            s.icon_spacing *= z;
+            s.button_padding *= z;
+            s.interact_size *= z;
+            let size = egui::TextStyle::Monospace.resolve(ui.style()).size * z;
             egui::ComboBox::from_id_salt(("kabl-sel", id, param.name))
-                .width(rect.width() - 24.0)
-                .selected_text(egui::RichText::new(short_of(cur)).monospace())
+                .width(rect.width() - 24.0 * z)
+                .selected_text(egui::RichText::new(short_of(cur)).monospace().size(size))
                 .show_ui(ui, |ui| {
                     for k in 0..n {
                         let item = if alg {

@@ -1676,6 +1676,13 @@ impl eframe::App for App {
                 Pos2::ZERO,
                 egui::vec2(j.size.0 as f32, j.size.1 as f32),
             ));
+            // A patch's rack and faces show no hover: the headless pointer rests mid-window,
+            // where it hovers a control and covers it with a tooltip or value pill.
+            if matches!(j.scene, "rack" | "patch-face")
+                && std::env::var("KABL_CAPTURE_PATCH").is_ok()
+            {
+                raw.events.push(egui::Event::PointerGone);
+            }
         }
         // The animation runs on a fixed 60 fps clock, whatever the real frame rate.
         if self.anim {

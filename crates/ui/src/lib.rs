@@ -449,6 +449,9 @@ pub struct UiState {
     /// Paint audit of the last rack frame: the clip rect the cables were painted with, the
     /// shape index where module content ended, where the cables started and where they ended.
     pub cable_audit: (Rect, usize, usize, usize),
+    /// Paint audit of the last rack frame: each module's and composite card's hit key and the
+    /// shape indices its face painted on the rack layer.
+    pub face_audit: Vec<(String, std::ops::Range<usize>)>,
     /// A fit of the whole patch that still has to account for the cables: (world, max zoom).
     pending_fit: Option<(Rect, f32)>,
     /// Compact window (below `COMPACT_W`), set each frame.
@@ -666,6 +669,7 @@ impl Default for UiState {
             fitted: false,
             cable_ends: Vec::new(),
             cable_audit: (Rect::NOTHING, 0, 0, 0),
+            face_audit: Vec::new(),
             pending_fit: None,
             compact: false,
             auto_fit: true,
@@ -2835,6 +2839,7 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     let mut drawn = Drawn::default();
     ui_state.deferred.clear();
     ui_state.text_rects.clear();
+    ui_state.face_audit.clear();
     let open = ui_state.expanded_composites.clone();
     draw_composites(editor, ui_state, ui, xf, &mut drawn, &open, false);
     for m in &lay.mods {
@@ -3174,27 +3179,48 @@ fn draw_module(
     drawn: &mut Drawn,
 ) {
     let layer = painter.layer_id();
-    let start = ui
-        .ctx()
-        .graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0));
+    let start = shape_idx(ui, layer);
     draw_module_shapes(editor, ui_state, ui, painter, th, xf, m, now, drawn);
     // A lifted module (Foreground layer) paints above the cables, which never cross its text.
-    if m.skin.is_none() && ui.layer_id().order != egui::Order::Foreground {
-        let rects = ui.ctx().graphics(|g| {
-            let Some(list) = g.get(layer) else {
-                return Vec::new();
-            };
-            list.all_entries()
-                .skip(start)
-                .filter_map(|cs| match &cs.shape {
-                    egui::epaint::Shape::Text(t) => Some(t.galley.rect.translate(t.pos.to_vec2())),
-                    _ => None,
-                })
-                .filter(|r| r.is_positive())
-                .collect::<Vec<Rect>>()
-        });
-        ui_state.text_rects.extend(rects);
+    let dim = m.skin.is_none() && ui.layer_id().order != egui::Order::Foreground;
+    note_face(ui_state, ui, layer, format!("module:{}", m.id), start, dim);
+}
+
+/// The rack layer's index of the next shape painted on `layer`.
+fn shape_idx(ui: &egui::Ui, layer: egui::LayerId) -> usize {
+    ui.ctx()
+        .graphics(|g| g.get(layer).map_or(0, |l| l.next_idx().0))
+}
+
+/// Records the shapes a module or card face painted from `start` on (`face_audit`) and, with
+/// `dim`, where its text sits so cables dim over it (label_dim).
+fn note_face(
+    ui_state: &mut UiState,
+    ui: &egui::Ui,
+    layer: egui::LayerId,
+    key: String,
+    start: usize,
+    dim: bool,
+) {
+    let end = shape_idx(ui, layer);
+    ui_state.face_audit.push((key, start..end));
+    if !dim {
+        return;
     }
+    let rects = ui.ctx().graphics(|g| {
+        let Some(list) = g.get(layer) else {
+            return Vec::new();
+        };
+        list.all_entries()
+            .skip(start)
+            .filter_map(|cs| match &cs.shape {
+                egui::epaint::Shape::Text(t) => Some(t.galley.rect.translate(t.pos.to_vec2())),
+                _ => None,
+            })
+            .filter(|r| r.is_positive())
+            .collect::<Vec<Rect>>()
+    });
+    ui_state.text_rects.extend(rects);
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -5878,11 +5904,16 @@ fn draw_composites(
                 egui::StrokeKind::Outside,
             );
         }
+        let layer = ui.layer_id();
+        let start = shape_idx(ui, layer);
         if c.panel.is_some() {
             draw_authored_face(editor, view, ui, xf, drawn, id, c, face);
-            continue;
+        } else {
+            draw_default_face(editor, view, ui, drawn, id, c, &snapshot, rect);
         }
-        draw_default_face(editor, view, ui, drawn, id, c, &snapshot, rect);
+        // Card titles and face labels read through the cables, as on module faces.
+        let dim = layer.order != egui::Order::Foreground;
+        note_face(view, ui, layer, format!("composite:{id}:body"), start, dim);
     }
 }
 
@@ -6113,20 +6144,22 @@ fn draw_authored_face(
     // A quiet printed header/footer also provide guaranteed contrast over arbitrary art.
     let header = xf.r(Rect::from_min_size(face.min, vec2(face.width(), 60.0)));
     painter.rect_filled(header, 0.0, th.panel);
-    let title = if c.name.chars().count() > 32 {
-        format!("{}…", c.name.chars().take(31).collect::<String>())
-    } else {
-        c.name.clone()
-    };
-    text(
-        &painter,
-        header.left_top() + vec2(12.0, 17.0) * z,
-        egui::Align2::LEFT_CENTER,
-        &title.to_uppercase(),
-        15.0 * z,
+    // The whole title when the card has room for it; cut with an ellipsis otherwise, the full
+    // name on hover.
+    let mut job = egui::text::LayoutJob::simple_singleline(
+        c.name.to_uppercase(),
+        egui::FontId::proportional(15.0 * z),
         th.ink,
-        false,
     );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(header.width() - 24.0 * z);
+    let galley = painter.layout_job(job);
+    let at = egui::Align2::LEFT_CENTER
+        .anchor_size(header.left_top() + vec2(12.0, 17.0) * z, galley.size());
+    if galley.elided {
+        ui.interact(at, Id::new(("face-title", id)), Sense::hover())
+            .on_hover_text(&c.name);
+    }
+    painter.galley(at.min, galley, th.ink);
     let open = Rect::from_min_size(
         header.left_top() + vec2(10.0, 31.0) * z,
         vec2(112.0, 23.0) * z,
