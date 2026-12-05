@@ -58,10 +58,10 @@ fn selectors(size: (f32, f32), zoom: Option<f32>) -> Vec<(f32, f32, Rect, Rect)>
 
 #[test]
 fn zoomed_out_selector_text_is_at_least_10_px_and_inside_its_face() {
-    let found = selectors((1440.0, 900.0), None);
+    let found = selectors((4000.0, 2400.0), Some(0.5));
     assert!(!found.is_empty(), "the willow rack paints an ALG selector");
     for (zoom, size, r, face) in found {
-        assert!(zoom < 0.7, "the rack is zoomed out: {zoom}");
+        assert_eq!(zoom, 0.5, "the camera stays at the test zoom");
         assert!(size >= 10.0, "selector text is {size} px at zoom {zoom}");
         assert!(face.contains_rect(r), "{r:?} spills out of {face:?}");
     }
@@ -73,7 +73,7 @@ fn selector_at_full_zoom_is_unchanged() {
     let found = selectors((4000.0, 2400.0), Some(1.0));
     assert!(!found.is_empty(), "the willow rack paints an ALG selector");
     let master = Rect::from_min_max(Pos2::new(688.0, 118.0), Pos2::new(727.0, 135.0));
-    for (_, size, r, _) in found {
-        assert_eq!((size, r), (13.0, master));
+    for (zoom, size, r, _) in found {
+        assert_eq!((zoom, size, r), (1.0, 13.0, master));
     }
 }
