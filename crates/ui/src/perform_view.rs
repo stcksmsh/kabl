@@ -1063,18 +1063,9 @@ fn transport_card(
     after_card(ui, ui_state, st, pin, rect);
 }
 
-/// Beats left before `c`, waiting on its clock at `pos`, lands on its next boundary (as
-/// `cues::launched` counts it), rounded up and at most one bar's four.
-fn beats_left(c: &crate::cues::Cue, pos: f64) -> usize {
-    use kabl_engine::patch_engine::{Timing, BAR_TICKS};
-    let next = pos.floor() + 1.0;
-    let line = |ticks: u64| (next / ticks as f64).ceil() * ticks as f64;
-    let at = match c.timing {
-        Timing::Now => pos,
-        Timing::NextStep => next,
-        Timing::NextBar => line(BAR_TICKS),
-        Timing::NextTwoBars => line(2 * BAR_TICKS),
-    };
+/// Beats left from clock position `pos` to the stored boundary `at`, rounded up and at most
+/// one bar's four.
+fn beats_left(at: f64, pos: f64) -> usize {
     ((at - pos) / f64::from(crate::cues::PULSES_PER_BEAT))
         .ceil()
         .clamp(0.0, 4.0) as usize
@@ -1082,7 +1073,8 @@ fn beats_left(c: &crate::cues::Cue, pos: f64) -> usize {
 
 /// The cues card's timing chip: mono text in an outline. Its rect.
 fn timing_chip(ui: &mut egui::Ui, st: &Style, text: &str) -> egui::Rect {
-    let font = egui::FontId::new(11.0, egui::FontFamily::Monospace);
+    // The font `kit::parts::chip` paints with.
+    let font = egui::FontId::new(11.0, st.type_role(Role::Value).font.family(st.fonts_ready));
     let w = ui
         .painter()
         .layout_no_wrap(text.to_string(), font, st.roles.text2)
@@ -1106,7 +1098,13 @@ fn pick_dots(
     let mut x = rect.left() + st.sp(2) + 4.0;
     let y = rect.center().y;
     for &(g, k) in items {
-        p.circle_filled(egui::pos2(x, y), 4.0, crate::theme::group_colour(st, g));
+        // The ring keeps every group colour readable on a Playing pad's accent fill.
+        p.circle(
+            egui::pos2(x, y),
+            4.0,
+            crate::theme::group_colour(st, g),
+            egui::Stroke::new(1.5, st.roles.inset),
+        );
         x += 7.0;
         let text = p.layout_no_wrap(k.to_string(), font.clone(), ink);
         let w = text.size().x;
@@ -1169,12 +1167,12 @@ fn cues_card(
     let now: Vec<String> = in_lanes().filter(|&i| standing[i].0).map(short).collect();
     let next: Vec<usize> = in_lanes().filter(|&i| standing[i].1).collect();
     // The beat dots count down to the first queued cue's boundary.
-    let left = next.first().map_or(0, |&i| {
-        all[i]
-            .clock
-            .and_then(|k| ui_state.clock_pos.get(&k))
-            .map_or(0, |&pos| beats_left(&all[i], pos))
-    });
+    // The boundary is the stored one: a cue queued by a section's pick waits on the section's.
+    let left = next
+        .first()
+        .and_then(|&i| ui_state.cue_active.get(&(id, place[i].0)))
+        .and_then(|a| Some(beats_left(a.at?, *ui_state.clock_pos.get(&a.clock)?)))
+        .unwrap_or(0);
     let next: Vec<String> = next.into_iter().map(short).collect();
     let rect = shell(ui, ui_state, st, &key, "cues", size, |ui, ui_state| {
         // Cancel and Store macros live in the card's menu.

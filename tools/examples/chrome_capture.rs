@@ -2315,7 +2315,6 @@ impl eframe::App for App {
                 modifiers: egui::Modifiers::NONE,
             });
         }
-        // The palette scrolled down to the Buttons list's nested entries.
         // KABL_CAPTURE_HOVER_CUE=N: the pointer over cue N's pad on the Perform page.
         if self.f >= 8 && self.jobs[self.i].scene == "perform" {
             if let Some(n) = std::env::var("KABL_CAPTURE_HOVER_CUE")
@@ -2335,6 +2334,7 @@ impl eframe::App for App {
                 }
             }
         }
+        // The palette scrolled down to the Buttons list's nested entries.
         if self.f == 8 && self.jobs[self.i].scene == "design-page-buttons" {
             // The clock's Run / Stop entry, module 1 of the performance patch.
             let at = self.ui.hits["design:button:1.run"].center();

@@ -72,8 +72,11 @@ impl H {
         ui.perform_tall = true;
         ui.drawer_open = false;
         kabl_ui::perform::rearm(&mut ui, -60.0);
+        // The app's fonts, so text is measured as it paints.
+        let ctx = egui::Context::default();
+        kabl_ui::theme::install_fonts(&ctx);
         H {
-            ctx: egui::Context::default(),
+            ctx,
             editor,
             ui,
             t: 0.0,
@@ -437,5 +440,56 @@ fn the_timing_chip_stays_clear_of_the_header_tools() {
             );
         }
         assert_eq!(f.texts_in(chip), ["Next bar"]);
+        // The text is measured in the font the chip paints it with, so it keeps clear of the
+        // outline on both sides.
+        let text = f
+            .texts
+            .iter()
+            .find(|(t, _)| t == "Next bar")
+            .expect("the chip's text")
+            .1;
+        assert!(
+            chip.shrink2(egui::vec2(3.0, 0.0)).contains_rect(text),
+            "at {size:?} text {text:?} touches chip {chip:?}"
+        );
     }
+}
+
+#[test]
+fn a_cue_queued_by_a_section_pick_counts_down_to_the_sections_boundary() {
+    use kabl_engine::patch_engine::Timing;
+    let mut editor = cue_macros();
+    let id = first(&editor, "cues");
+    cues::add_group(&mut editor, id).expect("group 1");
+    let broken = macro_cue(&mut editor, id, 1, "Broken");
+    // Broken on its own would land on the next step; picked by a section on the bar, it waits
+    // for the bar.
+    cues::set_timing(&mut editor, id, broken, Timing::NextStep);
+    let mut h = H::new(editor);
+    let clock = cues::cues(h.editor.state(), id)[0]
+        .clock
+        .expect("cue-macros' cues follow a clock");
+    cues::set_clock(&mut h.editor, id, broken, clock);
+    for (&s, m) in &h.editor.state().modules.clone() {
+        if m.kind == "seq" {
+            h.ui.seq_banks.insert(s, (3, None));
+        }
+    }
+    h.ui.clock_pos.insert(clock, 4.0);
+    h.ui.cue_active.insert(
+        (id, 1),
+        Active {
+            n: broken,
+            clock,
+            at: Some(16.0),
+        },
+    );
+    let f = h.frames(2);
+    let beats = f.hit(&format!("pcue-beats:{id}"));
+    let dots: Vec<Color32> = f.circles_in(beats).iter().map(|c| c.fill).collect();
+    assert_eq!(dots.len(), 4, "{dots:?}");
+    assert!(
+        dots[0] == dots[1] && dots[1] == dots[2] && dots[2] != dots[3],
+        "three of four beats lit: {dots:?}"
+    );
 }
