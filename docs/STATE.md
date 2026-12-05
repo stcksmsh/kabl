@@ -5,7 +5,6 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Done
 - Up to 12-01: faces slices 1-11, CB2-CB5, CI5 mapping #294, breadth composites Tone Stage #295 / Amp Env #296 / Dual Osc #297 / Stereo Sum #298, CM1a-e migration #299-#303 (render hashes unchanged), W6-W9c Windows (VST3, editor, installer, icon), W8b-d keys, MIDI M1/M2 #287/#288, Composites browser #292, L5 lessons 1-3. Detail: `git show 22b81734:docs/STATE.md`.
-- 12-02/03: CP1 #304, Linux icon #305 (installed on Kosta's machine), lessons 00-08 #306/#311, cue morphs #312, CI5 slider #309, ASIO #310, decisions #307, R1 doc #308, W10 #313, KeyLab pads #314. 12-02/03 detail and review minors: `git show 44a59b8f:docs/STATE.md`.
 - 12-04/05: #315-#320 (pad minors, Glue scene, slot names b, Exposed to DAW, expose hint, Rename for DAW); detail and review minors: `git show 3febc2de:docs/STATE.md`.
 
 ## In flight (12-05, at clear)
@@ -46,17 +45,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-05: "go" on the 5-slice order (VST3 hidden, Lesson 3, CP1 polish, CM2, rc.3).
 - 12-05: VST3 hidden option a: ship clap-wrapper patch (kIsHidden follows RESCAN_INFO) + host.cpp test; document that REAPER 7.86 VST3 generic view lists all slots. No slot-count reduction.
 - 12-05: piece presets become full pieces IN PLACE (no new "song" preset); golden hashes of reworked pieces change on purpose. Plan: Gantry pilot first (banks B-D, part-level macros, up to 8 cues as a song arc, 3-4 min offline render + clip for Kosta), then one piece per PR; Laundromat/Balcony (kabl sound identity) keep their character. Open: grouping/follow actions 1.0 vs 1.1.
-- 12-04: DAW rename option a: "Rename for DAW…" on the control (right-click), saved with the patch, follows sticky slot; DAW shows "Slot N: <custom>"; kabl shows it too. Empty = auto name; same length cap; duplicates get " (2)". VST3 live update checked, else applies on reload. Slice after #319.
-- 12-04: arp A: arp controls are ordinary module controls (face/advanced), not in the "sequencer and cue" expose category.
-- 12-04: mod wheel: engine has it (CC1 -> midi.in "wheel" port) but most patches (incl. Gantry) don't cable it. Kosta: "wheel 1, later" = cable the wheel to something musical per factory patch, content work, after 1.0-critical items. No default CC1->macro.
-- 12-04: slots b ("names should reflect what is going on, MAXIMUM LEGIBILITY"): bound names always on, switch removed.
-- 12-04: "Exposed to DAW" design (next slice after #317 merges): plugin declares 1024 slots always (IDs fixed; Kosta "be generous"; builder checks REAPER load with 1024, falls back to 512 only if a host chokes, report); per-patch multi-select categories (pins+macros, face controls on; advanced, seq/cue off) fill them; unused slots flagged hidden (DAW support varies: "check and try to make them happy, it is what it is"; if a host needs reload, the setting says so). Sticky slots: a target keeps its slot forever; category off = hidden + reserved, back on = same slot; new targets take first never-used slot; reusing a reserved slot only after a warning naming it; "free hidden slots" button with warning. Unexposed control in UI -> "Not exposed to DAW, check Exposed to DAW" with link that opens the setting. 2 PRs: (1) setting + 256 + fill + sticky + hidden, (2) not-exposed hint + link. Captures of dropdown and hint.
-- 12-04: mid-morph cue behaviour stays as is (jump cue interrupts; morph cue respects). Cue redesign idea (sections > groups per part > alternative cues; cues below macros; Gantry as whole-song demo): Kosta ideating with a web agent; zip `.claude/tmp/cue-ideation/kabl-cue-ideation.zip`. 1.0 vs 1.1 open.
-- 12-03: sample rate keep 1 kHz-768 kHz (no 384 cap); Glue Bus capture scenes fix; unmapped vertical slider without end labels accepted; 4-beat default cue morph ok; double-click keeps launch quantization; Arturia PDF deleted.
-- 12-03: #314 pad notes option a: learned notes stored in the existing btn.<action> param as 2048 + ch*128 + note (no new param).
-- 12-02: Linux WM_CLASS option C: accept `"", "kabl"` (eframe 0.35 leaves instance empty on X11); option A (x11rb + raw-window-handle, already in lockfile, ~15 lines) if icons still missing.
-- 12-02: hold lifted: "continue implementation until v1.0.0". 7 decisions: CI5 slider fix; rename Env Amt -> Env Depth (Moog/Sequential use "Env Amount" = our port); Glue Bus duck -20 dB; remove legacy passthrough (unreleased, breaking OK); slot names = show captures of both; cap sample rate at 384 kHz instead of allowlisting the validator's 1234567.8 Hz; rc.3 yes, then hold for Kosta before tagging.
-- Earlier decisions: `git show 22b81734:docs/STATE.md` (Decisions). Merge policy auto: coordinator merges when verify + review (current head) + CI green; gate-file PRs go to Kosta.
+- Earlier decisions (12-04 and before): `git show b3e19540:docs/STATE.md` and `git show 22b81734:docs/STATE.md`. Merge policy auto: coordinator merges when verify + review (current head) + CI green; gate-file PRs go to Kosta.
 
 ## Hard-won facts
 - Shared target dir races: crates/ui/build.rs repacks factory sounds into $OUT_DIR/factory; browser.rs tests fail when another worktree builds kabl-ui concurrently; stale workspace rlibs seen too. CI unaffected. Candidate small fix slice.
