@@ -264,6 +264,50 @@ fn cancel_drops_a_queued_macro_only_cue_and_its_morph() {
 }
 
 #[test]
+fn a_full_cancel_drops_every_waiting_cue_in_every_group_and_module() {
+    let (mut r, seqs) = rig();
+    let mac = r.editor.add_module("macro", Vec2 { x: 0.0, y: 0.0 });
+    // A second macro-only cue, in group 2.
+    let g = cues::add(&mut r.editor, r.id, &|_| 0).unwrap();
+    for &s in &seqs {
+        cues::set_target(&mut r.editor, r.id, g, s, None);
+    }
+    cues::set_macro(&mut r.editor, r.id, g, mac, 0, Some(0.5));
+    cues::set_group(&mut r.editor, r.id, g, 2);
+    // And one in a second cues module.
+    let other = r.editor.add_module("cues", Vec2 { x: 0.0, y: 0.0 });
+    let o = cues::add(&mut r.editor, other, &|_| 0).unwrap();
+    for &s in &seqs {
+        cues::set_target(&mut r.editor, other, o, s, None);
+    }
+    cues::set_macro(&mut r.editor, other, o, mac, 1, Some(0.5));
+    cues::clock_report(&mut r.ui, r.clock, true, 5.3);
+    r.launch(D);
+    r.launch(g);
+    cues::launch(&mut r.ui.launches, r.editor.state(), other, o).unwrap();
+    cues::launched(&mut r.ui, r.editor.state(), other, o);
+    let other_queued = |r: &Rig| {
+        let state = r.editor.state();
+        let all = cues::cues(state, other);
+        let bank_of = |s: ModuleId| r.banks[&s];
+        cues::standing_all(state, other, &all, &bank_of, &r.ui)
+    };
+    assert_eq!(r.queued(), vec![D, g]);
+    assert_eq!(other_queued(&r), vec![(false, true)]);
+    // The rack face cancels the first queued cue; the full Cancel drops the rest too.
+    r.ui.launches.clear();
+    let all = cues::cues(r.editor.state(), r.id);
+    let d = all.iter().find(|c| c.n == D).unwrap();
+    cues::cancel(&mut r.ui, r.id, &[d]);
+    assert_eq!(r.ui.launches, vec![Command::Cancel(None)]);
+    assert!(r.queued().is_empty(), "{:?}", r.pads());
+    assert_eq!(other_queued(&r), vec![(false, false)]);
+    cues::clock_report(&mut r.ui, r.clock, true, 16.0);
+    assert!(r.playing().is_empty(), "{:?}", r.pads());
+    assert_eq!(other_queued(&r), vec![(false, false)]);
+}
+
+#[test]
 fn a_restart_lands_a_waiting_macro_only_cue() {
     let (mut r, _) = rig();
     cues::clock_report(&mut r.ui, r.clock, true, 5.3);

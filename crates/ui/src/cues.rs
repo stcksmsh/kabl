@@ -648,14 +648,19 @@ pub fn clock_report(ui: &mut UiState, clock: ModuleId, running: bool, pos: f64) 
     ui.clock_pos.insert(clock, pos);
 }
 
-/// Drops the queued cues `queued` of module `id`: their sequencer launches and, for a cue
-/// without sequencers, every pending morph (the engine cancels morphs only all at once). Their
-/// groups no longer count them as active.
+/// Drops the queued cues `queued` of module `id`: their sequencer launches, and their groups no
+/// longer count them as active. A cue without sequencers can only be dropped with a full
+/// Cancel (the engine cancels morphs only all at once), which drops every pending launch and
+/// morph in the patch, so then every cue still waiting, in any module or group, is dropped too.
 pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
+    if queued.iter().any(|c| c.targets.is_empty()) {
+        ui.launches.push(Command::Cancel(None));
+        let pos = &ui.clock_pos;
+        ui.cue_active.retain(|_, a| {
+            a.at.is_none_or(|at| pos.get(&a.clock).is_some_and(|&p| p >= at))
+        });
+    }
     for c in queued {
-        if c.targets.is_empty() {
-            ui.launches.push(Command::Cancel(None));
-        }
         for &(s, _) in &c.targets {
             ui.launches.push(Command::Cancel(Some(s)));
         }
