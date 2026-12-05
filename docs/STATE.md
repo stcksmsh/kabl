@@ -1,4 +1,4 @@
-# State 2026-12-04 (22, saved for clear)
+# State 2026-12-05 (saved for clear)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -6,38 +6,26 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Done
 - Up to 12-01: faces slices 1-11, CB2-CB5, CI5 mapping #294, breadth composites Tone Stage #295 / Amp Env #296 / Dual Osc #297 / Stereo Sum #298, CM1a-e migration #299-#303 (render hashes unchanged), W6-W9c Windows (VST3, editor, installer, icon), W8b-d keys, MIDI M1/M2 #287/#288, Composites browser #292, L5 lessons 1-3. Detail: `git show 22b81734:docs/STATE.md`.
 - 12-02/03: CP1 #304, Linux icon #305 (installed on Kosta's machine), lessons 00-08 #306/#311, cue morphs #312, CI5 slider #309, ASIO #310, decisions #307, R1 doc #308, W10 #313, KeyLab pads #314. 12-02/03 detail and review minors: `git show 44a59b8f:docs/STATE.md`.
-
-
-- 12-04: #315 pad-minors (#314 review minors) merged by coordinator (verify ok, review clean, CI 12/12).
-
-- 12-04: #316 Glue Bus capture scene merged 41b5b7ca (two-row layout, glue face pan (-704,-740); captures .claude/tmp/glue-scene-captures/, sent to Kosta). Review minor: bus Out cable grazes top of Duck display; kit-into-In guard is an assert in the generator, not a cargo test; cables cross other faces (Drum Kit, Clock labels).
-
-- 12-04: #317 slot names b (always "Slot N: <target>") merged cf86416e. Review minor: no test of rescan count at instance start; VST3 rename unverified.
-
-- 12-04: #318 Exposed to DAW PR 1 (1024 sticky slots, categories, hidden) merged d1232bd6 (CI 12/12, review minor). REAPER: hidden slots absent from FX param view, greyed in envelope menu; load 147 vs 142 ms. VST3 kIsHidden fixed at init (clap-wrapper RESCAN_INFO updates titles only).
+- 12-04/05: #315-#320 (pad minors, Glue scene, slot names b, Exposed to DAW, expose hint, Rename for DAW); detail and review minors: `git show 3febc2de:docs/STATE.md`.
 
 ## In flight (12-05)
 - Done 12-05: #322 VST3 hidden flag merged 476d31cf (CI 12/12, review minor: PATCH_COMMAND not idempotent if stamp lost (guard with git apply --check -R); mixed line endings on Windows autocrlf; "inactive" host pass does one activate/deactivate cycle). REAPER VST3 generic view still lists all slots (REAPER limitation, documented).
-- claude/gantry-song: #323 draft head b0580768, BLOCKED on Kosta: second "Parts" macro module (a: keep one-module rule, part levels via banks; b: allow it, relax presets.rs:29 + BRIEF.md). CUE_PATCHES 4->5 approved+done. Song render sent to Kosta (worktree agent-a34671a1abd25ff1d .claude/tmp/gantry-song/gantry-song.mp3). Builder waits; resume it with the answer.
+- claude/gantry-song: #323 draft head b0580768, BLOCKED on Kosta: second "Parts" macro module (a: keep one-module rule, part levels via banks; b: allow it, relax presets.rs:29 + BRIEF.md). CUE_PATCHES 4->5 approved+done. Song render sent to Kosta (worktree agent-a34671a1abd25ff1d .claude/tmp/gantry-song/gantry-song.mp3). After a clear: fresh builder with brief .claude/tmp/coord1205/brief-gantry-song.md + "continue branch claude/gantry-song (#323)" + the answer; then verify, review, CI, merge. Then the other 8 pieces one per PR (after Kosta approves the Gantry shape).
 - Done 12-05: #321 Lesson 3 names merged cdcbc580 (CI 12/12, review clean). Also renamed ids in r2-filter-movement.toml (included by Lesson 3). Follow-up: other lessons (00,01,02,07,08,r1,r3) and explain.rs "Why no sound?" path text still use "#n" ids the rack lacks.
-- None. Done 12-05: #320 Rename for DAW merged 868a4745 (CI 12/12, review minor: " (2)" suffix can equal a real custom name; no clap test for deleted/unexposed control names; VST3 "live" capture single-frame). Captures sent. Pre-existing: REAPER VST3 generic view lists unbound slots (CLAP hides them) -> follow-up slice candidate. Worktree agent-a071549a31d2b678e (merged).
-- Done 12-04: #319 expose hint merged 751d1b55 (CI 12/12, review minor: no positive `freeable` test; no hint test on macro/composite leaf; `Control::unexposed` test-only). Captures sent. Worktree agent-a332c92895f112172 locked (merged; clean).
 - Follow-ups: CodeMeta::validate has no param-name length cap; knob on a >128-byte code param name fails save (pre-existing on master, crates/modules). Advisory: lib.rs 2212, state_bridge.rs 1565, compile.rs 3420 lines (split slice). Locked worktree agent-a9cfd9467533dab86 (slot-names, merged).
 - #285 this state branch (never merged). #203 promo parked.
 
 ## Next (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-0. Kosta "go" 12-05: (a) VST3 hide unbound slots [in flight], (b) Lesson 3 "Osc #2", (c) CP1 polish, (d) CM2 (after CP1 judged), (e) rc.3.
-1. Kosta: KeyLab pad check list in #314 body (standalone + plugin note learn).
-2. Slot names: Kosta to answer "slots a/b" (host automation names of the 16 slots: "Slot N" static vs showing bound target; needs vendor/nice-plug change).
-- NEXT: slot-name captures of both variants (Kosta 12-02 asked to judge them).
-5. Lesson 3 text says "Osc #2" (rack shows no ids): polish.
-- v1.1 ideas (Kosta 12-03): performance timeline (record cue launches/macros/notes, replay, edit; standalone users; DAW covers it for plugin users).
-6. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate them, send as files).
-7. W10 Windows release job (+ VST logo check), W11a standalone ASIO (licence check first; required for 1.0), WA Kosta real-Windows pass.
-8. rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
-9. Polish follow-ups: CP1 defect list (#304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions); "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 minor touch guard; WM_CLASS option A if icons still missing. Older minors: `git show 22b81734:docs/STATE.md` Next 5.
+1. Gantry pilot #323 (waiting on Kosta macro-module a/b), then the other 8 pieces as full pieces, one per PR, after Kosta approves the shape.
+2. CP1 polish (defect list in #304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions).
+3. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate, send as files).
+4. Follow-up slice: "#n" ids in other lessons (00,01,02,07,08,r1,r3) and explain.rs path text.
+5. Kosta: KeyLab pad checks (#314 body, not before Mon 12-07 evening); WA real-Windows pass.
+6. rc.3 from master, R4 Kosta acceptance, R5 fixes + v1.0.0 tag.
+7. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
 
 ## Waiting on owner
+- 12-05: (1) Gantry macro module a/b (above); (2) cues: "8 for now" vs "pads 9-16" vs "groups in 1.0"; (3) listen to Gantry song render. Next local slice after Gantry: CP1 polish.
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
 - Open asks: "slots a/b" (after captures).
 - Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
