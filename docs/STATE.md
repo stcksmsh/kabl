@@ -1,4 +1,4 @@
-# State 2026-12-05 (3)
+# State 2026-12-05 (4)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -9,7 +9,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (12-05 evening)
 - Done 12-05: #327 label-dim merged 79a9ec37 (MIN 0.24, review clean, CI 12/12). #326 cg1-layout merged 0fa1a952 (must-fix fixed: cues card sized per row, 20-cue test; review clean, CI 12/12; capture sent). #325 cg2-model merged 9b21c616. #324 CP1 polish merged 4bfbb16b (keep worktree agent-ac97d6a7498b7a014 until Kosta judges captures). #322 VST3 hidden 476d31cf, #321 Lesson 3 names cdcbc580: minors in `git show 06353e36:docs/STATE.md`.
-- cg3-runtime (cue groups slice 3): registered + builder dispatched 12-05 19:30 (opus), brief coord1205/brief-cg3-runtime.md. Then verify, review, CI, merge; then slice 4 brief (cue-groups-handover §5).
+- cg3-runtime #328 (cue groups slice 3, builder a756bc40 opus): scope widened (coordinator) to lib.rs, browser.rs, panels.rs, seq_editor.rs, clap/src/lib.rs. Round 1 minor -> fixes (Cancel, Restart epoch, delete test); Stop holds Queued = engine holds morph (accepted). Round 2 MUST-FIX at a3f4ebce: Cancel(None) drops all pending morphs/launches but cue_active cleared only for passed cues -> stale Queued; builder fixing (clear all pending on Cancel(None) + test; clap lib.rs:174 via cues::clock_report). Accepted limit: macro-only cancel cancels other groups' queued launches (engine has no per-morph cancel; follow-up). Then verify, review, CI, merge; then slice 4.
+- Follow-ups from cg3: chrome_capture.rs sets only last_cue (Perform captures lose Playing/ties); cg1 "Next bar" text overlaps ? and ... icons on cues card; pending-window/stale-position bar-off display edge (cues.rs:622, needs bpm+sr).
 - #323 Gantry song: parked draft; cue-groups slice 9 continues branch claude/gantry-song.
 - Rust 1.100.0 installed 12-05 (matches CI); 1.93.0/1.98.1/1.99 removed (Kosta). 1.93.0 is pinned by sdk/template and reinstalls on first local template build. Kosta to change `.nonslop.toml` lint `+1.99.0` -> `+1.100.0` (gate file).
 - Follow-ups: CodeMeta::validate no param-name length cap (pre-existing); lib.rs/state_bridge.rs/compile.rs split slice (advisory). #285 this state branch (never merged). #203 promo parked.
