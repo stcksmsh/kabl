@@ -1093,8 +1093,8 @@ fn timing_chip(ui: &mut egui::Ui, st: &Style, text: &str) -> egui::Rect {
     r
 }
 
-/// A section pad's picks, bottom-right: a dot in the group's colour and the picked cue's
-/// place in its lane, for each (group, place).
+/// A section pad's picks across its middle, clear of the name and the state word: a dot in
+/// the group's colour and the picked cue's place in its lane, for each (group, place).
 fn pick_dots(
     p: &egui::Painter,
     st: &Style,
@@ -1103,15 +1103,15 @@ fn pick_dots(
     ink: egui::Color32,
 ) {
     let font = egui::FontId::new(11.0, egui::FontFamily::Monospace);
-    let mut x = rect.right() - st.sp(2);
-    let y = rect.bottom() - st.sp(2) - 6.0;
-    for &(g, k) in items.iter().rev() {
-        let text = p.layout_no_wrap(k.to_string(), font.clone(), ink);
-        x -= text.size().x;
-        p.galley(egui::pos2(x, y - text.size().y / 2.0), text, ink);
-        x -= 7.0;
+    let mut x = rect.left() + st.sp(2) + 4.0;
+    let y = rect.center().y;
+    for &(g, k) in items {
         p.circle_filled(egui::pos2(x, y), 4.0, crate::theme::group_colour(st, g));
-        x -= 4.0 + st.sp(2);
+        x += 7.0;
+        let text = p.layout_no_wrap(k.to_string(), font.clone(), ink);
+        let w = text.size().x;
+        p.galley(egui::pos2(x, y - text.size().y / 2.0), text, ink);
+        x += w + st.sp(2) + 4.0;
     }
 }
 
