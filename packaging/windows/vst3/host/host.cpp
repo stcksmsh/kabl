@@ -197,9 +197,28 @@ struct Host
     }
 };
 
+// A host object that lives on the stack for as long as the plug-in may call it, so it does
+// no reference counting.
+template <typename Interface>
+struct StackObject : Interface
+{
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override
+    {
+        if (FUnknownPrivate::iidEqual(iid, Interface::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid))
+        {
+            *obj = this;
+            return kResultOk;
+        }
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+};
+
 // The host side of IComponentHandler: it counts the restarts that tell a host to re-read
 // parameter titles and flags, and accepts edits without acting on them.
-struct Handler : IComponentHandler
+struct Handler : StackObject<IComponentHandler>
 {
     int titlesChanged = 0;
 
@@ -212,19 +231,6 @@ struct Handler : IComponentHandler
             ++titlesChanged;
         return kResultOk;
     }
-    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override
-    {
-        if (FUnknownPrivate::iidEqual(iid, IComponentHandler::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid))
-        {
-            *obj = this;
-            return kResultOk;
-        }
-        *obj = nullptr;
-        return kNoInterface;
-    }
-    // Lives on the stack for the whole run.
-    uint32 PLUGIN_API addRef() override { return 1; }
-    uint32 PLUGIN_API release() override { return 1; }
 };
 
 // Rising zero crossings with hysteresis, from the first to the last one.
@@ -273,7 +279,7 @@ std::string fmt(const char* format, double a, double b = 0)
 // What a host's IPlugFrame does with a resize request: resize the parent, then the view. It
 // counts the requests and keeps the last one; with `refuse` set it turns them down, as a host
 // that cannot resize its frame does.
-struct Frame : IPlugFrame
+struct Frame : StackObject<IPlugFrame>
 {
     HWND parent = nullptr;
     bool refuse = false;
@@ -289,19 +295,6 @@ struct Frame : IPlugFrame
         SetWindowPos(parent, nullptr, 0, 0, rect->getWidth(), rect->getHeight(), SWP_NOMOVE | SWP_NOZORDER);
         return view->onSize(rect) == kResultOk ? kResultOk : kResultFalse;
     }
-    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override
-    {
-        if (FUnknownPrivate::iidEqual(iid, IPlugFrame::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid))
-        {
-            *obj = this;
-            return kResultOk;
-        }
-        *obj = nullptr;
-        return kNoInterface;
-    }
-    // Lives on the stack for the whole check.
-    uint32 PLUGIN_API addRef() override { return 1; }
-    uint32 PLUGIN_API release() override { return 1; }
 };
 
 // Whether this machine can make the OpenGL 3.2 core context kabl's editor asks for, with the
