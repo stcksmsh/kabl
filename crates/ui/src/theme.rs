@@ -120,6 +120,18 @@ fn hex(s: &str) -> Color32 {
     Color32::from_hex(s).expect("valid colour")
 }
 
+/// The colour of cue group `g` on the Perform page, fixed by its index: part groups 1..=4 get
+/// orange, blue, violet and green (darker on light looks); Sections (0) the muted text ink.
+/// The cues card uses colour for this and nothing else.
+pub fn group_colour(st: &Style, g: usize) -> Color32 {
+    const GROUPS: [&str; 4] = ["#e9a35a", "#6fb0e8", "#b48ce8", "#8cc76a"];
+    match g.checked_sub(1).and_then(|i| GROUPS.get(i)) {
+        Some(h) if st.dark => hex(h),
+        Some(h) => mix(hex(h), Color32::BLACK, 0.3),
+        None => st.roles.text3,
+    }
+}
+
 impl Theme {
     /// Jack and cable colour by signal kind.
     pub fn signal(&self, t: PortType) -> Color32 {

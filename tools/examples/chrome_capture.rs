@@ -11,6 +11,8 @@
 //! `KABL_CAPTURE_CABLES=signal|neutral|contrast|modulation` sets the "Cable colours" setting.
 //! `KABL_CAPTURE_SIZE=WxH` captures one window size (at most 1440x900) instead of the three.
 //! `KABL_CAPTURE_CUES=N` adds cues until each cues module has N.
+//! `KABL_CAPTURE_GROUPS=1` adds two part groups with picks; on Perform one group cue plays and
+//! one waits for the bar. `KABL_CAPTURE_HOVER_CUE=N` holds the pointer over cue N's pad.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::RgbaImage;
@@ -589,6 +591,57 @@ impl App {
                 while kabl_ui::cues::cues(self.editor.state(), id).len() < want {
                     if kabl_ui::cues::add(&mut self.editor, id, &|_| 0).is_none() {
                         break;
+                    }
+                }
+            }
+        }
+        // KABL_CAPTURE_GROUPS=1: each cues module gets the mockup's part groups, Drums and Stab,
+        // of four macro-only cues each, and its first five sections pick one cue of each.
+        if std::env::var("KABL_CAPTURE_GROUPS").is_ok() {
+            use kabl_ui::cues;
+            let state = self.editor.state();
+            let kind = |k: &str| -> Vec<kabl_core::ModuleId> {
+                let mut ids: Vec<_> = state
+                    .modules
+                    .iter()
+                    .filter(|(_, m)| m.kind == k)
+                    .map(|(&id, _)| id)
+                    .collect();
+                ids.sort();
+                ids
+            };
+            let (ids, seqs, mac) = (kind("cues"), kind("seq"), kind("macro")[0]);
+            for id in ids {
+                let sections: Vec<usize> = cues::cues(self.editor.state(), id)
+                    .iter()
+                    .map(|c| c.n)
+                    .collect();
+                let mut groups = Vec::new();
+                for (name, names) in [
+                    ("Drums", ["Four", "Hats off", "Broken", "Full"]),
+                    ("Stab", ["Low", "Rise", "Squeal", "Ring"]),
+                ] {
+                    let g = cues::add_group(&mut self.editor, id).expect("a free group");
+                    cues::rename_group(&mut self.editor, id, g, name);
+                    let mut mine = Vec::new();
+                    for (k, cue) in names.iter().enumerate() {
+                        let n = cues::add(&mut self.editor, id, &|_| 0).expect("a free cue");
+                        for &s in &seqs {
+                            cues::set_target(&mut self.editor, id, n, s, None);
+                        }
+                        let v = 0.25 * (k + 1) as f32;
+                        cues::set_macro(&mut self.editor, id, n, mac, k as u8, Some(v));
+                        cues::rename(&mut self.editor, id, n, cue);
+                        cues::set_group(&mut self.editor, id, n, g);
+                        mine.push(n);
+                    }
+                    groups.push((g, mine));
+                }
+                // (Drums, Stab) places each section picks, as in the mockup.
+                let picks = [(1, 1), (4, 2), (3, 3), (2, 1), (3, 4)];
+                for (&s, (d, t)) in sections.iter().zip(picks) {
+                    for ((g, mine), k) in groups.iter().zip([d, t]) {
+                        cues::set_pick(&mut self.editor, id, s, *g, Some(mine[k - 1]));
                     }
                 }
             }
@@ -1472,20 +1525,39 @@ impl App {
                     for &(s, bank) in &first.targets {
                         ui.seq_banks.insert(s, (bank, None));
                     }
-                    // The next scene that plays a different bank is the queued one.
-                    let next = all
-                        .iter()
-                        .skip(all.len().min(3))
-                        .chain(all.iter())
-                        .find(|c| {
-                            c.targets
+                    // With groups: Drums 3 plays and Stab 4 waits for the next bar, two beats
+                    // away; no section waits.
+                    if std::env::var("KABL_CAPTURE_GROUPS").is_ok() {
+                        let clock = first.clock.expect("the mockup's cues follow its clock");
+                        let pos = ui.clock_pos[&clock];
+                        for (g, place, at) in
+                            [(1, 3, None), (2, 4, Some((pos / 16.0).ceil() * 16.0))]
+                        {
+                            let n = all
                                 .iter()
-                                .any(|&(s, b)| ui.seq_banks.get(&s).is_some_and(|e| e.0 != b))
-                        });
-                    for &(s, bank) in next.iter().flat_map(|c| c.targets.iter()) {
-                        if let Some(e) = ui.seq_banks.get_mut(&s) {
-                            if e.0 != bank {
-                                e.1 = Some(bank);
+                                .filter(|c| kabl_ui::cues::group_of(state, cues, c.n) == g)
+                                .nth(place - 1)
+                                .expect("the capture's group cues")
+                                .n;
+                            ui.cue_active
+                                .insert((cues, g), kabl_ui::cues::Active { n, clock, at });
+                        }
+                    } else {
+                        // The next scene that plays a different bank is the queued one.
+                        let next = all
+                            .iter()
+                            .skip(all.len().min(3))
+                            .chain(all.iter())
+                            .find(|c| {
+                                c.targets
+                                    .iter()
+                                    .any(|&(s, b)| ui.seq_banks.get(&s).is_some_and(|e| e.0 != b))
+                            });
+                        for &(s, bank) in next.iter().flat_map(|c| c.targets.iter()) {
+                            if let Some(e) = ui.seq_banks.get_mut(&s) {
+                                if e.0 != bank {
+                                    e.1 = Some(bank);
+                                }
                             }
                         }
                     }
@@ -2242,6 +2314,25 @@ impl eframe::App for App {
                 pressed: self.f == 8,
                 modifiers: egui::Modifiers::NONE,
             });
+        }
+        // KABL_CAPTURE_HOVER_CUE=N: the pointer over cue N's pad on the Perform page.
+        if self.f >= 8 && self.jobs[self.i].scene == "perform" {
+            if let Some(n) = std::env::var("KABL_CAPTURE_HOVER_CUE")
+                .ok()
+                .and_then(|n| n.parse::<usize>().ok())
+            {
+                let prefix = "pcue:";
+                let suffix = format!(".{n}");
+                if let Some(r) = self
+                    .ui
+                    .hits
+                    .iter()
+                    .find(|(k, _)| k.starts_with(prefix) && k.ends_with(&suffix))
+                    .map(|(_, r)| *r)
+                {
+                    self.inject.push(egui::Event::PointerMoved(r.center()));
+                }
+            }
         }
         // The palette scrolled down to the Buttons list's nested entries.
         if self.f == 8 && self.jobs[self.i].scene == "design-page-buttons" {
