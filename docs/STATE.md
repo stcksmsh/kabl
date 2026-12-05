@@ -47,6 +47,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Decisions (Kosta)
 - 12-05: "go" on the 5-slice order (VST3 hidden, Lesson 3, CP1 polish, CM2, rc.3).
 - 12-05: VST3 hidden option a: ship clap-wrapper patch (kIsHidden follows RESCAN_INFO) + host.cpp test; document that REAPER 7.86 VST3 generic view lists all slots. No slot-count reduction.
+- 12-05: piece presets become full pieces IN PLACE (no new "song" preset); golden hashes of reworked pieces change on purpose. Plan: Gantry pilot first (banks B-D, part-level macros, up to 8 cues as a song arc, 3-4 min offline render + clip for Kosta), then one piece per PR; Laundromat/Balcony (kabl sound identity) keep their character. Open: grouping/follow actions 1.0 vs 1.1.
 - 12-04: DAW rename option a: "Rename for DAW…" on the control (right-click), saved with the patch, follows sticky slot; DAW shows "Slot N: <custom>"; kabl shows it too. Empty = auto name; same length cap; duplicates get " (2)". VST3 live update checked, else applies on reload. Slice after #319.
 - 12-04: arp A: arp controls are ordinary module controls (face/advanced), not in the "sequencer and cue" expose category.
 - 12-04: mod wheel: engine has it (CC1 -> midi.in "wheel" port) but most patches (incl. Gantry) don't cable it. Kosta: "wheel 1, later" = cable the wheel to something musical per factory patch, content work, after 1.0-critical items. No default CC1->macro.
