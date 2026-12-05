@@ -1,0 +1,16 @@
+diff --git a/src/wrapasvst3.cpp b/src/wrapasvst3.cpp
+index a329f43..a716d19 100644
+--- a/src/wrapasvst3.cpp
++++ b/src/wrapasvst3.cpp
+@@ -1786,6 +1786,11 @@ void ClapAsVst3::param_rescan(clap_param_rescan_flags flags)
+       if (_plugin->_ext._params->get_info(_plugin->_plugin, p->param_index_for_clap_get_info, &info))
+       {
+         str8ToStr16(p->getInfo().title, info.name, str16BufferSize(p->getInfo().title));
++        // CLAP_PARAM_IS_HIDDEN can change with the info, so keep kIsHidden in step with it.
++        if (info.flags & CLAP_PARAM_IS_HIDDEN)
++          p->getInfo().flags |= Vst::ParameterInfo::kIsHidden;
++        else
++          p->getInfo().flags &= ~Vst::ParameterInfo::kIsHidden;
+       }
+     }
+   }
