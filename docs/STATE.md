@@ -31,13 +31,13 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Waiting on owner
 - 12-05: (1) Gantry macro module a/b (above); (2) cues: "8 for now" vs "pads 9-16" vs "groups in 1.0"; (3) listen to Gantry song render. Next local slice after Gantry: CP1 polish.
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
-- Open asks: "slots a/b" (after captures).
-- Judge CP1 captures (not yet sent as files): worktree captures were in .claude/worktrees/agent-a592949798c370e7c/.claude/tmp/cp1/captures/.
+- cg2-model param cap A/B/C/D (In flight). Coordinator calls Kosta may overrule: cg1 macro "MIDI learn" in "…" menu; pinned control cards untouched.
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
 - Plug in KeyLab Essential mk3 (User 1) to confirm #288 map, and #314 pad checklist. KeyLab away until Mon 12-07 evening: do not ask before then.
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-05: label_dim::MIN = 0.24 (from compare sheets). Dispatch label-dim item 2 after cg1-layout (serial builds).
 - 12-05: "We want gantry to use the new perform stuff": #323 NOT merged as a flat song; parked as draft. Cue-groups slice 9 continues branch claude/gantry-song (#323: 8 cues, parts module Top/Toms/Stab/Pad, review minor: presets.rs:37 second module unpinned/off-CC unchecked; PIECE.md:30 general rules inside Clip bullet) and converts it to sections + Drums/Stab groups. Other 8 pieces after groups land.
 - 12-05: CUE GROUPS SPEC (ships in 1.0, then rc.3): docs/cue-groups/HANDOVER.md on this branch (copy at .claude/tmp/coord1205/cue-groups-handover.md; mockup HTML .claude/tmp/coord1205/cue-mockup/, artifact XN6eiPDNFGunwS3h95fauL page "1.0"). 10 slices, order 1||2 -> 3 -> 4 -> 5||6 -> 7 -> 8 -> 9 -> 10. Briefs cg1-layout, cg2-model registered (coord1205/brief-cg*.md). Local builds stay serial.
 - 12-05: cues: GROUPS IN 1.0 (cue redesign: sections > groups per part > alternative cues, cues below macros; ideation pack .claude/tmp/cue-ideation/). Design (data model, Perform layout, KeyLab pads, preset migration, slice plan) to settle with Kosta before any slice; format change. Gantry pilot proceeds on flat cues, migrated later.
