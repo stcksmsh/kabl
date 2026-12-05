@@ -321,7 +321,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Gantry",
         "Piece",
         &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. Press Run, then launch the five cues with the pads or CC 40-44: Intro, Build, Drop, Break, Peak. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music.",
+        "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole song in eight cues: press Run, then launch them in order with the pads or CC 40-47 (Intro, Verse, Build, Drop, Break, Drop 2, Peak, Outro), every few bars or whenever you like; each cue switches what every part plays and brings parts in and out, and the Outro thins to near silence before you stop the clock. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the cues move it too.",
     ),
     (
         "presets/dead-calm",
@@ -1081,6 +1081,26 @@ fn the_recipe_patches_are_what_the_code_builds() {
 fn the_init_keyboard_file_is_what_the_code_builds() {
     let saved = kabl_core::load(&source().join("init-keyboard")).unwrap();
     assert_eq!(saved.state(), init_keyboard().state());
+}
+
+/// Gantry is a whole song, not one loop with moving macros: enough sections, and cues that
+/// switch what the parts play.
+#[test]
+fn gantry_is_a_song_its_cues_switch_banks() {
+    let log = kabl_core::load(&source().join("presets/gantry")).unwrap();
+    let state = log.state();
+    let (&id, _) = state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .expect("a cues module");
+    let cues = kabl_ui::cues::cues(state, id);
+    assert!(cues.len() >= 6, "{} cues", cues.len());
+    assert!(
+        cues.iter()
+            .any(|c| c.targets.iter().any(|&(_, bank)| bank > 0)),
+        "no cue switches a bank"
+    );
 }
 
 #[test]

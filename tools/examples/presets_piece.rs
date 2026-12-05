@@ -8,8 +8,11 @@
 //! ```
 //!
 //! Same recipe as `presets_pilot.rs` (helpers copied from it): every piece names its macros after
-//! what they do (CC 20-23), the first cue is the stored macro values, the cues move macros only
-//! and every sequencer keeps playing. No limiter: headroom comes from the patch gain.
+//! what they do (CC 20-23) and the first cue is the stored macro values. A full piece (Gantry)
+//! is a song: its sequencers and drum grid hold banks B-D, a second macro module sets the part
+//! levels, and every cue sets every bank and every macro (docs/presets/PIECE.md). The other
+//! pieces' cues still move macros only and every sequencer keeps playing. No limiter: headroom
+//! comes from the patch gain.
 //!
 //! A migrated piece (`migration`, docs/composites/MIGRATION.md) is the flat build with factory
 //! composite instances appended. `write` stamps every entry at t = 0 instead of the wall clock,
@@ -504,22 +507,7 @@ fn add_line(r: &mut Rack, clock: ModuleId, l: &Line) -> LineH {
     let src = divided(r, clock, l.div);
     r.wire(src.0, src.1, seq, "clock");
     r.wire(clock, "reset", seq, "reset");
-    for (k, tok) in l.steps.split_whitespace().enumerate() {
-        let n = k + 1;
-        if tok == "-" {
-            r.e.set_param(seq, &format!("g{n}"), 0.0);
-            continue;
-        }
-        let accent = tok.ends_with('!');
-        let chance = tok.ends_with('?');
-        let p: f32 = tok.trim_end_matches(['!', '?']).parse().expect(tok);
-        r.e.set_param(seq, &format!("p{n}"), p);
-        r.e.set_param(seq, &format!("g{n}"), 1.0);
-        r.e.set_param(seq, &format!("v{n}"), if accent { 100.0 } else { 70.0 });
-        if chance {
-            r.e.set_param(seq, &format!("r{n}"), 50.0);
-        }
-    }
+    seq_steps(r, seq, "", l.steps);
     let osc = r.add(
         "osc.va",
         &[
@@ -573,6 +561,31 @@ fn add_line(r: &mut Rack, clock: ModuleId, l: &Line) -> LineH {
     }
 }
 
+/// Writes `steps` (the `Line::steps` notation) into the bank of `seq` whose params carry the
+/// prefix `pre` ("" for A, "b." to "d." for B to D).
+fn seq_steps(r: &mut Rack, seq: ModuleId, pre: &str, steps: &str) {
+    for (k, tok) in steps.split_whitespace().enumerate() {
+        let n = k + 1;
+        if tok == "-" {
+            r.e.set_param(seq, &format!("{pre}g{n}"), 0.0);
+            continue;
+        }
+        let accent = tok.ends_with('!');
+        let chance = tok.ends_with('?');
+        let p: f32 = tok.trim_end_matches(['!', '?']).parse().expect(tok);
+        r.e.set_param(seq, &format!("{pre}p{n}"), p);
+        r.e.set_param(seq, &format!("{pre}g{n}"), 1.0);
+        r.e.set_param(
+            seq,
+            &format!("{pre}v{n}"),
+            if accent { 100.0 } else { 70.0 },
+        );
+        if chance {
+            r.e.set_param(seq, &format!("{pre}r{n}"), 50.0);
+        }
+    }
+}
+
 /// Mixes any number of sources into one: chained four-input mixers, every level 1.
 fn sum(r: &mut Rack, srcs: &[(ModuleId, &str)]) -> ModuleId {
     let mut prev: Option<ModuleId> = None;
@@ -604,8 +617,9 @@ fn sum(r: &mut Rack, srcs: &[(ModuleId, &str)]) -> ModuleId {
     }
 }
 
-/// One 16-step row of the drum grid from a pattern text (see `GROOVE.md`).
-fn grid_row(r: &mut Rack, grid: ModuleId, row: usize, text: &str) {
+/// One 16-step row of pattern `pattern` (0..4, A to D) of the drum grid from a pattern text
+/// (see `GROOVE.md`).
+fn grid_row(r: &mut Rack, grid: ModuleId, pattern: usize, row: usize, text: &str) {
     let mut chunks = [0.0f32; 4];
     let text: Vec<char> = text.chars().filter(|c| *c != ' ').collect();
     assert_eq!(text.len(), 16, "a grid row has 16 steps: {text:?}");
@@ -625,7 +639,7 @@ fn grid_row(r: &mut Rack, grid: ModuleId, row: usize, text: &str) {
         .unwrap()
         .params;
     for (c, v) in chunks.into_iter().enumerate() {
-        r.e.set_param(grid, params[cell_index(0, row, c)].name, v);
+        r.e.set_param(grid, params[cell_index(pattern, row, c)].name, v);
     }
 }
 
@@ -668,7 +682,7 @@ fn add_kit(r: &mut Rack, clock: ModuleId, k: &Kit, duck: Option<ModuleId>) -> Ki
     r.wire(clock, "reset", grid, "reset");
     for (row, text) in k.rows.iter().enumerate() {
         r.e.set_param(grid, &format!("len{}", row + 1), k.lens[row]);
-        grid_row(r, grid, row, text);
+        grid_row(r, grid, 0, row, text);
     }
     let kick = r.add(
         "drum.kick",
@@ -797,6 +811,8 @@ struct H {
     kit: Option<KitH>,
     play_gain: ModuleId,
     play_lad: ModuleId,
+    /// The mix in front of the bus drive: in1 the played voice, then the lines in order.
+    pre: ModuleId,
     after: ModuleId,
 }
 
@@ -992,6 +1008,7 @@ fn assemble(s: &Spec) -> (Rack, H) {
         kit,
         play_gain,
         play_lad,
+        pre,
         after,
     };
     (r, h)
@@ -1235,50 +1252,168 @@ fn gantry() -> (Rack, Vec<CueDef>) {
     let duck = h.duck.unwrap();
     rise(&mut r, k, 4, duck, "compressor", "threshold_db", 0.0, -45.0);
     rise(&mut r, k, 4, h.comp, "compressor", "makeup_db", 0.0, 8.0);
-    let cues = vec![
-        CueDef {
-            name: "Intro",
-            targets: s.stored,
-            morph: 0.0,
-            bar: 0.0,
-        },
-        CueDef {
-            name: "Build",
-            targets: [0.92, 0.55, 0.45, 0.8],
-            morph: 16.0,
-            bar: 4.0,
-        },
-        CueDef {
-            name: "Drop",
-            targets: [0.75, 1.0, 0.6, 1.0],
-            morph: 0.0,
-            bar: 8.0,
-        },
-        CueDef {
-            name: "Break",
-            targets: [0.25, 0.1, 0.3, 0.3],
-            morph: 4.0,
-            bar: 16.0,
-        },
-        CueDef {
-            name: "Peak",
-            // Rumble a little under full and Acid at full, so the stabs stay legible over the
-            // rest of the Peak.
-            targets: [0.95, 0.85, 1.0, 0.9],
-            morph: 8.0,
-            bar: 20.0,
-        },
+    // The song: banks B-D of every sequencer and the drum grid, and a second macro module on
+    // the part levels, so the cues can bring parts in and out and change what they play.
+    // Per line: banks B, C, D (bank A is the line itself).
+    let banks: [[&str; 3]; 4] = [
+        // Rumble: a walking verse line, one note a bar, an octave jump for the peak.
+        [
+            "- -3 - -3 - 0 - -5",
+            "- -3 - - - - - -",
+            "- -3 - 9 - -3 - 9",
+        ],
+        // Acid: sparse stabs for the break, a few for the verse, a busier line for Drop 2.
+        [
+            "9 - - - - - 12 - - - - - 7 - - -",
+            "9 - - 9 - - - - 9 - - - 12 - - -",
+            "9! - 9 9 - 12 - 9 9! - 16 - 19 - 12 7",
+        ],
+        // Pad, lower voice: F G A A for the break, an A drone, the peak's own voicing.
+        ["5 7 9 9", "9 9 9 9", "9 9 5 7"],
+        // Pad, upper voice.
+        ["12 14 16 16", "16 16 16 16", "21 19 17 19"],
     ];
+    for (l, (line, b)) in h.lines.iter().zip(s.lines.iter().zip(banks)) {
+        for (pre, steps) in ["b.", "c.", "d."].into_iter().zip(b) {
+            assert_eq!(steps.split_whitespace().count() as f32, line.len, "{steps}");
+            r.e.set_param(l.seq, &format!("{pre}length"), line.len);
+            // The Rumble macro moves bank A's gate length only: the other banks hold a fixed one.
+            let gate = if line.post { 60.0 } else { line.gate };
+            r.e.set_param(l.seq, &format!("{pre}gate_len"), gate);
+            r.e.set_param(l.seq, &format!("{pre}gate_mode"), 1.0);
+            seq_steps(&mut r, l.seq, pre, steps);
+        }
+    }
+    // Drum grid: B the verse groove (no clap), C no kick (build, break, outro), D the peak.
+    let kit = h.kit.as_ref().unwrap();
+    let grid_banks: [[&str; 6]; 3] = [
+        [
+            "X...X...X...X...",
+            "................",
+            "................",
+            "x.o.x.o.x.o.x.oo",
+            "..x...x...x...x.",
+            "................",
+        ],
+        [
+            "................",
+            "................",
+            "....x.......x...",
+            "x?o?x?o?x?o?x?o?",
+            "..o...o...o...o.",
+            ".......?......o?",
+        ],
+        [
+            "X...X...X...X...",
+            "................",
+            "....X.......X..o",
+            "xoxoxoxoxoxoxoxo",
+            "..X...X...X...X.",
+            "...o...?...o..x?",
+        ],
+    ];
+    for (pattern, rows) in grid_banks.iter().enumerate() {
+        for (row, text) in rows.iter().enumerate() {
+            grid_row(&mut r, kit.grid, pattern + 1, row, text);
+        }
+    }
+    // Part levels: each from silent at 0 to its level in the mix at 1 (stored). The kick has
+    // none: the grid banks take it out, and the factory level test, which turns every macro
+    // down to 0.15, measures a techno piece mostly by its kick.
+    let parts_stored = [1.0; 4];
+    let parts = macros(&mut r, ["Top", "Toms", "Stab", "Pad"], parts_stored);
+    span(&mut r, parts, 1, 1.0, kit.out, "mixer", "level3", 0.0, 1.0);
+    span(&mut r, parts, 2, 1.0, kit.out, "mixer", "level2", 0.0, 0.3);
+    span(&mut r, parts, 3, 1.0, h.after, "mixer", "level2", 0.0, 1.0);
+    span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level2", 0.0, 1.0);
+    span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level3", 0.0, 1.0);
+    // Per cue: name, macros, morph beats, bar, banks (rumble, acid, pad, pad, grid; 0 = A) and
+    // part levels. Every cue sets every bank and every macro, so a cue launched in any order
+    // lands on its whole sound.
+    type Section = (&'static str, [f32; 4], f32, f32, [usize; 5], [f32; 4]);
+    let song: [Section; 8] = [
+        ("Intro", s.stored, 0.0, 0.0, [0; 5], parts_stored),
+        (
+            "Verse",
+            [0.5, 0.7, 0.3, 0.6],
+            8.0,
+            16.0,
+            [1, 2, 0, 0, 1],
+            [1.0, 1.0, 0.8, 1.0],
+        ),
+        (
+            "Build",
+            [0.92, 0.4, 0.5, 0.8],
+            16.0,
+            32.0,
+            [2, 0, 0, 0, 2],
+            [1.0; 4],
+        ),
+        ("Drop", [0.75, 1.0, 0.6, 1.0], 0.0, 40.0, [0; 5], [1.0; 4]),
+        (
+            "Break",
+            [0.35, 0.1, 0.35, 0.3],
+            4.0,
+            56.0,
+            [2, 1, 1, 1, 2],
+            [0.7, 1.0, 1.0, 1.0],
+        ),
+        (
+            "Drop 2",
+            [0.8, 1.0, 0.75, 1.0],
+            0.0,
+            72.0,
+            [1, 3, 0, 0, 0],
+            [1.0; 4],
+        ),
+        // Rumble a little under full and Acid at full, so the stabs stay legible.
+        (
+            "Peak",
+            [0.95, 0.85, 1.0, 0.9],
+            8.0,
+            88.0,
+            [3, 0, 3, 3, 3],
+            [1.0; 4],
+        ),
+        // Thins to near silence over four bars; the player stops the clock.
+        (
+            "Outro",
+            [0.05, 0.0, 0.1, 0.3],
+            16.0,
+            104.0,
+            [2, 1, 2, 2, 2],
+            [0.1, 0.0, 0.0, 0.08],
+        ),
+    ];
+    let cues: Vec<CueDef> = song
+        .iter()
+        .map(|&(name, targets, morph, bar, _, _)| CueDef {
+            name,
+            targets,
+            morph,
+            bar,
+        })
+        .collect();
     finish(&mut r, &h, &cues);
+    for (n, (_, _, _, _, b, lv)) in song.into_iter().enumerate() {
+        let seqs = h.lines.iter().map(|l| l.seq).chain([kit.grid]);
+        for (seq, bank) in seqs.zip(b) {
+            cues::set_target(&mut r.e, h.cue, n + 1, seq, Some(bank));
+        }
+        for (k, v) in lv.into_iter().enumerate() {
+            cues::set_macro(&mut r.e, h.cue, n + 1, parts, k as u8, Some(v));
+        }
+    }
     (r, cues)
 }
 
 fn gantry_phrase() -> Vec<Hit> {
-    // A held A minor chord over the first section, a lead line at the drop.
+    // A held A minor chord over the intro, a lead chord on each drop and on the peak.
     let bar = 240.0 / 132.0;
     let mut v = chord(0.5, 3.0 * bar, &[57, 60, 64]);
-    v.extend(chord(0.5 + 8.0 * bar, 4.0 * bar, &[69, 72, 76]));
-    v.extend(chord(0.5 + 20.0 * bar, 4.0 * bar, &[69, 72, 76]));
+    for at in [40.0, 72.0, 88.0] {
+        v.extend(chord(0.5 + at * bar, 4.0 * bar, &[69, 72, 76]));
+    }
     v
 }
 
@@ -2887,13 +3022,13 @@ fn presets() -> Vec<Preset> {
         slug: "gantry",
         name: "Gantry",
         tags: &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        description: "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. Press Run, then launch the five cues with the pads or CC 40-44: Intro, Build, Drop, Break, Peak. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music.",
-        listen: "The filter and riser rising through the Build, the Drop landing with the rumble in, the Break pulling back.",
+        description: "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole song in eight cues: press Run, then launch them in order with the pads or CC 40-47 (Intro, Verse, Build, Drop, Break, Drop 2, Peak, Outro), every few bars or whenever you like; each cue switches what every part plays and brings parts in and out, and the Outro thins to near silence before you stop the clock. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the cues move it too.",
+        listen: "The whole song: the Verse groove, the kick dropping out for the Build, the Drop, the Break on its own chords, Drop 2 and the Peak, then the Outro fading out.",
         build: gantry,
         phrase: gantry_phrase,
         tour_chord: &[57, 60, 64],
         bpm: 132.0,
-        bars: 36.0,
+        bars: 112.0,
         trim: 0.0,
     },
     Preset {

@@ -24,7 +24,7 @@ Categories are by role. The role is the preset's `category` in the Sounds browse
 | Pad | 14 | Poly. Ambient and cinematic (slow, wide, long tails), supersaw and analog pads (synthwave, pop), thick and saturated pads (signature), evolving and textured pads. |
 | Pluck (plucks and mallets) | 10 | Poly. FM and sampled-feel mallets, marimbas, kalimbas, harp and guitar-like plucks, short synth plucks for pop and trap. |
 | Groove (grooves and arps) | 15 | Arpeggiators and sequences that play with a held chord or on their own, at a stated tempo: house and techno loops, pumping arps (signature), trap and breaks patterns, acid bass lines. Start on Run. |
-| Piece | 9 | Self-playing pieces with cues: build-ups and drops (filter house, techno), ambient evolutions, cinematic swells, a pop loop with sections. Cues move the preset's macros; the sequencers keep playing. |
+| Piece | 9 | Self-playing pieces with cues: build-ups and drops (filter house, techno), ambient evolutions, cinematic swells, a pop loop with sections. Pieces are becoming whole songs (Gantry first): cues switch the sequencers' banks and morph the macros and the part levels (`PIECE.md`). |
 | Voice (voices and FX) | 10 | Vowel, formant, talkbox and robot voices (category `Voice`, five presets); metal, glass, noise, risers and impacts (category `FX`, the first FX presets, five). Vocoder presets when the module lands. |
 
 `Groove`, `Voice` and `Pluck` were added to the category vocabulary (`CATEGORIES` in `crates/ui/src/library.rs`) for the bank.
@@ -51,6 +51,7 @@ A preset names its macros after what they do for that sound. There is no fixed s
 
 - **Four is typical.** Most sounds have one macro for the tone (the filter or the FM brightness), one for the harmonic intensity, one for the space, and one for whatever else defines that sound (a glide time, a texture, a pump depth, the beating of a reese).
 - **More when the sound needs it, fewer when it does not.** A fifth or sixth macro is allowed but **discouraged above four**: every extra knob is another thing to learn and to map. Add one only when dropping it would lose something the player wants to reach. Fewer than four is fine; do not add a macro to fill a slot.
+- **One macro module per preset.** A piece may add a second, unpinned and off CC, that holds its part levels (`Drums`, `Bass`, `Pad`) for its cues to bring parts in and out; never a third.
 - The `macro` module in the engine holds four (`MAX_OUTPUTS` is 4 per module); a fifth waits for the engine to lift that limit. The pilot stays at four and `PILOT.md` lists where a fifth would help.
 - **CC order:** macro 1 is on CC 20, macro 2 on CC 21, and so on upward, pinned in the Perform panel in the same order (transport and cue pads first when the patch has them). The CC says only "the n-th knob of this preset", not what it does.
 - A cue or automation that names a macro by what it does ("Sweep 0.2 to 0.9 over four bars") belongs to that preset; it does not carry over to another preset. The bank-wide cue that builds any preset is gone with the fixed set.
