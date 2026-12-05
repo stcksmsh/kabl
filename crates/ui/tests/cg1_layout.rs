@@ -64,7 +64,10 @@ impl H {
 
     /// Draws `n` frames at 1440 by 900; what the last one recorded and painted.
     fn frames(&mut self, n: usize) -> Frame {
-        let size = egui::vec2(1440.0, 900.0);
+        self.frames_at(n, egui::vec2(1440.0, 900.0))
+    }
+
+    fn frames_at(&mut self, n: usize, size: egui::Vec2) -> Frame {
         let mut last = None;
         for _ in 0..n {
             self.ctx.begin_pass(RawInput {
@@ -320,4 +323,63 @@ fn pads_say_playing_or_queued_and_nothing_when_idle() {
         bar.rect.width(),
         pads[1].width()
     );
+}
+
+#[test]
+fn twenty_cues_wrap_into_rows_inside_their_card() {
+    // Twenty cues wrap into three rows of eight; every row stays inside the cues card and off
+    // every other card, in the columns, the narrow and the short layouts.
+    let mut editor = cue_macros();
+    let id = first(&editor, "cues");
+    while kabl_ui::cues::cues(editor.state(), id).len() < 20 {
+        kabl_ui::cues::add(&mut editor, id, &|_| 0).expect("a free cue");
+    }
+    let mut h = H::new(editor);
+    // Look B paints each card's panel at the size it was given, so a card that grows past it
+    // shows pads off its panel.
+    h.ui.theme = "kabl.look_b".into();
+    for size in [
+        egui::vec2(1440.0, 900.0),
+        egui::vec2(760.0, 900.0),
+        egui::vec2(1440.0, 480.0),
+    ] {
+        let f = h.frames_at(4, size);
+        let pads = f.pads();
+        assert_eq!(pads.len(), 20, "at {size:?}");
+        let card = f.card(".cues");
+        // The panel is the shortest card-wide rect painted from the card's corner (the frame,
+        // drawn after the content, takes the size the content grew to).
+        let panel = f
+            .rects
+            .iter()
+            .filter(|r| {
+                r.rect.min.distance(card.min) < 0.5
+                    && (r.rect.width() - card.width()).abs() < 0.5
+                    && r.rect.height() > 60.0
+            })
+            .map(|r| r.rect)
+            .min_by(|a, b| a.height().total_cmp(&b.height()))
+            .expect("the cues card's panel");
+        assert!(
+            (panel.max - card.max).length() < 0.5,
+            "at {size:?} the cues card {card:?} outgrew its panel {panel:?}"
+        );
+        for (i, p) in pads.iter().enumerate() {
+            assert!(
+                panel.contains_rect(*p),
+                "at {size:?} pad {} {p:?} is off the cues card's panel {panel:?}",
+                i + 1
+            );
+            for (k, r) in f.hits.iter().filter(|(k, _)| k.starts_with("pcard:")) {
+                if r.contains_rect(card) || card.contains_rect(*r) {
+                    continue;
+                }
+                assert!(
+                    !r.intersects(*p),
+                    "at {size:?} pad {} {p:?} overlaps {k} {r:?}",
+                    i + 1
+                );
+            }
+        }
+    }
 }

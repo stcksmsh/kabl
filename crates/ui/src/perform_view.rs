@@ -49,6 +49,16 @@ const CUE_COLS: usize = 8;
 const CUE_PAD_H: f32 = 86.0;
 const CUE_LABEL_W: f32 = 84.0;
 const CUE_HEAD_H: f32 = 64.0;
+const CUE_GAP: f32 = 10.0;
+
+/// The height of a cues card that holds every row of its pads at `pad_h`.
+fn cues_h(editor: &PatchEditor, id: ModuleId, pad_h: f32) -> f32 {
+    let rows = crate::cues::cues(editor.state(), id)
+        .len()
+        .div_ceil(CUE_COLS)
+        .max(1) as f32;
+    CUE_HEAD_H + rows * pad_h + (rows - 1.0) * CUE_GAP
+}
 /// One sequencer lane: its name and bank row, then the step lane under it.
 const LANE_HEAD_H: f32 = 24.0;
 
@@ -279,7 +289,7 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                                 pin,
                                 i,
                                 n,
-                                vec2(right_w, (body_h - used).max(CUE_HEAD_H + 44.0)),
+                                vec2(right_w, (body_h - used).max(cues_h(editor, pin.id, 44.0))),
                             );
                         }
                     });
@@ -316,7 +326,7 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                         macros_card(editor, ui_state, ui, &st, mine, n, vec2(w, top_h), knob);
                     }
                     for &(i, pin) in &cues {
-                        let h = CUE_HEAD_H + pad_h.min(CUE_PAD_H);
+                        let h = cues_h(editor, pin.id, pad_h.min(CUE_PAD_H));
                         cues_card(editor, ui_state, ui, &st, pin, i, n, vec2(avail, h));
                     }
                     if !banks.is_empty() {
@@ -528,9 +538,8 @@ fn full_header(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
 }
 
 /// The card frame of a Perform card of module `kind`. Look B paints the rack faces' own solid
-/// panel with the family stripe of `kind` (the timing hue for a clock, scenes and sequencers,
-/// the modulation hue for macros) behind the content, as in the mockup; the other looks keep the
-/// plain card. Call at the top of the card's layout: the card is `size` from the cursor.
+/// panel behind the content, as in the mockup; the other looks keep the plain card. Call at the
+/// top of the card's layout: the card is `size` from the cursor.
 fn card_material(ui: &egui::Ui, st: &Style, size: egui::Vec2, kind: &str) -> egui::Frame {
     // The mockup's Perform cards (`card()` in directions.html) pad 16 at the sides; the card's
     // own 12 above and below keeps the title on the mockup's line.
@@ -1039,7 +1048,7 @@ fn cues_card(
     let id = pin.id;
     let all = crate::cues::cues(editor.state(), id);
     // One lane, "Sections", of pads in an 8-column grid after its label; only cues that exist.
-    let gap = 10.0;
+    let gap = CUE_GAP;
     let grid_w = size.x - st.sp(4) * 2.0 - 4.0 - CUE_LABEL_W;
     let pad_w = ((grid_w - gap * (CUE_COLS - 1) as f32) / CUE_COLS as f32).max(44.0);
     let rows = all.len().div_ceil(CUE_COLS).max(1);

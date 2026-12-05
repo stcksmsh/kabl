@@ -10,6 +10,7 @@
 //! metadata names it; with it, the `patch-face` scene opens composite `KABL_CAPTURE_FACE=ID`.
 //! `KABL_CAPTURE_CABLES=signal|neutral|contrast|modulation` sets the "Cable colours" setting.
 //! `KABL_CAPTURE_SIZE=WxH` captures one window size (at most 1440x900) instead of the three.
+//! `KABL_CAPTURE_CUES=N` adds cues until each cues module has N.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::RgbaImage;
@@ -571,6 +572,27 @@ impl App {
             }
             Err(_) => mockup_patch(j.scene == "wavetable-editor"),
         };
+        // KABL_CAPTURE_CUES=N: add cues to each cues module until it has N.
+        if let Some(want) = std::env::var("KABL_CAPTURE_CUES")
+            .ok()
+            .and_then(|n| n.parse::<usize>().ok())
+        {
+            let ids: Vec<_> = self
+                .editor
+                .state()
+                .modules
+                .iter()
+                .filter(|(_, m)| m.kind == "cues")
+                .map(|(&id, _)| id)
+                .collect();
+            for id in ids {
+                while kabl_ui::cues::cues(self.editor.state(), id).len() < want {
+                    if kabl_ui::cues::add(&mut self.editor, id, &|_| 0).is_none() {
+                        break;
+                    }
+                }
+            }
+        }
         let mut ui = UiState::default();
         ui.theme = self.theme.clone();
         ui.dark = j.dark;
