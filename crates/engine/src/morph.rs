@@ -245,15 +245,22 @@ impl Morphs {
 
     /// Drops every pending morph; recalls land.
     pub fn cancel_pending(&mut self) {
+        self.cancel_where(|_| true);
+    }
+
+    /// Drops the pending morph of `t`, as `cancel_pending` does; a running one goes on.
+    pub fn cancel_target(&mut self, t: RuntimeTarget) {
+        self.cancel_where(|p| p == t);
+    }
+
+    fn cancel_where(&mut self, hit: impl Fn(RuntimeTarget) -> bool) {
         for i in 0..MAX_DRIVEN {
-            if let Some(Pending {
-                target,
-                from: Some(_),
-                to,
-                ..
-            }) = self.pending[i].take()
-            {
-                self.land(target, to);
+            let Some(p) = self.pending[i].filter(|p| hit(p.target)) else {
+                continue;
+            };
+            self.pending[i] = None;
+            if p.from.is_some() {
+                self.land(p.target, p.to);
             }
         }
     }

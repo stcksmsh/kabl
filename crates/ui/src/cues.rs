@@ -780,21 +780,17 @@ pub fn clock_report(ui: &mut UiState, clock: ModuleId, running: bool, pos: f64) 
     ui.clock_pos.insert(clock, pos);
 }
 
-/// Drops the queued cues `queued` of module `id`: their sequencer launches, and their groups no
-/// longer count them as active. A cue without sequencers can only be dropped with a full
-/// Cancel (the engine cancels morphs only all at once), which drops every pending launch and
-/// morph in the patch, so then every cue still waiting, in any module or group, is dropped too.
+/// Drops the queued cues `queued` of module `id`: their sequencer launches and the pending
+/// morphs of their macros, and their groups no longer count them as active. Other cues keep
+/// waiting, except that a cue sharing a macro with a dropped one loses that macro's morph (the
+/// engine holds one pending morph per macro).
 pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
-    if queued.iter().any(|c| c.targets.is_empty()) {
-        ui.launches.push(Command::Cancel(None));
-        let pos = &ui.clock_pos;
-        ui.cue_active.retain(|_, a| {
-            a.at.is_none_or(|at| pos.get(&a.clock).is_some_and(|&p| p >= at))
-        });
-    }
     for c in queued {
         for &(s, _) in &c.targets {
             ui.launches.push(Command::Cancel(Some(s)));
+        }
+        for &(m, index, _) in c.macros.iter().take(MAX_MACRO_TARGETS) {
+            ui.launches.push(Command::CancelMacro { id: m, index });
         }
         ui.cue_active.retain(|&(m, _), a| m != id || a.n != c.n);
     }
