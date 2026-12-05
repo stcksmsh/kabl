@@ -4440,7 +4440,7 @@ fn draw_cues(
     let (gap, h) = (8.0, 50.0);
     let w = (r.width() - 3.0 * gap) / 4.0;
     let mut launch = None;
-    for n in 1..=kabl_modules::builtins::CUES {
+    for n in 1..=8 {
         let (col, row) = ((n - 1) % 4, (n - 1) / 4);
         let b = xf.r(Rect::from_min_size(
             r.min + vec2(col as f32 * (w + gap), row as f32 * (h + gap)),

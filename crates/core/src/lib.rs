@@ -13,7 +13,7 @@ pub mod table;
 pub use format::{load, save, FormatError, CURRENT_SCHEMA_VERSION};
 pub use log::{PatchLog, CHECKPOINT_EVERY, COALESCE_WINDOW_MS};
 pub use op::{CableId, Entry, ModuleId, Op, ParamTarget, PortRef, Source, Vec2};
-pub use state::{CableState, ModuleState, PatchState};
+pub use state::{CableState, ModuleState, PatchState, MAX_MODULE_PARAMS};
 
 pub use composite::{Composite, CompositeId, Definition, Exposure, Snapshot};
 pub use table::Table;
