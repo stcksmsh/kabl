@@ -857,7 +857,8 @@ fn face_layout(
 }
 
 /// Writes a face draft (which controls show, their order) to module `id` as one undoable
-/// presentation edit. Errors when the module's saved settings would pass the 256 limit.
+/// presentation edit. Errors when the module's saved settings would pass
+/// `kabl_core::MAX_MODULE_PARAMS`.
 fn apply_face(
     editor: &mut PatchEditor,
     id: ModuleId,
@@ -899,8 +900,11 @@ fn apply_face(
             }
         }
     }
-    if module.params.len() > 256 {
-        return Err("Face settings exceed per-module saved parameter limit (256). Restore defaults or remove custom settings.".into());
+    if module.params.len() > kabl_core::MAX_MODULE_PARAMS {
+        return Err(format!(
+            "Face settings exceed per-module saved parameter limit ({}). Restore defaults or remove custom settings.",
+            kabl_core::MAX_MODULE_PARAMS
+        ));
     }
     if let Some(ops) = compare::diff(&before, &candidate) {
         editor.restore_to(ops);
