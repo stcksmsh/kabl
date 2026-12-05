@@ -15,9 +15,9 @@ done = [{ param_moved = { id = 3, kind = "filter.svf", param = "cutoff_hz", by =
 
 [[step]]
 text = """
-Show the route from LFO #7 into Cutoff and turn its Bypass off: the \
-brightness now moves by itself. Source LFO #7, depth +35 %, destination \
-Filter #3 Cutoff."""
+Show the route from the LFO into Cutoff and turn its Bypass off: the \
+brightness now moves by itself. Source LFO, depth +35 %, destination \
+SVF Filter Cutoff."""
 show = { route = { from = 7, port = "out", to = 3, kind = "filter.svf", param = "cutoff_hz" } }
 play_note = 4.0
 anchor = "knob:3.cutoff_hz"
@@ -25,7 +25,7 @@ done = [{ route = { from = 7, port = "out", to = 3, kind = "filter.svf", param =
 
 [[step]]
 text = """
-Inspect LFO #7: it swings between −1 and 1. Set Rate to about 2 Hz: the \
+Inspect the LFO: it swings between −1 and 1. Set Rate to about 2 Hz: the \
 movement gets faster."""
 show = { control = { id = 7, kind = "lfo", param = "rate_hz" } }
 inspect = { id = 7, kind = "lfo", port = "out" }
@@ -55,5 +55,5 @@ done = ["compare_restored"]
 
 [end]
 unguided = """
-On your own: add a second route from LFO #7 to Filter #3 Resonance with a \
+On your own: add a second route from the LFO to SVF Filter Resonance with a \
 small depth, and decide whether you like it better."""

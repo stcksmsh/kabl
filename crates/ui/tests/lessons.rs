@@ -1694,21 +1694,23 @@ fn lesson_seven_encapsulates_exposes_publishes_and_reuses() {
     assert!(lib.prefs.lessons["reusable-modules"].done);
 }
 
-/// The rack shows module names ("VA Oscillator", "VCA"), not "#<id>" suffixes, so Lesson 3's
-/// own text must not use ids the learner cannot find.
+/// The rack shows module names ("VA Oscillator", "VCA"), not "#<id>" suffixes, so the text
+/// Lesson 3 shows (its own steps, the included Filter movement step, its last page) must not
+/// use ids the learner cannot find.
 #[test]
 fn signal_flow_text_names_modules_without_ids() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../lessons/03-signal-flow.toml"
-    );
-    let raw = std::fs::read_to_string(path).unwrap();
-    for (n, line) in raw.lines().enumerate() {
-        let b = line.as_bytes();
+    let l = lesson("signal-flow");
+    let texts = l
+        .steps
+        .iter()
+        .map(|s| s.text.as_str())
+        .chain([l.end.unguided.as_str()]);
+    for t in texts {
+        let b = t.as_bytes();
         let has_id = b
             .windows(2)
             .enumerate()
             .any(|(i, w)| w == b" #" && b.get(i + 2).is_some_and(u8::is_ascii_digit));
-        assert!(!has_id, "03-signal-flow.toml:{}: {line}", n + 1);
+        assert!(!has_id, "module id in Lesson 3 text: {t}");
     }
 }
