@@ -1,4 +1,4 @@
-# State 2026-12-05 (saved for clear)
+# State 2026-12-05 (2, saved for clear)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -8,7 +8,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-02/03: CP1 #304, Linux icon #305 (installed on Kosta's machine), lessons 00-08 #306/#311, cue morphs #312, CI5 slider #309, ASIO #310, decisions #307, R1 doc #308, W10 #313, KeyLab pads #314. 12-02/03 detail and review minors: `git show 44a59b8f:docs/STATE.md`.
 - 12-04/05: #315-#320 (pad minors, Glue scene, slot names b, Exposed to DAW, expose hint, Rename for DAW); detail and review minors: `git show 3febc2de:docs/STATE.md`.
 
-## In flight (12-05)
+## In flight (12-05, at clear)
+- RUNNING at clear: label-dim builder (claude/label-dim, sonnet): makes side-by-side sheets at MIN 0.12/0.18/0.24, reports BLOCKED for Kosta pick. If its report is lost: `nonslop status`; worktree DIRTY/branch pushed -> fresh builder with brief coord1205/brief-label-dim.md + "continue branch". Send Kosta ONLY the compare sheets.
+- NEXT DISPATCH (after label-dim first pass, serial local builds): cg2-model (opus, brief coord1205/brief-cg2-model.md), then cg1-layout (opus, brief-cg1-layout.md). Both slice records registered.
 - Done 12-05: #324 CP1 polish merged 4bfbb16b (CI 12/12, review minor; minors in PR comment). Kosta to judge captures (sent): label_dim::MIN 0.12 and zoom-scaled selectors (~6 px at 50%). Keep worktree agent-ac97d6a7498b7a014 until judged, then remove. Kosta 12-05: dimming "a bit too much maybe" -> slice claude/label-dim registered (brief coord1205/brief-label-dim.md: captures at MIN 0.12/0.18/0.24, Kosta picks); dispatch after Gantry builder finishes (one local build). label_dim::MIN 0.3->0.12 = taste call for Kosta on captures (worktree agent-ac97d6a7498b7a014 .claude/tmp/cp1-polish/captures/{before,after}). Gantry builder resumed 12-05 on #323 with brief-gantry-song-resume.md. Brief .claude/tmp/coord1205/brief-cp1-polish.md (cables over titles/labels, clipped SEQUENCED PART + SUB, BI overflow, Space/Willow label overlaps; rack gaps from stored positions excluded: need patch edits, after Gantry). Then verify, review, CI, merge.
 - Done 12-05: #322 VST3 hidden flag merged 476d31cf (CI 12/12, review minor: PATCH_COMMAND not idempotent if stamp lost (guard with git apply --check -R); mixed line endings on Windows autocrlf; "inactive" host pass does one activate/deactivate cycle). REAPER VST3 generic view still lists all slots (REAPER limitation, documented).
 - claude/gantry-song: #323 head 77ff001c (master merged via update-branch), verify ok, review + CI running; 8 cues, parts module Top/Toms/Stab/Pad; render sent to Kosta (worktree agent-a2500f3704e6a146f .claude/tmp/gantry-song/gantry-song.mp3). Old locked worktree agent-a34671a1abd25ff1d stale. Merge needs Kosta OK on the shape (other 8 pieces follow it).
