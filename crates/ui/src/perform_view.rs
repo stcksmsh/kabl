@@ -29,17 +29,38 @@ const BANK_WEIGHT: f32 = 2.4;
 /// Heights of what is not pad, knob or lane: card chrome of the scene row, the macro row, one
 /// control row and the gaps between rows. The rest of the window height goes to pads and knobs.
 const FIXED_H: f32 = 64.0 + 168.0 + 132.0 + 32.0;
-/// The two-column Perform scene (transport over scenes, macros over sequences) needs this much
+/// The two-column Perform scene (transport over sequences, macros over cues) needs this much
 /// height; the docked strip below the rack uses the flowing rows instead.
 const COLUMNS_MIN_H: f32 = 520.0;
-/// Height of the transport card; the scenes take the rest of the left column.
-const TRANSPORT_H: f32 = 220.0;
+/// Below this width the full view stacks its cards as rows: transport, macros, cues, sequences.
+const NARROW_W: f32 = 860.0;
+/// Width of the left column (transport over sequences).
+const LEFT_W: f32 = 300.0;
+/// Height of the transport card in the left column and in the stacked rows.
+const TRANSPORT_H: f32 = 200.0;
 /// Most other controls the two-column scene carries (one row below it).
 const COLUMNS_MAX_CONTROLS: usize = 4;
-/// Knob diameter limits in the macro card, and what the card spends on everything but the knob.
+/// Knob diameter limits in the macro card.
 const KNOB_MIN: f32 = 64.0;
-const KNOB_MAX: f32 = 138.0;
-const MACRO_CHROME_H: f32 = 160.0;
+const KNOB_MAX: f32 = 96.0;
+/// Cue pads: the most per row, the tallest a pad gets, the lane label column, and the card's
+/// height above the pads.
+const CUE_COLS: usize = 8;
+const CUE_PAD_H: f32 = 86.0;
+const CUE_LABEL_W: f32 = 84.0;
+const CUE_HEAD_H: f32 = 64.0;
+const CUE_GAP: f32 = 10.0;
+
+/// The height of a cues card that holds every row of its pads at `pad_h`.
+fn cues_h(editor: &PatchEditor, id: ModuleId, pad_h: f32) -> f32 {
+    let rows = crate::cues::cues(editor.state(), id)
+        .len()
+        .div_ceil(CUE_COLS)
+        .max(1) as f32;
+    CUE_HEAD_H + rows * pad_h + (rows - 1.0) * CUE_GAP
+}
+/// One sequencer lane: its name and bank row, then the step lane under it.
+const LANE_HEAD_H: f32 = 24.0;
 
 /// Widths for `items` (min, weight) in a row of `avail`: the minimums, plus the spare room by
 /// weight. When the minimums do not fit they stay as they are and the row wraps.
@@ -120,6 +141,9 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     let knob = (var * 0.43).clamp(64.0, 110.0);
     let row1_h = 64.0 + pad_h;
     let row2_h = knob + 168.0;
+    // The transport and macros row is as tall as the macro knobs need, so the cues below it
+    // stay in view in the docked strip.
+    let top_h = knob + 112.0;
 
     let transports: Vec<(usize, &Pin)> = all
         .iter()
@@ -151,25 +175,12 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         })
         .collect();
 
-    // Scene row: the transport at a fixed share, the scenes take the rest.
-    let transport_w = if cues.is_empty() {
-        TRANSPORT_W
-    } else {
-        (avail * 0.25).clamp(TRANSPORT_W - 10.0, 360.0)
-    };
-    let cues_w = ((avail - transports.len() as f32 * (transport_w + g)) / cues.len().max(1) as f32
-        - g * cues.len().saturating_sub(1) as f32)
-        .max(0.0);
-    // Macro row: macros and sequences share the width.
-    // With no scenes the transport joins this row at its own width.
-    // Macros that have no sequences beside them keep their own width, and the controls flow
-    // next to them, which is what the docked strip needs.
-    let spread = !banks.is_empty();
-    let lead = if cues.is_empty() && spread {
-        transports.len()
-    } else {
-        0
-    };
+    // Flowing rows (the docked strip, short or narrow windows): transport, macros, cues,
+    // sequences, then the other controls. Narrow, each is a full-width row. Otherwise the
+    // transport and macros share the first row; with no cues the sequences join it.
+    let narrow = avail < NARROW_W;
+    let spread = !banks.is_empty() || !cues.is_empty();
+    let lead = if spread { transports.len() } else { 0 };
     let mut items: Vec<(f32, f32)> = vec![(TRANSPORT_W, 0.0); lead];
     items.extend(tiles.iter().map(|t| {
         let n = t.len() as f32;
@@ -180,12 +191,14 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
             if spread { n } else { 0.0 },
         )
     }));
-    items.extend(banks.first().map(|_| (BANK_MIN, BANK_WEIGHT)));
+    if cues.is_empty() {
+        items.extend(banks.first().map(|_| (BANK_MIN, BANK_WEIGHT)));
+    }
     let widths = split(avail, g, &items);
     // Controls: whole columns of at least CTRL_W, all the same width.
     let cols = (((avail + g) / (CTRL_W + g)) as usize).clamp(1, controls.len().max(1));
     // A transport beside bare controls keeps the plain card width so they flow together.
-    let alone = (cues.is_empty() && lead == 0 && !transports.is_empty()) || !spread;
+    let alone = (lead == 0 && !transports.is_empty()) || !spread;
     let ctrl_w = if alone {
         CTRL_W
     } else {
@@ -193,8 +206,9 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     };
 
     let columns = ui.available_height() >= COLUMNS_MIN_H
-        && (!transports.is_empty() || !cues.is_empty())
-        && (!tiles.is_empty() || !banks.is_empty())
+        && !narrow
+        && (!transports.is_empty() || !banks.is_empty())
+        && (!tiles.is_empty() || !cues.is_empty())
         // More sequencers or other controls than the columns carry keep the flowing rows, which
         // fit them in view.
         && controls.len() <= COLUMNS_MAX_CONTROLS;
@@ -210,27 +224,14 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         .auto_shrink([false, false])
         .show_owned(ui, |ui| {
             if columns {
-                // Mockup sizes: 380 px left column at full width, 300 compact.
-                let compact = avail < 1180.0;
-                let left_w = if compact { 300.0 } else { 380.0 };
-                let transport_h = if compact { 200.0 } else { TRANSPORT_H };
-                let right_w = avail - left_w - g;
+                let right_w = avail - LEFT_W - g;
                 ui.horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing = vec2(g, g);
                     ui.vertical(|ui| {
+                        ui.set_width(LEFT_W);
                         ui.spacing_mut().item_spacing = vec2(g, g);
-                        let cues_h = if cues.is_empty() {
-                            0.0
-                        } else {
-                            body_h - transport_h - g
-                        };
                         for &(i, pin) in &transports {
-                            let h = if cues.is_empty() { body_h } else { transport_h };
-                            transport_card(editor, ui_state, ui, &st, pin, i, n, vec2(left_w, h));
-                        }
-                        let pad_h = ((cues_h - 64.0) / 4.0 - st.sp(1)).clamp(64.0, 140.0);
-                        for &(i, pin) in &cues {
-                            cues_card(
+                            transport_card(
                                 editor,
                                 ui_state,
                                 ui,
@@ -238,23 +239,27 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                                 pin,
                                 i,
                                 n,
-                                vec2(left_w, cues_h),
-                                pad_h,
+                                vec2(LEFT_W, TRANSPORT_H),
+                            );
+                        }
+                        if !banks.is_empty() {
+                            let rest = body_h - (TRANSPORT_H + g) * transports.len() as f32;
+                            sequences_card(
+                                editor,
+                                ui_state,
+                                ui,
+                                &st,
+                                &banks,
+                                n,
+                                vec2(LEFT_W, rest.max(120.0)),
                             );
                         }
                     });
                     ui.vertical(|ui| {
                         ui.spacing_mut().item_spacing = vec2(g, g);
-                        // Mockup: macros 390 px tall (262 compact), sequences take the rest.
-                        let macros_h = if banks.is_empty() {
-                            body_h
-                        } else if tiles.is_empty() {
-                            0.0
-                        } else {
-                            (if compact { 262.0_f32 } else { 390.0_f32 }).min((body_h - g) * 0.7)
-                        };
-                        let knob = (macros_h - MACRO_CHROME_H).clamp(KNOB_MIN, KNOB_MAX);
+                        // The macros take the height their knobs need; the cues the rest.
                         let tw = split(right_w, g, &vec![(TILE_MIN, 1.0); tiles.len()]);
+                        let top = ui.cursor().top();
                         ui.horizontal_top(|ui| {
                             ui.spacing_mut().item_spacing.x = g;
                             for (mine, &w) in tiles.iter().zip(&tw) {
@@ -265,26 +270,26 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                                     &st,
                                     mine,
                                     n,
-                                    vec2(w, macros_h),
-                                    knob,
+                                    vec2(w, 0.0),
+                                    KNOB_MAX,
                                 );
                             }
                         });
-                        let rest = if tiles.is_empty() {
-                            body_h
+                        let used = if tiles.is_empty() {
+                            0.0
                         } else {
-                            body_h - macros_h - g
+                            ui.min_rect().bottom() - top + g
                         };
-                        if !banks.is_empty() {
-                            let rows: Vec<(usize, &Pin)> = banks.clone();
-                            sequences_card(
+                        for &(i, pin) in &cues {
+                            cues_card(
                                 editor,
                                 ui_state,
                                 ui,
                                 &st,
-                                &rows,
+                                pin,
+                                i,
                                 n,
-                                vec2(right_w, rest.max(120.0)),
+                                vec2(right_w, (body_h - used).max(cues_h(editor, pin.id, 44.0))),
                             );
                         }
                     });
@@ -307,32 +312,29 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                 |ui| {
                     ui.spacing_mut().item_spacing = vec2(g, g);
                     for (k, &(i, pin)) in transports.iter().enumerate() {
-                        let size = if lead > 0 {
-                            vec2(widths[k], row2_h)
+                        let size = if narrow {
+                            vec2(avail, TRANSPORT_H)
+                        } else if lead > 0 {
+                            vec2(widths[k], top_h)
                         } else {
-                            vec2(transport_w, row1_h)
+                            vec2(TRANSPORT_W, row1_h)
                         };
                         transport_card(editor, ui_state, ui, &st, pin, i, n, size);
                     }
-                    for &(i, pin) in &cues {
-                        cues_card(
-                            editor,
-                            ui_state,
-                            ui,
-                            &st,
-                            pin,
-                            i,
-                            n,
-                            vec2(cues_w, row1_h),
-                            pad_h,
-                        );
-                    }
                     for (mine, &w) in tiles.iter().zip(&widths[lead..]) {
-                        macros_card(editor, ui_state, ui, &st, mine, n, vec2(w, row2_h), knob);
+                        let w = if narrow { avail } else { w };
+                        macros_card(editor, ui_state, ui, &st, mine, n, vec2(w, top_h), knob);
                     }
-                    if let Some(&w) = widths.get(lead + tiles.len()) {
-                        let rows: Vec<(usize, &Pin)> = banks.clone();
-                        sequences_card(editor, ui_state, ui, &st, &rows, n, vec2(w, row2_h));
+                    for &(i, pin) in &cues {
+                        let h = cues_h(editor, pin.id, pad_h.min(CUE_PAD_H));
+                        cues_card(editor, ui_state, ui, &st, pin, i, n, vec2(avail, h));
+                    }
+                    if !banks.is_empty() {
+                        let w = match widths.get(lead + tiles.len()) {
+                            Some(&w) if !narrow => w,
+                            _ => avail,
+                        };
+                        sequences_card(editor, ui_state, ui, &st, &banks, n, vec2(w, row2_h));
                     }
                     for &(i, pin) in &controls {
                         control_card(editor, ui_state, ui, &st, pin, i, n, ctrl_w);
@@ -536,9 +538,8 @@ fn full_header(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
 }
 
 /// The card frame of a Perform card of module `kind`. Look B paints the rack faces' own solid
-/// panel with the family stripe of `kind` (the timing hue for a clock, scenes and sequencers,
-/// the modulation hue for macros) behind the content, as in the mockup; the other looks keep the
-/// plain card. Call at the top of the card's layout: the card is `size` from the cursor.
+/// panel behind the content, as in the mockup; the other looks keep the plain card. Call at the
+/// top of the card's layout: the card is `size` from the cursor.
 fn card_material(ui: &egui::Ui, st: &Style, size: egui::Vec2, kind: &str) -> egui::Frame {
     // The mockup's Perform cards (`card()` in directions.html) pad 16 at the sides; the card's
     // own 12 above and below keeps the title on the mockup's line.
@@ -550,7 +551,6 @@ fn card_material(ui: &egui::Ui, st: &Style, size: egui::Vec2, kind: &str) -> egu
     let rect = egui::Rect::from_min_size(ui.cursor().min, size);
     let th = crate::theme::panel_theme(st, kind);
     kit::face::surface(ui.painter(), st, rect, th.panel, th.panel_edge, 1.0);
-    kit::face::family_stripe(ui.painter(), st, rect, kind, 1.0);
     // Transparent, but the same stroke width: the card's layout does not move between looks.
     f.fill(egui::Color32::TRANSPARENT)
         .stroke(egui::Stroke::new(
@@ -573,7 +573,7 @@ fn shell(
 ) -> egui::Rect {
     let r = ui.allocate_ui_with_layout(size, Layout::top_down(egui::Align::Min), |ui| {
         let f = card_material(ui, st, size, kind);
-        let m = f.inner_margin.sum();
+        let m = f.total_margin().sum();
         f.show(ui, |ui| {
             ui.set_width(size.x - m.x);
             ui.set_min_height(size.y - m.y);
@@ -1043,17 +1043,17 @@ fn cues_card(
     index: usize,
     count: usize,
     size: egui::Vec2,
-    _pad_h: f32,
 ) {
     let key = format!("{}.{}", pin.id, pin.key);
     let id = pin.id;
     let all = crate::cues::cues(editor.state(), id);
-    // Pads two across, as many rows as the scenes need; they share the card's height.
-    let per_row = 2;
-    let gap = 10.0;
-    let pad_w = ((size.x - st.sp(4) * 2.0 - 4.0 - gap) / per_row as f32).max(60.0);
-    let rows = all.len().div_ceil(per_row).max(1);
-    let pad_h = ((size.y - 64.0 - gap * (rows as f32 - 1.0)) / rows as f32).clamp(44.0, 150.0);
+    // One lane, "Sections", of pads in an 8-column grid after its label; only cues that exist.
+    let gap = CUE_GAP;
+    let grid_w = size.x - st.sp(4) * 2.0 - 4.0 - CUE_LABEL_W;
+    let pad_w = ((grid_w - gap * (CUE_COLS - 1) as f32) / CUE_COLS as f32).max(44.0);
+    let rows = all.len().div_ceil(CUE_COLS).max(1);
+    let pad_h =
+        ((size.y - CUE_HEAD_H - gap * (rows as f32 - 1.0)) / rows as f32).clamp(44.0, CUE_PAD_H);
     let state = editor.state().clone();
     let standing: Vec<(bool, bool)> = {
         let bank_of = |s: ModuleId| {
@@ -1111,7 +1111,7 @@ fn cues_card(
             count,
             Role::H3,
             true,
-            Some("Scenes".to_string()),
+            Some("Cues".to_string()),
             "Next bar",
             Some(&mut extra),
         );
@@ -1124,73 +1124,91 @@ fn cues_card(
                 "No cues yet: add them in the drawer",
             );
         }
+        if all.is_empty() {
+            return;
+        }
         ui.spacing_mut().item_spacing = vec2(gap, gap);
-        for (row, flags) in all.chunks(per_row).zip(standing.chunks(per_row)) {
-            ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing.x = gap;
-                for (c, &(active, queued)) in row.iter().zip(flags) {
-                    let tag = button_mapping(&state, id, &format!("cue.{}", c.n))
-                        .map(perform::Button::text);
-                    let hover = format!(
-                        "Launch {}: click morphs, double-click jumps{}",
-                        c.name,
-                        button_text(&state, id, &format!("cue.{}", c.n))
-                            .map_or(String::new(), |t| format!("\n{t}"))
-                    );
-                    let (ps, sub) = if active {
-                        (PadState::Playing, "Playing")
-                    } else if queued {
-                        (PadState::Queued, "Queued")
-                    } else {
-                        (PadState::Idle, "Ready")
-                    };
-                    // A queued pad fills toward the bar line it launches on; a playing one
-                    // fills as its macros arrive.
-                    let progress = (queued && !active)
-                        .then(|| c.clock.and_then(|k| ui_state.clock_pos.get(&k)))
-                        .flatten()
-                        .map(|&p| p.rem_euclid(16.0) as f32 / 16.0)
-                        .or_else(|| {
-                            active
-                                .then(|| {
-                                    c.macros
-                                        .iter()
-                                        .filter_map(|&(m, k, to)| {
-                                            ui_state
-                                                .live_macro(m, k)
-                                                .filter(|l| l.progress < 1.0 && l.to == to)
-                                        })
-                                        .map(|l| l.progress)
-                                        .reduce(f32::min)
-                                })
+        ui.horizontal_top(|ui| {
+            let (lane, _) = ui.allocate_exact_size(vec2(CUE_LABEL_W - gap, pad_h), Sense::hover());
+            let dot = egui::pos2(lane.left() + 4.0, lane.top() + pad_h / 2.0);
+            ui.painter().circle_filled(dot, 4.0, st.roles.text3);
+            ui.painter().text(
+                dot + vec2(st.sp(2), 0.0),
+                egui::Align2::LEFT_CENTER,
+                "Sections",
+                st.font(Role::Label),
+                st.roles.text2,
+            );
+            ui.vertical(|ui| {
+                for (row, flags) in all.chunks(CUE_COLS).zip(standing.chunks(CUE_COLS)) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for (c, &(active, queued)) in row.iter().zip(flags) {
+                            let tag = button_mapping(&state, id, &format!("cue.{}", c.n))
+                                .map(perform::Button::text);
+                            let hover = format!(
+                                "Cue {}, {}: click morphs at the boundary, double-click jumps{}",
+                                c.n,
+                                c.name,
+                                button_text(&state, id, &format!("cue.{}", c.n))
+                                    .map_or(String::new(), |t| format!("\n{t}"))
+                            );
+                            let ps = if active {
+                                PadState::Playing
+                            } else if queued {
+                                PadState::Queued
+                            } else {
+                                PadState::Idle
+                            };
+                            // A queued pad fills toward the bar line it launches on; a playing one
+                            // fills as its macros arrive.
+                            let progress = (queued && !active)
+                                .then(|| c.clock.and_then(|k| ui_state.clock_pos.get(&k)))
                                 .flatten()
-                        });
-                    let hover = match &tag {
-                        Some(t) => format!("{hover}\n{t}"),
-                        None => hover,
-                    };
-                    let r =
-                        kit::scene_pad(ui, st, vec2(pad_w, pad_h), &c.name, c.n, sub, ps, progress)
-                            .tip(st, &hover);
-                    ui_state.record(format!("pcue:{id}.{}", c.n), r.rect);
-                    // The second click of a double-click also reports `clicked`: the jump
-                    // replaces the morph its first click queued or started.
-                    if r.clicked() || r.double_clicked() {
-                        let launch = if r.double_clicked() {
-                            crate::cues::jump
-                        } else {
-                            crate::cues::launch
-                        };
-                        match launch(&mut ui_state.launches, &state, id, c.n) {
-                            Ok(()) => {
-                                ui_state.last_cue.insert(id, c.n);
+                                .map(|&p| p.rem_euclid(16.0) as f32 / 16.0)
+                                .or_else(|| {
+                                    active
+                                        .then(|| {
+                                            c.macros
+                                                .iter()
+                                                .filter_map(|&(m, k, to)| {
+                                                    ui_state
+                                                        .live_macro(m, k)
+                                                        .filter(|l| l.progress < 1.0 && l.to == to)
+                                                })
+                                                .map(|l| l.progress)
+                                                .reduce(f32::min)
+                                        })
+                                        .flatten()
+                                });
+                            let hover = match &tag {
+                                Some(t) => format!("{hover}\n{t}"),
+                                None => hover,
+                            };
+                            let r =
+                                kit::scene_pad(ui, st, vec2(pad_w, pad_h), &c.name, ps, progress)
+                                    .tip(st, &hover);
+                            ui_state.record(format!("pcue:{id}.{}", c.n), r.rect);
+                            // The second click of a double-click also reports `clicked`: the jump
+                            // replaces the morph its first click queued or started.
+                            if r.clicked() || r.double_clicked() {
+                                let launch = if r.double_clicked() {
+                                    crate::cues::jump
+                                } else {
+                                    crate::cues::launch
+                                };
+                                match launch(&mut ui_state.launches, &state, id, c.n) {
+                                    Ok(()) => {
+                                        ui_state.last_cue.insert(id, c.n);
+                                    }
+                                    Err(e) => ui_state.last_message = Some(e),
+                                }
                             }
-                            Err(e) => ui_state.last_message = Some(e),
                         }
-                    }
+                    });
                 }
             });
-        }
+        });
     });
     after_card(ui, ui_state, st, pin, rect);
 }
@@ -1270,29 +1288,29 @@ fn macros_card(
         (size.x - st.sp(4) * 2.0 - st.sp(1) * (pins.len() as f32 - 1.0)) / pins.len() as f32;
     // A knob never wider than its tile (eight macros share a narrow card).
     let knob = knob.min(tile_w - st.sp(2) * 2.0).max(KNOB_MIN / 2.0);
-    // The card says which MIDI CCs the macros answer, when they are all mapped in a run.
-    let ccs: Vec<u8> = pins
-        .iter()
-        .filter_map(|(_, p)| mapping(editor.state(), p.id, &p.key).map(|m| m.1))
-        .collect();
-    let note = match (ccs.iter().min(), ccs.iter().max()) {
-        (Some(a), Some(b)) if ccs.len() == pins.len() && a != b => format!("MIDI CC {a}–{b}"),
-        (Some(a), _) if ccs.len() == pins.len() => format!("MIDI CC {a}"),
-        _ => String::new(),
-    };
-    ui.allocate_ui_with_layout(size, Layout::top_down(egui::Align::Min), |ui| {
+    let card = ui.allocate_ui_with_layout(size, Layout::top_down(egui::Align::Min), |ui| {
         let f = card_material(ui, st, size, "macro");
-        let m = f.inner_margin.sum();
+        let m = f.total_margin().sum();
         f.show(ui, |ui| {
             ui.set_width(size.x - m.x);
-            ui.set_min_height(size.y - m.y);
+            ui.set_min_height((size.y - m.y).max(0.0));
             let head = ui
                 .horizontal(|ui| kit::section(ui, st, "Macros").rect)
                 .inner;
-            // The mockup puts the knob centres 160 below the top of its 390 px card.
-            let top = ui.max_rect().top() - f.inner_margin.top as f32;
-            let want = top + size.y * 160.0 / 390.0 - knob / 2.0;
-            ui.add_space((want - ui.cursor().top()).max(st.sp(1)));
+            // Each macro's explain and menu sit in the header row, over its tile's right edge,
+            // always shown. Tiles too narrow to clear the title put them on a line under it.
+            let tool_h = st.metrics.control_h;
+            let tools_w =
+                header_tool(st, "?").width(ui) + header_tool(st, "\u{2026}").width(ui) + st.sp(1);
+            let first = ui.cursor().left() + tile_w - tools_w;
+            let below = first < head.right() + st.sp(2);
+            let mid = if below {
+                head.bottom() + st.sp(1) + tool_h / 2.0
+            } else {
+                head.center().y
+            };
+            // The knobs start under the tools.
+            ui.add_space((mid + tool_h / 2.0 + st.sp(2) - ui.cursor().top()).max(0.0));
             let tiles = ui
                 .horizontal_top(|ui| {
                     ui.spacing_mut().item_spacing.x = st.sp(1);
@@ -1304,20 +1322,6 @@ fn macros_card(
                         .collect::<Vec<_>>()
                 })
                 .inner;
-            // Each macro's explain and menu sit in the header row, over its tile's right edge,
-            // always shown. Tiles too narrow to clear the title put them on a line under it.
-            let tool_h = st.metrics.control_h;
-            let tools_w =
-                header_tool(st, "?").width(ui) + header_tool(st, "\u{2026}").width(ui) + st.sp(1);
-            let first = tiles
-                .first()
-                .map_or(f32::INFINITY, |t| t.2.right() - tools_w);
-            let below = first < head.right() + st.sp(2);
-            let mid = if below {
-                head.bottom() + st.sp(1) + tool_h / 2.0
-            } else {
-                head.center().y
-            };
             for &(i, pin, tile) in &tiles {
                 let title = pin_label(editor.state(), pin);
                 let rect = egui::Rect::from_min_max(
@@ -1326,32 +1330,75 @@ fn macros_card(
                 );
                 let mut tools = ui.new_child(
                     egui::UiBuilder::new()
+                        .id_salt(("macro-tools", pin.id, &pin.key))
                         .max_rect(rect)
                         .layout(Layout::right_to_left(egui::Align::Center)),
                 );
+                // MIDI learn lives in the menu; the mapping and pickup are in the knob's tooltip.
+                let mut learn =
+                    |ui: &mut egui::Ui, editor: &mut PatchEditor, ui_state: &mut UiState| {
+                        learn_items(editor, ui_state, ui, st, pin)
+                    };
                 pin_tools(
-                    editor, ui_state, &mut tools, st, pin, i, count, &title, 1.0, None, true,
+                    editor,
+                    ui_state,
+                    &mut tools,
+                    st,
+                    pin,
+                    i,
+                    count,
+                    &title,
+                    1.0,
+                    Some(&mut learn),
+                    true,
                 );
-            }
-            // The CC note follows the title when it clears the first macro's tools, and goes on
-            // the line under the title (free while the tools sit in the header) when it does not.
-            if !note.is_empty() {
-                let g = ui
-                    .painter()
-                    .layout_no_wrap(note, st.font(Role::Caption), st.roles.text3);
-                let mut at =
-                    egui::pos2(head.right() + st.sp(3), head.center().y - g.size().y / 2.0);
-                if !below && at.x + g.size().x + st.sp(2) > first {
-                    at = egui::pos2(head.left(), head.bottom() + st.sp(1));
-                }
-                ui_state.record(
-                    "pnote:macros".into(),
-                    egui::Rect::from_min_size(at, g.size()),
-                );
-                ui.painter().galley(at, g, st.roles.text3);
             }
         });
     });
+    if let Some(&(_, pin)) = pins.first() {
+        ui_state.record(format!("pcard:macros.{}", pin.id), card.response.rect);
+    }
+}
+
+/// The MIDI items of a macro's menu: learn (or stop learning) and, when mapped, clear.
+fn learn_items(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut egui::Ui,
+    st: &Style,
+    pin: &Pin,
+) {
+    let Some(p) = pin_param(editor.state(), pin).filter(|p| learnable(p)) else {
+        return;
+    };
+    let key = format!("{}.{}", pin.id, p.name);
+    let learning = ui_state.learn.as_ref() == Some(&(pin.id, p.name.to_string()));
+    let r = kit::menu_item(
+        ui,
+        st,
+        if learning {
+            "Stop MIDI learn"
+        } else {
+            "MIDI learn"
+        },
+        false,
+    );
+    ui_state.record(format!("plearn:{key}"), r.rect);
+    if r.clicked() {
+        ui_state.learn = (!learning).then(|| (pin.id, p.name.to_string()));
+        if !learning {
+            ui_state.knob_setup = None;
+        }
+        ui.close();
+    }
+    if mapping(editor.state(), pin.id, p.name).is_some() {
+        let c = kit::menu_item(ui, st, "Clear the MIDI mapping", false);
+        ui_state.record(format!("pclear:{key}"), c.rect);
+        if c.clicked() {
+            unlearn(editor, pin.id, p.name);
+            ui.close();
+        }
+    }
 }
 
 /// One line of a macro's destinations: sans 12, as in the mockup's macro card.
@@ -1409,96 +1456,8 @@ fn reveal_overlay(
         .rect
 }
 
-/// The CC chip of a macro: the mapping (or "Learn") on a pill; click to learn another control.
-/// The pickup state is in its tooltip, Clear in its menu.
-fn cc_chip(
-    editor: &mut PatchEditor,
-    ui_state: &mut UiState,
-    ui: &mut egui::Ui,
-    st: &Style,
-    id: ModuleId,
-    p: &'static ParamInfo,
-) {
-    if !learnable(p) {
-        return;
-    }
-    let key = format!("{id}.{}", p.name);
-    let map = mapping(editor.state(), id, p.name);
-    let learning = ui_state.learn.as_ref() == Some(&(id, p.name.to_string()));
-    let text = match (learning, map) {
-        (true, _) => "Learning…".to_string(),
-        (false, Some((_, cc))) => format!("CC {cc}"),
-        (false, None) => "Learn".to_string(),
-    };
-    let font = egui::FontId::new(10.5, egui::FontFamily::Monospace);
-    let g = ui.painter().layout_no_wrap(
-        text,
-        font,
-        if learning {
-            st.roles.on_accent
-        } else {
-            st.roles.text2
-        },
-    );
-    let (rect, r) = ui.allocate_exact_size(vec2(g.size().x + 12.0, 18.0), Sense::click());
-    let fill = if learning {
-        st.roles.accent
-    } else {
-        st.roles.inset
-    };
-    ui.painter().rect_filled(rect, 9.0, fill);
-    let ink = if learning {
-        st.roles.on_accent
-    } else {
-        st.roles.text2
-    };
-    ui.painter().galley(rect.center() - g.size() / 2.0, g, ink);
-    let tip = match map {
-        Some(m) => {
-            let t = ui_state
-                .takeover
-                .get(&(id, p.name.to_string()))
-                .copied()
-                .unwrap_or_default();
-            let at = p.to_norm(ui_state.param_now(editor.state(), id, p));
-            let pickup = if t.picked {
-                "The hardware controls it".to_string()
-            } else {
-                format!(
-                    "Pickup: move the hardware to {:.0} % to take over (it won't jump)",
-                    at * 100.0
-                )
-            };
-            format!(
-                "{}: click to learn another control; right-click to clear\n{pickup}",
-                cc_text(m)
-            )
-        }
-        None => "Click, then move a hardware control".into(),
-    };
-    let r = r.tip(st, &tip);
-    ui_state.record(format!("plearn:{key}"), r.rect);
-    if r.clicked() {
-        ui_state.learn = (!learning).then(|| (id, p.name.to_string()));
-        if !learning {
-            ui_state.knob_setup = None;
-        }
-    }
-    if map.is_some() {
-        egui::Popup::context_menu(&r)
-            .frame(kit::popover_frame(st))
-            .show(|ui| {
-                let c = kit::menu_item(ui, st, "Clear the MIDI mapping", false);
-                ui_state.record(format!("pclear:{key}"), c.rect);
-                if c.clicked() {
-                    unlearn(editor, id, p.name);
-                    ui.close();
-                }
-            });
-    }
-}
-
-/// One macro's knob, name, CC chip and destinations; its rect, when it has a param.
+/// One macro's knob, value and name; what it is mapped to and moves is in the knob's tooltip.
+/// Its rect, when it has a param.
 fn macro_tile(
     editor: &mut PatchEditor,
     ui_state: &mut UiState,
@@ -1514,7 +1473,7 @@ fn macro_tile(
     let title = pin_label(editor.state(), pin);
     let rect = ui
         .allocate_ui_with_layout(
-            vec2(tile_w, knob + if compact { 104.0 } else { 150.0 }),
+            vec2(tile_w, knob + 48.0),
             Layout::top_down(egui::Align::Center),
             |ui| {
                 ui.set_width(tile_w);
@@ -1570,22 +1529,11 @@ fn macro_tile(
                     egui::FontId::new(vs, crate::style::Font::SansSemibold.family(st.fonts_ready)),
                     st.roles.text,
                 );
-                if let Some(m) = heading {
-                    kit::label(
-                        ui,
-                        st,
-                        Role::Caption,
-                        Tone::Accent,
-                        format!(
-                            "→ {} · {:.0}%",
-                            routing::fmt_value(p, m.to),
-                            m.progress * 100.0
-                        ),
-                    )
-                    .tip(st, "A cue is moving this macro; turn it to take over");
+                if heading.is_some() {
                     ui.ctx()
                         .request_repaint_after(std::time::Duration::from_millis(30));
                 }
+                resp.tip(st, &knob_tip(editor, ui_state, pin.id, p, heading));
                 // The name, centred: 22 px semibold (17 compact).
                 let font = egui::FontId::new(
                     if compact { 17.0 } else { 22.0 },
@@ -1603,19 +1551,6 @@ fn macro_tile(
                     false,
                     Some(font),
                 );
-                cc_chip(editor, ui_state, ui, st, pin.id, p);
-                let moves = macro_moves(editor.state(), pin.id, p.name);
-                let tone = if moves.is_empty() {
-                    Tone::Text3
-                } else {
-                    Tone::Text2
-                };
-                let tip = if moves.is_empty() {
-                    "Route this macro's output to controls in the drawer".to_string()
-                } else {
-                    moves.join("\n")
-                };
-                ui.add_space(st.sp(1));
                 // While the macro is turned, what it changes covers these lines (see
                 // `reveal_overlay`); the compact lines keep their space so the card stays put.
                 if ui_state.macro_turning(pin.id, k, now) {
@@ -1624,32 +1559,6 @@ fn macro_tile(
                     let r = reveal_overlay(ui, st, &key, at, tile_w, &lines);
                     ui_state.record(format!("preveal:{key}"), r);
                 }
-                if moves.is_empty() {
-                    kit::label(ui, st, Role::Caption, tone, "moves nothing yet").tip(st, &tip);
-                } else if compact {
-                    let t = if moves.len() == 1 {
-                        moves[0].clone()
-                    } else {
-                        format!("{} +{}", moves[0], moves.len() - 1)
-                    };
-                    dest_line(ui, st, tone, t).tip(st, &tip);
-                } else {
-                    // One destination per line, two at most; the rest as "+n more".
-                    let shown = if moves.len() > 2 { 1 } else { moves.len() };
-                    for m in &moves[..shown] {
-                        dest_line(ui, st, tone, m.clone()).tip(st, &tip);
-                    }
-                    if moves.len() > shown {
-                        kit::label(
-                            ui,
-                            st,
-                            Role::Caption,
-                            tone,
-                            format!("+{} more", moves.len() - shown),
-                        )
-                        .tip(st, &tip);
-                    }
-                }
             },
         )
         .response
@@ -1657,6 +1566,54 @@ fn macro_tile(
     ui_state.record(format!("pcard:{key}"), rect);
     after_card(ui, ui_state, st, pin, rect);
     Some(rect)
+}
+
+/// A macro knob's tooltip: where a cue is taking it, its MIDI mapping and pickup, and what it
+/// moves.
+fn knob_tip(
+    editor: &PatchEditor,
+    ui_state: &UiState,
+    id: ModuleId,
+    p: &'static ParamInfo,
+    heading: Option<crate::MacroLive>,
+) -> String {
+    let mut lines = Vec::new();
+    if let Some(m) = heading {
+        lines.push(format!(
+            "A cue is moving this macro to {} ({:.0} %); turn it to take over",
+            routing::fmt_value(p, m.to),
+            m.progress * 100.0
+        ));
+    }
+    if learnable(p) {
+        lines.push(match mapping(editor.state(), id, p.name) {
+            Some(m) => {
+                let t = ui_state
+                    .takeover
+                    .get(&(id, p.name.to_string()))
+                    .copied()
+                    .unwrap_or_default();
+                let at = p.to_norm(ui_state.param_now(editor.state(), id, p));
+                if t.picked {
+                    format!("{}: the hardware controls it", cc_text(m))
+                } else {
+                    format!(
+                        "{}: move the hardware to {:.0} % to take over (it won't jump)",
+                        cc_text(m),
+                        at * 100.0
+                    )
+                }
+            }
+            None => "No MIDI control: MIDI learn is in the \u{2026} menu".into(),
+        });
+    }
+    let moves = macro_moves(editor.state(), id, p.name);
+    if moves.is_empty() {
+        lines.push("Moves nothing yet: route its output to controls in the drawer".into());
+    } else {
+        lines.extend(moves);
+    }
+    lines.join("\n")
 }
 
 /// CC assignment: a tag that learns on click, Clear, and the pickup state.
@@ -1898,9 +1855,12 @@ fn sequences_card(
     size: egui::Vec2,
 ) {
     let n = banks.len().max(1) as f32;
-    let row_h = ((size.y - 64.0) / n).clamp(44.0, 110.0);
-    // Lane colours are per track; none is amber (the accent) or teal (Perform's accent).
-    let hues = [st.roles.gate, st.roles.good, st.roles.pitch];
+    // A narrow card (the left column) puts each lane under its name and banks.
+    let stacked = size.x < 420.0;
+    let row_h = ((size.y - 64.0) / n).clamp(if stacked { 72.0 } else { 44.0 }, 110.0);
+    let head_h = if stacked { LANE_HEAD_H } else { row_h };
+    // Colour means a cue group only; no group owns these lanes yet, so they are grey.
+    let hue = st.roles.text2;
     let rect = shell(
         ui,
         ui_state,
@@ -1986,67 +1946,91 @@ fn sequences_card(
                 let row = ui
                     .allocate_ui_with_layout(
                         vec2(ui.available_width(), row_h),
-                        Layout::left_to_right(egui::Align::Center),
+                        Layout::top_down(egui::Align::Min),
                         |ui| {
-                            ui.spacing_mut().item_spacing.x = st.sp(1);
-                            // A fixed name column, so every lane starts at the same x.
-                            let (name_rect, _) =
-                                ui.allocate_exact_size(vec2(74.0, row_h), Sense::hover());
-                            // A child that does not claim space in the row again.
-                            let mut name_ui = ui.new_child(
-                                egui::UiBuilder::new()
-                                    .max_rect(name_rect)
-                                    .layout(Layout::left_to_right(egui::Align::Center)),
-                            );
-                            let font = egui::FontId::new(
-                                14.0,
-                                crate::style::Font::SansSemibold.family(st.fonts_ready),
-                            );
-                            pin_title(
-                                editor,
-                                ui_state,
-                                &mut name_ui,
-                                st,
-                                pin,
-                                &title,
-                                Role::Body,
-                                false,
-                                Some(font),
-                            );
-                            for b in 0..seq::BANKS {
-                                let name = crate::banks::title(&state, id, b);
-                                let hover = format!(
-                                    "Launch bank {name}{}",
-                                    button_text(&state, id, &format!("bank.{b}"))
-                                        .map_or(String::new(), |t| format!("\n{t}"))
-                                );
-                                let ps = if b == playing {
-                                    PadState::Playing
-                                } else if queued == Some(b) {
-                                    PadState::Queued
-                                } else {
-                                    PadState::Idle
-                                };
-                                let r = bank_chip(ui, st, seq::BANK_NAMES[b], ps).tip(st, &hover);
-                                ui_state.record(format!("pbank:{id}.{b}"), r.rect);
-                                if r.clicked() {
-                                    if let Err(e) =
-                                        crate::banks::launch(&mut ui_state.launches, &state, id, b)
-                                    {
-                                        ui_state.last_message = Some(e);
+                            ui.spacing_mut().item_spacing.y = st.sp(1);
+                            let lane_w = ui.available_width();
+                            ui.allocate_ui_with_layout(
+                                vec2(lane_w, head_h),
+                                Layout::left_to_right(egui::Align::Center),
+                                |ui| {
+                                    ui.spacing_mut().item_spacing.x = st.sp(1);
+                                    // A fixed name column, so every lane starts at the same x.
+                                    let (name_rect, _) =
+                                        ui.allocate_exact_size(vec2(74.0, head_h), Sense::hover());
+                                    // A child that does not claim space in the row again.
+                                    let mut name_ui = ui.new_child(
+                                        egui::UiBuilder::new()
+                                            .max_rect(name_rect)
+                                            .layout(Layout::left_to_right(egui::Align::Center)),
+                                    );
+                                    let font = egui::FontId::new(
+                                        14.0,
+                                        crate::style::Font::SansSemibold.family(st.fonts_ready),
+                                    );
+                                    pin_title(
+                                        editor,
+                                        ui_state,
+                                        &mut name_ui,
+                                        st,
+                                        pin,
+                                        &title,
+                                        Role::Body,
+                                        false,
+                                        Some(font),
+                                    );
+                                    for b in 0..seq::BANKS {
+                                        let name = crate::banks::title(&state, id, b);
+                                        let hover = format!(
+                                            "Launch bank {name}{}",
+                                            button_text(&state, id, &format!("bank.{b}"))
+                                                .map_or(String::new(), |t| format!("\n{t}"))
+                                        );
+                                        let ps = if b == playing {
+                                            PadState::Playing
+                                        } else if queued == Some(b) {
+                                            PadState::Queued
+                                        } else {
+                                            PadState::Idle
+                                        };
+                                        let r = bank_chip(ui, st, seq::BANK_NAMES[b], ps)
+                                            .tip(st, &hover);
+                                        ui_state.record(format!("pbank:{id}.{b}"), r.rect);
+                                        if r.clicked() {
+                                            if let Err(e) = crate::banks::launch(
+                                                &mut ui_state.launches,
+                                                &state,
+                                                id,
+                                                b,
+                                            ) {
+                                                ui_state.last_message = Some(e);
+                                            }
+                                        }
                                     }
-                                }
-                            }
-                            ui.add_space(st.sp(2));
-                            let w = ui.available_width();
-                            kit::seq_lane(
-                                ui,
-                                st,
-                                vec2(w, row_h),
-                                &steps,
-                                ui_state.seq_steps.get(&id).copied(),
-                                hues[k % 3],
+                                    if !stacked {
+                                        ui.add_space(st.sp(2));
+                                        let w = ui.available_width();
+                                        kit::seq_lane(
+                                            ui,
+                                            st,
+                                            vec2(w, row_h),
+                                            &steps,
+                                            ui_state.seq_steps.get(&id).copied(),
+                                            hue,
+                                        );
+                                    }
+                                },
                             );
+                            if stacked {
+                                kit::seq_lane(
+                                    ui,
+                                    st,
+                                    vec2(lane_w, row_h - head_h - st.sp(1)),
+                                    &steps,
+                                    ui_state.seq_steps.get(&id).copied(),
+                                    hue,
+                                );
+                            }
                         },
                     )
                     .response

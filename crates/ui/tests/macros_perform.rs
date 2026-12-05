@@ -117,22 +117,20 @@ fn macro_tools_sit_in_the_header_above_the_knobs() {
 }
 
 #[test]
-fn the_cc_note_stays_visible_and_clear_of_the_tools() {
+fn the_cc_note_and_chips_are_off_the_perform_face() {
+    // The mapping lives in each knob's tooltip and MIDI learn in its menu: no CC note in the
+    // header and no learn chip under the names, at any size.
     for (w, h) in [(1180.0, 680.0), (1280.0, 800.0), (1440.0, 900.0)] {
         let (id, hits) = perform(eight(), w, h);
-        let note = hits
-            .get("pnote:macros")
-            .unwrap_or_else(|| panic!("no CC note at {w}"));
-        assert!(note.width() > 0.0, "empty CC note at {w}");
-        for (k, r) in &hits {
-            let ours = (1..=8).any(|m| {
-                ["pexplain", "pmenu", "pslider"]
-                    .iter()
-                    .any(|what| *k == format!("{what}:{id}.m{m}"))
-            });
+        assert!(!hits.contains_key("pnote:macros"), "CC note painted at {w}");
+        for m in 1..=8 {
             assert!(
-                !ours || !note.intersects(*r),
-                "CC note {note:?} at {w} overlaps {k} {r:?}"
+                hits.contains_key(&format!("pslider:{id}.m{m}")),
+                "no knob for m{m} at {w}"
+            );
+            assert!(
+                !hits.contains_key(&format!("plearn:{id}.m{m}")),
+                "learn chip for m{m} on the face at {w}"
             );
         }
     }
