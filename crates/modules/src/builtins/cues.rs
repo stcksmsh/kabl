@@ -1,4 +1,4 @@
-//! `cues`: holds up to eight named section cues. A cue picks a bank for several sequencers and
+//! `cues`: holds up to 32 named section cues. A cue picks a bank for several sequencers and
 //! launches them together on a reference clock's next step or bar. It makes no sound: the cue
 //! definitions are presentation data on the module (`cue<N>.*` params, names as labels) that
 //! the editor reads, and a launch is a runtime command to the engine. Having a module gives
@@ -8,7 +8,7 @@ use crate::info::{Category, ModuleInfo, QualitySupport, Rate};
 use crate::io::ProcessIo;
 use crate::module::{Module, QualityConfig};
 
-pub const CUES: usize = 8;
+pub const CUES: usize = 32;
 
 pub static CUES_INFO: ModuleInfo = ModuleInfo {
     kind: "cues",

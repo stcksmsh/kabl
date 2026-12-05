@@ -7,6 +7,10 @@
 //! A cue can also move macros: `cue<N>.macro.<id>.<k>` (macro module `id`, output `k` = 0..7)
 //! holds the value that macro heads to, absent = left where it is, and `cue<N>.morph` the
 //! morph length in beats (absent or 0 = jump). The engine moves them (`kabl_engine::morph`).
+//!
+//! Groups: `group<G>.on` (G = 1..=4) makes part group G exist, named by label `group<G>`.
+//! `cue<N>.group` puts cue N in group G; absent, or naming a group that does not exist, means
+//! group 0 (Sections, which always exists). A key naming a missing group is kept, not dropped.
 
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::morph::{MacroTarget, MAX_MACRO_TARGETS};
@@ -18,7 +22,7 @@ use crate::PatchEditor;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cue {
-    /// 1..=8.
+    /// 1..=CUES.
     pub n: usize,
     pub name: String,
     pub clock: Option<ModuleId>,
@@ -31,6 +35,16 @@ pub struct Cue {
     /// `DEFAULT_MORPH_BEATS`.
     pub morph_beats: f32,
 }
+
+/// A part group (1..=GROUPS) that exists on a cues module.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub g: usize,
+    pub name: String,
+}
+
+/// Most part groups a cues module holds, besides Sections (group 0).
+pub const GROUPS: usize = 4;
 
 /// Pulses (16ths) in a beat.
 pub const PULSES_PER_BEAT: f32 = 4.0;
@@ -63,6 +77,14 @@ fn key(n: usize, rest: &str) -> String {
 
 pub fn label_key(n: usize) -> String {
     format!("cue{n}")
+}
+
+fn group_on(g: usize) -> String {
+    format!("group{g}.on")
+}
+
+pub fn group_label_key(g: usize) -> String {
+    format!("group{g}")
 }
 
 fn set(id: ModuleId, param: String, value: Option<f32>) -> Op {
@@ -131,8 +153,90 @@ pub fn cues(state: &PatchState, id: ModuleId) -> Vec<Cue> {
         .collect()
 }
 
+/// The group of cue `n` on cues module `id`: 0 (Sections) unless `cue<N>.group` names a part
+/// group that exists.
+pub fn group_of(state: &PatchState, id: ModuleId, n: usize) -> usize {
+    let Some(m) = state.modules.get(&id) else {
+        return 0;
+    };
+    m.params
+        .get(&key(n, "group"))
+        .map(|&v| v.round() as usize)
+        .filter(|&g| (1..=GROUPS).contains(&g) && m.params.contains_key(&group_on(g)))
+        .unwrap_or(0)
+}
+
+/// The part groups that exist on cues module `id`, in order.
+pub fn groups(state: &PatchState, id: ModuleId) -> Vec<Group> {
+    let Some(m) = state.modules.get(&id) else {
+        return Vec::new();
+    };
+    (1..=GROUPS)
+        .filter(|&g| m.params.contains_key(&group_on(g)))
+        .map(|g| Group {
+            g,
+            name: state
+                .label(id, &group_label_key(g))
+                .map_or_else(|| format!("Group {g}"), str::to_string),
+        })
+        .collect()
+}
+
+/// Adds the first free part group, named. One undo step. `None` when all exist.
+pub fn add_group(editor: &mut PatchEditor, id: ModuleId) -> Option<usize> {
+    let m = editor.state().modules.get(&id)?;
+    let g = (1..=GROUPS).find(|&g| !m.params.contains_key(&group_on(g)))?;
+    editor.edit(vec![
+        set(id, group_on(g), Some(1.0)),
+        Op::SetLabel {
+            id,
+            key: group_label_key(g),
+            text: Some(format!("Group {g}")),
+        },
+    ]);
+    Some(g)
+}
+
+pub fn rename_group(editor: &mut PatchEditor, id: ModuleId, g: usize, text: &str) {
+    let text = text.trim();
+    let text = if text.is_empty() {
+        format!("Group {g}")
+    } else {
+        text.to_string()
+    };
+    editor.set_label(id, &group_label_key(g), Some(text));
+}
+
+/// Puts cue `n` in group `g` (0 = Sections).
+pub fn set_group(editor: &mut PatchEditor, id: ModuleId, n: usize, g: usize) {
+    editor.edit(vec![set(id, key(n, "group"), (g != 0).then_some(g as f32))]);
+}
+
+/// Removes part group `g` (its flag and name) and moves every cue in it to Sections. One undo
+/// step.
+pub fn delete_group(editor: &mut PatchEditor, id: ModuleId, g: usize) {
+    let Some(m) = editor.state().modules.get(&id) else {
+        return;
+    };
+    if !m.params.contains_key(&group_on(g)) {
+        return;
+    }
+    let mut ops: Vec<Op> = (1..=CUES)
+        .map(|n| key(n, "group"))
+        .filter(|k| m.params.get(k).is_some_and(|v| v.round() as usize == g))
+        .map(|k| set(id, k, None))
+        .collect();
+    ops.push(set(id, group_on(g), None));
+    ops.push(Op::SetLabel {
+        id,
+        key: group_label_key(g),
+        text: None,
+    });
+    editor.edit(ops);
+}
+
 /// Adds the first free cue, named, on the first clock, holding what every sequencer plays now
-/// (`playing`: sequencer → bank). One undo step. `None` when all eight exist.
+/// (`playing`: sequencer → bank). One undo step. `None` when all `CUES` exist.
 pub fn add(
     editor: &mut PatchEditor,
     id: ModuleId,
