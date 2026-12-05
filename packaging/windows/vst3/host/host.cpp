@@ -5,6 +5,10 @@
 // builds, flat in the root unit, bound slots shown and unbound ones hidden; and MIDI controllers
 // reaching kabl through IMidiMapping, which is the only way VST3 delivers CCs and pitch bend.
 //
+// The state checks load the fixture, then the fixture with no lanes, then the fixture again,
+// before activation and again while processing. Every slot's title and kIsHidden flag follow
+// the state, and a load that renames slots tells the host with kParamTitlesChanged.
+//
 // The controller checks play the fixture state (the default patch plus the mod wheel routed
 // to the oscillator's fine tune and CC 74 mapped to its base frequency) and measure the
 // oscillator in the audio output: pitch bend and the mod wheel raise it, CC 74 moves it, and
@@ -193,6 +197,42 @@ struct Host
     }
 };
 
+// A host object that lives on the stack for as long as the plug-in may call it, so it does
+// no reference counting.
+template <typename Interface>
+struct StackObject : Interface
+{
+    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override
+    {
+        if (FUnknownPrivate::iidEqual(iid, Interface::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid))
+        {
+            *obj = this;
+            return kResultOk;
+        }
+        *obj = nullptr;
+        return kNoInterface;
+    }
+    uint32 PLUGIN_API addRef() override { return 1; }
+    uint32 PLUGIN_API release() override { return 1; }
+};
+
+// The host side of IComponentHandler: it counts the restarts that tell a host to re-read
+// parameter titles and flags, and accepts edits without acting on them.
+struct Handler : StackObject<IComponentHandler>
+{
+    int titlesChanged = 0;
+
+    tresult PLUGIN_API beginEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API performEdit(ParamID, ParamValue) override { return kResultOk; }
+    tresult PLUGIN_API endEdit(ParamID) override { return kResultOk; }
+    tresult PLUGIN_API restartComponent(int32 flags) override
+    {
+        if (flags & kParamTitlesChanged)
+            ++titlesChanged;
+        return kResultOk;
+    }
+};
+
 // Rising zero crossings with hysteresis, from the first to the last one.
 double frequency(const std::vector<float>& s)
 {
@@ -239,7 +279,7 @@ std::string fmt(const char* format, double a, double b = 0)
 // What a host's IPlugFrame does with a resize request: resize the parent, then the view. It
 // counts the requests and keeps the last one; with `refuse` set it turns them down, as a host
 // that cannot resize its frame does.
-struct Frame : IPlugFrame
+struct Frame : StackObject<IPlugFrame>
 {
     HWND parent = nullptr;
     bool refuse = false;
@@ -255,19 +295,6 @@ struct Frame : IPlugFrame
         SetWindowPos(parent, nullptr, 0, 0, rect->getWidth(), rect->getHeight(), SWP_NOMOVE | SWP_NOZORDER);
         return view->onSize(rect) == kResultOk ? kResultOk : kResultFalse;
     }
-    tresult PLUGIN_API queryInterface(const TUID iid, void** obj) override
-    {
-        if (FUnknownPrivate::iidEqual(iid, IPlugFrame::iid) || FUnknownPrivate::iidEqual(iid, FUnknown::iid))
-        {
-            *obj = this;
-            return kResultOk;
-        }
-        *obj = nullptr;
-        return kNoInterface;
-    }
-    // Lives on the stack for the whole check.
-    uint32 PLUGIN_API addRef() override { return 1; }
-    uint32 PLUGIN_API release() override { return 1; }
 };
 
 // Whether this machine can make the OpenGL 3.2 core context kabl's editor asks for, with the
@@ -885,36 +912,101 @@ int main(int argc, char* argv[])
           "CC 1, CC 64, pitch bend and CC 74 on channel 1 map to four distinct parameters");
     require(mapped && distinct.size() == 4 && parameters, "MIDI controller parameters");
 
-    // --- Play the fixture ---
-    MemoryStream state;
-    const uint64_t length = fixture.size();
-    unsigned char header[8];
-    for (int i = 0; i < 8; ++i)
-        header[i] = static_cast<unsigned char>(length >> (8 * i));
-    require(state.write(header, 8, nullptr) == kResultOk &&
-                state.write(const_cast<char*>(fixture.data()), static_cast<int32>(fixture.size()), nullptr) == kResultOk,
-            "state stream");
-    state.seek(0, IBStream::kIBSeekSet, nullptr);
-    check(component->setState(&state) == kResultOk, "IComponent::setState loads the fixture");
-    // The load renames the slots in the same call: the fixture's lanes are bound, the rest not.
-    size_t bound = 0, unbound = 0;
-    for (int32 i = 0; i < controller->getParameterCount(); ++i)
+    // --- Load states: the fixture, the fixture with every lane removed, the fixture again ---
+    // Each load rescans the slots' info. The host re-reads titles and flags when it hears
+    // kParamTitlesChanged, and both must follow the state: bound slots shown, unbound ones hidden.
+    Handler handler;
+    require(controller->setComponentHandler(&handler) == kResultOk, "setComponentHandler");
+    std::string emptied = fixture;
     {
-        ParameterInfo info {};
-        require(controller->getParameterInfo(i, info) == kResultOk, "getParameterInfo");
-        for (size_t n = 1; n <= kSlots && n < params.size(); ++n)
+        const size_t open = emptied.find("\"lanes\": [");
+        const size_t close = open == std::string::npos ? open : emptied.find(']', open);
+        require(close != std::string::npos, "the fixture has a lanes array");
+        emptied.replace(open, close + 1 - open, "\"lanes\": []");
+    }
+    // A kabl state stream: the JSON's length as 8 little-endian bytes, then the JSON.
+    auto load = [&](const std::string& json) {
+        MemoryStream state;
+        const uint64_t length = json.size();
+        unsigned char header[8];
+        for (int i = 0; i < 8; ++i)
+            header[i] = static_cast<unsigned char>(length >> (8 * i));
+        require(state.write(header, 8, nullptr) == kResultOk &&
+                    state.write(const_cast<char*>(json.data()), static_cast<int32>(json.size()), nullptr) == kResultOk,
+                "state stream");
+        state.seek(0, IBStream::kIBSeekSet, nullptr);
+        return component->setState(&state) == kResultOk;
+    };
+    std::map<ParamID, size_t> slotOf;
+    for (size_t n = 1; n <= kSlots && n < params.size(); ++n)
+        slotOf[params[n].id] = n;
+    struct Slots
+    {
+        size_t bound = 0, unbound = 0, wrong = 0;
+        std::string firstWrong;
+        std::vector<std::string> titles;
+    };
+    // Re-reads every slot from the controller, as a host does after the restart.
+    auto slots = [&] {
+        Slots s;
+        for (int32 i = 0; i < controller->getParameterCount(); ++i)
         {
-            if (info.id != params[n].id)
+            ParameterInfo info {};
+            require(controller->getParameterInfo(i, info) == kResultOk, "getParameterInfo");
+            const auto it = slotOf.find(info.id);
+            if (it == slotOf.end())
                 continue;
             const std::string title = utf8(info.title);
-            const std::string name = "Slot " + std::to_string(n);
-            bound += title.rfind(name + ": ", 0) == 0 && title.size() > name.size() + 2 ? 1 : 0;
-            unbound += title == name ? 1 : 0;
+            const std::string name = "Slot " + std::to_string(it->second);
+            const bool isBound = title.rfind(name + ": ", 0) == 0 && title.size() > name.size() + 2;
+            const bool isUnbound = title == name;
+            s.bound += isBound ? 1 : 0;
+            s.unbound += isUnbound ? 1 : 0;
+            s.titles.push_back(title);
+            if (!(isBound && flagged(info, shown)) && !(isUnbound && flagged(info, hidden)) && s.wrong++ == 0)
+            {
+                char flags[16];
+                std::snprintf(flags, sizeof flags, "0x%x", static_cast<unsigned>(info.flags));
+                s.firstWrong = ", first '" + title + "' flags " + flags;
+            }
         }
-    }
-    check(bound > 0 && unbound > 0,
-          fmt("the fixture has bound and unbound slots (%.0f bound, %.0f unbound)", double(bound), double(unbound)));
+        return s;
+    };
+    // `running` is set while the host is processing: it renders a few blocks after the load.
+    auto step = [&](const std::string& what, const std::string& json, Host* running) {
+        const std::vector<std::string> titles = slots().titles;
+        const int before = handler.titlesChanged;
+        check(load(json), what + ": IComponent::setState loads it");
+        if (running)
+            running->render(5);
+        const Slots s = slots();
+        // A load that renames no slot (the state already loaded) has nothing to announce.
+        if (s.titles != titles)
+            check(handler.titlesChanged > before, what + ": the component handler hears kParamTitlesChanged");
+        check(s.wrong == 0, what + fmt(": bound slots are shown and unbound ones hidden (%.0f wrong)", double(s.wrong)) +
+                                s.firstWrong);
+        return s;
+    };
+    auto states = [&](const std::string& when, Host* running) {
+        const Slots a = step(when + "fixture", fixture, running);
+        check(a.bound > 0 && a.unbound > 0, when + fmt("fixture: it has bound and unbound slots (%.0f bound, %.0f unbound)",
+                                                       double(a.bound), double(a.unbound)));
+        const Slots e = step(when + "fixture without lanes", emptied, running);
+        check(e.bound == 0 && e.unbound == kSlots,
+              when + fmt("fixture without lanes: every slot is unbound (%.0f bound, %.0f unbound)", double(e.bound),
+                         double(e.unbound)));
+        // kabl keeps at most two loads for the audio thread and refuses a third before any block
+        // runs. Activation takes the waiting ones, as when a host activates after a load.
+        if (!running)
+            require(component->setActive(true) == kResultOk && component->setActive(false) == kResultOk,
+                    "activate and deactivate between loads");
+        const Slots b = step(when + "fixture again", fixture, running);
+        check(b.bound == a.bound && b.unbound == a.unbound,
+              when + fmt("fixture again: the same slots are bound (%.0f bound, %.0f unbound)", double(b.bound),
+                         double(b.unbound)));
+    };
 
+    // --- Play the fixture ---
     Host host;
     host.component = component;
     host.processor = FUnknownPtr<IAudioProcessor>(component);
@@ -923,6 +1015,8 @@ int main(int argc, char* argv[])
     require(host.processor->setupProcessing(setup) == kResultOk, "setupProcessing");
     require(component->activateBus(kAudio, kOutput, 0, true) == kResultOk, "activate the audio output");
     require(component->activateBus(kEvent, kInput, 0, true) == kResultOk, "activate the event input");
+    // The loads before activation, once the host has set up processing.
+    states("", nullptr);
     require(component->setActive(true) == kResultOk, "setActive");
     require(host.data.prepare(*component, kBlock, kSample32), "process buffers");
     // HostProcessData allocates its buffers uninitialised, and kabl mixes its audio input
@@ -985,6 +1079,9 @@ int main(int argc, char* argv[])
     const double released = rms(host.last(20));
     check(released < 0.01 * level, fmt("pedal up releases it: rms %.6f", released));
     check(host.broken == 0, fmt("every output sample is finite: %.0f are not", static_cast<double>(host.broken)));
+
+    // The same loads while the host is processing, as when a project switches sounds in play.
+    states("while processing: ", &host);
 
 #if SMTG_OS_WINDOWS
     editorChecks(controller);

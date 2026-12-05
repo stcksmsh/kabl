@@ -56,7 +56,11 @@ FetchContent_Declare(vst3sdk
 FetchContent_Declare(clap-wrapper
     GIT_REPOSITORY https://github.com/free-audio/clap-wrapper.git
     GIT_TAG v0.18.0
-    GIT_SHALLOW TRUE)
+    GIT_SHALLOW TRUE
+    # v0.18.0 refreshes only the title on a CLAP info rescan; the patch also keeps
+    # kIsHidden in step, so unbound automation slots report as hidden after a load.
+    PATCH_COMMAND git apply --ignore-whitespace "${CMAKE_CURRENT_SOURCE_DIR}/clap-wrapper-hidden-flag.patch"
+    UPDATE_DISCONNECTED TRUE)
 FetchContent_MakeAvailable(clap vst3sdk)
 set(CLAP_SDK_ROOT "${clap_SOURCE_DIR}")
 set(VST3_SDK_ROOT "${vst3sdk_SOURCE_DIR}")

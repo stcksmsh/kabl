@@ -40,4 +40,6 @@ Slots that have no control, or whose category is off, carry `CLAP_PARAM_IS_HIDDE
 - the "Show track envelope" menu still lists every hidden slot, greyed out, in slot order; slots fill from the lowest number, so the bound ones sit near the top and the rest needs scrolling;
 - `TrackFX_GetNumParams` still counts all 1029 parameters.
 
+The VST3 build carries the same state as `kIsHidden`, which it updates on every rescan (a state load, a binding or category change) and announces with `kParamTitlesChanged`. REAPER 7.86's generic view of the VST3 build ignores that flag and lists every slot, hidden or not, even when the slot is also read-only and not automatable. In REAPER, only the CLAP build hides slots.
+
 "Free hidden slots…" makes every hidden slot never-used again, so the controls with no slot can take them. Host automation on a freed slot will then move a different control, so the button first shows a warning and acts only after a second click.
