@@ -9,7 +9,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (12-05, after clear)
 - label-dim: BLOCKED on Kosta pick of label_dim::MIN 0.12/0.18/0.24; sheets SENT (worktree agent-a47c89bdfeae5e54c .claude/tmp/label-dim/compare/1-7). On pick: fresh builder, brief coord1205/brief-label-dim.md + "continue branch claude/label-dim, MIN=<pick>, do Done item 2" (set MIN, DIMMED in crates/ui/tests/cp1_legibility.rs:13 just above it).
-- cg2-model: BLOCKED (no commits) on Kosta: per-module stored-param cap 256 (crates/clap/src/sound_state.rs:184 rejects whole CLAP state; crates/ui/src/composites.rs:41; rack_editor.rs:902). Worst case 38 keys/cue -> 32 cues ~1216 (+picks ~1348); shipped density 4.5-10.6/cue (loading-dock passes 256 at ~24 cues). Options A raise cap for cues modules only (~1536), B raise for all, C keep 256 + editor refuses, D fewer cues. New brief + scope after pick.
+- cg2-model: unblocked (cap B), brief re-registered; dispatch fresh builder on branch claude/cg2-model AFTER cg1-layout finishes building.
 - cg1-layout: builder RUNNING (opus, dispatched 12-05). Report lost: `nonslop status`, resume branch.
 - Done 12-05: #324 CP1 polish merged 4bfbb16b (CI 12/12, review minor; minors in PR comment). Kosta to judge captures (sent): label_dim::MIN 0.12 and zoom-scaled selectors (~6 px at 50%). Keep worktree agent-ac97d6a7498b7a014 until judged, then remove. Kosta 12-05: dimming "a bit too much maybe" -> slice claude/label-dim registered (brief coord1205/brief-label-dim.md: captures at MIN 0.12/0.18/0.24, Kosta picks); dispatch after Gantry builder finishes (one local build). label_dim::MIN 0.3->0.12 = taste call for Kosta on captures (worktree agent-ac97d6a7498b7a014 .claude/tmp/cp1-polish/captures/{before,after}). Gantry builder resumed 12-05 on #323 with brief-gantry-song-resume.md. Brief .claude/tmp/coord1205/brief-cp1-polish.md (cables over titles/labels, clipped SEQUENCED PART + SUB, BI overflow, Space/Willow label overlaps; rack gaps from stored positions excluded: need patch edits, after Gantry). Then verify, review, CI, merge.
 - Done 12-05: #322 VST3 hidden flag merged 476d31cf (CI 12/12, review minor: PATCH_COMMAND not idempotent if stamp lost (guard with git apply --check -R); mixed line endings on Windows autocrlf; "inactive" host pass does one activate/deactivate cycle). REAPER VST3 generic view still lists all slots (REAPER limitation, documented).
@@ -31,13 +31,14 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Waiting on owner
 - 12-05: (1) Gantry macro module a/b (above); (2) cues: "8 for now" vs "pads 9-16" vs "groups in 1.0"; (3) listen to Gantry song render. Next local slice after Gantry: CP1 polish.
 - After rc.3: hold for Kosta before v1.0.0 (he may have more work).
-- cg2-model param cap A/B/C/D (In flight); coordinator now recommends B (one cap 1536; engine already allows 655 declared params/module, so 256 can reject a legit module).
+- (none open; next: cue-groups slices continue)
 - Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
 - Plug in KeyLab Essential mk3 (User 1) to confirm #288 map, and #314 pad checklist. KeyLab away until Mon 12-07 evening: do not ask before then.
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
 - 12-05: cg1: macro "MIDI learn" in "…" menu until mapping view; pinned control cards untouched (Kosta ok).
+- 12-05: CAP B: one per-module stored-param limit 1536 for all kinds (sound_state.rs, composites.rs:41, rack_editor.rs); in cg2-model brief (item 5). Build order: cg1 -> cg2 -> label-dim.
 - 12-05: label_dim::MIN = 0.24 (from compare sheets). Dispatch label-dim item 2 after cg1-layout (serial builds).
 - 12-05: "We want gantry to use the new perform stuff": #323 NOT merged as a flat song; parked as draft. Cue-groups slice 9 continues branch claude/gantry-song (#323: 8 cues, parts module Top/Toms/Stab/Pad, review minor: presets.rs:37 second module unpinned/off-CC unchecked; PIECE.md:30 general rules inside Clip bullet) and converts it to sections + Drums/Stab groups. Other 8 pieces after groups land.
 - 12-05: CUE GROUPS SPEC (ships in 1.0, then rc.3): docs/cue-groups/HANDOVER.md on this branch (copy at .claude/tmp/coord1205/cue-groups-handover.md; mockup HTML .claude/tmp/coord1205/cue-mockup/, artifact XN6eiPDNFGunwS3h95fauL page "1.0"). 10 slices, order 1||2 -> 3 -> 4 -> 5||6 -> 7 -> 8 -> 9 -> 10. Briefs cg1-layout, cg2-model registered (coord1205/brief-cg*.md). Local builds stay serial.
