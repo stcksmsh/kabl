@@ -10,7 +10,7 @@ use std::path::Path;
 const MIGRATED: [&str; 5] = ["lichen", "laundromat", "balcony", "corner-store", "willow"];
 const SIZES: [(f32, f32); 2] = [(1440.0, 900.0), (4000.0, 2400.0)];
 /// Over text a cable keeps at most this share of its own opacity.
-const DIMMED: f32 = 0.2;
+const DIMMED: f32 = 0.25;
 
 fn load(name: &str) -> PatchEditor {
     let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
