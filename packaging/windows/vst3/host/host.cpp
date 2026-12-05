@@ -6,8 +6,8 @@
 // reaching kabl through IMidiMapping, which is the only way VST3 delivers CCs and pitch bend.
 //
 // The state checks load the fixture, then the fixture with no lanes, then the fixture again,
-// before activation and again while processing. After each load the host hears
-// kParamTitlesChanged and every slot's title and kIsHidden flag follow the state.
+// before activation and again while processing. Every slot's title and kIsHidden flag follow
+// the state, and a load that renames slots tells the host with kParamTitlesChanged.
 //
 // The controller checks play the fixture state (the default patch plus the mod wheel routed
 // to the oscillator's fine tune and CC 74 mapped to its base frequency) and measure the
@@ -951,6 +951,7 @@ int main(int argc, char* argv[])
     {
         size_t bound = 0, unbound = 0, wrong = 0;
         std::string firstWrong;
+        std::vector<std::string> titles;
     };
     // Re-reads every slot from the controller, as a host does after the restart.
     auto slots = [&] {
@@ -968,19 +969,27 @@ int main(int argc, char* argv[])
             const bool isUnbound = title == name;
             s.bound += isBound ? 1 : 0;
             s.unbound += isUnbound ? 1 : 0;
+            s.titles.push_back(title);
             if (!(isBound && flagged(info, shown)) && !(isUnbound && flagged(info, hidden)) && s.wrong++ == 0)
-                s.firstWrong = ", first '" + title + "'" + fmt(" flags 0x%.0f", info.flags);
+            {
+                char flags[16];
+                std::snprintf(flags, sizeof flags, "0x%x", static_cast<unsigned>(info.flags));
+                s.firstWrong = ", first '" + title + "' flags " + flags;
+            }
         }
         return s;
     };
     // `running` is set while the host is processing: it renders a few blocks after the load.
     auto step = [&](const std::string& what, const std::string& json, Host* running) {
+        const std::vector<std::string> titles = slots().titles;
         const int before = handler.titlesChanged;
         check(load(json), what + ": IComponent::setState loads it");
         if (running)
             running->render(5);
         const Slots s = slots();
-        check(handler.titlesChanged > before, what + ": the component handler hears kParamTitlesChanged");
+        // A load that renames no slot (the state already loaded) has nothing to announce.
+        if (s.titles != titles)
+            check(handler.titlesChanged > before, what + ": the component handler hears kParamTitlesChanged");
         check(s.wrong == 0, what + fmt(": bound slots are shown and unbound ones hidden (%.0f wrong)", double(s.wrong)) +
                                 s.firstWrong);
         return s;
@@ -993,12 +1002,16 @@ int main(int argc, char* argv[])
         check(e.bound == 0 && e.unbound == kSlots,
               when + fmt("fixture without lanes: every slot is unbound (%.0f bound, %.0f unbound)", double(e.bound),
                          double(e.unbound)));
+        // kabl keeps at most two loads for the audio thread and refuses a third before any block
+        // runs. Activation takes the waiting ones, as when a host activates after a load.
+        if (!running)
+            require(component->setActive(true) == kResultOk && component->setActive(false) == kResultOk,
+                    "activate and deactivate between loads");
         const Slots b = step(when + "fixture again", fixture, running);
         check(b.bound == a.bound && b.unbound == a.unbound,
               when + fmt("fixture again: the same slots are bound (%.0f bound, %.0f unbound)", double(b.bound),
                          double(b.unbound)));
     };
-    states("", nullptr);
 
     // --- Play the fixture ---
     Host host;
@@ -1009,6 +1022,8 @@ int main(int argc, char* argv[])
     require(host.processor->setupProcessing(setup) == kResultOk, "setupProcessing");
     require(component->activateBus(kAudio, kOutput, 0, true) == kResultOk, "activate the audio output");
     require(component->activateBus(kEvent, kInput, 0, true) == kResultOk, "activate the event input");
+    // The loads before activation, once the host has set up processing.
+    states("", nullptr);
     require(component->setActive(true) == kResultOk, "setActive");
     require(host.data.prepare(*component, kBlock, kSample32), "process buffers");
     // HostProcessData allocates its buffers uninitialised, and kabl mixes its audio input
