@@ -560,8 +560,7 @@ pub(crate) fn cues_panel(
             .copied()
             .unwrap_or((banks::startup(state, s), None))
     };
-    let last = ui_state.last_cue.get(&id).copied();
-    let standing = cues::standing_all(&all, &bank_of, last);
+    let standing = cues::standing_all(state, id, &all, &bank_of, ui_state);
     let open_id = Id::new(("cue-open", id));
     let mut open: Option<usize> = ui.data(|d| d.get_temp(open_id)).flatten();
     let r = &st.roles;
@@ -893,13 +892,20 @@ pub(crate) fn cues_panel(
         Some(Edit::Add) => {
             cues::add(editor, id, &|s| playing_now.get(&s).copied().unwrap_or(0));
         }
-        Some(Edit::Delete(n)) => cues::delete(editor, id, n),
+        Some(Edit::Delete(n)) => {
+            cues::delete(editor, id, n);
+            // A cue added later under the same number must not inherit the deleted one's state.
+            ui_state.cue_active.retain(|&(m, _), a| m != id || a.n != n);
+        }
         Some(Edit::Move(from, to)) => {
             // The open card and the last launched cue follow their cue.
             let moves = cues::reorder(editor, id, from, to);
             let follow = |n: usize| moves.iter().find(|m| m.0 == n).map_or(n, |m| m.1);
             if let Some(l) = ui_state.last_cue.get_mut(&id) {
                 *l = follow(*l);
+            }
+            for (_, a) in ui_state.cue_active.iter_mut().filter(|(k, _)| k.0 == id) {
+                a.n = follow(a.n);
             }
             let open: Option<usize> = ui.data(|d| d.get_temp(open_id)).flatten();
             ui.data_mut(|d| d.insert_temp(open_id, open.map(follow)));

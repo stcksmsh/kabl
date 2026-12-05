@@ -251,8 +251,7 @@ impl App {
         }
         if let Some(rx) = self.audio.clocks_rx.as_mut() {
             while let Ok((id, running, pos)) = rx.pop() {
-                ui_state.clock_running.insert(id, running);
-                ui_state.clock_pos.insert(id, pos);
+                kabl_ui::cues::clock_report(ui_state, id, running, pos);
             }
         }
         if let Some(rx) = self.audio.delays_rx.as_mut() {

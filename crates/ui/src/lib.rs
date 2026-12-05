@@ -328,6 +328,9 @@ pub struct UiState {
     /// The cue last launched on each `cues` module: the one a macro-only cue (no sequencer to
     /// show it playing) counts as current, and the one "Store macros" writes to.
     pub last_cue: HashMap<ModuleId, usize>,
+    /// The cue last launched in each group of each `cues` module, keyed (module, group):
+    /// what the pads show playing or queued. Cleared on load.
+    pub cue_active: HashMap<(ModuleId, usize), cues::Active>,
     /// What the engine's face taps last reported, for the live displays.
     pub live: displays::Live,
     pub wants: displays::Wants,
@@ -607,6 +610,7 @@ impl Default for UiState {
             macro_live: HashMap::new(),
             param_live: HashMap::new(),
             last_cue: HashMap::new(),
+            cue_active: HashMap::new(),
             live: displays::Live::default(),
             wants: displays::Wants::default(),
             host_clock: false,
@@ -4435,8 +4439,7 @@ fn draw_cues(
             .copied()
             .unwrap_or((banks::startup(state, s), None))
     };
-    let last = ui_state.last_cue.get(&id).copied();
-    let standing = cues::standing_all(&all, &bank_of, last);
+    let standing = cues::standing_all(state, id, &all, &bank_of, ui_state);
     let (gap, h) = (8.0, 50.0);
     let w = (r.width() - 3.0 * gap) / 4.0;
     let mut launch = None;
@@ -4524,16 +4527,12 @@ fn draw_cues(
             now,
         );
         if resp.on_hover_text("Drop the queued cue").clicked() {
-            for &(s, _) in &q.targets {
-                ui_state.launches.push(Command::Cancel(Some(s)));
-            }
+            cues::cancel(ui_state, id, &[q]);
         }
     }
     if let Some(n) = launch {
         match cues::launch(&mut ui_state.launches, editor.state(), id, n) {
-            Ok(()) => {
-                ui_state.last_cue.insert(id, n);
-            }
+            Ok(()) => cues::launched(ui_state, editor.state(), id, n),
             Err(e) => ui_state.last_message = Some(e),
         }
     }

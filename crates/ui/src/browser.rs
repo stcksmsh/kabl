@@ -625,6 +625,7 @@ pub fn replace_patch(editor: &mut PatchEditor, ui: &mut UiState, log: PatchLog) 
     ui.choose = None;
     ui.learn = None;
     ui.takeover.clear();
+    ui.cue_active.clear();
 }
 
 /// Asks before `p` replaces unsaved work; runs it at once when nothing is unsaved.

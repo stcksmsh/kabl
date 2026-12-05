@@ -171,8 +171,7 @@ impl Control {
             };
             match report {
                 RuntimeReport::Clock(id, running, pos) => {
-                    self.view.clock_running.insert(id, running);
-                    self.view.clock_pos.insert(id, pos);
+                    kabl_ui::cues::clock_report(&mut self.view, id, running, pos);
                 }
                 RuntimeReport::Seq(id, step, bank, queued) => {
                     self.view.seq_steps.insert(id, step);

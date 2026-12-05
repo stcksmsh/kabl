@@ -656,7 +656,7 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
             .map_err(|_| "bad action".to_string())
             .and_then(|n| {
                 crate::cues::launch(&mut ui_state.launches, state, id, n)?;
-                ui_state.last_cue.insert(id, n);
+                crate::cues::launched(ui_state, state, id, n);
                 Ok(())
             }),
         _ => {
@@ -738,9 +738,7 @@ fn tap(
         crate::cues::launch
     };
     match launch(&mut ui_state.launches, state, id, n) {
-        Ok(()) => {
-            ui_state.last_cue.insert(id, n);
-        }
+        Ok(()) => crate::cues::launched(ui_state, state, id, n),
         Err(e) => ui_state.last_message = Some(e),
     }
 }
