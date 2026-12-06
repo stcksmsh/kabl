@@ -6,6 +6,7 @@
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::{ModuleId, Op, ParamTarget, Vec2};
+use kabl_engine::patch_engine::Command;
 use kabl_ui::{cues, show, PatchEditor, UiState};
 
 struct H {
@@ -291,9 +292,9 @@ fn a_pick_over_the_launch_limit_is_refused_and_says_why() {
     assert!(h.texts.contains(&refused), "{:?}", h.texts);
     h.click(&format!("cue-pick-item:{id}.1.1.{b}"));
     assert_eq!(h.param("cue1.pick.1"), None, "the refused pick is not set");
-    if !h.has(&format!("cue-pick-item:{id}.1.1.{a}")) {
-        h.click(&format!("cue-pick:{id}.1.1"));
-    }
+    // The click closes the list, as any click on a menu does; the selection stays "keep".
+    assert!(!h.has(&format!("cue-pick-item:{id}.1.1.{a}")));
+    h.click(&format!("cue-pick:{id}.1.1"));
     h.click(&format!("cue-pick-item:{id}.1.1.{a}"));
     assert_eq!(h.param("cue1.pick.1"), Some(a as f32));
 }
@@ -361,11 +362,83 @@ fn adding_in_a_part_group_captures_only_the_targets_it_owns() {
     assert!(h.editor.undo());
     assert_eq!(h.all().len(), 2);
 
-    // A section added with groups still holds every sequencer, as before.
+    // A section added with groups holds every sequencer except the group's.
     h.click(&format!("cue-add:{id}.0"));
     let section = h.all().into_iter().last().unwrap();
     assert_eq!(cues::group_of(h.editor.state(), id, section.n), 0);
-    assert_eq!(section.targets.len(), 3);
+    assert_eq!(section.targets, [(s2, 3)]);
+}
+
+#[test]
+fn capture_on_a_part_group_cue_sets_only_its_groups_targets() {
+    let (mut h, seqs, mac, [a, _, c, _]) = grouped(3);
+    let id = h.id;
+    for (k, &s) in seqs.iter().enumerate() {
+        h.ui.seq_banks.insert(s, (k + 1, None));
+    }
+    h.settle();
+    let cue = |h: &H, n: usize| h.all().into_iter().find(|x| x.n == n).unwrap();
+    // Group 1 owns seqs[0] only.
+    h.click(&format!("cue-card:{id}.{a}"));
+    h.click(&format!("cue-capture:{id}.{a}"));
+    assert_eq!(cue(&h, a).targets, [(seqs[0], 1)]);
+    assert!(cue(&h, a).macros.is_empty());
+    // Group 2 owns macro outputs 1 and 2, no sequencer.
+    h.click(&format!("cue-card:{id}.{c}"));
+    h.click(&format!("cue-capture:{id}.{c}"));
+    let got = cue(&h, c);
+    assert!(got.targets.is_empty(), "{:?}", got.targets);
+    let mut outs: Vec<_> = got.macros.iter().map(|m| (m.0, m.1)).collect();
+    outs.sort();
+    assert_eq!(outs, [(mac, 0), (mac, 1)]);
+    // One capture is one undo step.
+    assert!(h.editor.undo());
+    assert_eq!(cue(&h, c).macros.len(), 1);
+}
+
+#[test]
+fn a_new_section_leaves_group_targets_to_its_picks() {
+    let (mut h, seqs, _, [a, ..]) = grouped(2);
+    let id = h.id;
+    h.ui.seq_banks.insert(seqs[0], (1, None));
+    h.ui.seq_banks.insert(seqs[1], (2, None));
+    h.settle();
+    // Group 1 owns seqs[0]: neither add nor capture puts it in a section.
+    h.click(&format!("cue-add:{id}.0"));
+    let n = h.all().iter().map(|c| c.n).max().unwrap();
+    assert_eq!(cues::group_of(h.editor.state(), id, n), 0);
+    let targets = |h: &H| h.all().into_iter().find(|c| c.n == n).unwrap().targets;
+    assert_eq!(targets(&h), [(seqs[1], 2)]);
+    h.click(&format!("cue-card:{id}.{n}"));
+    h.click(&format!("cue-capture:{id}.{n}"));
+    assert_eq!(targets(&h), [(seqs[1], 2)]);
+    // So its pick of group 1 launches the pick's bank: a sets seqs[0] to bank 2.
+    cues::set_pick(&mut h.editor, id, n, 1, Some(a));
+    let mut out = Vec::new();
+    cues::launch(&mut out, h.editor.state(), id, n).unwrap();
+    match out.as_slice() {
+        [Command::Launch(l)] => {
+            let mut got = l.targets[..l.count].to_vec();
+            got.sort();
+            assert_eq!(got, [(seqs[0], 2), (seqs[1], 2)]);
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_section_moved_into_a_group_drops_its_picks_in_one_undo_step() {
+    let (mut h, _, _, [a, _, c, _]) = grouped(1);
+    let id = h.id;
+    cues::set_pick(&mut h.editor, id, 1, 1, Some(a));
+    cues::set_pick(&mut h.editor, id, 1, 2, Some(c));
+    let before = h.editor.state().clone();
+    cues::set_group(&mut h.editor, id, 1, 2);
+    assert_eq!(h.param("cue1.group"), Some(2.0));
+    assert_eq!(h.param("cue1.pick.1"), None);
+    assert_eq!(h.param("cue1.pick.2"), None);
+    assert!(h.editor.undo());
+    assert_eq!(h.editor.state(), &before);
 }
 
 #[test]

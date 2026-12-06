@@ -612,7 +612,7 @@ pub(crate) fn cues_panel(
     });
     for gr in &groups {
         ui.horizontal(|ui| {
-            group_dot(ui, theme::group_colour(st, gr.g));
+            group_dot(ui, theme::group_colour(st, gr.g), st.metrics.control_h);
             let buf = Id::new(("cue-group-rename", id, gr.g));
             let mut typing = ui.data(|d| d.get_temp::<String>(buf));
             let w = (ui.available_width() - 90.0).max(100.0);
@@ -674,7 +674,7 @@ pub(crate) fn cues_panel(
         if grouped {
             ui.add_space(st.sp(1));
             ui.horizontal(|ui| {
-                group_dot(ui, theme::group_colour(st, lane));
+                group_dot(ui, theme::group_colour(st, lane), 10.0);
                 kit::section(ui, st, lane_name(lane));
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let r = ui
@@ -796,7 +796,7 @@ pub(crate) fn cues_panel(
                     let number = if lane == 0 {
                         c.n
                     } else {
-                        group_dot(ui, theme::group_colour(st, lane));
+                        group_dot(ui, theme::group_colour(st, lane), 10.0);
                         place[i]
                     };
                     kit::label(
@@ -1186,8 +1186,8 @@ pub(crate) fn cues_panel(
     match edit {
         Some(Edit::Add(g)) => {
             let (banks, macros) =
-                cues::from_what_plays(editor.state(), id, g, &playing, &|m, k| {
-                    ui_state.macro_now(editor.state(), m, k)
+                cues::from_what_plays(editor.state(), id, g, &playing, &|s, m, k| {
+                    ui_state.macro_now(s, m, k)
                 });
             if g != 0 && banks.is_empty() && macros.is_empty() {
                 // The group owns nothing yet: ask which sequencers its first cue plays.
@@ -1229,19 +1229,9 @@ pub(crate) fn cues_panel(
             let open: Option<usize> = ui.data(|d| d.get_temp(open_id)).flatten();
             ui.data_mut(|d| d.insert_temp(open_id, open.map(follow)));
         }
-        Some(Edit::Capture(n)) => {
-            let ops = seqs
-                .iter()
-                .map(|&s| kabl_core::Op::SetParam {
-                    target: kabl_core::ParamTarget::Module {
-                        id,
-                        param: format!("cue{n}.seq.{s}"),
-                    },
-                    value: playing_now[&s] as f32,
-                })
-                .collect();
-            editor.edit(ops);
-        }
+        Some(Edit::Capture(n)) => cues::capture(editor, id, n, &playing, &|s, m, k| {
+            ui_state.macro_now(s, m, k)
+        }),
         Some(Edit::Clock(n, k)) => cues::set_clock(editor, id, n, k),
         Some(Edit::Timing(n, t)) => cues::set_timing(editor, id, n, t),
         Some(Edit::TimingAll(t)) => {
@@ -1262,7 +1252,6 @@ pub(crate) fn cues_panel(
     ui.data_mut(|d| d.insert_temp(include_id, include));
 }
 
-/// A cue group's colour dot.
 /// A name field that keeps the text being typed in `typing` and, once it loses focus, returns
 /// the new name if it differs from `was`.
 fn name_field(
@@ -1294,7 +1283,8 @@ fn delete_button(ui: &mut egui::Ui, st: &Style) -> egui::Response {
     )
 }
 
-fn group_dot(ui: &mut egui::Ui, col: Color32) {
-    let (r, _) = ui.allocate_exact_size(vec2(10.0, 10.0), Sense::hover());
+/// A cue group's colour dot, centred in a slot `h` tall so it lines up with the row's widgets.
+fn group_dot(ui: &mut egui::Ui, col: Color32, h: f32) {
+    let (r, _) = ui.allocate_exact_size(vec2(10.0, h), Sense::hover());
     ui.painter().circle_filled(r.center(), 4.0, col);
 }

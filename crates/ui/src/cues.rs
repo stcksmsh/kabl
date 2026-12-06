@@ -308,24 +308,36 @@ pub fn launch_counts(state: &PatchState, id: ModuleId, n: usize) -> (usize, usiz
     merged(state, id, n).map_or((0, 0), |(c, _)| (c.targets.len(), c.macros.len()))
 }
 
+/// Targets the part groups own. In a grouped preset a section's add and capture leave these
+/// to its picks: the section's value would win over every pick of that group.
+fn part_owned(state: &PatchState, id: ModuleId) -> std::collections::BTreeSet<Target> {
+    cues(state, id)
+        .iter()
+        .filter(|c| group_of(state, id, c.n) != 0)
+        .flat_map(targets_of)
+        .collect()
+}
+
 /// A macro output and the value a cue sets it to: `(module, output, value)`.
 pub type MacroValue = (ModuleId, u8, f32);
 
 /// What "Add cue from what plays" stores in a new cue of group `g`: in Sections, the bank every
-/// sequencer plays now (as `add`); in a part group, its owned targets at their bank or value now,
-/// playing or not. Both empty for a part group that owns nothing yet.
+/// sequencer no part group owns plays now (as `add`, which a flat preset matches); in a part
+/// group, its owned targets at their bank or value now, playing or not. Both empty for a part
+/// group that owns nothing yet.
 pub fn from_what_plays(
     state: &PatchState,
     id: ModuleId,
     g: usize,
     playing: &dyn Fn(ModuleId) -> usize,
-    now: &dyn Fn(ModuleId, u8) -> f32,
+    now: &dyn Fn(&PatchState, ModuleId, u8) -> f32,
 ) -> (Vec<(ModuleId, usize)>, Vec<MacroValue>) {
     if g == 0 {
+        let taken = part_owned(state, id);
         let banks = state
             .modules
             .iter()
-            .filter(|(_, m)| m.kind == "seq")
+            .filter(|(&s, m)| m.kind == "seq" && !taken.contains(&Target::Seq(s)))
             .map(|(&s, _)| (s, playing(s)))
             .collect();
         return (banks, Vec::new());
@@ -334,10 +346,52 @@ pub fn from_what_plays(
     for t in owned(state, id, g) {
         match t {
             Target::Seq(s) => banks.push((s, playing(s))),
-            Target::Macro(m, k) => macros.push((m, k, now(m, k))),
+            Target::Macro(m, k) => macros.push((m, k, now(state, m, k))),
         }
     }
     (banks, macros)
+}
+
+/// Sets cue `n` to what plays now. A section takes every sequencer and drum grid no part group
+/// owns; a part-group cue takes only its group's targets, at their bank or value now. One undo
+/// step.
+pub fn capture(
+    editor: &mut PatchEditor,
+    id: ModuleId,
+    n: usize,
+    playing: &dyn Fn(ModuleId) -> usize,
+    now: &dyn Fn(&PatchState, ModuleId, u8) -> f32,
+) {
+    let state = editor.state();
+    let g = group_of(state, id, n);
+    let (banks, macros) = if g == 0 {
+        let taken = part_owned(state, id);
+        let banks: Vec<_> = state
+            .modules
+            .iter()
+            .filter(|(&s, m)| {
+                matches!(m.kind.as_str(), "seq" | "drum.grid") && !taken.contains(&Target::Seq(s))
+            })
+            .map(|(&s, _)| (s, playing(s)))
+            .collect();
+        (banks, Vec::new())
+    } else {
+        from_what_plays(state, id, g, playing, now)
+    };
+    let mut ops: Vec<Op> = banks
+        .iter()
+        .map(|&(s, b)| set(id, key(n, &format!("seq.{s}")), Some(b as f32)))
+        .collect();
+    ops.extend(macros.iter().map(|&(m, k, v)| {
+        set(
+            id,
+            key(n, &format!("macro.{m}.{k}")),
+            Some(v.clamp(0.0, 1.0)),
+        )
+    }));
+    if !ops.is_empty() {
+        editor.edit(ops);
+    }
 }
 
 /// Adds the first free cue to group `g` (0 = Sections), named, on the first clock, setting exactly
