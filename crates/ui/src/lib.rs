@@ -2083,12 +2083,14 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                     .tip(st, "MIDI input");
                     ui_state.record("midi-menu".into(), r.rect);
                     let on = ui_state.show_mapping;
+                    let mut b = kit::Button::new(st, "KeyLab · show mapping")
+                        .small()
+                        .selected(on);
+                    if on {
+                        b = b.icon(kit::Ic::Check);
+                    }
                     let r = ui
-                        .add(
-                            kit::Button::new(st, "KeyLab · show mapping")
-                                .small()
-                                .selected(on),
-                        )
+                        .add(b)
                         .tip(st, "Label every control a hardware control drives");
                     ui_state.record("show-mapping".into(), r.rect);
                     if r.clicked() {

@@ -15,7 +15,8 @@
 //! one waits for the bar. `KABL_CAPTURE_HOVER_CUE=N` holds the pointer over cue N's pad.
 //! In `cues-editor` it gives the scene's cues Drums and Stab groups with a section open;
 //! `=conflict` adds a conflict and a refused pick, `=include` a new group's first-cue prompt.
-//! `KABL_CAPTURE_MAPPING=1` turns on Perform's mapping view with a KeyLab Essential mk3 as input.
+//! `KABL_CAPTURE_MAPPING=1` turns on Perform's mapping view with a KeyLab Essential mk3 as input;
+//! `=encoders` also drops the macros' learned CCs, so its encoders drive them.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::RgbaImage;
@@ -595,6 +596,19 @@ impl App {
                     if kabl_ui::cues::add(&mut self.editor, id, &|_| 0).is_none() {
                         break;
                     }
+                }
+            }
+        }
+        // KABL_CAPTURE_MAPPING=encoders: the macros lose their learned CCs, so the KeyLab's
+        // encoders drive them and the mapping view shows E1-E8.
+        if std::env::var("KABL_CAPTURE_MAPPING").is_ok_and(|m| m == "encoders") {
+            let macros: Vec<_> = (self.editor.state().modules.iter())
+                .filter(|(_, m)| m.kind == "macro")
+                .map(|(&id, _)| id)
+                .collect();
+            for id in macros {
+                for k in 1..=8 {
+                    kabl_ui::perform::unlearn(&mut self.editor, id, &format!("m{k}"));
                 }
             }
         }

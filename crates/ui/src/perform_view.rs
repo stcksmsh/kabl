@@ -1070,7 +1070,8 @@ fn transport_card(
 }
 
 /// The mapping view's badge on a control a hardware control drives: `label` in a yellow tag in
-/// the control's top-right corner. Nothing while the view is off.
+/// the control's top-right corner, or just right of it with `outside` (a knob, whose ring the
+/// corner would cover). Nothing while the view is off.
 fn map_badge(
     ui: &egui::Ui,
     ui_state: &mut UiState,
@@ -1079,15 +1080,42 @@ fn map_badge(
     control: &str,
     label: Option<String>,
 ) {
+    map_badge_at(ui, ui_state, st, rect, control, label, false);
+}
+
+fn map_badge_at(
+    ui: &egui::Ui,
+    ui_state: &mut UiState,
+    st: &Style,
+    rect: egui::Rect,
+    control: &str,
+    label: Option<String>,
+    outside: bool,
+) {
     let (true, Some(label)) = (ui_state.show_mapping, label) else {
         return;
+    };
+    // A fixed yellow, not a theme role: the badge marks hardware the same way in every theme,
+    // and dark ink on it reads on both. Light themes get a darker edge to lift it off the page.
+    let fill = egui::Color32::from_rgb(255, 214, 51);
+    let edge = if st.dark {
+        egui::Stroke::NONE
+    } else {
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(166, 124, 0))
     };
     let font = egui::FontId::new(11.0, st.type_role(Role::Value).font.family(st.fonts_ready));
     let ink = egui::Color32::from_gray(20);
     let text = ui.painter().layout_no_wrap(label.clone(), font, ink);
     let size = text.size() + vec2(8.0, 4.0);
-    let tag = egui::Rect::from_min_size(rect.right_top() + vec2(-size.x - 3.0, 3.0), size);
-    ui.painter().rect_filled(tag, 4.0, st.roles.warn);
+    let at = if outside {
+        rect.right_top() + vec2(2.0, 0.0)
+    } else {
+        rect.right_top() + vec2(-size.x - 3.0, 3.0)
+    };
+    let tag = egui::Rect::from_min_size(at, size);
+    ui.painter().rect_filled(tag, 4.0, fill);
+    ui.painter()
+        .rect_stroke(tag, 4.0, edge, egui::StrokeKind::Inside);
     ui.painter().galley(tag.min + vec2(4.0, 2.0), text, ink);
     ui_state.record(format!("map:{control}={label}"), tag);
 }
@@ -1744,7 +1772,7 @@ fn macro_tile(
                 let (resp, new) = kit::macro_knob(ui, st, p.to_norm(cur), knob, span, live_dot);
                 ui_state.record(format!("pslider:{key}"), resp.rect);
                 let label = perform::param_binding(editor.state(), ui_state, pin.id, p.name);
-                map_badge(ui, ui_state, st, resp.rect, &key, label);
+                map_badge_at(ui, ui_state, st, resp.rect, &key, label, true);
                 let continuing = continuing(ui, &resp);
                 if let Some(v) = new {
                     ui_state.macro_live.remove(&(pin.id, k));
