@@ -981,7 +981,9 @@ fn transport_card(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = st.sp(1);
             let text = bpm.map_or("--".to_string(), |b| format!("{b:.1}"));
-            ui.label(kit::rich(st, Role::Display, Tone::Text, text).size(big));
+            let r = ui.label(kit::rich(st, Role::Display, Tone::Text, text).size(big));
+            let label = perform::param_binding(editor.state(), ui_state, id, "bpm");
+            map_badge(ui, ui_state, st, r.rect, &format!("{id}.bpm"), label);
             ui.vertical(|ui| {
                 ui.add_space(big * 0.55);
                 kit::label(ui, st, Role::Caption, Tone::Text3, "BPM");
@@ -1034,6 +1036,8 @@ fn transport_card(
                 },
             );
             ui_state.record(format!("prun:{id}"), r.rect);
+            let label = perform::button_binding(editor.state(), id, "run");
+            map_badge(ui, ui_state, st, r.rect, &format!("{id}.run"), label);
             if r.clicked() && !run {
                 ui_state.transport.push((id, Transport::Run));
             }
@@ -1046,6 +1050,8 @@ fn transport_card(
             let r = kit::round_button(ui, st, Ic::Restart, false, d - 4.0, enabled)
                 .tip(st, "Restart from the first bar");
             ui_state.record(format!("prestart:{id}"), r.rect);
+            let label = perform::button_binding(editor.state(), id, "restart");
+            map_badge(ui, ui_state, st, r.rect, &format!("{id}.restart"), label);
             if r.clicked() {
                 ui_state.transport.push((id, Transport::Restart));
             }
@@ -1061,6 +1067,57 @@ fn transport_card(
         }
     });
     after_card(ui, ui_state, st, pin, rect);
+}
+
+/// The mapping view's badge on a control a hardware control drives: `label` in a yellow tag in
+/// the control's top-right corner, or just right of it with `outside` (a knob, whose ring the
+/// corner would cover). Nothing while the view is off.
+fn map_badge(
+    ui: &egui::Ui,
+    ui_state: &mut UiState,
+    st: &Style,
+    rect: egui::Rect,
+    control: &str,
+    label: Option<String>,
+) {
+    map_badge_at(ui, ui_state, st, rect, control, label, false);
+}
+
+fn map_badge_at(
+    ui: &egui::Ui,
+    ui_state: &mut UiState,
+    st: &Style,
+    rect: egui::Rect,
+    control: &str,
+    label: Option<String>,
+    outside: bool,
+) {
+    let (true, Some(label)) = (ui_state.show_mapping, label) else {
+        return;
+    };
+    // A fixed yellow, not a theme role: the badge marks hardware the same way in every theme,
+    // and dark ink on it reads on both. Light themes get a darker edge to lift it off the page.
+    let fill = egui::Color32::from_rgb(255, 214, 51);
+    let edge = if st.dark {
+        egui::Stroke::NONE
+    } else {
+        egui::Stroke::new(1.0, egui::Color32::from_rgb(166, 124, 0))
+    };
+    let font = egui::FontId::new(11.0, st.type_role(Role::Value).font.family(st.fonts_ready));
+    let ink = egui::Color32::from_gray(20);
+    let text = ui.painter().layout_no_wrap(label.clone(), font, ink);
+    let size = text.size() + vec2(8.0, 4.0);
+    let at = if outside {
+        rect.right_top() + vec2(2.0, 0.0)
+    } else {
+        rect.right_top() + vec2(-size.x - 3.0, 3.0)
+    };
+    let tag = egui::Rect::from_min_size(at, size);
+    ui.painter().rect_filled(tag, 4.0, fill);
+    ui.painter()
+        .rect_stroke(tag, 4.0, edge, egui::StrokeKind::Inside);
+    ui.painter().galley(tag.min + vec2(4.0, 2.0), text, ink);
+    ui_state.record(format!("map:{control}={label}"), tag);
 }
 
 /// Beats left from clock position `pos` to the stored boundary `at`, rounded up and at most
@@ -1363,6 +1420,9 @@ fn cues_card(
                                 )
                                 .tip(st, &hover);
                                 ui_state.record(format!("pcue:{id}.{}", c.n), r.rect);
+                                let label = perform::cue_binding(&state, ui_state, id, c.n);
+                                let control = format!("{id}.cue.{}", c.n);
+                                map_badge(ui, ui_state, st, r.rect, &control, label);
                                 if *g == 0 {
                                     let picks = crate::cues::picks(&state, id, c.n);
                                     let dots: Vec<(usize, usize)> = picks
@@ -1711,6 +1771,8 @@ fn macro_tile(
                 }
                 let (resp, new) = kit::macro_knob(ui, st, p.to_norm(cur), knob, span, live_dot);
                 ui_state.record(format!("pslider:{key}"), resp.rect);
+                let label = perform::param_binding(editor.state(), ui_state, pin.id, p.name);
+                map_badge_at(ui, ui_state, st, resp.rect, &key, label, true);
                 let continuing = continuing(ui, &resp);
                 if let Some(v) = new {
                     ui_state.macro_live.remove(&(pin.id, k));
@@ -1940,6 +2002,8 @@ fn param_value(
     let readout = routing::fmt_value(p, cur);
     let r = kit::slider(ui, st, &mut v, 0.0..=1.0, None, &readout);
     ui_state.record(hit, r.rect);
+    let label = perform::param_binding(editor.state(), ui_state, id, p.name);
+    map_badge(ui, ui_state, st, r.rect, &format!("{id}.{}", p.name), label);
     let continuing = continuing(ui, &r);
     if r.changed() {
         let target = ParamTarget::Module {
@@ -2196,6 +2260,13 @@ fn sequences_card(
                                         let r = bank_chip(ui, st, seq::BANK_NAMES[b], ps)
                                             .tip(st, &hover);
                                         ui_state.record(format!("pbank:{id}.{b}"), r.rect);
+                                        let label = perform::button_binding(
+                                            &state,
+                                            id,
+                                            &format!("bank.{b}"),
+                                        );
+                                        let control = format!("{id}.bank.{b}");
+                                        map_badge(ui, ui_state, st, r.rect, &control, label);
                                         if r.clicked() {
                                             if let Err(e) = crate::banks::launch(
                                                 &mut ui_state.launches,
