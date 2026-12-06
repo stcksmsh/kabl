@@ -11,7 +11,7 @@ validator). Linux is the supported platform for 1.0.
 
 <p align="center"><img src="docs/readme-v1/rack-dark-1280x800.webp" alt="The kabl rack: a sequenced acid bass, its cables listed in the Routing panel" width="800"></p>
 
-<p align="center"><img src="docs/readme-v1/perform-dark-1280x800.webp" alt="The Perform view of a patch with part groups: transport and sequences on the left, macros and the Cues card with Sections, Drums and Stab rows on the right" width="800"></p>
+<p align="center"><img src="docs/readme-v1/perform-dark-1280x800.webp" alt="An example Perform view, with part groups added in the cues editor (not how Acid Line ships): transport and sequences on the left, macros and the Cues card with Sections, Drums and Stab rows on the right" width="800"></p>
 
 <p align="center"><img src="docs/readme-v1/sounds-dark-1280x800.webp" alt="The Sounds browser with a sound previewing" width="800"></p>
 
@@ -38,7 +38,8 @@ validator). Linux is the supported platform for 1.0.
   add up to four part groups (lanes of cues that replace each other) with sections that pick one
   cue per group. An Arturia KeyLab Essential mk3 launches the cues from its pad banks A and B
   (the "Pads" menu switches a bank to notes), and "KeyLab · show mapping" labels each control a
-  hardware control drives.
+  hardware control drives. The picture above is an example: Acid Line with part groups added
+  in the cues editor, not how that sound ships.
 - **Factory bank:** over 100 sounds in `patches/` (installed as `share/kabl/patches`): bass,
   lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
   Automaton have a built-in formant mouth and also take your own voice on `audio.in`), FX
