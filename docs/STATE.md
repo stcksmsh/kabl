@@ -1,46 +1,63 @@
-# State 2026-11-27 (3)
+# State 2026-12-06 (10)
 
 ## Goal
-Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
+Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
 
 ## Done
-- Up to 11-27 morning: see git history (state #272, #278). Highlights: W6 VST3 #264, W7 #267, W8 editor #274, CB2-CB5 #268 #271 #273 #275, L5 #269, faces slices 1-7.
-- 11-27 day: state #278, cable-param controls #277 (Env Amt knob on Analog Voice), W9 Windows installer #276 (Inno Setup + zip; CI install/launch/upgrade/uninstall; kabl.exe not shipped), faces slice 8 engine morph #279 (ca337fe5), W9b #280 (4dba6cba: windows_subsystem; notices union linux+windows-msvc).
+- Up to 12-01: faces slices 1-11, CB2-CB5, CI5 mapping #294, breadth composites Tone Stage #295 / Amp Env #296 / Dual Osc #297 / Stereo Sum #298, CM1a-e migration #299-#303 (render hashes unchanged), W6-W9c Windows (VST3, editor, installer, icon), W8b-d keys, MIDI M1/M2 #287/#288, Composites browser #292, L5 lessons 1-3. Detail: `git show 22b81734:docs/STATE.md`.
+- 12-04/05: #315-#320 (pad minors, Glue scene, slot names b, Exposed to DAW, expose hint, Rename for DAW); detail and review minors: `git show 3febc2de:docs/STATE.md`.
 
-## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- #282 W9c icon (`claude/w9c-icon`, builder a2748066): embed-resource, kabl.ico (16..256, frames byte-checked in CI exe), kabl.iss SetupIconFile; windows-installer green. Builder merging master + regenerating notices (licenses job). Then verify, review, CI, merge.
-- #203 promo v2: parked.
-- Every merge moves master: update-branch the other open PRs, re-verify, delta re-review (patch-id check), CI.
+## In flight (12-06 evening, before clear)
+- Cue groups slices 1-8 merged: #325-#334 (detail and minors: `git show 5ee29721:docs/STATE.md`), #335 cg8-mapping 7c6e1670 (only encoders 1-8 verified, from a Spectrasonics template; E9/fader 9/transport dropped: no Arturia CC, transport is MCU/HUI), #336 pad-modes 4645b516 (keys pads.a/pads.b 0 Cues 1 Notes; "Pads" menu).
+- #323 slice 9 Gantry, branch claude/gantry-song @815d3532: verify ok, review minor @815d3532 (fix: docs/presets/BRIEF.md "One macro module" bullet names part levels Drums/Bass/Pad, Gantry's are Top/Toms/Stab/Pad; advisory: cue_named asserts unique names for all pieces in `clips`). CI was 8 pass / 3 pending at clear. Draft. Worktree agent-a280a34734965ce27 (local branch claude/gantry-song-9, clean, pushed); old worktree agent-a34671a1abd25ff1d also holds claude/gantry-song (clean, behind). Builder ended with the clear: a fix goes to a fresh builder in agent-a280a34734965ce27 with the brief + this line.
+- Gantry composition: variant A (driving, 120 bars, committed default) and B (deeper/rolling, 128 bars, GANTRY_VARIANT=b in tools/examples/presets_piece.rs). Clips + launch maps sent: .claude/tmp/coord1205/gantry9/variant-{a,b}.mp3. After Kosta picks: commit the pick as default (drop the switch if he wants), fix the BRIEF.md minor, verify, re-review delta, CI, merge (auto policy) only after his by-ear OK.
+- Briefs/captures: .claude/tmp/coord1205/ (brief-cg8-mapping, brief-pad-modes, brief-gantry-groups; cg8/, padmodes/, gantry9/).
+- Housekeeping: worktrees of merged slices (cg5 agent-ae92579447033e6c2, cg6 agent-a2052e63b89e1e04c, cg8, pad-modes) removable when clean. #285 this state branch (never merged). #203 promo parked.
+- Follow-ups: cg3 chrome_capture sets only last_cue; "Next bar" text overlaps ?/... icons; cues.rs:622 bar-off edge; #333 Capture tooltip wrong in grouped presets, drawer scrollbar over cue cards; #331 cancel-all leaves cue_active; Gantry capture shows no Sequences card (check if pre-existing); CodeMeta::validate name cap; lib.rs/perform_view.rs/presets_piece.rs size advisories.
 
-## Next
-1. Faces slice 9 snapshots: brief READY at .claude/tmp/coord1126/brief-faces-snapshots.md (#279 merged; after #282 frees the builder slot: `nonslop slice new`, dispatch opus).
-2. Faces slices 10 (whole blocks + Pin to Perform), 11 (compact face): briefs to write from FACES §9.
-3. Windows: W8b (host resize on DPI change + Live keyboard passthrough: public baseview method + vendor/nice-plug egui change), W10 release job (+ VST logo guidelines check), W11a standalone ASIO (required for 1.0), WA Kosta VM pass (list in PR #276 body / packaging/windows/README.md).
-4. L6 (lessons 6, 8; clap automation hook), then L7+L8 as one slice.
-5. Before v1.0.0: rc.3 from master + short re-check (proposed, Kosta to confirm).
-6. Follow-ups (minors): #277 route knob: own drag code (panels.rs:322) without Escape cancel and losing pre-threshold pixels, no macro pulse ring / double-click reset on authored face (lib.rs:6086); core format does not refuse two exposures on one target (only encapsulate_with/add_exposure do). #276: launch check stops kabl-ui before the window is up (test-install.ps1:221); Inno fallback pins 6.4.3 vs runner 6.7.1. Older minors: git show c224539d:docs/STATE.md (Next 6).
+## Next (Kosta 12-02 "continue implementation until v1.0.0")
+1. Gantry #323: Kosta picks A/B (or asks changes) -> finish and merge.
+2. Slice 10: docs + acceptance (README/composition media, lessons and E3 text on the Perform page, ACCEPTANCE-V1.md items: groups, pads, pad modes, mapping view, migration). NO rc.3 tag.
+3. Other 8 piece presets as club/full pieces on the Gantry recipe, one per PR, after Kosta accepts Gantry.
+4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures); "#n" ids in other lessons.
+5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
 
 ## Waiting on owner
-- Morning review list: .claude/tmp/coord1126/kosta-review.md (captures, composite interface questions, VST3 id notation, validator allowlist, legacy input passthrough, lesson deviations).
-- #277 knob label "Env Amt" (labels must be unique vs port "Env Amount"): question in ANALOG-VOICE.md. Captures: .claude/tmp/coord1126/cap277/.
-- R4 acceptance pass on rc.2; rc.3 re-check before v1.0.0 (proposed).
+- Gantry: "gantry a" / "gantry b" / changes (clips sent 12-06 evening).
+- rc.3 / release: Kosta calls it; do not propose it.
+- Icons on Unity desktop (log out/in); KeyLab checks (#288 map, #314 pads, #335 E1-E8) not before Mon 12-07 evening; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
-- 11-27: Windows icon option A: add build-only `embed-resource`, kabl.ico in exe/installer/Start menu. Keep Inno Setup (licence permits commercial use; authors ask commercial users to buy): Kosta buys a licence if kabl revenue passes 5k.
-- 11-27 coordinator: W9 does not ship kabl.exe (Linux doesn't; its self-test path is build-time); recall behind a fresh pending Load lands (FACES §3.3 "a recall morph always lands"), cue macros there are dropped.
-- 11-26 night: D5 lessons 4+5 around composites; composites merge without waiting; ASIO GPLv3-only Windows binary OK; gate-tampered disabled until production (#265). VST3 bundle layout; validator allows one failure (Process Format 1234567.8 Hz).
-- 11-26: OD-W4 Inno Setup + zip; OD-W5 VST3 id bda9c239b42389589c969403a7b9d23e; OD-W6 VST compatible logo; OD-W7 ship kabl.clap; OD-W8 ASIO in first Windows release; OD-W9 native MSVC; macOS 1.1; faces, composites, lessons all in 1.0. Merge policy `[merge] coordinator = "auto"`.
-- 11-25: 1.0 includes Windows + VST3. Vertical face slider default. ONE builder at a time (shared target dir). Acceptance on rc.2.
-- Earlier: git show c224539d:docs/STATE.md.
-- Coordinator merges itself once verify, review (current head) and CI are green. Gate-file PRs (.github, .nonslop.toml) go to Kosta ("merge" from Kosta lets the coordinator merge them).
-- Communication: say "N decisions pending"; give them in full when asked.
+- 12-06 Gantry slice 9 render (f949d17a, coord1205/gantry9/gantry-song.mp3): "the song is shit, unmusical in its composition ... you are definitely capable of making this better and polishing it". Kosta will eventually record his own; the factory piece must still be musically good. #323 does not merge until a composition pass is accepted by ear (2 variants as clips). Direction: a ~3-4 min club track (length flexible) with structure intro, build, break, drop, peak, resolution; lean into Gantry's club purpose. The ~2:46 Peak was only a sound he liked, not the centerpiece.
+- 12-06 VM window over (Kosta "full speed"): kabl.slice back to MemoryMax=22G, no CPU cap; builders -j 4, 10G scopes.
+- 12-06 "pads 2": KeyLab pads usable "however we like" (pads mostly used for drum kits). Per bank (A, B) a Cues/Notes switch in the mapping-view menu, stored per patch (new param key, schema 8). Unset default: bank A cues; bank B cues only with part groups, else notes. Replaces the open "bank B a|b" question. Slice after cg8 merge.
+- 12-06 coordinator (from spec §1 "the editor prevents this anyway"; Kosta may override): in grouped presets, Sections Add cue/Capture skip targets a part group owns; part-group Capture stores only owned targets. Flat presets capture everything as before.
+- 12-05 night: cancel b = per-morph cancel in the engine before 1.0 (one group's cancel must not drop other groups' queued cues); golden renders unchanged. selectors b = minimum ~10 px rack selectors at low zoom (#324 follow-up). rc3: "Don't rc3 already" = no rc.3 after cue groups; release only when Kosta says.
+- 12-05: cg1: macro "MIDI learn" in "…" menu until mapping view; pinned control cards untouched (Kosta ok).
+- 12-05: CAP B: one per-module stored-param limit 1536 for all kinds (sound_state.rs, composites.rs:41, rack_editor.rs); in cg2-model brief (item 5). Build order: cg1 -> cg2 -> label-dim.
+- 12-05 17:20: Kosta "We can have multiple builds now, just check ram/cpu": parallel builders OK (shared target, cargo lock serializes compiles); check free/uptime first. kabl.slice limits gone after reboot (12-05 ~12:00); Kosta: perf no concern, only no OOM -> set kabl.slice MemoryMax=22G MemorySwapMax=2G, no CPU cap (runtime; redo after reboot). Max 2 builders, each cargo in a 10G scope.
+- 12-05: kabl CLAUDE.md updated (Kosta yes): no caveman/ponytail; workflow = /nonslop:coordinator + nonslop builder/reviewer; checkpoints to kabl coordinator. Caveman note in local .nonslop.toml line 35 left in place (hook blocks agents; harmless, skills gone); Kosta deletes it when back at the machine, no rush.
+- 12-05 evening: install Rust 1.100.0, delete old toolchains 1.93.0/1.98.1/1.99.
+- 12-05: label_dim::MIN = 0.24 (from compare sheets). Dispatch label-dim item 2 after cg1-layout (serial builds).
+- 12-05: "We want gantry to use the new perform stuff": #323 NOT merged as a flat song; parked as draft. Cue-groups slice 9 continues branch claude/gantry-song (#323: 8 cues, parts module Top/Toms/Stab/Pad, review minor: presets.rs:37 second module unpinned/off-CC unchecked; PIECE.md:30 general rules inside Clip bullet) and converts it to sections + Drums/Stab groups. Other 8 pieces after groups land.
+- 12-05: CUE GROUPS SPEC (ships in 1.0, then rc.3): docs/cue-groups/HANDOVER.md on this branch (copy at .claude/tmp/coord1205/cue-groups-handover.md; mockup HTML .claude/tmp/coord1205/cue-mockup/, artifact XN6eiPDNFGunwS3h95fauL page "1.0"). 10 slices, order 1||2 -> 3 -> 4 -> 5||6 -> 7 -> 8 -> 9 -> 10. Briefs cg1-layout, cg2-model registered (coord1205/brief-cg*.md). Local builds stay serial.
+- 12-05: cues: GROUPS IN 1.0 (cue redesign: sections > groups per part > alternative cues, cues below macros; ideation pack .claude/tmp/cue-ideation/). Design (data model, Perform layout, KeyLab pads, preset migration, slice plan) to settle with Kosta before any slice; format change. Gantry pilot proceeds on flat cues, migrated later.
+- 12-05: Gantry b: piece presets may have a second macro module for part levels (Drums/Bass/Lead/Pads-style), cues morph them so parts fade; relax crates/ui/tests/presets.rs:29 to at most two for piece presets only (sound presets keep exactly one) + docs/presets/BRIEF.md. Engine per-part level/mute as cue target = later idea, not 1.0.
+- 12-05 (after clear): "do it" = start CP1 polish while Gantry waits on Kosta.
+- 12-05: "go" on the 5-slice order (VST3 hidden, Lesson 3, CP1 polish, CM2, rc.3).
+- 12-05: VST3 hidden option a: ship clap-wrapper patch (kIsHidden follows RESCAN_INFO) + host.cpp test; document that REAPER 7.86 VST3 generic view lists all slots. No slot-count reduction.
+- 12-05: piece presets become full pieces IN PLACE (no new "song" preset); golden hashes of reworked pieces change on purpose. Plan: Gantry pilot first (banks B-D, part-level macros, up to 8 cues as a song arc, 3-4 min offline render + clip for Kosta), then one piece per PR; Laundromat/Balcony (kabl sound identity) keep their character. Open: grouping/follow actions 1.0 vs 1.1.
+- Earlier decisions (12-04 and before): `git show b3e19540:docs/STATE.md` and `git show 22b81734:docs/STATE.md`. Merge policy auto: coordinator merges when verify + review (current head) + CI green; gate-file PRs go to Kosta.
 
 ## Hard-won facts
-- Builds through shared `/secondary/Programming/Github/kabl-target`, every cargo under `systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=2G`, tests per crate -j 2. `cargo kabl test` does not exist; use `cargo +1.99.0 test -p <crate>`. Stale kabl_core errors = another worktree's artifacts: `touch crates/core/src/lib.rs`.
-- `nonslop slice verify` has no gates (slop, scope, master merged). CI is the test gate. slopstop blocks test names with v8/v9/v10.
-- `nonslop status` lists ~200 legacy `claude/*` branches with "no PR": ignore; filter with `grep -E 'record (open|released|blocked)|PR #[0-9]+ open|DIRTY|UNPUSHED'`.
-- `nonslop slice new` reads the stale root checkout ("paths do not exist": harmless). Declared-only overlap: check the real diff, then `--force`.
-- `gh pr checks --watch` right after a push exits early: wait until checks exist. GitHub: PR body `gh api -X PATCH .../pulls/N -F body=@file`; update branch `gh api -X PUT .../pulls/N/update-branch`; drafts need `gh pr ready`.
-- Reviewers have no SendMessage: their report comes as handback; a resumed reviewer can re-review a new head (cheap).
-- Captures: `xvfb-run -a -s "-screen 0 1440x900x24" cargo run --release -p kabl-tools --example chrome_capture -- OUT scene`. Silent.
-- Subagent reports can be lost after one SubagentHandback: ask it to answer via SendMessage. A session end kills running builders: worktree stays DIRTY; resume the same agent, not a fresh dispatch. Root checkout `master` is stale.
+- Shared target dir races: crates/ui/build.rs repacks factory sounds into $OUT_DIR/factory; browser.rs tests fail when another worktree builds kabl-ui concurrently; stale workspace rlibs seen too. CI unaffected. Candidate small fix slice.
+- Project RAM: `systemctl --user set-property --runtime kabl.slice MemoryMax=12G MemorySwapMax=2G CPUQuota=800%` (whole project; recreate after reboot); all agent cargo under `systemd-run --user --scope --slice=kabl.slice`, -j 4.
+- ASIO licence (12-03 check): SDK dual Steinberg/GPLv3-only; Windows ASIO binary GPLv3-only; never vendor SDK.
+- Install from master: `git worktree add --detach .worktrees/install-master origin/master`; `ln -s /secondary/Programming/Github/kabl-target .worktrees/install-master/target` (package.sh hardcodes target/release); in it run `systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=2G env OUT=<repo>/.claude/tmp/install packaging/linux/package.sh`; then `<OUT>/kabl-1.0.0-linux-x86_64/install.sh`; remove the symlink, `git worktree remove`.
+- Kosta's ~/.local/share/icons/hicolor holds wine icons (110x58 dir): `gtk-update-icon-cache` there says "generated cache was invalid", writes no cache; GTK then scans dirs and finds kabl. Unity search needs a re-login.
+- NEVER launch kabl-ui on Kosta's display (he objected 12-02): xvfb-run only, with PIPEWIRE_NODE/PULSE_SINK=kabl_agents. Session X11, Unity.
+- `_NET_WM_ICON`: `xprop` truncates at 65536 longs; use `xprop -len 1000000` or python-xlib.
+- Builds: shared target `/secondary/Programming/Github/kabl-target`, every cargo under systemd-run MemoryMax=10G; `cargo +1.99.0 test -p <crate>`. `nonslop slice verify` = slop + scope only; CI is the test gate.
+- `nonslop status` lists ~200 legacy branches: filter `grep -E 'record (open|released|blocked)|PR #[0-9]+ open|DIRTY|UNPUSHED'`. Old DIRTY worktrees (eng-reaper-bench, golden-corpus, lesson-format-docs, presets-piece, readme-v1): leave alone.
+- GitHub: PR body via `gh api -X PATCH .../pulls/N -F body=@file`; drafts need `gh pr ready`; `gh pr checks --watch` right after a push exits early.
+- Reviewers/builders report via handback; a session end kills running builders (resume the branch, never redispatch).
