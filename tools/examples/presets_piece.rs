@@ -24,7 +24,7 @@ mod promo_v1;
 
 #[path = "composite_gen/piece.rs"]
 pub(crate) mod migration;
-use migration::{log_jsonl, migrated, preset};
+use migration::{flat, log_jsonl, migrated, preset};
 
 use kabl_modules::builtins::{cell_index, make_code, with_code};
 
@@ -793,7 +793,7 @@ struct Spec {
     /// More sources for the bus, built by the piece (a random melody, say).
     extra: Option<ExtraFn>,
     /// The master bus after the final mix: glue compressor threshold dB, ratio and makeup dB,
-    /// then the limiter's push dB (None: the mix goes straight to the output).
+    /// a fixed soft drive, then the limiter's push dB (None: the mix goes straight to the output).
     master: Option<[f32; 4]>,
 }
 
@@ -995,9 +995,10 @@ fn assemble(s: &Spec) -> (Rack, H) {
     let (mix_l, mix_r) = (l, rr);
     let mut master = r.join(mix_l, mix_r);
     if let Some([threshold, ratio, makeup, push]) = s.master {
-        // Slow-attack glue on the whole mix lets the kick's click through, then a limiter
-        // holds the peaks under -1 dBTP (it clamps samples; the margin covers inter-sample
-        // overs).
+        // Slow-attack glue on the whole mix lets the kick's click through, a soft drive rounds
+        // the peaks off, then a limiter holds what is left under -1 dBTP (it clamps samples;
+        // the margin covers inter-sample overs). The drive does the loudness: a limiter pushed
+        // hard grabs every loud peak in one sample, and each grab is a click.
         let glue = r.add(
             "compressor",
             &[
@@ -1017,8 +1018,10 @@ fn assemble(s: &Spec) -> (Rack, H) {
                 ("release_ms", 120.0),
             ],
         );
+        let drive = r.add("drive", &[("drive_db", 12.0), ("trim_db", -5.0)]);
         r.stereo(master, glue);
-        r.stereo(glue, limit);
+        r.stereo(glue, drive);
+        r.stereo(drive, limit);
         master = limit;
     }
     r.out_stereo(master);
@@ -1143,15 +1146,15 @@ pub(crate) struct Preset {
 // ---- 1. Gantry: techno build and drop --------------------------------------------------------
 
 /// One Gantry section: name, sound macros (Climb, Rumble, Acid, Pump), morph beats, bar, banks
-/// (rumble, pad low, pad high; 0 = A), part levels (Top, Toms, Stab, Pad) and its picks (bank of
-/// the Drums cue, bank of the Stab cue).
+/// (rumble, pad low, pad high; 0 = A), the parts macros (Top, Toms, Stab, Pad, Vary, Kick, Fade)
+/// and its picks (bank of the Drums cue, bank of the Stab cue).
 type Section = (
     &'static str,
     [f32; 4],
     f32,
     f32,
     [usize; 3],
-    [f32; 4],
+    [f32; 7],
     [usize; 2],
 );
 
@@ -1167,7 +1170,7 @@ struct GantryV {
     pad_hi: [&'static str; 3],
     /// Grid patterns B-D (A is the original groove).
     grid: [[&'static str; 6]; 3],
-    song: [Section; 8],
+    song: &'static [Section],
     /// The clip's run: cue names on their bars.
     script: &'static [(&'static str, f32)],
     /// Chords the clip plays on the keys: bar, bars held, notes.
@@ -1189,10 +1192,10 @@ fn gantry_v() -> GantryV {
 // Harmony: the pads' bank A is the original A A F G. Each variant gives the break and the peak
 // chords of their own and the rumble follows the roots.
 
-/// A: driving, peak-time. 120 bars: a 16-bar drums-and-bass intro, a verse, a two-stage build
-/// (the filter closes, then everything rises with a tom roll into the drop), the drop, a break on F G Am Em,
-/// the rise again and a peak on Am C G F, and an outro that keeps the stab and the pad over
-/// drums and bass, the drums thinning to the Groove for the last bars to mix out of.
+/// A: driving, peak-time. 128 bars: a 16-bar drums-and-bass intro, the pad, then the stab, a
+/// two-stage build (the filter closes, then everything rises with a tom roll into the drop), the
+/// drop on Am C G F, a break on F G Am Em, the rise again and the peak, an outro that keeps the
+/// stab and the pad over drums and bass, and a 16-bar ending that fades the whole mix out.
 fn gantry_a() -> GantryV {
     GantryV {
         acid: [
@@ -1252,23 +1255,33 @@ fn gantry_a() -> GantryV {
                 "...o...?...o..x?",
             ],
         ],
-        song: [
+        song: &[
             (
                 "Intro",
                 [0.0; 4],
                 0.0,
                 0.0,
                 [0, 0, 0],
-                [1.0, 0.0, 0.0, 0.0],
+                [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
                 [1, 0],
+            ),
+            // The pad comes in alone and the stab eight bars later, on its sparse bank.
+            (
+                "Pads",
+                [0.45, 0.8, 0.3, 0.8],
+                16.0,
+                16.0,
+                [0, 0, 0],
+                [1.0, 0.3, 0.0, 0.45, 0.0, 1.0, 0.0],
+                [0, 1],
             ),
             (
                 "Verse",
                 [0.55, 0.8, 0.3, 0.8],
                 8.0,
-                16.0,
+                24.0,
                 [0, 0, 0],
-                [1.0, 0.3, 1.0, 0.35],
+                [1.0, 0.3, 1.0, 0.35, 0.0, 1.0, 0.0],
                 [0, 1],
             ),
             (
@@ -1277,34 +1290,36 @@ fn gantry_a() -> GantryV {
                 4.0,
                 32.0,
                 [0, 2, 2],
-                [0.8, 0.5, 0.7, 0.7],
+                [0.8, 0.5, 0.7, 0.7, 0.0, 1.0, 0.0],
                 [0, 2],
             ),
             (
                 "Rise",
                 [1.0, 0.4, 0.85, 0.0],
-                32.0,
+                16.0,
                 40.0,
                 [0, 2, 2],
-                [1.0, 1.0, 0.6, 0.9],
+                [1.0, 1.0, 0.6, 0.9, 0.0, 1.0, 0.0],
                 [2, 2],
             ),
+            // The drop lands on the peak's chords: the pad steps down from the rise's D to C.
             (
                 "Drop",
-                [0.8, 1.0, 0.6, 1.0],
+                [0.9, 1.0, 0.6, 1.0],
                 0.0,
                 48.0,
-                [1, 0, 0],
-                [0.85, 0.0, 1.0, 0.7],
+                [3, 3, 3],
+                [0.9, 0.0, 1.0, 0.9, 0.0, 1.0, 0.0],
                 [0, 0],
             ),
+            // From the break on, Vary turns the stab round every other four bars.
             (
                 "Break",
                 [0.45, 0.95, 0.45, 0.25],
                 16.0,
                 64.0,
                 [2, 1, 1],
-                [0.35, 0.0, 0.7, 0.7],
+                [0.35, 0.0, 0.7, 0.7, 1.0, 1.0, 0.0],
                 [2, 1],
             ),
             (
@@ -1313,24 +1328,63 @@ fn gantry_a() -> GantryV {
                 0.0,
                 88.0,
                 [3, 3, 3],
-                [1.0, 1.0, 1.0, 0.9],
+                [1.0, 1.0, 1.0, 0.9, 1.0, 1.0, 0.0],
                 [3, 3],
             ),
             (
                 "Outro",
                 [0.35, 0.6, 0.3, 0.7],
-                64.0,
+                16.0,
                 104.0,
                 [0, 0, 0],
-                [1.0, 0.3, 1.0, 0.6],
+                [1.0, 0.3, 1.0, 0.6, 1.0, 1.0, 0.0],
                 [0, 1],
+            ),
+            // The end: the kick goes, the hats and the stab thin out, and Fade takes the whole
+            // mix down 52 dB in four 4-bar cues (a morph is at most 16 beats), 13 dB each, so
+            // the song ends on its phrase without a cut.
+            (
+                "End",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                112.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.25],
+                [1, 1],
+            ),
+            (
+                "Fade 2",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                116.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.5],
+                [1, 1],
+            ),
+            (
+                "Fade 3",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                120.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.75],
+                [1, 1],
+            ),
+            (
+                "Fade 4",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                124.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 1.0],
+                [1, 1],
             ),
         ],
         script: &[
             ("Intro", 0.0),
             ("Full", 8.0),
-            ("Verse", 16.0),
-            ("Main", 24.0),
+            ("Pads", 16.0),
+            ("Verse", 24.0),
             ("Build", 32.0),
             ("Rise", 40.0),
             ("Drop", 48.0),
@@ -1340,17 +1394,20 @@ fn gantry_a() -> GantryV {
             ("Peak", 88.0),
             ("Drive", 96.0),
             ("Outro", 104.0),
-            ("Groove", 112.0),
+            ("End", 112.0),
+            ("Fade 2", 116.0),
+            ("Fade 3", 120.0),
+            ("Fade 4", 124.0),
         ],
         keys: &[(48.0, 4.0, &[69, 72, 76]), (88.0, 4.0, &[69, 72, 76])],
-        bars: 120.0,
+        bars: 128.0,
     }
 }
 
-/// B: deeper and rolling, more of a song. 128 bars: a 16-bar drums-and-bass intro under a low
-/// pad, a long verse on a moving bass, a build, the drop, a 24-bar break on C G Am F with a melody in the stab, the rise
-/// on Dm F G, a peak on Am F C G, and an outro that keeps the stab and the pad over drums and
-/// bass, the drums thinning to the Groove for the last bars.
+/// B: deeper and rolling, more of a song. 136 bars: a 16-bar drums-and-bass intro, the pad on
+/// a moving bass, then the stab, a build, the drop on Am F C G, a 24-bar break on C G Am F with a
+/// melody in the stab, the rise on Dm F G, the peak, an outro that keeps the stab and the pad
+/// over drums and bass, and a 16-bar ending that fades the whole mix out.
 fn gantry_b() -> GantryV {
     GantryV {
         acid: [
@@ -1408,59 +1465,71 @@ fn gantry_b() -> GantryV {
                 "..o..o..x..o..x.",
             ],
         ],
-        song: [
+        song: &[
             (
                 "Intro",
                 [0.0; 4],
                 0.0,
                 0.0,
                 [0, 0, 0],
-                [1.0, 0.1, 0.0, 0.25],
+                [1.0, 0.1, 0.0, 0.0, 0.0, 1.0, 0.0],
                 [1, 0],
+            ),
+            // The pad on the moving bass, eight bars before the stab.
+            (
+                "Pads",
+                [0.45, 0.75, 0.25, 0.75],
+                16.0,
+                16.0,
+                [2, 0, 0],
+                [1.0, 0.5, 0.0, 0.5, 0.0, 1.0, 0.0],
+                [0, 1],
             ),
             (
                 "Verse",
                 [0.5, 0.75, 0.25, 0.75],
-                32.0,
-                16.0,
+                8.0,
+                24.0,
                 [2, 0, 0],
-                [1.0, 0.5, 0.8, 0.5],
+                [1.0, 0.5, 0.8, 0.5, 0.0, 1.0, 0.0],
                 [0, 0],
             ),
             (
                 "Build",
                 [1.0, 0.4, 0.8, 0.05],
-                32.0,
+                16.0,
                 40.0,
                 [0, 2, 2],
-                [1.0, 1.0, 0.6, 0.9],
+                [1.0, 1.0, 0.6, 0.9, 0.0, 1.0, 0.0],
                 [2, 2],
             ),
+            // The drop lands on the peak's chords, the pad high and up.
             (
                 "Drop",
-                [0.75, 1.0, 0.55, 1.0],
+                [0.85, 1.0, 0.55, 1.0],
                 0.0,
                 48.0,
-                [1, 0, 0],
-                [0.85, 0.0, 1.0, 0.6],
+                [3, 3, 3],
+                [0.85, 0.0, 1.0, 0.9, 0.0, 1.0, 0.0],
                 [0, 0],
             ),
+            // From the break on, Vary turns the stab round every other four bars.
             (
                 "Break",
                 [0.4, 0.6, 0.5, 0.25],
-                32.0,
+                16.0,
                 64.0,
                 [0, 1, 1],
-                [0.25, 0.0, 0.55, 0.75],
+                [0.25, 0.0, 0.55, 0.75, 1.0, 1.0, 0.0],
                 [2, 1],
             ),
             (
                 "Rise",
                 [1.0, 0.6, 0.9, 0.0],
-                32.0,
+                16.0,
                 88.0,
                 [0, 2, 2],
-                [1.0, 1.0, 0.6, 1.0],
+                [1.0, 1.0, 0.6, 1.0, 0.0, 1.0, 0.0],
                 [2, 2],
             ),
             (
@@ -1469,23 +1538,63 @@ fn gantry_b() -> GantryV {
                 0.0,
                 96.0,
                 [3, 3, 3],
-                [1.0, 1.0, 1.0, 0.9],
+                [1.0, 1.0, 1.0, 0.9, 1.0, 1.0, 0.0],
                 [3, 3],
             ),
             (
                 "Outro",
                 [0.4, 0.6, 0.3, 0.7],
-                64.0,
+                16.0,
                 112.0,
                 [0, 0, 0],
-                [1.0, 0.3, 0.8, 0.6],
+                [1.0, 0.3, 0.8, 0.6, 1.0, 1.0, 0.0],
                 [0, 1],
+            ),
+            // The end: the kick goes, the hats and the stab thin out, and Fade takes the whole
+            // mix down 52 dB in four 4-bar cues (a morph is at most 16 beats), 13 dB each, so
+            // the song ends on its phrase without a cut.
+            (
+                "End",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                120.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.25],
+                [1, 1],
+            ),
+            (
+                "Fade 2",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                124.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.5],
+                [1, 1],
+            ),
+            (
+                "Fade 3",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                128.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.75],
+                [1, 1],
+            ),
+            (
+                "Fade 4",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                132.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 1.0],
+                [1, 1],
             ),
         ],
         script: &[
             ("Intro", 0.0),
             ("Full", 8.0),
-            ("Verse", 16.0),
+            ("Pads", 16.0),
+            ("Verse", 24.0),
             ("Sparse", 32.0),
             ("Build", 40.0),
             ("Drop", 48.0),
@@ -1496,10 +1605,13 @@ fn gantry_b() -> GantryV {
             ("Peak", 96.0),
             ("Main", 104.0),
             ("Outro", 112.0),
-            ("Groove", 120.0),
+            ("End", 120.0),
+            ("Fade 2", 124.0),
+            ("Fade 3", 128.0),
+            ("Fade 4", 132.0),
         ],
         keys: &[(48.0, 4.0, &[69, 72, 76]), (96.0, 4.0, &[69, 72, 76])],
-        bars: 128.0,
+        bars: 136.0,
     }
 }
 
@@ -1526,7 +1638,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             Line {
                 wave: 3.0,
                 pw: 30.0,
-                uni: 2.0,
+                uni: 1.0,
                 det: 12.0,
                 oct: -1.0,
                 gate: 40.0,
@@ -1590,7 +1702,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
-        master: Some([-14.0, 2.0, 0.0, 7.0]),
+        master: Some([-14.0, 2.0, 0.0, 3.0]),
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -1609,16 +1721,20 @@ fn gantry() -> (Rack, Vec<CueDef>) {
     rise(&mut r, k, 1, h.lad, "filter.ladder", "resonance", 0.62, 0.3);
     r.route(k, "m1", h.riser.unwrap(), "gain", 0.5);
     r.route(k, "m4", h.riser.unwrap(), "gain", -0.5);
+    // The hats and the clap: the filter only darkens them, and they sit up in the kit.
+    let top = h.kit.as_ref().unwrap();
     rise(
         &mut r,
         k,
         1,
-        h.kit.as_ref().unwrap().top_lad,
+        top.top_lad,
         "filter.ladder",
         "cutoff_hz",
-        700.0,
+        6000.0,
         18000.0,
     );
+    r.e.set_param(top.top, "level1", 0.6);
+    r.e.set_param(top.top, "level2", 0.8);
     level_comp(&mut r, &h, 1, h.trim, 8.0);
     // Rumble: the bass part from out to full, and its notes lengthen.
     let rum = &h.lines[0];
@@ -1680,16 +1796,63 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             grid_row(&mut r, kit.grid, pattern + 1, row, text);
         }
     }
-    // Part levels: each from silent at 0 to its level in the mix at 1 (stored). The kick has
-    // none: the grid banks take it out, and the factory level test, which turns every macro
-    // down to 0.15, measures a techno piece mostly by its kick.
-    let parts_stored = v.song[0].5;
-    let parts = macros(&mut r, ["Top", "Toms", "Stab", "Pad"], parts_stored);
+    // Part levels: each from silent at 0 to its level in the mix at 1 (stored).
+    let ps = v.song[0].5;
+    let parts = macros(
+        &mut r,
+        ["Top", "Toms", "Stab", "Pad"],
+        [ps[0], ps[1], ps[2], ps[3]],
+    );
+    for (m, name) in [(5, "Vary"), (6, "Kick"), (7, "Fade")] {
+        r.e.set_label(parts, &format!("name.m{m}"), Some(name.into()));
+        r.e.set_param(parts, &format!("m{m}"), ps[m - 1]);
+    }
     span(&mut r, parts, 1, 1.0, kit.out, "mixer", "level3", 0.0, 1.0);
     span(&mut r, parts, 2, 1.0, kit.out, "mixer", "level2", 0.0, 0.3);
     span(&mut r, parts, 3, 1.0, h.after, "mixer", "level2", 0.0, 1.0);
     span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level2", 0.0, 1.0);
     span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level3", 0.0, 1.0);
+    // Kick: its level in the kit (the duck still hears it), so a set can thin the drums out.
+    // Fade: the output level, down 52 dB at 1, for the ending.
+    span(&mut r, parts, 6, 1.0, kit.beat, "mixer", "level1", 0.0, 0.7);
+    let out =
+        *r.e.state()
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "out")
+            .unwrap()
+            .0;
+    span(&mut r, parts, 7, 1.0, out, "out", "level_db", 0.0, -52.0);
+    // Vary: the stab develops by cables. A square LFO on the clock, eight bars a cycle, turns
+    // the stab's sequencer to Reverse for the second four bars of every eight-bar phrase, and a
+    // random value a bar (an eight-bar loop that slowly changes) moves its filter by up to half
+    // an octave. Both pass a VCA that Vary opens, so a section turns them on or off and any
+    // launch lands on the bar grid the clock keeps.
+    let acid = &h.lines[1];
+    let turn = r.add("lfo", &[("waveform", 3.0), ("sync", 8.0), ("phase", 180.0)]);
+    r.wire(h.clock, "gate", turn, "clock");
+    r.wire(h.clock, "reset", turn, "reset");
+    let shift = r.add(
+        "random",
+        &[
+            ("length", 8.0),
+            ("change", 0.2),
+            ("bipolar", 1.0),
+            ("range", 0.5),
+        ],
+    );
+    let per_bar = divided(&mut r, h.clock, 16.0);
+    r.wire(per_bar.0, per_bar.1, shift, "clock");
+    r.wire(per_bar.2, per_bar.3, shift, "reset");
+    for (src, to) in [(turn, None), (shift, acid.tone)] {
+        let vca = r.add("vca", &[("gain", 0.0)]);
+        r.wire(src, "out", vca, "in");
+        r.wire(parts, "m5", vca, "cv");
+        match to {
+            Some(svf) => r.wire(vca, "out", svf, "cutoff_cv"),
+            None => r.route(vca, "out", acid.seq, "direction", 0.5),
+        }
+    }
     // Sections own the sound macros, the part levels, the rumble and the pads; two part groups
     // own the rest, one cue per bank: Drums the grid, Stab the acid line. Every section picks a
     // cue in both groups, so any section lands on its whole sound, and a group cue launched on
@@ -1726,7 +1889,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         }
         group_cues.push((g, ns));
     }
-    for (n, (_, _, _, _, b, lv, picks)) in v.song.into_iter().enumerate() {
+    for (n, &(_, _, _, _, b, lv, picks)) in v.song.iter().enumerate() {
         for (l, bank) in [0, 2, 3].into_iter().zip(b) {
             cues::set_target(&mut r.e, h.cue, n + 1, h.lines[l].seq, Some(bank));
         }
@@ -1751,13 +1914,30 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             bar,
         })
         .collect();
-    // `GANTRY_MUTE=stab|bass` takes that part out, for stems: the mix minus the muted render is
-    // the part as it sounds in the mix (the loudness sheet in PIECE.md).
-    match std::env::var("GANTRY_MUTE").as_deref() {
-        Ok("stab") => r.e.remove_module(h.lines[1].tone.unwrap()),
-        Ok("bass") => r.e.remove_module(h.lines[0].tone.unwrap()),
-        Ok(m) => panic!("GANTRY_MUTE {m}: stab or bass"),
-        Err(_) => {}
+    // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums` (comma-separated for several) takes those
+    // parts out, for stems: the mix minus the muted render is the part as it sounds in the mix
+    // (the loudness sheet in PIECE.md). `drums` keeps the kick on the duck, so the music moves
+    // as in the mix. Only `clips` honours it: `write` refuses to run with it set.
+    let of_kind = |r: &Rack, kind: &str| {
+        let st = r.e.state();
+        *st.modules.iter().find(|(_, m)| m.kind == kind).unwrap().0
+    };
+    for m in std::env::var("GANTRY_MUTE")
+        .unwrap_or_default()
+        .split_terminator(',')
+    {
+        match m {
+            "stab" => r.e.remove_module(h.lines[1].tone.unwrap()),
+            "bass" => r.e.remove_module(h.lines[0].tone.unwrap()),
+            "pad" => {
+                r.e.remove_module(h.lines[2].gain);
+                r.e.remove_module(h.lines[3].gain);
+            }
+            "hat" => r.e.remove_module(of_kind(&r, "drum.hat")),
+            "clap" => r.e.remove_module(of_kind(&r, "drum.clap")),
+            "drums" => r.e.remove_module(kit.out),
+            _ => panic!("GANTRY_MUTE {m}: stab, bass, pad, hat, clap or drums"),
+        }
     }
     (r, script)
 }
@@ -3385,7 +3565,7 @@ fn presets() -> Vec<Preset> {
         slug: "gantry",
         name: "Gantry",
         tags: &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        description: "A self-playing techno track at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats and a tom, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole club track in eight sections and two part groups: press Run, then launch the sections in order with pad bank A or CC 40-47 (Intro, Verse, Build, Rise, Drop, Break, Peak, Outro), on a phrase of 8 or 16 bars or whenever you like. The Intro is drums and bass to mix in from, the Outro keeps the stab and the pad over them to mix out of; the Build closes the filter, the Rise takes the kick out under a tom roll and a noise riser, the Drop lands on the next bar, the Break moves to F G Am Em without the kick, and the Peak plays its own chords, Am C G F. Each section brings parts in and out and picks what the Drums and the Stab play; between sections, pad bank B or CC 48-55 switch the Drums (Full, Groove, Lift, Rolling) and the Stab (Main, Sparse, Drive, Busy) on their own until the next section. Climb opens the master filter and brings in the riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music and takes the riser back out. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the sections move it too.",
+        description: "A self-playing techno track at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats and a tom, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole club track in thirteen sections and two part groups: press Run, then launch the sections in order with CC 40-52 or the cues panel (Intro, Pads, Verse, Build, Rise, Drop, Break, Peak, Outro, End, Fade 2, Fade 3, Fade 4; pad bank A plays the first eight), on a phrase of 8 or 16 bars or whenever you like. The Intro is drums and bass to mix in from, Pads brings the pad in and the Verse the stab; the Build closes the filter, the Rise takes the kick out under a tom roll and a noise riser, the Drop lands on the next bar on Am C G F, the Break moves to F G Am Em without the kick, and the Peak plays the drop again with everything in. The Outro keeps the stab and the pad over the drums to mix out of; End and the three Fades take the kick out and the whole mix down over 16 bars. Each section brings parts in and out and picks what the Drums and the Stab play; between sections, pad bank B or CC 53-60 switch the Drums (top row: Full, Groove, Lift, Rolling) and the Stab (bottom row: Main, Sparse, Drive, Busy) on their own until the next section. Climb opens the master filter and the hats and brings in the riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music and takes the riser back out. A second macro module sets the level of each part (Top, Toms, Stab, Pad, Kick), Vary (the stab runs backwards every other four bars and its filter moves on each bar) and Fade (the whole mix down 52 dB); the sections move it too.",
         listen: "The whole track: the drums and bass alone, the Verse with the stab coming in, the Build, the Rise with its tom roll, the Drop, the Break on its own chords, the Rise again into the Peak, then the Outro with the stab and the pad over drums and bass.",
         build: gantry,
         phrase: gantry_phrase,
@@ -3713,6 +3893,10 @@ fn main() {
         Some("write") => {
             // write <patches> [slug ...]
             // An unknown slug panics instead of writing nothing.
+            assert!(
+                std::env::var_os("GANTRY_MUTE").is_none(),
+                "GANTRY_MUTE is for clips only: unset it to write patches"
+            );
             args.get(3..)
                 .unwrap_or_default()
                 .iter()
@@ -3751,8 +3935,13 @@ fn main() {
                 if args.len() > 4 && !args[4..].iter().any(|a| a == p.slug) {
                     continue;
                 }
-                let log = kabl_core::load(&Path::new(&args[2]).join("presets").join(p.slug))
-                    .expect("load patch");
+                // A muted Gantry stem is built here, since `write` refuses the mute.
+                let log = if p.slug == "gantry" && std::env::var_os("GANTRY_MUTE").is_some() {
+                    flat(p.slug)
+                } else {
+                    kabl_core::load(&Path::new(&args[2]).join("presets").join(p.slug))
+                        .expect("load patch")
+                };
                 let (_, defs) = (p.build)();
                 if std::env::var("PP_DEBUG").is_ok() {
                     let id = *log

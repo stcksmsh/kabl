@@ -51,7 +51,7 @@ A preset names its macros after what they do for that sound. There is no fixed s
 
 - **Four is typical.** Most sounds have one macro for the tone (the filter or the FM brightness), one for the harmonic intensity, one for the space, and one for whatever else defines that sound (a glide time, a texture, a pump depth, the beating of a reese).
 - **More when the sound needs it, fewer when it does not.** A fifth or sixth macro is allowed but **discouraged above four**: every extra knob is another thing to learn and to map. Add one only when dropping it would lose something the player wants to reach. Fewer than four is fine; do not add a macro to fill a slot.
-- **One macro module per preset.** A piece may add a second, unpinned and off CC, that holds its part levels (Gantry's are `Top`, `Toms`, `Stab`, `Pad`) for its cues to bring parts in and out; never a third.
+- **One macro module per preset.** A piece may add a second, unpinned and off CC, that holds its part levels (Gantry's are `Top`, `Toms`, `Stab`, `Pad`, `Vary`, `Kick`, `Fade`) for its cues to bring parts in and out; never a third.
 - The `macro` module in the engine holds four (`MAX_OUTPUTS` is 4 per module); a fifth waits for the engine to lift that limit. The pilot stays at four and `PILOT.md` lists where a fifth would help.
 - **CC order:** macro 1 is on CC 20, macro 2 on CC 21, and so on upward, pinned in the Perform panel in the same order (transport and cue pads first when the patch has them). The CC says only "the n-th knob of this preset", not what it does.
 - A cue or automation that names a macro by what it does ("Sweep 0.2 to 0.9 over four bars") belongs to that preset; it does not carry over to another preset. The bank-wide cue that builds any preset is gone with the fixed set.

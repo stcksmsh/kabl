@@ -25,16 +25,19 @@ that move the macros only while every sequencer keeps playing. The recipe for a 
   silent with no cue that brings it back. Each section with its picks fits one launch (16 sequencers, 16
   macro targets: `cues::pick_fits`).
 - **Part levels.** A second macro module sets each part's level, from silent at 0 to its place in the mix at
-  1 (stored). Sections move it with the four sound macros, so a section brings parts in and out. Keep the
-  kick off it: the factory level test turns every macro down to 0.15, and a techno piece's loudness is
-  mostly its kick, so the grid banks take the kick out instead. A piece has at most these two macro
+  1 (stored). Sections move it with the four sound macros, so a section brings parts in and out. Put the
+  kick on it only if the piece still passes the factory level test, which turns every macro down to
+  0.15: a techno piece's loudness is mostly its kick. Gantry's Kick part passes it; otherwise the grid
+  banks take the kick out. A piece has at most these two macro
   modules: the sound macros (pinned, CC 20 and up) and the part levels (unpinned, no CC); a sound preset
   has exactly one (`every_preset_keeps_to_the_brief` in `crates/ui/tests/presets.rs`).
-- **Song arc.** Up to eight sections (the first `cues` module is what the pads play): an intro that is the
-  stored sound, sections that build, drop, break and peak, and an Outro that thins to near silence. No cue
-  stops the transport: the player stops the clock after the Outro.
+- **Song arc.** Sections in song order (the first `cues` module is what the pads play; pad bank A
+  reaches the first eight, CC 40 and up all of them): an intro that is the stored sound, sections that
+  build, drop, break and peak, an outro, and an ending that fades on its phrase. A launch morphs over at
+  most 16 beats, so a longer fade is several sections, each taking the next step. No cue stops the
+  transport: the player stops the clock after the ending.
 - **Clip.** The cue run (`clips`) is the whole song, its cues on musical bars, group cues on their own
-  where the song wants them (Gantry: 120 bars, 3 min 42 s).
+  where the song wants them (Gantry: 128 bars, 3 min 53 s).
 
 All pieces have **4 macros** (the norm; Lichen has a fifth, Focus, on CC 24), no limiter (gain staging
 only), no hiss by default (texture is on a macro), peaks <= -1 dBFS at every macro position and in the
@@ -42,7 +45,7 @@ all-at-1 check. No piece is in `LOUD_EXCEPTIONS`.
 
 | Piece | Genre | BPM | Cues (bar, morph beats) | Drums | Signature |
 |---|---|---|---|---|---|
-| Gantry | techno, a whole club track | 132 | Intro 0, Verse 16 (8), Build 32 (4), Rise 40 (32), Drop 48 (0), Break 64 (16), Rise 80, Peak 88 (0), Outro 104 (64); group cues Full 8, Main 24, Busy 56, Drive 96 | yes | no |
+| Gantry | techno, a whole club track | 132 | Intro 0, Pads 16 (16), Verse 24 (8), Build 32 (4), Rise 40 (16), Drop 48 (0), Break 64 (16), Rise 80, Peak 88 (0), Outro 104 (16), End 112 (16), Fade 2 116, Fade 3 120, Fade 4 124 (16); group cues Full 8, Busy 56, Drive 96 | yes | no |
 | Dead Calm | cinematic swell | 66 | Hush 0, Swell 4 (16), Impact 8 (0), Aftermath 12 (16) | toms, impact | no |
 | Pawn Shop | boom bap | 88 | Verse 0, Hook 6 (4), Bridge 12 (4), Outro 18 (8) | yes | no |
 | Laundromat | filtered disco | 122 | Loop 0, Cut-up 4 (0), Break 12 (4), Full 16 (8) | yes | **yes** (dry: no echo, no room) |
@@ -75,98 +78,134 @@ patches and the tours.
 ### 1. Gantry (132 BPM, techno)
 
 Idea: a four-on-the-floor techno track with the music ducking to the kick, built as a whole club track
-with a DJ-friendly arc: drums and bass to mix in, a build and a rise that take the kick out, a drop on
-the downbeat, a break that breathes, a peak above the drop, and an outro that keeps the stab and the
-pad over drums and bass to mix out. Every change is on an 8- or 16-bar phrase, and no part plays
-unchanged for more than 16 bars. Bank A of every part
-is what loads; the stab's bank A is the original one-bar phrase with an answer bar that climbs to the
-high E. The other banks vary the same motif in A minor: stab B sparse E and G (on every break chord),
-C eighths of A pushing to sixteenths (the build), D the original filled in with its answer an octave
-up (the peak); rumble B follows the drop's roots (A A F G), C one note a bar on the break's roots, D
-octave pops on the peak's roots; the pads move from A A F G to F G Am Em in the break, F G with a line
-that climbs A B C D in the rise, and Am C G F in the peak. Grid B is kick and hats (intro, outro), C
-has no kick and a tom roll that thickens to the bar line (rise, break), D the peak groove.
+with a DJ-friendly arc: drums and bass to mix in, the pad and then the stab coming in, a build and a
+rise that take the kick out, a drop on the downbeat, a break that breathes, a peak above the drop, an
+outro that keeps the stab and the pad over drums and bass, and a 16-bar ending that fades the whole mix
+out on its phrase. Every change is on a 4-, 8- or 16-bar phrase, and no part plays unchanged for more
+than 16 bars. Bank A of every part is what loads; the stab's bank A is the original one-bar phrase with
+an answer bar that climbs to the high E. The other banks vary the same motif in A minor: stab B sparse E
+and G (on every break chord), C eighths of A pushing to sixteenths (the build), D the original filled in
+with its answer an octave up (the peak); rumble B follows A A F G, C one note a bar on the break's roots,
+D octave pops on the peak's roots; the pads move from A A F G to F G Am Em in the break, F G with a line
+that climbs A B C D in the rise, and Am C G F in the drop and the peak. Grid B is kick and hats (intro,
+ending), C has no kick and a tom roll that thickens to the bar line (rise, break), D the peak groove.
 
 Generator switch: `GANTRY_VARIANT=b presets_piece write|clips ...` builds a second, deeper and
-rolling arrangement (128 bars, a 24-bar break on C G Am F with a melody in the stab); the factory
-patch is the default, `a`, described here.
+rolling arrangement (136 bars, 4 min 8 s: a 24-bar break on C G Am F with a melody in the stab, the
+rise after the break); the factory patch is the default, `a`, described here (128 bars, 3 min 53 s).
 
 Two part groups, one cue per bank (A to D): **Drums** owns the drum grid (Full, Groove, Lift, Rolling;
-bank B pads 1-4, top row, CC 48-51) and **Stab** owns the acid line, seq 11 (Main, Sparse, Drive, Busy;
-bank B pads 5-8, bottom row, CC 52-55). Eight sections (bank A pads 1-8, CC 40-47):
+bank B pads 1-4, top row, CC 53-56) and **Stab** owns the acid line, seq 11 (Main, Sparse, Drive, Busy;
+bank B pads 5-8, bottom row, CC 57-60). Thirteen sections, CC 40-52 in order; pad bank A plays the
+first eight (Intro to Peak), the cues panel all of them:
 
-| Section | Bar (morph) | Banks rumble, pad low, pad high | Drums, Stab | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad |
-|---|---|---|---|---|---|
-| Intro | 0 | A A A | Groove, Main | 0.50 0.35 0.15 0.55 (stored) | 1 0 0 0 |
-| Verse | 16 (8) | A A A | Full, Sparse | 0.55 0.80 0.30 0.80 | 1 0.3 1 0.35 |
-| Build | 32 (4) | A C C | Full, Drive | 0.30 0.60 0.55 0.60 | 0.8 0.5 0.7 0.7 |
-| Rise | 40 (32) | A C C | Lift, Drive | 1 0.40 0.85 0 | 1 1 0.6 0.9 |
-| Drop | 48 (0) | B A A | Full, Main | 0.80 1 0.60 1 | 0.85 0 1 0.7 |
-| Break | 64 (16) | C B B | Lift, Sparse | 0.45 0.95 0.45 0.25 | 0.35 0 0.7 0.7 |
-| Peak | 88 (0) | D D D | Rolling, Busy | 1 1 0.90 1 | 1 1 1 0.9 |
-| Outro | 104 (64) | A A A | Full, Sparse | 0.35 0.60 0.30 0.70 | 1 0.3 1 0.6 |
+| Section | Bar (morph) | Banks rumble, pad low, pad high | Drums, Stab | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad, Vary, Kick, Fade |
+|---|---|---|---|---|---|---|
+| Intro | 0 (0) | A A A | Groove, Main | 0.5 0.35 0.15 0.55 (stored) | 1 0 0 0 0 1 0 |
+| Pads | 16 (16) | A A A | Full, Sparse | 0.45 0.8 0.3 0.8 | 1 0.3 0 0.45 0 1 0 |
+| Verse | 24 (8) | A A A | Full, Sparse | 0.55 0.8 0.3 0.8 | 1 0.3 1 0.35 0 1 0 |
+| Build | 32 (4) | A C C | Full, Drive | 0.3 0.6 0.55 0.6 | 0.8 0.5 0.7 0.7 0 1 0 |
+| Rise | 40 (16) | A C C | Lift, Drive | 1 0.4 0.85 0 | 1 1 0.6 0.9 0 1 0 |
+| Drop | 48 (0) | D D D | Full, Main | 0.9 1 0.6 1 | 0.9 0 1 0.9 0 1 0 |
+| Break | 64 (16) | C B B | Lift, Sparse | 0.45 0.95 0.45 0.25 | 0.35 0 0.7 0.7 1 1 0 |
+| Peak | 88 (0) | D D D | Rolling, Busy | 1 1 0.9 1 | 1 1 1 0.9 1 1 0 |
+| Outro | 104 (16) | A A A | Full, Sparse | 0.35 0.6 0.3 0.7 | 1 0.3 1 0.6 1 1 0 |
+| End | 112 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.25 |
+| Fade 2 | 116 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.5 |
+| Fade 3 | 120 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.75 |
+| Fade 4 | 124 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 1 |
 
-The clip's run: Intro at bar 0 (kick and hats), Drums Full at 8, Verse 16, Stab Main at 24, Build 32,
-Rise 40, Drop 48, Stab Busy at 56, Break 64, Rise again at 80, Peak 88, Stab Drive at 96, Outro 104,
-Drums Groove at 112 to the end at 120; the keys play the A minor chord on the Drop and the Peak.
-Every section sets its three banks and all eight macros and picks a cue in both groups. Parts (the
-second macro module) scale each part's level from 0 to its stored mix level: Top the hats and clap, Toms the toms, Stab the acid line
-after its filter, Pad both pads before the bus drive. The kick and the rumble stay off it (see the
-recipe). The whole run: integrated -10.6 LUFS, true peak -1.4 dBTP, short-term loudness -13.5 to
--9.1 LUFS from the Verse on, never more than 1.5 LU between bars (see Mix and transitions).
+Morph is in beats and a launch morphs over at most 16 beats (4 bars, `MAX_MORPH_BEATS` in
+`crates/ui/src/cues.rs`), so no section stores more. The ending is four sections, End and Fade 2-4,
+each moving Fade by a quarter over its 4 bars: one 16-bar fade of 52 dB, 3.25 dB a bar, that is
+smooth because each quarter starts where the last one stopped. Launched live, any of them takes the
+mix down from where it is to its own level over 4 bars; any other section brings it back up.
+
+The clip's run: Intro at bar 0 (kick and hats), Drums Full at 8, Pads 16, Verse 24 (the stab), Build 32,
+Rise 40, Drop 48, Stab Busy at 56, Break 64, Rise again at 80, Peak 88, Stab Drive at 96, Outro 104, End
+112, Fade 2 116, Fade 3 120, Fade 4 124, to the end at 128; the keys play the A minor chord on the Drop
+and the Peak. Every section sets its three banks and all eleven macros and picks a cue in both groups.
+Parts (the second macro module) scale each part's level from 0 to its stored mix level: Top the hats
+and clap, Toms the toms, Stab the acid line after its filter, Pad both pads before the bus drive, Kick
+the kick in the kit (the duck still hears it, so the music keeps pumping as the kick goes), and Fade
+the output level (0 to -52 dB). Vary is the stab's variation, made with modules and cables: an LFO
+square on 8 beats into a VCA into the stab sequencer's `direction`, so the line runs forwards for four
+bars and backwards for the next four, and a random value per bar into a second VCA into the stab
+filter's cutoff, so each bar of the line is a little brighter or darker; Vary is both VCAs' level. Both
+follow the transport, so a section launched live with Vary up turns the line on the same 4-bar grid
+as the clip. The rumble stays off the parts module (see the recipe).
+
+Stab states, by bar (A, from the drums-, bass- and pad-muted render, notes in semitones over C, one
+token per 16th): bars 48-49 (Drop, Vary 0) play the plain line, `- - - 9 - 12 - - 9 - 16 - 12 - 7 -` then `9 - - 9 - 12 - - 9 - 16 - 19 - 16 -`; bars 88-91 (Peak, Vary 1) the forward state, `- - 9 - - 12 - 9 - - 16 - 19 - 12 -`, its 16 and 19 swapping every other bar; bars 92-95 the reversed state, `- - 16 - 19 - 21 - - 12 - 9 - - 9 -`. B at its Peak (bars 96-99 and 100-103) turns the same way: `- - 12 - 16 - 12 - - 9 - - 19 - 16 -`, then `- - 19 - 21 - - 9 - - 16 - 12 - 9 -`.
 
 | Macro | Stored | 0 to 1 | Moves |
 |---|---|---|---|
-| Climb | 0.50 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 7 kHz and its resonance, riser gain, hat/clap filter; level-compensated by 8 dB |
+| Climb | 0.50 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 7 kHz and its resonance, riser gain, hat/clap filter 6 to 18 kHz; level-compensated by 8 dB |
 | Rumble | 0.35 | the off-beat bass from out to full, and its notes lengthen | bass gain, gate length, its filter |
 | Acid | 0.15 | clipped stabs to squealing, ringing stabs | stab decay, resonance, gain |
 | Pump | 0.55 | music barely ducks to the kick hard pumping, and the riser goes back down | ducker threshold and makeup, riser gain (down) |
 
-Flags: Pump and Rumble are level-type (pump, bass in). Louder drop: the Drop cue is about 2 dB louder than
-the Intro (Rumble at 1).
+Flags: Pump and Rumble are level-type (pump, bass in).
 
 #### Mix and transitions
 
 The recipe the other pieces follow when they become whole songs. Gantry's numbers are from the
-offline 48 kHz renders of both variants, bar by bar.
+offline 48 kHz renders of both variants, bar by bar (round 2, December 2026; "before" is round 1).
 
 - **Master bus.** `Spec::master` puts a glue compressor (threshold -14 dB, 2:1, 20 ms attack so the
-  kick's click passes, 150 ms release) and a limiter (7 dB push, ceiling -1.6 dBFS) after the final
-  mix. The limiter clamps samples and has no lookahead; the 0.6 dB under -1 dBTP covers inter-sample
-  overs. Target: integrated -11 to -8 LUFS, true peak at most -1 dBTP. Gantry: A -10.6 LUFS, B
-  -10.4 LUFS, both -1.4 dBTP (before: -17.4 and -17.3 LUFS, no bus processing).
-- **Every part legible.** In each section the stab and the bass sit within 12 dB of the mix
-  (K-weighted, energy mean over the section's bars), unless the section takes the part out on
-  purpose (Intro: no stab). Gantry, stab: A -11.3 to -2.4 dB, B -7.2 to -1.4 (before down to
-  -25.9, and out in A's Outro); bass: A -11.9 to -3.4, B -11.4 to -3.1 (before down to -24.7, and
-  out in B's Drive). Tools: the stab filter opens wider (2.8 kHz), the rumble's floor is -24 dB rather than -34 so the bass never falls out of a
-  section, and the part levels pull the stab back where the pads and the riser carry a section.
+  kick's click passes, 150 ms release), a soft drive (12 dB in, -5 dB trim) and a limiter (3 dB push,
+  ceiling -1.6 dBFS) after the final mix. The drive makes the loudness and the limiter only catches
+  what is left: the limiter has no lookahead and moves its gain within a sample, so pushed hard (7 dB
+  in round 1) it grabbed the loud peaks of every stab and pad note, and every grab was a click. Target:
+  integrated -11 to -8 LUFS, true peak at most -1 dBTP. Gantry: A -10.2 and B -10.1 LUFS, true peak -2.0 dBTP (before: A -10.6, B -10.4
+  LUFS, -1.4 dBTP, and 8298 and 9674 samples sitting on the ceiling; after: 0).
+- **No clicks.** The detector (`clicks` below) finds 0 clicks in the drums-muted renders of both variants, and in the full mix 5 (A) and 10 (B) off-grid events, every one a drum onset (before: 146 (A) and 191 (B) in the drums-muted renders; 53 and 74 off-grid events in the full mix, 6 and 19 of them outside drum onsets).
+- **One voice per stab note.** A detuned unison on a free-running oscillator starts each note at a
+  random phase between its two voices, so some notes lose their fundamental: with unison 2 the
+  fundamental's share of a stab note ranged -22.2 to -0.9 dB (mean -4.2, sd 5.2), heard as a glitchy,
+  dissonant undertone. With one voice it is -2.2 to -1.9 dB (sd 0.1). The filter does not ring out of
+  key: the strongest 1.5-6 kHz peak of each note sits on the note's harmonic series (mean distance
+  0.02 harmonics, 0.25 would be random).
+- **Every part legible.** In each section the stab, the bass, the hats and the clap sit within 12 dB
+  of the mix as section means (K-weighted energy over all the section's bars, the mix against the mix
+  minus the part), unless the section takes the part out on purpose (Intro: no stab, no pad; End and
+  the Fades: no clap) or ducks it on purpose (the duck pulls the music under every kick; that counts,
+  since it is what the part sounds like in the mix). The rule is on section means: a single bar may dip
+  further, for a fill or a tom roll. Hats and clap are quieter by nature (short, bright, little
+  K-weighted energy), so their floor is 32 dB for the hats and 23 dB for the clap, as section means, outside the breaks (Top at 0.25-0.35 on purpose) and the ending. Round 2 (A, B): stab -1.5 to -12.2 dB wherever it plays (the -12.2 is A's Verse, which morphs it in over its first 2 bars, and the ending, which thins it), bass -3.1 to -12.5, pad -0.3 to -10.4; hats -22.4 to -31.4 and clap -15.0 to -22.3 outside the breaks and the ending (before: hats -34.2 to -65.3, clap -19.5 to -39.5).
 - **No jumps.** Short-term loudness (3 s) changes at most 4 LU from one bar to the next, except a
-  hit listed by bar; Gantry has none over 1.5 LU (before: up to 2.6, at the Breaks, A's first Rise and B's Build). The
-  cause of the old spikes was the duck: a kick-less section at Pump 0 released a 45 dB duck at
-  once. The duck now goes at most 22 dB deep and the comp's makeup at most 5 dB, and the sections
-  morph their part levels over the cue's morph.
-- **Intros lead in, outros keep the music.** An intro is drums and bass with a hint of what comes
-  (B: the low pad); the last 16 bars keep the stab and the pad over drums and bass, and only the
-  drums thin out (Drums Groove 8 bars before the end). Gantry's last 16 bars, bands of the mix in
-  dBFS RMS: A 30-160 Hz -11.4, 160 Hz-1 kHz -11.5, 1-4 kHz -24.9, 4-16 kHz -38.6, stab -9.9 dB and
-  bass -6.7 dB under the mix; B -11.7, -11.8, -23.7, -37.5, stab -6.8 dB, bass -7.1 dB.
+  hit listed by bar. Round 2: at most 3.8 LU (A, bar 120, in the fade) and 3.6 LU (B, bar 128), so no hit to list. The cause of the old spikes was the duck: a kick-less section at Pump 0
+  released a 45 dB duck at once. The duck goes at most 22 dB deep and the comp's makeup at most 5 dB,
+  and the sections morph their part levels over the cue's morph.
+- **Intros lead in, outros keep the music, endings fade on the phrase.** An intro is drums and bass;
+  the pad comes in 16 bars in and the stab 8 bars later (B the same, with nothing else at bar 0). The
+  outro keeps the stab and the pad over drums and bass. The last 16 bars fade the mix 52 dB, the kick
+  going first: A ends on bar 128 (3:53.2), B on bar 136 (4:07.8); the fade's 4-bar sections step 13 dB each (mix -14.8, -26.8, -40.0, -52.9 LUFS in A) and the last 2 s fall from -58 to -64 dBFS RMS per 100 ms (before: the song stopped at full level, A -10 dBFS RMS in its last 100 ms).
 - **No shrill pad.** Outside the risers the mix's 2.5-6 kHz band stays at least 18 dB under the
-  whole mix; the Climb ladder tops out at 7 kHz rather than 12 kHz. Gantry B's Break: -23.1 dB
-  (before -18.8).
+  whole mix; the Climb ladder tops out at 7 kHz rather than 12 kHz.
 
-How to measure. `GANTRY_MUTE=stab` (or `bass`) builds the patch without that part's voice, so the
-mix minus that render is the part as it sounds in the mix:
+How to measure. `GANTRY_MUTE=stab|bass|pad|hat|clap|drums` (comma-separated for several) builds the
+clips without those parts, so the mix minus that render is the part as it sounds in the mix. Only
+`clips` reads it: `write` refuses to run with it set, so it can never reach the patches.
 
 ```
-GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece write <dir> gantry
+GANTRY_VARIANT=b presets_piece write <dir> gantry
 GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece clips <dir> <wav dir> gantry
 ffmpeg -v verbose -nostats -i gantry.wav -af ebur128=framelog=verbose:peak=true -f null -
 ```
 
 The ffmpeg log gives momentary (M) and short-term (S) loudness every 100 ms and, in its summary,
 the integrated loudness and the true peak; read S on each bar's last sample. For part levels,
-K-weight the mix and the difference, and compare their energy per bar.
+K-weight the mix and the difference, and compare their energy per section.
+
+Clicks: high-pass the render at 10 kHz (4th-order Butterworth) and take the energy of each 1 ms frame
+per channel. A frame is a click when it is at least 10 dB over the 90th percentile of the frames 3 to
+20 ms either side of it and above -70 dBFS; flagged frames within 30 ms are one event. The 90th
+percentile keeps a note's own edges, which recur every cycle, out of the count. Run it on the
+drums-muted render (`GANTRY_MUTE=drums`, which keeps the kick on the duck so the music moves as in the
+mix), where every event is a click, and on the full mix keeping only events more than 4 ms off the 16th
+grid; an off-grid event in the full mix whose drum stem (the mix minus the drums-muted render) rises
+20 dB or more within 6 ms of it is a drum onset (a roll or ratchet), not a click.
 
 ### 2. Dead Calm (66 BPM, cinematic)
 
