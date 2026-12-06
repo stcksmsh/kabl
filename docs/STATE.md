@@ -1,4 +1,4 @@
-# State 2026-12-06 (9)
+# State 2026-12-06 (10)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -7,39 +7,25 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Up to 12-01: faces slices 1-11, CB2-CB5, CI5 mapping #294, breadth composites Tone Stage #295 / Amp Env #296 / Dual Osc #297 / Stereo Sum #298, CM1a-e migration #299-#303 (render hashes unchanged), W6-W9c Windows (VST3, editor, installer, icon), W8b-d keys, MIDI M1/M2 #287/#288, Composites browser #292, L5 lessons 1-3. Detail: `git show 22b81734:docs/STATE.md`.
 - 12-04/05: #315-#320 (pad minors, Glue scene, slot names b, Exposed to DAW, expose hint, Rename for DAW); detail and review minors: `git show 3febc2de:docs/STATE.md`.
 
-## In flight (12-05 evening)
-- Done 12-05: #327 label-dim merged 79a9ec37 (MIN 0.24, review clean, CI 12/12). #326 cg1-layout merged 0fa1a952 (must-fix fixed: cues card sized per row, 20-cue test; review clean, CI 12/12; capture sent). #325 cg2-model merged 9b21c616. #324 CP1 polish merged 4bfbb16b (keep worktree agent-ac97d6a7498b7a014 until Kosta judges captures). #322 VST3 hidden 476d31cf, #321 Lesson 3 names cdcbc580: minors in `git show 06353e36:docs/STATE.md`.
-- Done 12-05: #328 cg3-runtime merged 9e345190 (review minor after 1 must-fix round; minors in PR comment: UI infers landing from lagging clock report -> follow-up: engine reports per-cue morph state; clap seek-back reads as restart). Capture sent.
-- Done 12-05 night: #329 cg4-picks merged 3507fada (review clean; adds cues::set_pick/picks/pick_fits API for slice 6; no picks UI yet; no captures: chrome_capture cannot show picks).
-- Done 12-05 night: #330 selector-min merged 1daa6c46 (minor: inside-face check uses clip-intersected rect; 62% crops sent). #331 morph-cancel merged 0beaf468 (Command::CancelMacro{id,index}; minor follow-up: perform.rs:664 cancel-all sends Cancel(None) but leaves cue_active, so a waiting macro-only cue still shows Queued then Playing; pre-existing).
-- Done 12-06: #332 cg5-card merged b45f208b (cues card lanes/Now-Next/beat dots/pick dots/hover; review clean after 1 round; group pads numbered by place in lane, consistent pad/dot/header; captures sent to Kosta; chrome_capture env KABL_CAPTURE_GROUPS=1, KABL_CAPTURE_HOVER_CUE=N; narrow capture cuts Stab lane: capture tool capped 1440x900).
-- Done 12-06: #333 cg6-editor merged ac784616 (review minor; minors follow-up: Capture tooltip "Set every sequencer..." wrong in grouped presets (seq_editor.rs); drawer ScrollArea scrollbar over cue cards right border).
-- Done 12-06: #334 cg7-pads merged f7847c8c (review minor, CI 12/12). Bank B = notes 48-51 top / 44-47 bottom ch10 (manual 1.0.0 §4.5 p.11, pad 2 typo 48->49). Minor: flat patch with cues module now swallows bank B notes (was: played notes) -> ASKED Kosta "bank B: a|b" (rec. b = only with part groups; small follow-up). NEXT: slice 8 mapping view + KeyLab defaults (verified rows only), 9 Gantry rework, 10 docs + acceptance (NO rc.3 tag).
-- Done 12-06: #335 cg8-mapping merged 7c6e1670 (review clean after 1 must-fix round: badge contrast; CI 12/12). Only encoders 1-8 verified (already on master; source Spectrasonics template, not Arturia); E9, fader 9, transport dropped (no Arturia CC; transport = MCU/HUI port). Captures coord1205/cg8/ sent.
-- Done 12-06: #336 pad-modes merged 4645b516 (review clean, CI 12/12; keys pads.a/pads.b 0 Cues 1 Notes, absent = default; "Pads" menu left of mapping toggle).
-- In flight 12-06: slice 9 Gantry on claude/gantry-song (#323), opus builder, worktree agent-a34671a1abd25ff1d, brief coord1205/brief-gantry-groups.md. Then slice 10 docs + acceptance.
-- 12-06 13:50 (after reboot + clear): gantry-song slice record closed (parked; #323 stays open draft; new record at slice 9). kabl.slice MemoryMax=22G reapplied.
-- Captures/briefs: .claude/tmp/coord1205/ (brief-cg*.md, cg5/, cg6/). Worktrees agent-ae92579447033e6c2 (cg5), agent-a2052e63b89e1e04c (cg6) merged but locked by a dead agent pid: unlock + remove when convenient. gantry-song-resume record closed (its commits are in claude/gantry-song).
-- Follow-ups from cg3: chrome_capture.rs sets only last_cue (Perform captures lose Playing/ties); cg1 "Next bar" text overlaps ? and ... icons on cues card; pending-window/stale-position bar-off display edge (cues.rs:622, needs bpm+sr).
-- #323 Gantry song: parked draft; cue-groups slice 9 continues branch claude/gantry-song.
-- Rust 1.100.0 installed 12-05 (matches CI); 1.93.0/1.98.1/1.99 removed (Kosta). 1.93.0 is pinned by sdk/template and reinstalls on first local template build. Kosta to change `.nonslop.toml` lint `+1.99.0` -> `+1.100.0` (gate file).
-- Follow-ups: CodeMeta::validate no param-name length cap (pre-existing); lib.rs/state_bridge.rs/compile.rs split slice (advisory). #285 this state branch (never merged). #203 promo parked.
+## In flight (12-06 evening, before clear)
+- Cue groups slices 1-8 merged: #325-#334 (detail and minors: `git show 5ee29721:docs/STATE.md`), #335 cg8-mapping 7c6e1670 (only encoders 1-8 verified, from a Spectrasonics template; E9/fader 9/transport dropped: no Arturia CC, transport is MCU/HUI), #336 pad-modes 4645b516 (keys pads.a/pads.b 0 Cues 1 Notes; "Pads" menu).
+- #323 slice 9 Gantry, branch claude/gantry-song @815d3532: verify ok, review minor @815d3532 (fix: docs/presets/BRIEF.md "One macro module" bullet names part levels Drums/Bass/Pad, Gantry's are Top/Toms/Stab/Pad; advisory: cue_named asserts unique names for all pieces in `clips`). CI was 8 pass / 3 pending at clear. Draft. Worktree agent-a280a34734965ce27 (local branch claude/gantry-song-9, clean, pushed); old worktree agent-a34671a1abd25ff1d also holds claude/gantry-song (clean, behind). Builder ended with the clear: a fix goes to a fresh builder in agent-a280a34734965ce27 with the brief + this line.
+- Gantry composition: variant A (driving, 120 bars, committed default) and B (deeper/rolling, 128 bars, GANTRY_VARIANT=b in tools/examples/presets_piece.rs). Clips + launch maps sent: .claude/tmp/coord1205/gantry9/variant-{a,b}.mp3. After Kosta picks: commit the pick as default (drop the switch if he wants), fix the BRIEF.md minor, verify, re-review delta, CI, merge (auto policy) only after his by-ear OK.
+- Briefs/captures: .claude/tmp/coord1205/ (brief-cg8-mapping, brief-pad-modes, brief-gantry-groups; cg8/, padmodes/, gantry9/).
+- Housekeeping: worktrees of merged slices (cg5 agent-ae92579447033e6c2, cg6 agent-a2052e63b89e1e04c, cg8, pad-modes) removable when clean. #285 this state branch (never merged). #203 promo parked.
+- Follow-ups: cg3 chrome_capture sets only last_cue; "Next bar" text overlaps ?/... icons; cues.rs:622 bar-off edge; #333 Capture tooltip wrong in grouped presets, drawer scrollbar over cue cards; #331 cancel-all leaves cue_active; Gantry capture shows no Sequences card (check if pre-existing); CodeMeta::validate name cap; lib.rs/perform_view.rs/presets_piece.rs size advisories.
 
-## Next (cue groups slices 1-10 first, see Decisions 12-05; then the old list) (order; Kosta 12-02 "continue implementation until v1.0.0"; one LOCAL-building builder at a time, a docs/CI-only one may run alongside)
-1. Gantry pilot #323 (waiting on Kosta macro-module a/b), then the other 8 pieces as full pieces, one per PR, after Kosta approves the shape.
-2. CP1 polish (defect list in #304 body: cables over titles/labels, clipped "SEQUENCED PART + SUB", Lichen Random "BI" overflow, Willow Space label/pill overlap, rack gaps from stored positions).
-3. CM2 corpus migration, one generator per PR (~7 PRs); needs Kosta to judge CP1 captures (regenerate, send as files).
-4. Follow-up slice: "#n" ids in other lessons (00,01,02,07,08,r1,r3) and explain.rs path text.
-5. Kosta: KeyLab pad checks (#314 body, not before Mon 12-07 evening); WA real-Windows pass.
-6. rc.3: NOT planned (Kosta 12-05 "Don't rc3 already"). Release steps (rc.3, R4, v1.0.0) wait for Kosta to call them.
-7. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
+## Next (Kosta 12-02 "continue implementation until v1.0.0")
+1. Gantry #323: Kosta picks A/B (or asks changes) -> finish and merge.
+2. Slice 10: docs + acceptance (README/composition media, lessons and E3 text on the Perform page, ACCEPTANCE-V1.md items: groups, pads, pad modes, mapping view, migration). NO rc.3 tag.
+3. Other 8 piece presets as club/full pieces on the Gantry recipe, one per PR, after Kosta accepts Gantry.
+4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures); "#n" ids in other lessons.
+5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
 
 ## Waiting on owner
-- rc.3 / release: Kosta calls it; do not propose it unprompted.
-- (none open; next: cue-groups slices continue)
-- Check icons on his Unity desktop (reinstalled 12-02 with #305; log out/in for search). If still missing: WM_CLASS option A slice.
-- Plug in KeyLab Essential mk3 (User 1) to confirm #288 map, and #314 pad checklist. KeyLab away until Mon 12-07 evening: do not ask before then.
-- R4 acceptance; WA Windows pass.
+- Gantry: "gantry a" / "gantry b" / changes (clips sent 12-06 evening).
+- rc.3 / release: Kosta calls it; do not propose it.
+- Icons on Unity desktop (log out/in); KeyLab checks (#288 map, #314 pads, #335 E1-E8) not before Mon 12-07 evening; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
 - 12-06 Gantry slice 9 render (f949d17a, coord1205/gantry9/gantry-song.mp3): "the song is shit, unmusical in its composition ... you are definitely capable of making this better and polishing it". Kosta will eventually record his own; the factory piece must still be musically good. #323 does not merge until a composition pass is accepted by ear (2 variants as clips). Direction: a ~3-4 min club track (length flexible) with structure intro, build, break, drop, peak, resolution; lean into Gantry's club purpose. The ~2:46 Peak was only a sound he liked, not the centerpiece.
