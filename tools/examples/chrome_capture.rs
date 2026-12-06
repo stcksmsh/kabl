@@ -13,6 +13,8 @@
 //! `KABL_CAPTURE_CUES=N` adds cues until each cues module has N.
 //! `KABL_CAPTURE_GROUPS=1` adds two part groups with picks; on Perform one group cue plays and
 //! one waits for the bar. `KABL_CAPTURE_HOVER_CUE=N` holds the pointer over cue N's pad.
+//! In `cues-editor` it gives the scene's cues Drums and Stab groups with a section open;
+//! `=conflict` adds a conflict and a refused pick, `=include` a new group's first-cue prompt.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::RgbaImage;
@@ -610,8 +612,9 @@ impl App {
                 ids.sort();
                 ids
             };
-            let (ids, seqs, mac) = (kind("cues"), kind("seq"), kind("macro")[0]);
+            let (ids, seqs, macs) = (kind("cues"), kind("seq"), kind("macro"));
             for id in ids {
+                let mac = macs[0];
                 let sections: Vec<usize> = cues::cues(self.editor.state(), id)
                     .iter()
                     .map(|c| c.n)
@@ -1711,6 +1714,63 @@ impl App {
                     kabl_ui::cues::set_target(&mut self.editor, cues, k + 1, s, b);
                 }
             }
+            // With KABL_CAPTURE_GROUPS: Drums (the Drums sequencer's patterns) and Stab (macro
+            // moves) lanes, each section picking from them. `conflict`: Intro sets Drums too and
+            // Break holds 16 macro targets; `include`: a new, empty Keys group.
+            if let Ok(mode) = std::env::var("KABL_CAPTURE_GROUPS") {
+                use kabl_ui::cues as c;
+                let e = &mut self.editor;
+                // Stab moves macros: a macro module below the view.
+                let mac = e.add_module("macro", at(724.0, 1700.0));
+                for n in 1..=4 {
+                    if mode != "conflict" || n != 1 {
+                        c::set_target(e, cues, n, drums, None);
+                    }
+                }
+                let (g1, g2) = (
+                    c::add_group(e, cues).unwrap(),
+                    c::add_group(e, cues).unwrap(),
+                );
+                c::rename_group(e, cues, g1, "Drums");
+                c::rename_group(e, cues, g2, "Stab");
+                let mut d = Vec::new();
+                for (b, name) in ["Four", "Hats off", "Broken", "Full"]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let n = c::add_to(e, cues, g1, &[(drums, b)], &[]).unwrap();
+                    c::rename(e, cues, n, name);
+                    d.push(n);
+                }
+                let mut s = Vec::new();
+                for (k, name) in ["Low", "Rise", "Squeal", "Ring"].into_iter().enumerate() {
+                    let v = 0.25 * (k + 1) as f32;
+                    let n = c::add_to(e, cues, g2, &[], &[(mac, k as u8, v)]).unwrap();
+                    c::rename(e, cues, n, name);
+                    s.push(n);
+                }
+                for (section, (dp, sp)) in [
+                    (1, (0, Some(0))),
+                    (2, (1, Some(1))),
+                    (3, (2, Some(2))),
+                    (4, (3, None)),
+                ] {
+                    c::set_pick(e, cues, section, g1, Some(d[dp]));
+                    c::set_pick(e, cues, section, g2, sp.map(|k| s[k]));
+                }
+                if mode == "conflict" {
+                    for y in [2000.0, 2300.0] {
+                        let m = e.add_module("macro", at(24.0, y));
+                        for k in 0..8 {
+                            c::set_macro(e, cues, 4, m, k, Some(0.5));
+                        }
+                    }
+                }
+                if mode == "include" {
+                    let g3 = c::add_group(e, cues).unwrap();
+                    c::rename_group(e, cues, g3, "Keys");
+                }
+            }
             ui.selected_module = (j.scene == "cues-editor").then_some(cues);
             ui.selected_route = None;
             // Drop plays; Break is queued (Drums waits for D, Lead for B; Bass keeps B).
@@ -1926,6 +1986,60 @@ impl eframe::App for App {
         if self.f == 6 && self.jobs[self.i].scene == "cues-face" {
             self.ui.zoom = 1.0;
             self.ui.pan = egui::vec2(-700.0, -560.0);
+        }
+        // The cue groups editor: Intro open (Break, with its Stab picks open, for `conflict`), or
+        // the Keys group's first cue asking which sequencers to include, Lead ticked.
+        let groups_mode = std::env::var("KABL_CAPTURE_GROUPS").unwrap_or_default();
+        if self.jobs[self.i].scene == "cues-editor" && !groups_mode.is_empty() {
+            let cues = self.ui.selected_module.expect("the cues editor's module");
+            if self.f == 6 && groups_mode == "include" {
+                let banks = format!(
+                    "{}{}",
+                    kabl_ui::perform::PIN_PREFIX,
+                    kabl_ui::perform::BANKS
+                );
+                let state = self.editor.state();
+                let lead = state
+                    .modules
+                    .keys()
+                    .copied()
+                    .find(|&s| state.label(s, &banks) == Some("Lead"))
+                    .expect("the Lead sequencer");
+                ctx.data_mut(|d| {
+                    d.insert_temp(
+                        egui::Id::new(("cue-include", cues)),
+                        Some((3usize, vec![lead])),
+                    )
+                });
+            } else if self.f == 6 {
+                let open: Option<usize> = Some(if groups_mode == "conflict" { 4 } else { 1 });
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(("cue-open", cues)), open));
+            }
+            // The previous theme's job left the dropdown open: a click would close it.
+            if self.f == 6 {
+                egui::Popup::close_all(&ctx);
+            }
+            if matches!(self.f, 8 | 9) && groups_mode == "conflict" {
+                let at = self.ui.hits[&format!("cue-pick:{cues}.4.2")].center();
+                self.inject.push(egui::Event::PointerMoved(at));
+                self.inject.push(egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed: self.f == 8,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            // The prompt sits under the Keys heading, below the fold.
+            if self.f == 8 && groups_mode == "include" {
+                let at = self.ui.hits[&format!("cue-group-add:{cues}")].center();
+                self.inject.push(egui::Event::PointerMoved(at));
+                self.inject.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -2000.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
         }
         // The Filter movement lesson, started the way its card starts it: its first step with
         // the Cutoff knob ringed, or (learn-done) its end page.
@@ -2460,6 +2574,8 @@ impl eframe::App for App {
             || self.jobs[self.i].scene.starts_with("design-page")
             || self.jobs[self.i].scene.starts_with("settings")
             || self.jobs[self.i].scene.starts_with("learn-")
+            || (self.jobs[self.i].scene == "cues-editor"
+                && std::env::var("KABL_CAPTURE_GROUPS").is_ok_and(|m| m == "conflict"))
         {
             30
         } else {

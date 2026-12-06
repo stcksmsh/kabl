@@ -16,6 +16,9 @@
 //! launches along with it. The section's launch carries the union of its own and its picks'
 //! targets, the section's value winning where both set one, on the section's clock, timing and
 //! morph. A pick naming no cue of group G, or a pick key on a cue outside group 0, is ignored.
+//!
+//! Ownership is derived: a sequencer, drum grid or macro belongs to group G when a cue in G
+//! sets it (`owned`); two groups setting one target is a warning in the editor, not an error.
 
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::morph::{MacroTarget, MAX_MACRO_TARGETS};
@@ -226,9 +229,157 @@ pub fn rename_group(editor: &mut PatchEditor, id: ModuleId, g: usize, text: &str
     editor.set_label(id, &group_label_key(g), Some(text));
 }
 
-/// Puts cue `n` in group `g` (0 = Sections).
+/// Puts cue `n` in group `g` (0 = Sections). Picks of `n` in the group it leaves, and its own
+/// picks when it stops being a section, go in the same undo step.
 pub fn set_group(editor: &mut PatchEditor, id: ModuleId, n: usize, g: usize) {
-    editor.edit(vec![set(id, key(n, "group"), (g != 0).then_some(g as f32))]);
+    let Some(m) = editor.state().modules.get(&id) else {
+        return;
+    };
+    let old = group_of(editor.state(), id, n);
+    let mut ops = vec![set(id, key(n, "group"), (g != 0).then_some(g as f32))];
+    if old != g {
+        for s in 1..=CUES {
+            let k = pick_key(s, old);
+            if old != 0 && m.params.get(&k).is_some_and(|v| v.round() as usize == n) {
+                ops.push(set(id, k, None));
+            }
+        }
+        if old == 0 {
+            ops.extend(
+                (1..=GROUPS)
+                    .map(|pg| pick_key(n, pg))
+                    .filter(|k| m.params.contains_key(k))
+                    .map(|k| set(id, k, None)),
+            );
+        }
+    }
+    editor.edit(ops);
+}
+
+/// Something a cue sets: a sequencer's or drum grid's bank, or one macro output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Target {
+    Seq(ModuleId),
+    Macro(ModuleId, u8),
+}
+
+fn targets_of(c: &Cue) -> impl Iterator<Item = Target> + '_ {
+    c.targets
+        .iter()
+        .map(|&(s, _)| Target::Seq(s))
+        .chain(c.macros.iter().map(|&(m, k, _)| Target::Macro(m, k)))
+}
+
+/// The targets group `g` owns: those a cue in it sets, in order.
+pub fn owned(state: &PatchState, id: ModuleId, g: usize) -> Vec<Target> {
+    let set: std::collections::BTreeSet<Target> = cues(state, id)
+        .iter()
+        .filter(|c| group_of(state, id, c.n) == g)
+        .flat_map(targets_of)
+        .collect();
+    set.into_iter().collect()
+}
+
+/// Every target cues of two or more groups set, with those groups in order: the editor warns
+/// about each, since a section's value wins over its pick's and a group's pads no longer tell
+/// what that target plays.
+pub fn conflicts(state: &PatchState, id: ModuleId) -> Vec<(Target, Vec<usize>)> {
+    let mut by: std::collections::BTreeMap<Target, Vec<usize>> = Default::default();
+    for c in cues(state, id) {
+        let g = group_of(state, id, c.n);
+        for t in targets_of(&c) {
+            let groups = by.entry(t).or_default();
+            if !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+    }
+    by.into_iter()
+        .filter(|(_, gs)| gs.len() > 1)
+        .map(|(t, mut gs)| {
+            gs.sort_unstable();
+            (t, gs)
+        })
+        .collect()
+}
+
+/// How many sequencers and macros section `n`'s launch sets, its picks' included: `(seq, macro)`.
+pub fn launch_counts(state: &PatchState, id: ModuleId, n: usize) -> (usize, usize) {
+    merged(state, id, n).map_or((0, 0), |(c, _)| (c.targets.len(), c.macros.len()))
+}
+
+/// A macro output and the value a cue sets it to: `(module, output, value)`.
+pub type MacroValue = (ModuleId, u8, f32);
+
+/// What "Add cue from what plays" stores in a new cue of group `g`: in Sections, the bank every
+/// sequencer plays now (as `add`); in a part group, its owned targets at their bank or value now,
+/// playing or not. Both empty for a part group that owns nothing yet.
+pub fn from_what_plays(
+    state: &PatchState,
+    id: ModuleId,
+    g: usize,
+    playing: &dyn Fn(ModuleId) -> usize,
+    now: &dyn Fn(ModuleId, u8) -> f32,
+) -> (Vec<(ModuleId, usize)>, Vec<MacroValue>) {
+    if g == 0 {
+        let banks = state
+            .modules
+            .iter()
+            .filter(|(_, m)| m.kind == "seq")
+            .map(|(&s, _)| (s, playing(s)))
+            .collect();
+        return (banks, Vec::new());
+    }
+    let (mut banks, mut macros) = (Vec::new(), Vec::new());
+    for t in owned(state, id, g) {
+        match t {
+            Target::Seq(s) => banks.push((s, playing(s))),
+            Target::Macro(m, k) => macros.push((m, k, now(m, k))),
+        }
+    }
+    (banks, macros)
+}
+
+/// Adds the first free cue to group `g` (0 = Sections), named, on the first clock, setting exactly
+/// `banks` and `macros`. One undo step. `None` when all `CUES` exist, part group `g` does not
+/// exist, or its cue would set nothing.
+pub fn add_to(
+    editor: &mut PatchEditor,
+    id: ModuleId,
+    g: usize,
+    banks: &[(ModuleId, usize)],
+    macros: &[MacroValue],
+) -> Option<usize> {
+    let state = editor.state();
+    let m = state.modules.get(&id)?;
+    if g != 0 && (!m.params.contains_key(&group_on(g)) || banks.is_empty() && macros.is_empty()) {
+        return None;
+    }
+    let n = (1..=CUES).find(|&n| !m.params.contains_key(&key(n, "on")))?;
+    let mut ops = vec![set(id, key(n, "on"), Some(1.0))];
+    if let Some((&clock, _)) = state.modules.iter().find(|(_, m)| m.kind == "clock") {
+        ops.push(set(id, key(n, "clock"), Some(clock as f32)));
+    }
+    if g != 0 {
+        ops.push(set(id, key(n, "group"), Some(g as f32)));
+    }
+    for &(s, b) in banks {
+        ops.push(set(id, key(n, &format!("seq.{s}")), Some(b as f32)));
+    }
+    for &(module, k, v) in macros {
+        ops.push(set(
+            id,
+            key(n, &format!("macro.{module}.{k}")),
+            Some(v.clamp(0.0, 1.0)),
+        ));
+    }
+    ops.push(Op::SetLabel {
+        id,
+        key: label_key(n),
+        text: Some(format!("Cue {n}")),
+    });
+    editor.edit(ops);
+    Some(n)
 }
 
 /// Removes part group `g` (its flag and name) and moves every cue in it to Sections. One undo
