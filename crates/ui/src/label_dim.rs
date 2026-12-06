@@ -10,7 +10,7 @@ use egui::{Color32, Pos2, Rect};
 
 /// Opacity of a cable over the middle of a text rect. Low, so text still reads where a dense
 /// patch stacks many cables over one label (Lichen); the cable stays traceable as a faint line.
-pub const MIN: f32 = 0.12;
+pub const MIN: f32 = 0.24;
 /// Width of the soft edge around a text rect, in px.
 pub const FEATHER: f32 = 4.0;
 /// Opacity steps between `MIN` and 1 (a polyline piece is one step).

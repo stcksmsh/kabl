@@ -38,7 +38,7 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
         || p.modules.values().any(|m| {
             !m.pos.x.is_finite()
                 || !m.pos.y.is_finite()
-                || m.params.len() > 256
+                || m.params.len() > kabl_core::MAX_MODULE_PARAMS
                 || m.params
                     .iter()
                     .any(|(k, v)| k.len() > 128 || !v.is_finite())

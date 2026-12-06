@@ -258,8 +258,7 @@ pub fn lit(view: &UiState, state: &PatchState, id: CompositeId, p: &Placement) -
     match action.split_once('.') {
         Some(("cue", n)) => {
             let all = crate::cues::cues(state, leaf);
-            let standing =
-                crate::cues::standing_all(&all, &bank_of, view.last_cue.get(&leaf).copied());
+            let standing = crate::cues::standing_all(state, leaf, &all, &bank_of, view);
             n.parse::<usize>()
                 .ok()
                 .and_then(|n| all.iter().position(|c| c.n == n))

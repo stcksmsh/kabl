@@ -29,8 +29,8 @@ pub(crate) struct MidiSink {
     pub(crate) ctx: Option<egui::Context>,
     /// The control thread (`pump`), woken for each CC.
     pub(crate) pump: Option<std::thread::Thread>,
-    /// The controller's pads while they launch cues (`perform::cue_pads`).
-    pub(crate) pads: Option<&'static kabl_ui::knob_maps::Pads>,
+    /// The controller's pads while the patch has cues (`perform::cue_pads`).
+    pub(crate) pads: Option<kabl_ui::perform::CuePads>,
     /// Note-ons learned to buttons (`perform::NoteButtons`).
     pub(crate) buttons: kabl_ui::perform::NoteButtons,
     /// Pad taps and button notes with their arrival time, for the control thread.
@@ -40,7 +40,7 @@ pub(crate) struct MidiSink {
 /// A note-on that presses something instead of playing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Tap {
-    /// A built-in cue pad: its cue, from 1.
+    /// A built-in cue pad: bank A 1..8, bank B 9..16 (`perform::pad_cue`).
     Pad(usize),
     /// A note learned to a button, or one a button learns: `(channel, note)`.
     Note(u8, u8),
@@ -65,7 +65,7 @@ pub(crate) fn unpack_keys(v: u64) -> (u64, u64) {
 /// audio thread with its arrival time; any other CC, and CC 1 as well, to the UI.
 pub(crate) fn on_message(s: &mut MidiSink, data: &[u8]) {
     // A button's or cue pad's note-on presses it instead of playing. Its note-off still goes
-    // on: it ends nothing, or the note a pad started before its pads launched cues.
+    // on: it ends nothing, or the note a pad started before its bank launched cues.
     let tap = (s.buttons.take(data).map(|(ch, n)| Tap::Note(ch, n)))
         .or_else(|| s.pads.and_then(|p| p.cue(data)).map(Tap::Pad));
     if let Some(tap) = tap {

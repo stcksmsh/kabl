@@ -28,7 +28,7 @@ pub const PIN_PREFIX: &str = "pin.";
 pub const CC_PREFIX: &str = "cc.";
 /// MIDI button mapping of a runtime action: `btn.<action>` = channel × 128 + CC, or for a note
 /// `NOTE_BUTTON` + channel × 128 + note, on the module the action belongs to (`bank.<0..3>` on a
-/// sequencer, `cue.<1..8>` and `cancel` on a cues module, `run` and `restart` on a clock).
+/// sequencer, `cue.<1..32>` and `cancel` on a cues module, `run` and `restart` on a clock).
 pub const BTN_PREFIX: &str = "btn.";
 /// Where note codes of `btn.<action>` start: past every CC code, so builds that only know CC
 /// buttons read a note button as no mapping.
@@ -656,7 +656,7 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
             .map_err(|_| "bad action".to_string())
             .and_then(|n| {
                 crate::cues::launch(&mut ui_state.launches, state, id, n)?;
-                ui_state.last_cue.insert(id, n);
+                crate::cues::launched(ui_state, state, id, n);
                 Ok(())
             }),
         _ => {
@@ -683,7 +683,7 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
 pub const DOUBLE_TAP_S: f64 = 0.3;
 
 /// Lowest id wins when a patch has several, as with macros.
-fn first_cues(state: &PatchState) -> Option<ModuleId> {
+pub(crate) fn first_cues(state: &PatchState) -> Option<ModuleId> {
     state
         .modules
         .iter()
@@ -691,28 +691,84 @@ fn first_cues(state: &PatchState) -> Option<ModuleId> {
         .map(|(&id, _)| id)
 }
 
-/// The controller's pads on `port` when they launch cues: the patch has cues and the
-/// controller's pads are known. Their notes then do not play the patch.
-pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<&'static knob_maps::Pads> {
-    first_cues(state)?;
-    port.and_then(knob_maps::pads)
+/// The controller's pads on `port` while the patch has cues and the controller's pads are
+/// known, with which banks launch cues (`cues::pads_launch`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CuePads {
+    pub pads: &'static knob_maps::Pads,
+    /// Bank A, bank B: launches cues, else plays notes.
+    pub launch: [bool; 2],
+}
+
+impl CuePads {
+    /// The pad (1..16) a note-on of a bank that launches cues presses; that note does not play
+    /// the patch. Anything else, note-offs included, plays.
+    pub fn cue(&self, data: &[u8]) -> Option<usize> {
+        self.pads.cue(data).filter(|&p| self.launch[(p - 1) / 8])
+    }
+}
+
+pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<CuePads> {
+    let id = first_cues(state)?;
+    Some(CuePads {
+        pads: port.and_then(knob_maps::pads)?,
+        launch: [0, 1].map(|b| crate::cues::pads_launch(state, id, b)),
+    })
 }
 
 /// The last plain cue launch from a pad or note: (cues module, cue, time).
 pub type LastTap = Option<(ModuleId, usize, f64)>;
 
-/// Pad `n` launches cue `n` of the patch's first `cues` module as a click does; the same pad
-/// again within `DOUBLE_TAP_S` (`last`) jumps as a double-click does. A pad with no cue does
-/// nothing. `now` in seconds on one steady clock.
+/// The cue pad `pad` (`knob_maps::Pads::cue`: bank A 1..8, bank B 9..16) launches on cues
+/// module `id`. With no part groups, bank A pad n is cue n and bank B launches nothing. With
+/// part groups, bank A pad n is the n-th section and bank B plays the groups' lanes (each in
+/// cue order, groups in order whatever their numbers): with one or two groups the top row is
+/// group 1's cues 1-4 and the bottom row group 2's, with three or four each column is a group,
+/// its cue 1 on top and 2 below. `None` where no cue is at that place, or the pad's bank
+/// plays notes.
+pub fn pad_cue(state: &PatchState, id: ModuleId, pad: usize) -> Option<usize> {
+    if !(1..=16).contains(&pad) || !crate::cues::pads_launch(state, id, (pad - 1) / 8) {
+        return None;
+    }
+    let groups = crate::cues::groups(state, id);
+    if groups.is_empty() {
+        return (1..=8).contains(&pad).then_some(pad);
+    }
+    let (g, place) = match pad {
+        1..=8 => (0, pad - 1),
+        9..=16 => {
+            let (row, col) = ((pad - 9) / 4, (pad - 9) % 4);
+            let (group, place) = if groups.len() <= 2 {
+                (row, col)
+            } else {
+                (col, row)
+            };
+            (groups.get(group)?.g, place)
+        }
+        _ => return None,
+    };
+    crate::cues::cues(state, id)
+        .into_iter()
+        .filter(|c| crate::cues::group_of(state, id, c.n) == g)
+        .nth(place)
+        .map(|c| c.n)
+}
+
+/// Pad `pad` launches its cue (`pad_cue`) on the patch's first `cues` module as a click does;
+/// the same cue again within `DOUBLE_TAP_S` (`last`) jumps as a double-click does. A pad with
+/// no cue does nothing. `now` in seconds on one steady clock.
 pub fn tap_cue(
     editor: &PatchEditor,
     ui_state: &mut UiState,
     last: &mut LastTap,
-    n: usize,
+    pad: usize,
     now: f64,
 ) {
-    if let Some(id) = first_cues(editor.state()) {
-        tap(editor, ui_state, last, id, n, now);
+    let state = editor.state();
+    if let Some(id) = first_cues(state) {
+        if let Some(n) = pad_cue(state, id, pad) {
+            tap(editor, ui_state, last, id, n, now);
+        }
     }
 }
 
@@ -738,9 +794,7 @@ fn tap(
         crate::cues::launch
     };
     match launch(&mut ui_state.launches, state, id, n) {
-        Ok(()) => {
-            ui_state.last_cue.insert(id, n);
-        }
+        Ok(()) => crate::cues::launched(ui_state, state, id, n),
         Err(e) => ui_state.last_message = Some(e),
     }
 }
@@ -819,6 +873,74 @@ impl NoteButtons {
 pub fn button_text(state: &PatchState, id: ModuleId, action: &str) -> Option<String> {
     let m = button_mapping(state, id, action)?;
     Some(format!("MIDI button {}", m.text()))
+}
+
+/// The mapping view's label of a learned CC or note: `CC 74`, `Note 36`.
+fn binding_text(b: Button) -> String {
+    match b {
+        Button::Cc(_, cc) => format!("CC {cc}"),
+        Button::Note(_, n) => format!("Note {n}"),
+    }
+}
+
+/// What drives param `param` of module `id`, for the mapping view: its learned CC, else the
+/// macro knob that drives it (`E1`.. of a built-in map, the CC of a knob profile). A knob
+/// whose CC the patch uses elsewhere drives nothing, so it is not shown.
+pub fn param_binding(
+    state: &PatchState,
+    ui_state: &UiState,
+    id: ModuleId,
+    param: &str,
+) -> Option<String> {
+    if let Some((ch, cc)) = mapping(state, id, param) {
+        return Some(binding_text(Button::Cc(ch, cc)));
+    }
+    let knobs = knobs(&ui_state.knob_profiles, ui_state.midi_input.as_deref())?;
+    let (_, p, ch, cc) = profile_macros(state, ui_state)
+        .into_iter()
+        .find(|&(pid, p, ..)| pid == id && p.name == param)?;
+    let drives = |ch: u32| {
+        profile_target(state, ui_state, ch as u8, cc as u8)
+            .is_some_and(|(pid, pp)| pid == id && pp.name == p.name)
+    };
+    if !ch.map_or_else(|| (0..16).all(drives), drives) {
+        return None;
+    }
+    Some(match knobs {
+        Knobs::BuiltIn(_) => {
+            let i = MACRO_INFO.params.iter().position(|m| m.name == p.name)?;
+            format!("E{}", i + 1)
+        }
+        Knobs::Profile(_) => format!("CC {cc}"),
+    })
+}
+
+/// The learned button of `action` on module `id`, for the mapping view.
+pub fn button_binding(state: &PatchState, id: ModuleId, action: &str) -> Option<String> {
+    button_mapping(state, id, action).map(binding_text)
+}
+
+/// What launches cue `n` of cues module `id`, for the mapping view: its learned button, else
+/// the controller pad (`A1`..`A8`, `B1`..`B8`) whose note no button has taken.
+pub fn cue_binding(
+    state: &PatchState,
+    ui_state: &UiState,
+    id: ModuleId,
+    n: usize,
+) -> Option<String> {
+    if let Some(b) = button_binding(state, id, &format!("cue.{n}")) {
+        return Some(b);
+    }
+    let pads = cue_pads(state, ui_state.midi_input.as_deref())?.pads;
+    if first_cues(state) != Some(id) {
+        return None;
+    }
+    (1..=16)
+        .find(|&pad| {
+            pad_cue(state, id, pad) == Some(n)
+                && mapped_buttons(state, Button::Note(pads.channel, pads.notes[pad - 1])).is_empty()
+        })
+        .map(|pad| format!("{}{}", if pad <= 8 { 'A' } else { 'B' }, (pad - 1) % 8 + 1))
 }
 
 pub fn unlearn(editor: &mut PatchEditor, id: ModuleId, param: &str) {

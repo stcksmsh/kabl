@@ -181,7 +181,7 @@ pub fn validate_patch_in(
     }
     for m in p.modules.values() {
         if m.kind.len() > MAX_TARGET_KIND
-            || m.params.len() > 256
+            || m.params.len() > kabl_core::MAX_MODULE_PARAMS
             || !m.pos.x.is_finite()
             || !m.pos.y.is_finite()
             || m.params
@@ -290,6 +290,25 @@ mod table_tests {
             s.patch.tables.insert(slot, huge.clone());
         }
         assert!(s.validate().is_err());
+    }
+
+    #[test]
+    fn a_module_may_store_up_to_1536_params() {
+        assert_eq!(kabl_core::MAX_MODULE_PARAMS, 1536);
+        let with = |count: usize| {
+            let mut s = state(5);
+            s.patch.modules.insert(
+                900,
+                kabl_core::ModuleState {
+                    kind: "cues".into(),
+                    pos: Default::default(),
+                    params: (0..count).map(|i| (format!("cue1.p{i}"), 1.0)).collect(),
+                },
+            );
+            SoundState::decode(&serde_json::to_vec(&s).unwrap())
+        };
+        with(1536).unwrap();
+        assert_eq!(with(1537).unwrap_err(), "Invalid module data");
     }
 }
 

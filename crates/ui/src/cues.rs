@@ -7,18 +7,34 @@
 //! A cue can also move macros: `cue<N>.macro.<id>.<k>` (macro module `id`, output `k` = 0..7)
 //! holds the value that macro heads to, absent = left where it is, and `cue<N>.morph` the
 //! morph length in beats (absent or 0 = jump). The engine moves them (`kabl_engine::morph`).
+//!
+//! Groups: `group<G>.on` (G = 1..=4) makes part group G exist, named by label `group<G>`.
+//! `cue<N>.group` puts cue N in group G; absent, or naming a group that does not exist, means
+//! group 0 (Sections, which always exists). A key naming a missing group is kept, not dropped.
+//!
+//! Picks: `cue<N>.pick.<G>` on a section (a cue in group 0) names the cue of part group G it
+//! launches along with it. The section's launch carries the union of its own and its picks'
+//! targets, the section's value winning where both set one, on the section's clock, timing and
+//! morph. A pick naming no cue of group G, or a pick key on a cue outside group 0, is ignored.
+//!
+//! Ownership is derived: a sequencer, drum grid or macro belongs to group G when a cue in G
+//! sets it (`owned`); two groups setting one target is a warning in the editor, not an error.
+//!
+//! Pad banks: `pads.a` and `pads.b` say what a controller's pad bank A or B does with this
+//! patch: 0 = launch cues, 1 = play notes. Absent, bank A launches cues and bank B does when
+//! the module has part groups (`pads_launch`).
 
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::morph::{MacroTarget, MAX_MACRO_TARGETS};
-use kabl_engine::patch_engine::{Command, Launch, Timing, MAX_TARGETS};
+use kabl_engine::patch_engine::{Command, Launch, Timing, BAR_TICKS, MAX_TARGETS};
 use kabl_modules::builtins::CUES;
 
 use crate::banks::TIMINGS;
-use crate::PatchEditor;
+use crate::{PatchEditor, UiState};
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Cue {
-    /// 1..=8.
+    /// 1..=CUES.
     pub n: usize,
     pub name: String,
     pub clock: Option<ModuleId>,
@@ -31,6 +47,26 @@ pub struct Cue {
     /// `DEFAULT_MORPH_BEATS`.
     pub morph_beats: f32,
 }
+
+/// A part group (1..=GROUPS) that exists on a cues module.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Group {
+    pub g: usize,
+    pub name: String,
+}
+
+/// The cue last launched in a group (runtime, never saved): the one its pads show playing once
+/// its clock reaches `at`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Active {
+    pub n: usize,
+    pub clock: ModuleId,
+    /// Clock position (16ths since its restart) the launch lands on; `None` = landed at once.
+    pub at: Option<f64>,
+}
+
+/// Most part groups a cues module holds, besides Sections (group 0).
+pub const GROUPS: usize = 4;
 
 /// Pulses (16ths) in a beat.
 pub const PULSES_PER_BEAT: f32 = 4.0;
@@ -63,6 +99,18 @@ fn key(n: usize, rest: &str) -> String {
 
 pub fn label_key(n: usize) -> String {
     format!("cue{n}")
+}
+
+fn group_on(g: usize) -> String {
+    format!("group{g}.on")
+}
+
+pub fn group_label_key(g: usize) -> String {
+    format!("group{g}")
+}
+
+fn pick_key(n: usize, g: usize) -> String {
+    key(n, &format!("pick.{g}"))
 }
 
 fn set(id: ModuleId, param: String, value: Option<f32>) -> Op {
@@ -131,8 +179,323 @@ pub fn cues(state: &PatchState, id: ModuleId) -> Vec<Cue> {
         .collect()
 }
 
+/// The group of cue `n` on cues module `id`: 0 (Sections) unless `cue<N>.group` names a part
+/// group that exists.
+pub fn group_of(state: &PatchState, id: ModuleId, n: usize) -> usize {
+    let Some(m) = state.modules.get(&id) else {
+        return 0;
+    };
+    m.params
+        .get(&key(n, "group"))
+        .map(|&v| v.round() as usize)
+        .filter(|&g| (1..=GROUPS).contains(&g) && m.params.contains_key(&group_on(g)))
+        .unwrap_or(0)
+}
+
+/// The part groups that exist on cues module `id`, in order.
+pub fn groups(state: &PatchState, id: ModuleId) -> Vec<Group> {
+    let Some(m) = state.modules.get(&id) else {
+        return Vec::new();
+    };
+    (1..=GROUPS)
+        .filter(|&g| m.params.contains_key(&group_on(g)))
+        .map(|g| Group {
+            g,
+            name: state
+                .label(id, &group_label_key(g))
+                .map_or_else(|| format!("Group {g}"), str::to_string),
+        })
+        .collect()
+}
+
+/// Controller pad banks: A, then B.
+pub const PAD_BANKS: [&str; 2] = ["A", "B"];
+
+fn pads_key(bank: usize) -> String {
+    format!("pads.{}", PAD_BANKS[bank].to_ascii_lowercase())
+}
+
+/// Whether pad bank `bank` (0 = A, 1 = B) launches cues on cues module `id`, rather than
+/// playing notes: as stored, else bank A does and bank B does when part groups exist.
+pub fn pads_launch(state: &PatchState, id: ModuleId, bank: usize) -> bool {
+    let Some(m) = state.modules.get(&id) else {
+        return false;
+    };
+    match m.params.get(&pads_key(bank)) {
+        Some(&v) => v < 0.5,
+        None => bank == 0 || !groups(state, id).is_empty(),
+    }
+}
+
+/// Stores what pad bank `bank` does with this patch: launch cues, or play notes. One undo step.
+pub fn set_pads_launch(editor: &mut PatchEditor, id: ModuleId, bank: usize, launch: bool) {
+    let v = if launch { 0.0 } else { 1.0 };
+    editor.edit(vec![set(id, pads_key(bank), Some(v))]);
+}
+
+/// Adds the first free part group, named. One undo step. `None` when all exist.
+pub fn add_group(editor: &mut PatchEditor, id: ModuleId) -> Option<usize> {
+    let m = editor.state().modules.get(&id)?;
+    let g = (1..=GROUPS).find(|&g| !m.params.contains_key(&group_on(g)))?;
+    editor.edit(vec![
+        set(id, group_on(g), Some(1.0)),
+        Op::SetLabel {
+            id,
+            key: group_label_key(g),
+            text: Some(format!("Group {g}")),
+        },
+    ]);
+    Some(g)
+}
+
+pub fn rename_group(editor: &mut PatchEditor, id: ModuleId, g: usize, text: &str) {
+    let text = text.trim();
+    let text = if text.is_empty() {
+        format!("Group {g}")
+    } else {
+        text.to_string()
+    };
+    editor.set_label(id, &group_label_key(g), Some(text));
+}
+
+/// Puts cue `n` in group `g` (0 = Sections). Picks of `n` in the group it leaves, and its own
+/// picks when it stops being a section, go in the same undo step.
+pub fn set_group(editor: &mut PatchEditor, id: ModuleId, n: usize, g: usize) {
+    let Some(m) = editor.state().modules.get(&id) else {
+        return;
+    };
+    let old = group_of(editor.state(), id, n);
+    let mut ops = vec![set(id, key(n, "group"), (g != 0).then_some(g as f32))];
+    if old != g {
+        for s in 1..=CUES {
+            let k = pick_key(s, old);
+            if old != 0 && m.params.get(&k).is_some_and(|v| v.round() as usize == n) {
+                ops.push(set(id, k, None));
+            }
+        }
+        if old == 0 {
+            ops.extend(
+                (1..=GROUPS)
+                    .map(|pg| pick_key(n, pg))
+                    .filter(|k| m.params.contains_key(k))
+                    .map(|k| set(id, k, None)),
+            );
+        }
+    }
+    editor.edit(ops);
+}
+
+/// Something a cue sets: a sequencer's or drum grid's bank, or one macro output.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum Target {
+    Seq(ModuleId),
+    Macro(ModuleId, u8),
+}
+
+fn targets_of(c: &Cue) -> impl Iterator<Item = Target> + '_ {
+    c.targets
+        .iter()
+        .map(|&(s, _)| Target::Seq(s))
+        .chain(c.macros.iter().map(|&(m, k, _)| Target::Macro(m, k)))
+}
+
+/// The targets group `g` owns: those a cue in it sets, in order.
+pub fn owned(state: &PatchState, id: ModuleId, g: usize) -> Vec<Target> {
+    let set: std::collections::BTreeSet<Target> = cues(state, id)
+        .iter()
+        .filter(|c| group_of(state, id, c.n) == g)
+        .flat_map(targets_of)
+        .collect();
+    set.into_iter().collect()
+}
+
+/// Every target cues of two or more groups set, with those groups in order: the editor warns
+/// about each, since a section's value wins over its pick's and a group's pads no longer tell
+/// what that target plays.
+pub fn conflicts(state: &PatchState, id: ModuleId) -> Vec<(Target, Vec<usize>)> {
+    let mut by: std::collections::BTreeMap<Target, Vec<usize>> = Default::default();
+    for c in cues(state, id) {
+        let g = group_of(state, id, c.n);
+        for t in targets_of(&c) {
+            let groups = by.entry(t).or_default();
+            if !groups.contains(&g) {
+                groups.push(g);
+            }
+        }
+    }
+    by.into_iter()
+        .filter(|(_, gs)| gs.len() > 1)
+        .map(|(t, mut gs)| {
+            gs.sort_unstable();
+            (t, gs)
+        })
+        .collect()
+}
+
+/// How many sequencers and macros section `n`'s launch sets, its picks' included: `(seq, macro)`.
+pub fn launch_counts(state: &PatchState, id: ModuleId, n: usize) -> (usize, usize) {
+    merged(state, id, n).map_or((0, 0), |(c, _)| (c.targets.len(), c.macros.len()))
+}
+
+/// Targets the part groups own. In a grouped preset a section's add and capture leave these
+/// to its picks: the section's value would win over every pick of that group.
+fn part_owned(state: &PatchState, id: ModuleId) -> std::collections::BTreeSet<Target> {
+    cues(state, id)
+        .iter()
+        .filter(|c| group_of(state, id, c.n) != 0)
+        .flat_map(targets_of)
+        .collect()
+}
+
+/// A macro output and the value a cue sets it to: `(module, output, value)`.
+pub type MacroValue = (ModuleId, u8, f32);
+
+/// What "Add cue from what plays" stores in a new cue of group `g`: in Sections, the bank every
+/// sequencer no part group owns plays now (as `add`, which a flat preset matches); in a part
+/// group, its owned targets at their bank or value now, playing or not. Both empty for a part
+/// group that owns nothing yet.
+pub fn from_what_plays(
+    state: &PatchState,
+    id: ModuleId,
+    g: usize,
+    playing: &dyn Fn(ModuleId) -> usize,
+    now: &dyn Fn(&PatchState, ModuleId, u8) -> f32,
+) -> (Vec<(ModuleId, usize)>, Vec<MacroValue>) {
+    if g == 0 {
+        let taken = part_owned(state, id);
+        let banks = state
+            .modules
+            .iter()
+            .filter(|(&s, m)| m.kind == "seq" && !taken.contains(&Target::Seq(s)))
+            .map(|(&s, _)| (s, playing(s)))
+            .collect();
+        return (banks, Vec::new());
+    }
+    let (mut banks, mut macros) = (Vec::new(), Vec::new());
+    for t in owned(state, id, g) {
+        match t {
+            Target::Seq(s) => banks.push((s, playing(s))),
+            Target::Macro(m, k) => macros.push((m, k, now(state, m, k))),
+        }
+    }
+    (banks, macros)
+}
+
+/// Sets cue `n` to what plays now. A section takes every sequencer and drum grid no part group
+/// owns; a part-group cue takes only its group's targets, at their bank or value now. One undo
+/// step.
+pub fn capture(
+    editor: &mut PatchEditor,
+    id: ModuleId,
+    n: usize,
+    playing: &dyn Fn(ModuleId) -> usize,
+    now: &dyn Fn(&PatchState, ModuleId, u8) -> f32,
+) {
+    let state = editor.state();
+    let g = group_of(state, id, n);
+    let (banks, macros) = if g == 0 {
+        let taken = part_owned(state, id);
+        let banks: Vec<_> = state
+            .modules
+            .iter()
+            .filter(|(&s, m)| {
+                matches!(m.kind.as_str(), "seq" | "drum.grid") && !taken.contains(&Target::Seq(s))
+            })
+            .map(|(&s, _)| (s, playing(s)))
+            .collect();
+        (banks, Vec::new())
+    } else {
+        from_what_plays(state, id, g, playing, now)
+    };
+    let mut ops: Vec<Op> = banks
+        .iter()
+        .map(|&(s, b)| set(id, key(n, &format!("seq.{s}")), Some(b as f32)))
+        .collect();
+    ops.extend(macros.iter().map(|&(m, k, v)| {
+        set(
+            id,
+            key(n, &format!("macro.{m}.{k}")),
+            Some(v.clamp(0.0, 1.0)),
+        )
+    }));
+    if !ops.is_empty() {
+        editor.edit(ops);
+    }
+}
+
+/// Adds the first free cue to group `g` (0 = Sections), named, on the first clock, setting exactly
+/// `banks` and `macros`. One undo step. `None` when all `CUES` exist, part group `g` does not
+/// exist, or its cue would set nothing.
+pub fn add_to(
+    editor: &mut PatchEditor,
+    id: ModuleId,
+    g: usize,
+    banks: &[(ModuleId, usize)],
+    macros: &[MacroValue],
+) -> Option<usize> {
+    let state = editor.state();
+    let m = state.modules.get(&id)?;
+    if g != 0 && (!m.params.contains_key(&group_on(g)) || banks.is_empty() && macros.is_empty()) {
+        return None;
+    }
+    let n = (1..=CUES).find(|&n| !m.params.contains_key(&key(n, "on")))?;
+    let mut ops = vec![set(id, key(n, "on"), Some(1.0))];
+    if let Some((&clock, _)) = state.modules.iter().find(|(_, m)| m.kind == "clock") {
+        ops.push(set(id, key(n, "clock"), Some(clock as f32)));
+    }
+    if g != 0 {
+        ops.push(set(id, key(n, "group"), Some(g as f32)));
+    }
+    for &(s, b) in banks {
+        ops.push(set(id, key(n, &format!("seq.{s}")), Some(b as f32)));
+    }
+    for &(module, k, v) in macros {
+        ops.push(set(
+            id,
+            key(n, &format!("macro.{module}.{k}")),
+            Some(v.clamp(0.0, 1.0)),
+        ));
+    }
+    ops.push(Op::SetLabel {
+        id,
+        key: label_key(n),
+        text: Some(format!("Cue {n}")),
+    });
+    editor.edit(ops);
+    Some(n)
+}
+
+/// Removes part group `g` (its flag and name) and moves every cue in it to Sections. One undo
+/// step.
+pub fn delete_group(editor: &mut PatchEditor, id: ModuleId, g: usize) {
+    let Some(m) = editor.state().modules.get(&id) else {
+        return;
+    };
+    if !m.params.contains_key(&group_on(g)) {
+        return;
+    }
+    let mut ops: Vec<Op> = (1..=CUES)
+        .map(|n| key(n, "group"))
+        .filter(|k| m.params.get(k).is_some_and(|v| v.round() as usize == g))
+        .map(|k| set(id, k, None))
+        .collect();
+    ops.extend(
+        (1..=CUES)
+            .map(|n| pick_key(n, g))
+            .filter(|k| m.params.contains_key(k))
+            .map(|k| set(id, k, None)),
+    );
+    ops.push(set(id, group_on(g), None));
+    ops.push(Op::SetLabel {
+        id,
+        key: group_label_key(g),
+        text: None,
+    });
+    editor.edit(ops);
+}
+
 /// Adds the first free cue, named, on the first clock, holding what every sequencer plays now
-/// (`playing`: sequencer → bank). One undo step. `None` when all eight exist.
+/// (`playing`: sequencer → bank). One undo step. `None` when all `CUES` exist.
 pub fn add(
     editor: &mut PatchEditor,
     id: ModuleId,
@@ -161,7 +524,7 @@ pub fn add(
     Some(n)
 }
 
-/// Removes cue `n` (params and name). One undo step.
+/// Removes cue `n` (params and name) and every section's pick of it. One undo step.
 pub fn delete(editor: &mut PatchEditor, id: ModuleId, n: usize) {
     let Some(m) = editor.state().modules.get(&id) else {
         return;
@@ -169,9 +532,9 @@ pub fn delete(editor: &mut PatchEditor, id: ModuleId, n: usize) {
     let prefix = format!("cue{n}.");
     let mut ops: Vec<Op> = m
         .params
-        .keys()
-        .filter(|k| k.starts_with(&prefix))
-        .map(|k| set(id, k.clone(), None))
+        .iter()
+        .filter(|(k, &v)| k.starts_with(&prefix) || (is_pick(k) && v.round() as usize == n))
+        .map(|(k, _)| set(id, k.clone(), None))
         .collect();
     ops.push(Op::SetLabel {
         id,
@@ -179,6 +542,101 @@ pub fn delete(editor: &mut PatchEditor, id: ModuleId, n: usize) {
         text: None,
     });
     editor.edit(ops);
+}
+
+fn is_pick(k: &str) -> bool {
+    k.starts_with("cue") && k.contains(".pick.")
+}
+
+/// The cue section `n` launches in part group `g` along with it; `None` = group left alone.
+pub fn set_pick(editor: &mut PatchEditor, id: ModuleId, n: usize, g: usize, cue: Option<usize>) {
+    editor.edit(vec![set(id, pick_key(n, g), cue.map(|c| c as f32))]);
+}
+
+/// The picks cue `n` launches with, in group order: (group, picked cue). Empty unless `n` is a
+/// section; a pick naming no cue of its group is left out.
+pub fn picks(state: &PatchState, id: ModuleId, n: usize) -> Vec<(usize, usize)> {
+    let Some(m) = state.modules.get(&id) else {
+        return Vec::new();
+    };
+    if group_of(state, id, n) != 0 {
+        return Vec::new();
+    }
+    (1..=GROUPS)
+        .filter_map(|g| {
+            let p = m.params.get(&pick_key(n, g))?.round() as usize;
+            (m.params.contains_key(&key(p, "on")) && group_of(state, id, p) == g).then_some((g, p))
+        })
+        .collect()
+}
+
+/// Adds `pick`'s targets to `union` where `union` does not set them yet. False, leaving `union`
+/// as it was, when the result would not fit one launch.
+fn merge(union: &mut Cue, pick: &Cue) -> bool {
+    let targets: Vec<_> = pick
+        .targets
+        .iter()
+        .filter(|&&(s, _)| !union.targets.iter().any(|&(u, _)| u == s))
+        .copied()
+        .collect();
+    let macros: Vec<_> = pick
+        .macros
+        .iter()
+        .filter(|&&(m, k, _)| !union.macros.iter().any(|&(um, uk, _)| (um, uk) == (m, k)))
+        .copied()
+        .collect();
+    let fits = |have: usize, add: usize, max: usize| add == 0 || have + add <= max;
+    if !fits(union.targets.len(), targets.len(), MAX_TARGETS)
+        || !fits(union.macros.len(), macros.len(), MAX_MACRO_TARGETS)
+    {
+        return false;
+    }
+    union.targets.extend(targets);
+    union.macros.extend(macros);
+    true
+}
+
+/// What section launch `n` carries: the cue with its picks' targets merged in, the picks that
+/// fit. A pick that does not is skipped whole, in group order.
+fn merged(state: &PatchState, id: ModuleId, n: usize) -> Option<(Cue, Vec<(usize, usize)>)> {
+    let all = cues(state, id);
+    let mut union = all.iter().find(|c| c.n == n)?.clone();
+    let fit = picks(state, id, n)
+        .into_iter()
+        .filter(|&(_, p)| {
+            all.iter()
+                .find(|c| c.n == p)
+                .is_some_and(|pick| merge(&mut union, pick))
+        })
+        .collect();
+    Some((union, fit))
+}
+
+/// Whether section `section` can pick cue `cue` in group `group`: its targets, its other picks'
+/// and `cue`'s together fit one launch (`MAX_TARGETS` sequencers, `MAX_MACRO_TARGETS` macros).
+pub fn pick_fits(
+    state: &PatchState,
+    id: ModuleId,
+    section: usize,
+    group: usize,
+    cue: usize,
+) -> bool {
+    let all = cues(state, id);
+    let (Some(mut union), Some(pick)) = (
+        all.iter().find(|c| c.n == section).cloned(),
+        all.iter().find(|c| c.n == cue),
+    ) else {
+        return false;
+    };
+    for (_, p) in picks(state, id, section)
+        .into_iter()
+        .filter(|&(g, _)| g != group)
+    {
+        if let Some(other) = all.iter().find(|c| c.n == p) {
+            merge(&mut union, other);
+        }
+    }
+    merge(&mut union, pick)
 }
 
 /// Bank for sequencer `seq` in cue `n`, or `None` = keep playing.
@@ -292,8 +750,8 @@ pub fn rename(editor: &mut PatchEditor, id: ModuleId, n: usize, text: &str) {
 }
 
 /// Moves cue `from` to cue `to`'s place in the list, shifting the cues between: each cue keeps
-/// its name, settings and MIDI button, under its new number. One undo step. Returns the moves
-/// (old number, new number); empty when nothing moves.
+/// its name, settings and MIDI button, under its new number, and sections' picks follow it. One
+/// undo step. Returns the moves (old number, new number); empty when nothing moves.
 pub fn reorder(
     editor: &mut PatchEditor,
     id: ModuleId,
@@ -340,12 +798,26 @@ pub fn reorder(
             key(n, rest)
         }
     };
-    let (mut unsets, mut sets, mut moves) = (Vec::new(), Vec::new(), Vec::new());
-    for (&dst, &src) in slots.iter().zip(&order) {
-        if src == dst {
-            continue;
+    let moves: Vec<(usize, usize)> = order
+        .iter()
+        .zip(&slots)
+        .filter(|(src, dst)| src != dst)
+        .map(|(&src, &dst)| (src, dst))
+        .collect();
+    // A pick names a cue by number: one naming a moved cue follows it.
+    let renumber = |rest: &str, v: f32| match moves.iter().find(|m| m.0 == v.round() as usize) {
+        Some(&(_, to)) if rest.starts_with("pick.") => to as f32,
+        _ => v,
+    };
+    let (mut unsets, mut sets) = (Vec::new(), Vec::new());
+    for &n in slots.iter().filter(|n| !moves.iter().any(|m| m.1 == **n)) {
+        for (rest, v) in owned(n) {
+            if renumber(&rest, v) != v {
+                sets.push(set(id, key(n, &rest), Some(renumber(&rest, v))));
+            }
         }
-        moves.push((src, dst));
+    }
+    for &(src, dst) in &moves {
         let incoming = owned(src);
         for (rest, _) in owned(dst) {
             if !incoming.iter().any(|(r, _)| *r == rest) {
@@ -353,7 +825,7 @@ pub fn reorder(
             }
         }
         for (rest, v) in incoming {
-            sets.push(set(id, full(dst, &rest), Some(v)));
+            sets.push(set(id, full(dst, &rest), Some(renumber(&rest, v))));
         }
         sets.push(Op::SetLabel {
             id,
@@ -414,10 +886,15 @@ fn launch_with(
     n: usize,
     morph: Morph,
 ) -> Result<(), String> {
-    let cue = cues(state, id)
+    let (cue, fit) = merged(state, id, n).ok_or("no such cue")?;
+    let skipped: Vec<usize> = picks(state, id, n)
         .into_iter()
-        .find(|c| c.n == n)
-        .ok_or("no such cue")?;
+        .filter(|p| !fit.contains(p))
+        .map(|(g, _)| g)
+        .collect();
+    if !skipped.is_empty() && !matches!(morph, Morph::Jump) {
+        log::warn!(target: "cues", "{}: picks of groups {skipped:?} left out, over the launch limit", cue.name);
+    }
     let clock = cue
         .clock
         .ok_or_else(|| format!("{}: choose a reference clock first", cue.name))?;
@@ -487,25 +964,119 @@ pub fn standing_now(
     }
 }
 
-/// `standing_now` for every cue of a module, with at most one cue playing and one queued.
-/// Cues that set the same banks (a piece whose scenes differ only in their macros) all stand
-/// the same against the sequencers, so a tie goes to the last launched cue (`last`), and to
-/// none when that is not one of them.
+/// Records cue `n` of module `id` as just launched: the module's last cue and the active cue of
+/// its group, replacing only that group's; a section's picks that its launch carried become the
+/// active cues of their groups. It lands where the engine schedules it: the next tick or line on
+/// its clock as last reported, at once for `Now` or a stopped clock.
+pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
+    ui.last_cue.insert(id, n);
+    let Some((cue, fit)) = merged(state, id, n) else {
+        return;
+    };
+    let Some((clock, timing)) = cue.clock.map(|k| (k, cue.timing)) else {
+        return;
+    };
+    let running = ui.clock_running.get(&clock).copied().unwrap_or(true);
+    let at = ui
+        .clock_pos
+        .get(&clock)
+        .filter(|_| running)
+        .and_then(|&pos| {
+            let next = pos.floor() + 1.0;
+            let line = |ticks: u64| (next / ticks as f64).ceil() * ticks as f64;
+            match timing {
+                Timing::Now => None,
+                Timing::NextStep => Some(next),
+                Timing::NextBar => Some(line(BAR_TICKS)),
+                Timing::NextTwoBars => Some(line(2 * BAR_TICKS)),
+            }
+        });
+    ui.cue_active
+        .insert((id, group_of(state, id, n)), Active { n, clock, at });
+    for (g, p) in fit {
+        ui.cue_active.insert((id, g), Active { n: p, clock, at });
+    }
+}
+
+/// Takes a clock report: the clock's run state and position. A Restart (the position going
+/// back) starts a new epoch, which every boundary waiting on the clock has passed, as the
+/// engine counts it, so those cues land. A Stop freezes the position and so the wait: the
+/// engine's morphs wait for the next tick too (only sequencer launches arm on Stop, and a cue
+/// with sequencers reads them from the banks).
+pub fn clock_report(ui: &mut UiState, clock: ModuleId, running: bool, pos: f64) {
+    let back = ui.clock_pos.get(&clock).is_some_and(|&p| pos < p);
+    for a in ui.cue_active.values_mut().filter(|a| a.clock == clock) {
+        if back || a.at.is_some_and(|at| pos >= at) {
+            a.at = None;
+        }
+    }
+    ui.clock_running.insert(clock, running);
+    ui.clock_pos.insert(clock, pos);
+}
+
+/// Drops the queued cues `queued` of module `id`: their sequencer launches and the pending
+/// morphs of their macros, and their groups no longer count them as active. Other cues keep
+/// waiting, except that a cue sharing a macro with a dropped one loses that macro's morph (the
+/// engine holds one pending morph per macro).
+pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
+    for c in queued {
+        for &(s, _) in &c.targets {
+            ui.launches.push(Command::Cancel(Some(s)));
+        }
+        for &(m, index, _) in c.macros.iter().take(MAX_MACRO_TARGETS) {
+            ui.launches.push(Command::CancelMacro { id: m, index });
+        }
+        ui.cue_active.retain(|&(m, _), a| m != id || a.n != c.n);
+    }
+}
+
+/// `standing_now` for every cue of module `id`, with at most one cue playing and one queued in
+/// each group. A cue with no sequencer is queued from its launch until its clock reaches the
+/// boundary, then playing while it is its group's active cue. Cues that set the same banks (a
+/// piece whose scenes differ only in their macros) all stand the same against the sequencers,
+/// so a tie goes to the group's active cue, and to none when that is not one of them. An active
+/// cue that no longer exists or has left its group counts as none.
 pub fn standing_all(
+    state: &PatchState,
+    id: ModuleId,
     all: &[Cue],
     bank_of: &dyn Fn(ModuleId) -> (usize, Option<usize>),
-    last: Option<usize>,
+    ui: &UiState,
 ) -> Vec<(bool, bool)> {
-    let raw: Vec<(bool, bool)> = all.iter().map(|c| standing_now(c, bank_of, last)).collect();
-    let tie = |f: fn(&(bool, bool)) -> bool| raw.iter().filter(|s| f(s)).count() > 1;
-    let (playing_tie, queued_tie) = (tie(|s| s.0), tie(|s| s.1));
+    let group: Vec<usize> = all.iter().map(|c| group_of(state, id, c.n)).collect();
+    let active = |g: usize| {
+        ui.cue_active
+            .get(&(id, g))
+            .filter(|a| all.iter().zip(&group).any(|(c, &cg)| c.n == a.n && cg == g))
+    };
+    let landed = |a: &Active| {
+        a.at.is_none_or(|at| ui.clock_pos.get(&a.clock).is_none_or(|&p| p >= at))
+    };
+    let raw: Vec<(bool, bool)> = all
+        .iter()
+        .zip(&group)
+        .map(|(c, &g)| {
+            let a = active(g);
+            let (p, q) = standing_now(c, bank_of, a.filter(|a| landed(a)).map(|a| a.n));
+            let waiting = c.targets.is_empty() && a.is_some_and(|a| a.n == c.n && !landed(a));
+            (p, q || waiting)
+        })
+        .collect();
+    let tie = |g: usize, f: fn(&(bool, bool)) -> bool| {
+        raw.iter()
+            .zip(&group)
+            .filter(|&(s, &sg)| sg == g && f(s))
+            .count()
+            > 1
+    };
     all.iter()
-        .zip(raw.iter())
-        .map(|(c, &(p, q))| {
-            let is_last = last == Some(c.n);
+        .zip(&group)
+        .zip(&raw)
+        .map(|((c, &g), &(p, q))| {
+            let is_active = active(g).is_some_and(|a| a.n == c.n);
             (
-                p && (!playing_tie || is_last),
-                q && (!queued_tie || is_last),
+                p && (!tie(g, |s| s.0) || is_active),
+                q && (!tie(g, |s| s.1) || is_active),
             )
         })
         .collect()

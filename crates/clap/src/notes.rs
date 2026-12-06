@@ -263,6 +263,58 @@ mod tests {
         assert!(worker(&p, 3.0).is_empty());
     }
 
+    /// `btn.cue.<N>` learns from a host note and launches past cue 8, up to 32.
+    #[test]
+    fn cue_buttons_learn_and_launch_up_to_cue_32() {
+        let mut p = instrument();
+        let (mut host, rx) = rtrb::RingBuffer::new(1024);
+        p.midi = rx;
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/cue-macros");
+        let mut editor = kabl_ui::PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+        let module = *editor
+            .state()
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "cues")
+            .unwrap()
+            .0;
+        while kabl_ui::cues::add(&mut editor, module, &|_| 0).is_some() {}
+        assert_eq!(kabl_ui::cues::cues(editor.state(), module).len(), 32);
+        let state = editor.state().clone();
+        p.shared.control.lock().unwrap().editor = editor;
+        let mut last = None;
+        let mut worker = |p: &Instrument, now| {
+            let mut c = p.shared.control.lock().unwrap();
+            c.apply_midi(&p.shared.note_buttons, &mut last, now);
+            std::mem::take(&mut c.view.launches)
+        };
+        let mut block = |p: &mut Instrument, bytes| {
+            host.push((0, bytes)).unwrap();
+            p.take_midi(256);
+        };
+        for (n, note) in [(9, 60), (32, 61)] {
+            p.shared.control.lock().unwrap().view.learn = Some((module, format!("btn.cue.{n}")));
+            assert!(worker(&p, 0.0).is_empty());
+            block(&mut p, [0x92, note, 100]);
+            assert!(worker(&p, 0.0).is_empty(), "learning does not launch");
+            let c = p.shared.control.lock().unwrap();
+            assert_eq!(c.view.learn, None);
+            assert_eq!(
+                kabl_ui::perform::button_mapping(c.editor.state(), module, &format!("cue.{n}")),
+                Some(kabl_ui::perform::Button::Note(2, note))
+            );
+        }
+        let want = |n| {
+            let mut out = Vec::new();
+            kabl_ui::cues::launch(&mut out, &state, module, n).unwrap();
+            out
+        };
+        block(&mut p, [0x92, 60, 100]);
+        assert_eq!(worker(&p, 1.0), want(9));
+        block(&mut p, [0x92, 61, 100]);
+        assert_eq!(worker(&p, 2.0), want(32));
+    }
+
     /// A note button and a CC button in one batch fire in the order they arrived.
     #[test]
     fn a_note_button_and_a_cc_button_in_one_batch_fire_in_arrival_order() {

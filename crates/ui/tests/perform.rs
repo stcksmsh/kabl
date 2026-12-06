@@ -673,6 +673,34 @@ fn a_macro_knob_edits_the_real_parameter_with_one_undo_step() {
 }
 
 #[test]
+fn midi_learn_from_a_macro_menu_binds_a_cc() {
+    const MACROS: u64 = 20;
+    let mut h = H::new(1440.0, 900.0);
+    h.ui.perform_tall = true;
+    h.pin(MACROS, "m1");
+    // Let the new pin's reveal scroll settle.
+    for _ in 0..30 {
+        h.frame();
+    }
+    assert_eq!(perform::mapping(h.editor.state(), MACROS, "m1"), None);
+    // The face has no learn chip; MIDI learn is in the macro's "…" menu.
+    assert!(!h.ui.hits.contains_key(&format!("plearn:{MACROS}.m1")));
+    h.click(&format!("pmenu:{MACROS}.m1"));
+    h.click(&format!("plearn:{MACROS}.m1"));
+    assert_eq!(h.ui.learn, Some((MACROS, "m1".to_string())));
+    h.cc(4, 77, 64);
+    assert_eq!(
+        perform::mapping(h.editor.state(), MACROS, "m1"),
+        Some((4, 77))
+    );
+    assert!(h.ui.learn.is_none());
+    // Clear is in the same menu once mapped.
+    h.click(&format!("pmenu:{MACROS}.m1"));
+    h.click(&format!("pclear:{MACROS}.m1"));
+    assert_eq!(perform::mapping(h.editor.state(), MACROS, "m1"), None);
+}
+
+#[test]
 fn the_full_view_takes_the_drawer_unless_pinned_and_gives_it_back() {
     let mut h = H::new(1440.0, 900.0);
     h.ui.perform_open = false;
@@ -730,20 +758,20 @@ fn scenes_and_macros_use_the_width_at_every_size() {
                 .find(|(k, _)| k.ends_with(".cues"))
                 .map(|(_, r)| *r)
                 .expect("scenes card");
-        // The scenes are the left column of the two-column view (300 to 380 px).
+        // The cues fill the right column of the two-column view, beside the 300 px left one,
+        // to the gutter at the page's right edge.
         assert!(
-            (290.0..=400.0).contains(&scenes.width()),
-            "{w}: scenes are {} wide",
-            scenes.width()
+            scenes.left() >= 300.0 && right - scenes.right() < 32.0,
+            "{w}: scenes span {:?}",
+            scenes.x_range()
         );
-        // The bank cards of the second row also reach the right edge.
-        let last =
-            h.ui.hits
-                .iter()
-                .filter(|(k, _)| k.as_str() == "pcard:sequences")
-                .map(|(_, r)| r.right())
-                .fold(0.0, f32::max);
-        assert!(right - last < 30.0, "{w}: banks end at {last}");
+        // The sequences are the left column, under the transport.
+        let seqs = h.rect("pcard:sequences");
+        assert!(
+            (seqs.width() - 300.0).abs() < 1.0 && seqs.right() < scenes.left(),
+            "{w}: sequences span {:?}",
+            seqs.x_range()
+        );
         // Pads read from a distance, and the first control row stays above the fold.
         assert!(
             scenes.height() >= 150.0,
