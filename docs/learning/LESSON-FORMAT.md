@@ -92,8 +92,8 @@ undo position saved when the step was entered.
 | `{ reaches_output = { id, kind } }` | module `id` (of `kind`) has a signal cable path to an output |
 | `{ cable_removed = { from, port, to, input } }` | both modules are in the patch and no cable runs from `from`'s `port` to `to`'s `input` |
 | `"perform_open"` | the Perform view is open |
-| `{ cue_launched = { id } }` | a scene of cues module `id` was launched from its pad |
-| `{ cue_stored = { id } }` | a scene of cues module `id` that morphs (`morph` above 0) has stored macro values that differ from the step's start, or is new |
+| `{ cue_launched = { id } }` | a cue of cues module `id` was launched from its pad on the Cues card |
+| `{ cue_stored = { id } }` | a cue of cues module `id` that morphs (`morph` above 0) has stored macro values that differ from the step's start, or is new |
 | `"cc_mapped"` | a MIDI CC mapping (`cc.<param>`) was learned or changed since the step started |
 | `{ recorded = { secs } }` | a take is recording and has run for at least `secs` seconds (standalone only: a plugin has no recorder) |
 | `"host_playing"` | the host's transport is playing (plugin only) |
