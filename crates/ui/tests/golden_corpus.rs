@@ -28,7 +28,7 @@ const BLOCKS: usize = 6000;
 #[cfg(not(target_os = "linux"))]
 const CORPUS_MAX_PEAK: f32 = 2.0;
 /// Patches with at least one cue launch; guards against `cues()` silently returning nothing.
-const CUE_PATCHES: usize = 4;
+const CUE_PATCHES: usize = 5;
 
 fn hash_text(h: &Option<SampleHash>) -> String {
     h.as_ref()

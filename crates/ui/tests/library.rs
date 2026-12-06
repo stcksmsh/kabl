@@ -321,7 +321,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Gantry",
         "Piece",
         &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. Press Run, then launch the five cues with the pads or CC 40-44: Intro, Build, Drop, Break, Peak. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music.",
+        "A self-playing techno track at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats and a tom, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole club track in eight sections and two part groups: press Run, then launch the sections in order with pad bank A or CC 40-47 (Intro, Verse, Build, Rise, Drop, Break, Peak, Outro), on a phrase of 8 or 16 bars or whenever you like. The Intro and the Outro are drums and bass to mix in and out of; the Build closes the filter, the Rise takes the kick out under a tom roll and a noise riser, the Drop lands on the next bar, the Break moves to F G Am Em without the kick, and the Peak plays its own chords, Am C G F. Each section brings parts in and out and picks what the Drums and the Stab play; between sections, pad bank B or CC 48-55 switch the Drums (Full, Groove, Lift, Rolling) and the Stab (Main, Sparse, Drive, Busy) on their own until the next section. Climb opens the master filter and brings in the riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music and takes the riser back out. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the sections move it too.",
     ),
     (
         "presets/dead-calm",
@@ -1081,6 +1081,78 @@ fn the_recipe_patches_are_what_the_code_builds() {
 fn the_init_keyboard_file_is_what_the_code_builds() {
     let saved = kabl_core::load(&source().join("init-keyboard")).unwrap();
     assert_eq!(saved.state(), init_keyboard().state());
+}
+
+/// Gantry is a whole song, not one loop with moving macros: enough sections, and cues that
+/// switch what the parts play.
+#[test]
+fn gantry_is_a_song_its_cues_switch_banks() {
+    let log = kabl_core::load(&source().join("presets/gantry")).unwrap();
+    let state = log.state();
+    let (&id, _) = state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .expect("a cues module");
+    let cues = kabl_ui::cues::cues(state, id);
+    assert!(cues.len() >= 6, "{} cues", cues.len());
+    assert!(
+        cues.iter()
+            .any(|c| c.targets.iter().any(|&(_, bank)| bank > 0)),
+        "no cue switches a bank"
+    );
+}
+
+/// Gantry's parts are grouped: Drums owns the drum grid, Stab the acid line, and every section
+/// picks a cue in both, within one launch's limits, so any section restores every part.
+#[test]
+fn gantry_sections_pick_its_drums_and_stab() {
+    use kabl_ui::cues::{self, Target};
+    let log = kabl_core::load(&source().join("presets/gantry")).unwrap();
+    let state = log.state();
+    let (&id, _) = state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .expect("a cues module");
+    let groups = cues::groups(state, id);
+    let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Drums", "Stab"]);
+    let kind = |t: &Target| match t {
+        Target::Seq(s) => state.modules[s].kind.as_str(),
+        Target::Macro(..) => "macro",
+    };
+    let drums: Vec<_> = cues::owned(state, id, groups[0].g);
+    assert_eq!(drums.iter().map(kind).collect::<Vec<_>>(), ["drum.grid"]);
+    let stab: Vec<_> = cues::owned(state, id, groups[1].g);
+    assert_eq!(stab.iter().map(kind).collect::<Vec<_>>(), ["seq"]);
+    assert!(cues::conflicts(state, id).is_empty());
+    let all = cues::cues(state, id);
+    for g in &groups {
+        let lane = all.iter().filter(|c| cues::group_of(state, id, c.n) == g.g);
+        assert!((1..=4).contains(&lane.count()), "{}: a pad per cue", g.name);
+    }
+    let sections: Vec<_> = all
+        .iter()
+        .filter(|c| cues::group_of(state, id, c.n) == 0)
+        .collect();
+    assert!(sections.len() >= 5, "{} sections", sections.len());
+    for s in sections {
+        let picks = cues::picks(state, id, s.n);
+        assert_eq!(
+            picks.iter().map(|&(g, _)| g).collect::<Vec<_>>(),
+            groups.iter().map(|g| g.g).collect::<Vec<_>>(),
+            "{} picks a cue in every group",
+            s.name
+        );
+        for (g, p) in picks {
+            assert!(
+                cues::pick_fits(state, id, s.n, g, p),
+                "{}: pick {p}",
+                s.name
+            );
+        }
+    }
 }
 
 #[test]
