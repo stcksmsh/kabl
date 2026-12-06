@@ -16,18 +16,19 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Follow-ups: cg3 chrome_capture sets only last_cue; "Next bar" text overlaps ?/... icons; cues.rs:622 bar-off edge; #333 Capture tooltip wrong in grouped presets, drawer scrollbar over cue cards; #331 cancel-all leaves cue_active; Gantry capture shows no Sequences card (check if pre-existing); CodeMeta::validate name cap; lib.rs/perform_view.rs/presets_piece.rs size advisories.
 
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
-1. Gantry #323: Kosta picks A/B (or asks changes) -> finish and merge.
+1. Gantry #323: polish pass (mix balance, transitions, intro/outro) on both variants, brief .claude/tmp/coord1206/brief-gantry-polish.md -> Kosta by ear -> pick, merge.
 2. Slice 10: docs + acceptance (README/composition media, lessons and E3 text on the Perform page, ACCEPTANCE-V1.md items: groups, pads, pad modes, mapping view, migration). NO rc.3 tag.
 3. Other 8 piece presets as club/full pieces on the Gantry recipe, one per PR, after Kosta accepts Gantry.
 4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures); "#n" ids in other lessons.
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
 
 ## Waiting on owner
-- Gantry: "gantry a" / "gantry b" / changes (clips sent 12-06 evening).
+- Gantry: by-ear verdict on the polish-pass clips of A and B (builder running).
 - rc.3 / release: Kosta calls it; do not propose it.
 - Icons on Unity desktop (log out/in); KeyLab checks (#288 map, #314 pads, #335 E1-E8) not before Mon 12-07 evening; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-06 late Gantry A/B by ear (verbatim: .claude/tmp/coord1206/gantry-feedback.md): both "good compositions", "diamond in the rough", same issues: mix/mastering unbalanced (stabs and bass illegible/muffled, some parts too loud: A ~1:55, B ~1:58 spikes; B pad shrill), transitions jumpy/sloppy, outros (and intros) "drop everything and leave the percs". B ~2:55 "a nice moment". No pick yet: coordinator keeps both behind the switch for the polish pass. Lessons from the polish feed the other pieces and the project ("POP", "WOW factor").
 - 12-06 Gantry slice 9 render (f949d17a, coord1205/gantry9/gantry-song.mp3): "the song is shit, unmusical in its composition ... you are definitely capable of making this better and polishing it". Kosta will eventually record his own; the factory piece must still be musically good. #323 does not merge until a composition pass is accepted by ear (2 variants as clips). Direction: a ~3-4 min club track (length flexible) with structure intro, build, break, drop, peak, resolution; lean into Gantry's club purpose. The ~2:46 Peak was only a sound he liked, not the centerpiece.
 - 12-06 VM window over (Kosta "full speed"): kabl.slice back to MemoryMax=22G, no CPU cap; builders -j 4, 10G scopes.
 - 12-06 "pads 2": KeyLab pads usable "however we like" (pads mostly used for drum kits). Per bank (A, B) a Cues/Notes switch in the mapping-view menu, stored per patch (new param key, schema 8). Unset default: bank A cues; bank B cues only with part groups, else notes. Replaces the open "bank B a|b" question. Slice after cg8 merge.
