@@ -19,7 +19,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
 1. Gantry #323: round 2 builder running (brief coord1206/brief-gantry-polish2.md, deliverables coord1206/gantry11/) -> Kosta by ear -> pick, merge.
 1b. DONE #337 cue-followups merged 8cfe89ee (review minor: 760 px crop can't show chip clearance (cg5_card test is the evidence); cues_editor scrollbar finder hard-coded size.x-44; cancel leaves group with no active cue while earlier cue plays, same as #331). Worktree agent-ab1ae524b8330dedd: hook refuses removal (local branch unpushed, content merged).
-2. Slice 10 claude/cg10-docs: builder running (sonnet), brief coord1206/brief-cg10-docs.md: docs + acceptance (README/composition media, lessons and E3 text on the Perform page, ACCEPTANCE-V1.md items: groups, pads, pad modes, mapping view, migration). NO rc.3 tag.
+2. DONE #338 slice 10 docs merged 7abb6b05 (review minor: README image = Acid Line with cues+groups added in memory; replace with a Gantry capture after #323 merges, fix wording then). NO rc.3 tag.
+2b. claude/lesson-names builder running (brief coord1206/brief-lesson-names.md): "#n" ids in lessons 00,01,02,07,08,r1,r3 + explain.rs path text + docs/cue-macros/README.md scenes card.
 3. Other 8 piece presets as club/full pieces on the Gantry recipe, one per PR, after Kosta accepts Gantry.
 4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures); "#n" ids in other lessons.
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
