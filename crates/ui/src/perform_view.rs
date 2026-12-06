@@ -2354,6 +2354,38 @@ fn bank_chip(ui: &mut egui::Ui, st: &Style, text: &str, state: PadState) -> egui
     resp
 }
 
+/// The Perform top bar's "Pads" menu, while the patch has cues: whether the controller's pad
+/// banks A and B launch cues or play notes in this patch. A change is an undoable edit.
+pub(crate) fn pad_modes(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut egui::Ui,
+    st: &Style,
+) {
+    let Some(id) = perform::first_cues(editor.state()) else {
+        return;
+    };
+    let r = kit::menu_button(ui, st, "Pads", |ui| {
+        for (bank, name) in crate::cues::PAD_BANKS.iter().enumerate() {
+            let launch = crate::cues::pads_launch(editor.state(), id, bank);
+            ui.horizontal(|ui| {
+                kit::section(ui, st, format!("Pads {name}"));
+                kit::segmented(ui, st, |ui| {
+                    for (mode, label) in [(true, "Cues"), (false, "Notes")] {
+                        let r = kit::seg(ui, st, label, launch == mode);
+                        ui_state.record(format!("pads:{name}.{label}"), r.rect);
+                        if r.clicked() && launch != mode {
+                            crate::cues::set_pads_launch(editor, id, bank, mode);
+                        }
+                    }
+                });
+            });
+        }
+    })
+    .tip(st, "What the controller's pad banks do in this patch");
+    ui_state.record("pads-menu".into(), r.rect);
+}
+
 /// Settings "Macro knobs": the profile the connected input uses, with Forget, and "Set up
 /// macro knobs", which asks for knob 1..8 in turn.
 pub(crate) fn macro_knobs(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {

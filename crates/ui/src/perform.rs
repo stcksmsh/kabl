@@ -683,7 +683,7 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
 pub const DOUBLE_TAP_S: f64 = 0.3;
 
 /// Lowest id wins when a patch has several, as with macros.
-fn first_cues(state: &PatchState) -> Option<ModuleId> {
+pub(crate) fn first_cues(state: &PatchState) -> Option<ModuleId> {
     state
         .modules
         .iter()
@@ -691,11 +691,29 @@ fn first_cues(state: &PatchState) -> Option<ModuleId> {
         .map(|(&id, _)| id)
 }
 
-/// The controller's pads on `port` when they launch cues: the patch has cues and the
-/// controller's pads are known. Their notes then do not play the patch.
-pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<&'static knob_maps::Pads> {
-    first_cues(state)?;
-    port.and_then(knob_maps::pads)
+/// The controller's pads on `port` while the patch has cues and the controller's pads are
+/// known, with which banks launch cues (`cues::pads_launch`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CuePads {
+    pub pads: &'static knob_maps::Pads,
+    /// Bank A, bank B: launches cues, else plays notes.
+    pub launch: [bool; 2],
+}
+
+impl CuePads {
+    /// The pad (1..16) a note-on of a bank that launches cues presses; that note does not play
+    /// the patch. Anything else, note-offs included, plays.
+    pub fn cue(&self, data: &[u8]) -> Option<usize> {
+        self.pads.cue(data).filter(|&p| self.launch[(p - 1) / 8])
+    }
+}
+
+pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<CuePads> {
+    let id = first_cues(state)?;
+    Some(CuePads {
+        pads: port.and_then(knob_maps::pads)?,
+        launch: [0, 1].map(|b| crate::cues::pads_launch(state, id, b)),
+    })
 }
 
 /// The last plain cue launch from a pad or note: (cues module, cue, time).
@@ -706,8 +724,12 @@ pub type LastTap = Option<(ModuleId, usize, f64)>;
 /// part groups, bank A pad n is the n-th section and bank B plays the groups' lanes (each in
 /// cue order, groups in order whatever their numbers): with one or two groups the top row is
 /// group 1's cues 1-4 and the bottom row group 2's, with three or four each column is a group,
-/// its cue 1 on top and 2 below. `None` where no cue is at that place.
+/// its cue 1 on top and 2 below. `None` where no cue is at that place, or the pad's bank
+/// plays notes.
 pub fn pad_cue(state: &PatchState, id: ModuleId, pad: usize) -> Option<usize> {
+    if !(1..=16).contains(&pad) || !crate::cues::pads_launch(state, id, (pad - 1) / 8) {
+        return None;
+    }
     let groups = crate::cues::groups(state, id);
     if groups.is_empty() {
         return (1..=8).contains(&pad).then_some(pad);
@@ -909,7 +931,7 @@ pub fn cue_binding(
     if let Some(b) = button_binding(state, id, &format!("cue.{n}")) {
         return Some(b);
     }
-    let pads = cue_pads(state, ui_state.midi_input.as_deref())?;
+    let pads = cue_pads(state, ui_state.midi_input.as_deref())?.pads;
     if first_cues(state) != Some(id) {
         return None;
     }

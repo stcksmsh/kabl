@@ -2096,6 +2096,7 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                     if r.clicked() {
                         ui_state.show_mapping = !on;
                     }
+                    perform_view::pad_modes(editor, ui_state, ui, st);
                 }
                 Scene::Sounds => {
                     let on = ui_state.browser.filter == browser::Filter::Favorites;
