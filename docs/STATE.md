@@ -1,4 +1,4 @@
-# State 2026-12-05 (6, saved for clear)
+# State 2026-12-06 (7, saved for clear)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -13,7 +13,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Done 12-05 night: #329 cg4-picks merged 3507fada (review clean; adds cues::set_pick/picks/pick_fits API for slice 6; no picks UI yet; no captures: chrome_capture cannot show picks).
 - Done 12-05 night: #330 selector-min merged 1daa6c46 (minor: inside-face check uses clip-intersected rect; 62% crops sent). #331 morph-cancel merged 0beaf468 (Command::CancelMacro{id,index}; minor follow-up: perform.rs:664 cancel-all sends Cancel(None) but leaves cue_active, so a waiting macro-only cue still shows Queued then Playing; pre-existing).
 - Done 12-06: #332 cg5-card merged b45f208b (cues card lanes/Now-Next/beat dots/pick dots/hover; review clean after 1 round; group pads numbered by place in lane, consistent pad/dot/header; captures sent to Kosta; chrome_capture env KABL_CAPTURE_GROUPS=1, KABL_CAPTURE_HOVER_CUE=N; narrow capture cuts Stab lane: capture tool capped 1440x900).
-- cg6-editor (cue-groups slice 6, Rack editor groups/picks/scoped capture/counters): builder (opus) dispatched 12-06, brief coord1205/brief-cg6-editor.md, branch claude/cg6-editor. Then verify, review, captures, CI, merge; then slice 7 (pads bank B + btn.cue up to 32).
+- #333 cg6-editor (claude/cg6-editor): verify ok, review MINOR at 29476f01 (1 must-fix round fixed). CI was running at clear. ON RESTART: `gh pr checks 333`; if all 12 green and head still 29476f01: `gh pr ready 333`, then `gh pr merge 333 --merge` (own call), `nonslop slice close claude/cg6-editor merged`. Captures sent. Minors (follow-up): Capture tooltip "Set every sequencer..." wrong in grouped presets (seq_editor.rs); drawer ScrollArea scrollbar over cue cards right border (drawer code).
+- NEXT: write brief for cue-groups slice 7 (pads bank B + `btn.cue` up to 32; standalone + CLAP tests; HANDOVER §4/§5 item 7) and dispatch (opus). Then 8 mapping view + KeyLab defaults (verified rows only), 9 Gantry rework, 10 docs + acceptance (NO rc.3 tag: Kosta calls release).
+- Captures/briefs: .claude/tmp/coord1205/ (brief-cg*.md, cg5/, cg6/). Builder worktrees agent-ae92579447033e6c2 (cg5, merged), agent-a2052e63b89e1e04c (cg6): remove after merge if clean.
 - Follow-ups from cg3: chrome_capture.rs sets only last_cue (Perform captures lose Playing/ties); cg1 "Next bar" text overlaps ? and ... icons on cues card; pending-window/stale-position bar-off display edge (cues.rs:622, needs bpm+sr).
 - #323 Gantry song: parked draft; cue-groups slice 9 continues branch claude/gantry-song.
 - Rust 1.100.0 installed 12-05 (matches CI); 1.93.0/1.98.1/1.99 removed (Kosta). 1.93.0 is pinned by sdk/template and reinstalls on first local template build. Kosta to change `.nonslop.toml` lint `+1.99.0` -> `+1.100.0` (gate file).
