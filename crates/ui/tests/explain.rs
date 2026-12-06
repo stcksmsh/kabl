@@ -375,6 +375,8 @@ fn signal_paths_come_from_cables_and_stay_bounded() {
     let a = ed.add_module("vca", kabl_core::Vec2::default());
     let b = ed.add_module("vca", kabl_core::Vec2::default());
     let port = |id, p: &str| PortRef::Module { id, port: p.into() };
+    // Two modules of one kind: the name alone, twice.
+    assert_eq!(explain::path_text(ed.state(), &[a, b]), "VCA → VCA");
     ed.connect(port(a, "out"), port(b, "in"));
     ed.connect(port(b, "out"), port(a, "in"));
     assert_eq!(explain::path_to_output(ed.state(), a), Ok(None));
@@ -795,4 +797,27 @@ fn a_save_dialog_over_an_explanation_keeps_escape_and_the_document() {
     h.key(Key::Escape);
     assert!(!h.ui.explain.is_open());
     h.unchanged_since(&before);
+}
+
+/// Explain names modules as the rack does: neither a destination title nor a reveal line
+/// carries a `#<id>`.
+#[test]
+fn explain_destinations_and_reveals_name_modules_without_ids() {
+    let e = load("presets/laundromat");
+    let ui = UiState::default();
+    let s = e.state();
+    let id = *s.modules.iter().find(|(_, m)| m.kind == "macro").unwrap().0;
+    let mut seen = 0;
+    for p in kabl_modules::builtins::MACRO_INFO.params {
+        let (rows, _) = explain::destinations(s, id, p.name);
+        for d in &rows {
+            let t = explain::dest_title(s, d);
+            assert!(!t.contains('#'), "{t}");
+            seen += 1;
+        }
+        for l in explain::reveal(s, &ui, id, p.name) {
+            assert!(!l.text.contains('#'), "{}", l.text);
+        }
+    }
+    assert!(seen > 0);
 }

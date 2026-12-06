@@ -29,7 +29,7 @@ The stored macro value in the patch is the hand's value: the engine never edits 
 ## Interface
 
 - Perform, macro tile: the knob shows the live value, the morph's destination as the knob's range arc, and `→ 0.85 · 40%` under the value; turning it takes over.
-- Perform, Cues card: a cue that sets macros says "sets macros"; the playing one fills a bar as its macros arrive; the card's … menu item **Store macros into <cue name>** (`perform_view.rs:1260`) writes the current macro positions (live ones included) into the playing cue.
+- Perform, Cues card: a cue that sets macros says "sets macros"; the playing one fills a bar as its macros arrive; the card's … menu item **Store macros into `<cue name>`** (`perform_view.rs:1260`) writes the current macro positions (live ones included) into the playing cue.
 - Drawer, cue editor: per macro a toggle (target set or left alone) and a value, a Morph length in beats, and Store macros.
 - Macro-only cues (no sequencer set to a bank) count as playing after they are launched.
 

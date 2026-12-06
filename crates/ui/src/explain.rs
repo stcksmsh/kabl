@@ -414,15 +414,8 @@ fn rack_name(kind: &str) -> &'static str {
     registry::info_for(kind).map_or("Unknown module", |i| i.name)
 }
 
-fn short(kind: &str) -> &'static str {
-    match routing::short_name(kind) {
-        "?" => registry::info_for(kind).map_or("?", |i| i.name),
-        s => s,
-    }
-}
-
 fn module_title(state: &PatchState, id: ModuleId) -> String {
-    help::module_title(state.modules.get(&id).map_or("", |m| m.kind.as_str()), id)
+    rack_name(state.modules.get(&id).map_or("", |m| m.kind.as_str())).to_string()
 }
 
 /// `+20 % of travel` for a unipolar source, `±12 %` for a bipolar one; `(inverted)` when a
@@ -557,7 +550,7 @@ fn pinned_as(state: &PatchState, id: ModuleId, param: &str) -> Option<String> {
     ))
 }
 
-/// A destination in words: `Ladder Filter #7 · Cutoff`, then details.
+/// A destination in words: `Ladder Filter · Cutoff`, then details.
 pub fn dest_title(state: &PatchState, d: &Dest) -> String {
     let what = match &d.reach {
         Reach::Param { param, .. } => routing::target_label(param),
@@ -608,7 +601,7 @@ fn dest_detail(state: &PatchState, d: &Dest) -> String {
 /// How long a macro's reveal stays up after the macro last moved, in seconds.
 pub const REVEAL_HOLD: f64 = 1.2;
 
-/// One thing a macro being turned changes, in words: `Ladder #7 Cutoff +40 %`.
+/// One thing a macro being turned changes, in words: `Ladder Filter Cutoff +40 %`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RevealLine {
     pub text: String,
@@ -642,7 +635,7 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                 Reach::Jack(port) => (format!("{port} input"), None, 0.0, false),
                 Reach::Unknown(name) => (name.clone(), None, 0.0, false),
             };
-            let plain = format!("{} #{} {what}", kind_short(state, d.to), d.to);
+            let plain = format!("{} {what}", kind_short(state, d.to));
             let mut text = match hidden_in(state, view, d.to) {
                 Some(c) => {
                     let comp = &state.composites[&c];
@@ -664,7 +657,7 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                 text.push_str(&format!(" {:+.0} %", depth * 100.0));
             }
             if let Some(v) = d.via {
-                text.push_str(&format!(" via {} #{v}", kind_short(state, v)));
+                text.push_str(&format!(" via {}", kind_short(state, v)));
             }
             if bypass {
                 text.push_str(" (bypassed)");
@@ -699,7 +692,7 @@ pub fn reveal_rows(lines: &[RevealLine]) -> Vec<(String, bool)> {
 }
 
 fn kind_short(state: &PatchState, id: ModuleId) -> &'static str {
-    short(state.modules.get(&id).map_or("", |m| m.kind.as_str()))
+    rack_name(state.modules.get(&id).map_or("", |m| m.kind.as_str()))
 }
 
 /// The outermost composite that hides module `id` in the rack as `view` shows it: one the

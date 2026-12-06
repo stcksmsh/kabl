@@ -10,6 +10,10 @@ use kabl_core::{ModuleId, PortRef};
 use kabl_ui::explain::{self, Reach, REVEAL_HOLD, REVEAL_SHOWN};
 use kabl_ui::{composites, cues, show, MacroLive, PatchEditor, UiState};
 
+fn name_of(state: &kabl_core::PatchState, id: ModuleId) -> &'static str {
+    kabl_modules::registry::info_for(&state.modules[&id].kind).map_or("?", |i| i.name)
+}
+
 struct H {
     ctx: egui::Context,
     editor: PatchEditor,
@@ -161,7 +165,7 @@ fn turning_a_macro_names_each_target_by_number_with_its_signed_depth() {
         let Reach::Param { param, amount, .. } = d.reach else {
             continue;
         };
-        let num = format!("#{} ", d.to);
+        let num = format!("{} ", name_of(h.editor.state(), d.to));
         let depth = format!("{:+.0} %", amount * 100.0);
         // A target inside a closed composite reads by its exposed control or the composite, as
         // `a_target_in_a_closed_composite_is_named_by_its_exposed_control_or_the_composite` pins.
@@ -206,12 +210,8 @@ fn turning_a_macro_names_each_target_by_number_with_its_signed_depth() {
         flat > 0 && wrapped > 0,
         "flat {flat}, in a composite {wrapped}"
     );
-    // Two modules of one kind read apart by their numbers.
-    let nums: BTreeSet<&str> = lines
-        .iter()
-        .filter_map(|l| l.text.split(' ').nth(1))
-        .collect();
-    assert!(nums.len() >= 2, "{lines:?}");
+    // The rack shows names, not ids, so the lines carry none.
+    assert!(lines.iter().all(|l| !l.text.contains('#')), "{lines:?}");
     h.settle();
     assert!(!h.ui.hits.contains_key(&format!("preveal:{key}")));
 }
@@ -253,7 +253,7 @@ fn a_bypassed_route_is_dimmed_and_does_not_pulse() {
     let lines = explain::reveal(h.editor.state(), &h.ui, id, port);
     let line = lines.iter().find(|l| l.bypass).expect("bypassed line");
     assert_eq!(lines.iter().filter(|l| l.bypass).count(), 1);
-    assert!(line.text.contains(&format!("#{off_to} ")), "{line:?}");
+    assert!(line.text.contains(&format!("{} ", name_of(h.editor.state(), off_to))), "{line:?}");
     assert!(line.text.ends_with("(bypassed)"), "{line:?}");
     assert_eq!(line.pulse, None);
     let rows = explain::reveal_rows(&lines);
@@ -387,7 +387,7 @@ fn a_target_in_a_closed_composite_is_named_by_its_exposed_control_or_the_composi
     let open = line_for(&h);
     let signed = format!(" {:+.0} %", amount * 100.0);
     let plain = open.text.strip_suffix(&signed).expect("ends in its depth");
-    assert!(plain.contains(&format!("#{to} ")), "{plain}");
+    assert!(plain.contains(&format!("{} ", name_of(h.editor.state(), to))), "{plain}");
 
     let comp = composites::encapsulate(&mut h.editor, [to].into(), Default::default(), "Comp")
         .expect("encapsulate");
