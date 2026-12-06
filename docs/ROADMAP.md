@@ -87,7 +87,7 @@ In practice the streams overlap. A/B and C share no files until L8. The Windows 
 **Current state (WORK)**
 - The start patch Pluck line exists and plays at once (`crates/ui/src/first_run.rs:46-183`, `crates/modules/src/builtins/clock.rs:136`).
 - The four-step tour exists (`tour.rs`, 534 lines).
-- The library and its previews work, and so do the Perform macro destinations (`perform_view.rs:1508-1545`) and Explain (`explain.rs`).
+- The library and its previews work, and so do the Perform macro destinations (the popover over a macro card, `perform_view.rs:1688-1714`) and Explain (`explain.rs`).
 
 Blockers found in a real fresh-profile run:
 - no way to play a keyboard sound without MIDI (85 of 129 sounds are keyboard sounds);
