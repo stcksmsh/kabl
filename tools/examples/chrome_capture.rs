@@ -12,7 +12,8 @@
 //! `KABL_CAPTURE_SIZE=WxH` captures one window size (at most 1440x900) instead of the three.
 //! `KABL_CAPTURE_CUES=N` adds cues until each cues module has N.
 //! `KABL_CAPTURE_GROUPS=1` adds two part groups with picks; on Perform one group cue plays and
-//! one waits for the bar. `KABL_CAPTURE_HOVER_CUE=N` holds the pointer over cue N's pad.
+//! one waits for the bar. `KABL_CAPTURE_HOVER_CUE=N` holds the pointer over cue N's pad (in
+//! `cues-editor`, over its card).
 //! In `cues-editor` it gives the scene's cues Drums and Stab groups with a section open;
 //! `=conflict` adds a conflict and a refused pick, `=include` a new group's first-cue prompt.
 //! `KABL_CAPTURE_MAPPING=1` turns on Perform's mapping view with a KeyLab Essential mk3 as input;
@@ -158,6 +159,20 @@ struct Job {
     scene: &'static str,
     dark: bool,
     size: (u32, u32),
+}
+
+/// What the UI holds once cue `n` of module `cues` was launched and reached its boundary: the
+/// module's last cue and the active cue of each group the launch set.
+fn launched_and_landed(
+    ui: &mut UiState,
+    state: &kabl_core::PatchState,
+    cues: kabl_core::ModuleId,
+    n: usize,
+) {
+    kabl_ui::cues::launched(ui, state, cues, n);
+    for (_, a) in ui.cue_active.iter_mut().filter(|(k, _)| k.0 == cues) {
+        a.at = None;
+    }
 }
 
 struct App {
@@ -1547,6 +1562,13 @@ impl App {
                     for &(s, bank) in &first.targets {
                         ui.seq_banks.insert(s, (bank, None));
                     }
+                    // KABL_CAPTURE_CUE=N: the cue last launched, landed (default the one
+                    // playing).
+                    let last = std::env::var("KABL_CAPTURE_CUE")
+                        .ok()
+                        .and_then(|n| n.parse().ok())
+                        .unwrap_or(first.n);
+                    launched_and_landed(&mut ui, state, cues, last);
                     // With groups: Drums 3 plays and Stab 4 waits for the next bar, two beats
                     // away; no section waits.
                     if std::env::var("KABL_CAPTURE_GROUPS").is_ok() {
@@ -1584,12 +1606,6 @@ impl App {
                         }
                     }
                 }
-                // KABL_CAPTURE_CUE=N: the last launched cue (default 1).
-                let last = std::env::var("KABL_CAPTURE_CUE")
-                    .ok()
-                    .and_then(|n| n.parse().ok())
-                    .unwrap_or(1);
-                ui.last_cue.insert(cues, last);
             }
         }
         // Like the mockup: the oscillator-to-filter cable and the filter are selected.
@@ -1796,7 +1812,7 @@ impl App {
             ui.seq_banks.insert(bass, (1, None));
             ui.seq_banks.insert(drums, (0, Some(3)));
             ui.seq_banks.insert(lead, (2, Some(1)));
-            ui.last_cue.insert(cues, 3);
+            launched_and_landed(&mut ui, self.editor.state(), cues, 3);
         }
         if j.scene.starts_with("cable-routes") {
             // The mockup's state: the filter's cutoff at 1 kHz, moved by the envelope (+30 %,
@@ -2448,13 +2464,18 @@ impl eframe::App for App {
                 modifiers: egui::Modifiers::NONE,
             });
         }
-        // KABL_CAPTURE_HOVER_CUE=N: the pointer over cue N's pad on the Perform page.
-        if self.f >= 8 && self.jobs[self.i].scene == "perform" {
+        // KABL_CAPTURE_HOVER_CUE=N: the pointer over cue N's pad on the Perform page, or over
+        // its card in the cues editor, where the drawer then shows its scroll bar.
+        let prefix = match self.jobs[self.i].scene {
+            "perform" => Some("pcue:"),
+            "cues-editor" => Some("cue-card:"),
+            _ => None,
+        };
+        if let Some(prefix) = prefix.filter(|_| self.f >= 8) {
             if let Some(n) = std::env::var("KABL_CAPTURE_HOVER_CUE")
                 .ok()
                 .and_then(|n| n.parse::<usize>().ok())
             {
-                let prefix = "pcue:";
                 let suffix = format!(".{n}");
                 if let Some(r) = self
                     .ui

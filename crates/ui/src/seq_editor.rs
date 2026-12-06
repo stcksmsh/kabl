@@ -456,6 +456,20 @@ pub(crate) fn cues_panel(
     ui: &mut egui::Ui,
     id: ModuleId,
 ) {
+    // The drawer's floating scroll bar draws over the right edge of its content: the cards and
+    // rows stop short of that edge, which stays where it was.
+    let s = ui.spacing().scroll;
+    let right = ui.max_rect().right();
+    ui.scope(|ui| {
+        ui.set_max_width(
+            ui.available_width() - (s.bar_inner_margin + s.bar_width + s.bar_outer_margin),
+        );
+        cues_body(editor, ui_state, ui, id);
+    });
+    ui.expand_to_include_x(right);
+}
+
+fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, id: ModuleId) {
     let st = ui_state.style.clone();
     let st = &*st;
     let state = editor.state();
@@ -887,7 +901,7 @@ pub(crate) fn cues_panel(
                     }
                     let r = ui
                         .add(kit::Button::new(st, "Capture").ghost().small())
-                        .on_hover_text("Set every sequencer to the bank it plays now");
+                        .on_hover_text(cues::capture_hint(state, id, lane));
                     ui_state.record(format!("cue-capture:{id}.{}", c.n), r.rect);
                     if r.clicked() {
                         edit = Some(Edit::Capture(c.n));

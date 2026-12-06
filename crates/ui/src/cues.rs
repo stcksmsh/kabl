@@ -423,6 +423,17 @@ pub fn capture(
     }
 }
 
+/// What `capture` stores for a cue in group `g`, for its button's tooltip.
+pub fn capture_hint(state: &PatchState, id: ModuleId, g: usize) -> &'static str {
+    if g != 0 {
+        "Set this group's sequencers and macros to what plays now"
+    } else if groups(state, id).is_empty() {
+        "Set every sequencer to the bank it plays now"
+    } else {
+        "Set the sequencers no part group owns to the bank they play now"
+    }
+}
+
 /// Adds the first free cue to group `g` (0 = Sections), named, on the first clock, setting exactly
 /// `banks` and `macros`. One undo step. `None` when all `CUES` exist, part group `g` does not
 /// exist, or its cue would set nothing.
@@ -1030,6 +1041,20 @@ pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
     }
 }
 
+/// Cancels every queued launch and pending morph. A cue still waiting for its boundary no
+/// longer counts as its group's active cue; one that has landed keeps its morph, as the engine
+/// lets a started morph run.
+pub fn cancel_all(ui: &mut UiState) {
+    ui.launches.push(Command::Cancel(None));
+    let pos = &ui.clock_pos;
+    ui.cue_active.retain(|_, a| landed(a, pos.get(&a.clock)));
+}
+
+/// The launch has reached its boundary at clock position `pos` (`None`: no report yet).
+fn landed(a: &Active, pos: Option<&f64>) -> bool {
+    a.at.is_none_or(|at| pos.is_none_or(|&p| p >= at))
+}
+
 /// `standing_now` for every cue of module `id`, with at most one cue playing and one queued in
 /// each group. A cue with no sequencer is queued from its launch until its clock reaches the
 /// boundary, then playing while it is its group's active cue. Cues that set the same banks (a
@@ -1049,9 +1074,7 @@ pub fn standing_all(
             .get(&(id, g))
             .filter(|a| all.iter().zip(&group).any(|(c, &cg)| c.n == a.n && cg == g))
     };
-    let landed = |a: &Active| {
-        a.at.is_none_or(|at| ui.clock_pos.get(&a.clock).is_none_or(|&p| p >= at))
-    };
+    let landed = |a: &Active| landed(a, ui.clock_pos.get(&a.clock));
     let raw: Vec<(bool, bool)> = all
         .iter()
         .zip(&group)

@@ -19,12 +19,22 @@ struct H {
     cues: ModuleId,
     /// Every string painted by the last frame.
     texts: Vec<String>,
+    /// Every rectangle painted by the last frame.
+    rects: Vec<Rect>,
 }
 
 fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
     match shape {
         egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
         egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+        _ => {}
+    }
+}
+
+fn rects(shape: &egui::Shape, out: &mut Vec<Rect>) {
+    match shape {
+        egui::Shape::Rect(r) => out.push(r.rect),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| rects(s, out)),
         _ => {}
     }
 }
@@ -47,6 +57,7 @@ impl H {
             seq,
             cues,
             texts: Vec::new(),
+            rects: Vec::new(),
         };
         h.settle();
         // A compact window starts with the drawer shut: open it, as the user does.
@@ -73,8 +84,10 @@ impl H {
         );
         show(&mut self.editor, &mut self.ui, &mut root);
         self.texts.clear();
+        self.rects.clear();
         for s in self.ctx.end_pass().shapes {
             texts(&s.shape, &mut self.texts);
+            rects(&s.shape, &mut self.rects);
         }
     }
 
@@ -228,6 +241,37 @@ fn the_cues_editor_fits_the_drawer_without_overlap_at_both_sizes() {
                 assert!(
                     inter.width() <= 0.5 || inter.height() <= 0.5,
                     "{size:?}: {ka} {a:?} overlaps {kb} {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_drawers_scroll_bar_stays_clear_of_the_cue_cards() {
+    for size in [egui::vec2(1440.0, 900.0), egui::vec2(1180.0, 680.0)] {
+        let mut h = H::new(size);
+        let id = h.cues;
+        // Cues enough to scroll the drawer; the pointer over a card shows the floating bar.
+        for _ in 0..6 {
+            cues::add(&mut h.editor, id, &|_| 0);
+        }
+        h.settle();
+        h.click(&format!("cue-card:{id}.1"));
+        let right = size.x - 44.0;
+        let bars: Vec<Rect> = h
+            .rects
+            .iter()
+            .filter(|r| r.width() <= 10.0 && r.height() >= 30.0)
+            .filter(|r| r.min.x > right - 40.0 && r.max.x <= right)
+            .copied()
+            .collect();
+        assert!(!bars.is_empty(), "{size:?}: no scroll bar drawn");
+        for (k, card) in h.ui.hits.iter().filter(|(k, _)| k.starts_with("cue-card:")) {
+            for bar in &bars {
+                assert!(
+                    card.right() <= bar.left(),
+                    "{size:?}: {k} {card:?} under the scroll bar {bar:?}"
                 );
             }
         }

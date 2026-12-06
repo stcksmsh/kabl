@@ -661,9 +661,7 @@ pub(crate) fn fire(editor: &PatchEditor, ui_state: &mut UiState, id: ModuleId, a
             }),
         _ => {
             match action {
-                "cancel" => ui_state
-                    .launches
-                    .push(kabl_engine::patch_engine::Command::Cancel(None)),
+                "cancel" => crate::cues::cancel_all(ui_state),
                 // Decided on the audio thread from the clock's state: a report the UI has not
                 // drawn yet cannot make the button do the wrong thing.
                 "run" => ui_state.transport.push((id, Transport::Toggle)),
