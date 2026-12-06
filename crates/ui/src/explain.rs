@@ -402,15 +402,16 @@ pub fn path_to_output(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PathLimit;
 
-/// `Osc #2 → Filter #3 → VCA #4 → Output #5`.
+/// `VA Oscillator → SVF Filter → VCA → Output`: the names the rack shows, without ids.
 pub fn path_text(state: &PatchState, path: &[ModuleId]) -> String {
     path.iter()
-        .map(|id| {
-            let kind = state.modules.get(id).map_or("", |m| m.kind.as_str());
-            format!("{} #{id}", short(kind))
-        })
+        .map(|id| rack_name(state.modules.get(id).map_or("", |m| m.kind.as_str())))
         .collect::<Vec<_>>()
         .join(" → ")
+}
+
+fn rack_name(kind: &str) -> &'static str {
+    registry::info_for(kind).map_or("Unknown module", |i| i.name)
 }
 
 fn short(kind: &str) -> &'static str {
@@ -1078,7 +1079,7 @@ fn control(
                         crate::kit::g4::chip_label(
                             ui,
                             &st,
-                            &format!("{} #{m}", short(k)),
+                            rack_name(k),
                             true,
                             None,
                         );

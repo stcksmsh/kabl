@@ -367,7 +367,9 @@ fn signal_paths_come_from_cables_and_stay_bounded() {
     let path = explain::path_to_output(e.state(), 2).unwrap().unwrap();
     assert_eq!(path.first(), Some(&2));
     assert_eq!(e.state().modules[path.last().unwrap()].kind, "out");
-    assert!(explain::path_text(e.state(), &path).contains("Osc #2"));
+    let text = explain::path_text(e.state(), &path);
+    assert!(text.contains("VA Oscillator"), "{text}");
+    assert!(!text.contains('#'), "{text}");
     // A cycle with no output: terminates, no path.
     let mut ed = PatchEditor::new();
     let a = ed.add_module("vca", kabl_core::Vec2::default());

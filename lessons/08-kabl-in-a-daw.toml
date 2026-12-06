@@ -28,7 +28,7 @@ title = "Give a macro a lane"
 where = "plugin"
 text = """
 Open Automation slots at the top of kabl's window and set Slot 1 to a macro, \
-for example macro #1 · m1 (Sweep). The host now offers Slot 1 as an automation \
+for example the Macros module's m1 (Sweep). The host now offers Slot 1 as an automation \
 lane."""
 done = [{ automation_target = { kind = "macro" } }]
 
