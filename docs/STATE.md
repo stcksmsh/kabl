@@ -1,4 +1,4 @@
-# State 2026-12-06 (8)
+# State 2026-12-06 (9)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1. Faces plan: `docs/composites/FACES.md`.
@@ -14,7 +14,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Done 12-05 night: #330 selector-min merged 1daa6c46 (minor: inside-face check uses clip-intersected rect; 62% crops sent). #331 morph-cancel merged 0beaf468 (Command::CancelMacro{id,index}; minor follow-up: perform.rs:664 cancel-all sends Cancel(None) but leaves cue_active, so a waiting macro-only cue still shows Queued then Playing; pre-existing).
 - Done 12-06: #332 cg5-card merged b45f208b (cues card lanes/Now-Next/beat dots/pick dots/hover; review clean after 1 round; group pads numbered by place in lane, consistent pad/dot/header; captures sent to Kosta; chrome_capture env KABL_CAPTURE_GROUPS=1, KABL_CAPTURE_HOVER_CUE=N; narrow capture cuts Stab lane: capture tool capped 1440x900).
 - Done 12-06: #333 cg6-editor merged ac784616 (review minor; minors follow-up: Capture tooltip "Set every sequencer..." wrong in grouped presets (seq_editor.rs); drawer ScrollArea scrollbar over cue cards right border).
-- IN FLIGHT: cg7-pads (claude/cg7-pads, opus builder, brief .claude/tmp/coord1205/brief-cg7-pads.md): KeyLab bank B + btn.cue up to 32. Then 8 mapping view + KeyLab defaults (verified rows only), 9 Gantry rework, 10 docs + acceptance (NO rc.3 tag: Kosta calls release).
+- Done 12-06: #334 cg7-pads merged f7847c8c (review minor, CI 12/12). Bank B = notes 48-51 top / 44-47 bottom ch10 (manual 1.0.0 §4.5 p.11, pad 2 typo 48->49). Minor: flat patch with cues module now swallows bank B notes (was: played notes) -> ASKED Kosta "bank B: a|b" (rec. b = only with part groups; small follow-up). NEXT: slice 8 mapping view + KeyLab defaults (verified rows only), 9 Gantry rework, 10 docs + acceptance (NO rc.3 tag).
 - Captures/briefs: .claude/tmp/coord1205/ (brief-cg*.md, cg5/, cg6/). Worktrees agent-ae92579447033e6c2 (cg5), agent-a2052e63b89e1e04c (cg6) merged but locked by a dead agent pid: unlock + remove when convenient. gantry-song-resume record closed (its commits are in claude/gantry-song).
 - Follow-ups from cg3: chrome_capture.rs sets only last_cue (Perform captures lose Playing/ties); cg1 "Next bar" text overlaps ? and ... icons on cues card; pending-window/stale-position bar-off display edge (cues.rs:622, needs bpm+sr).
 - #323 Gantry song: parked draft; cue-groups slice 9 continues branch claude/gantry-song.
