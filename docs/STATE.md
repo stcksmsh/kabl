@@ -36,6 +36,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-06 coordinator (from spec §1 "the editor prevents this anyway"; Kosta may override): in grouped presets, Sections Add cue/Capture skip targets a part group owns; part-group Capture stores only owned targets. Flat presets capture everything as before.
 - 12-05 night: cancel b = per-morph cancel in the engine before 1.0 (one group's cancel must not drop other groups' queued cues); golden renders unchanged. selectors b = minimum ~10 px rack selectors at low zoom (#324 follow-up). rc3: "Don't rc3 already" = no rc.3 after cue groups; release only when Kosta says.
 - 12-05: cg1: macro "MIDI learn" in "…" menu until mapping view; pinned control cards untouched (Kosta ok).
 - 12-05: CAP B: one per-module stored-param limit 1536 for all kinds (sound_state.rs, composites.rs:41, rack_editor.rs); in cg2-model brief (item 5). Build order: cg1 -> cg2 -> label-dim.
