@@ -28,7 +28,7 @@ pub const PIN_PREFIX: &str = "pin.";
 pub const CC_PREFIX: &str = "cc.";
 /// MIDI button mapping of a runtime action: `btn.<action>` = channel × 128 + CC, or for a note
 /// `NOTE_BUTTON` + channel × 128 + note, on the module the action belongs to (`bank.<0..3>` on a
-/// sequencer, `cue.<1..8>` and `cancel` on a cues module, `run` and `restart` on a clock).
+/// sequencer, `cue.<1..32>` and `cancel` on a cues module, `run` and `restart` on a clock).
 pub const BTN_PREFIX: &str = "btn.";
 /// Where note codes of `btn.<action>` start: past every CC code, so builds that only know CC
 /// buttons read a note button as no mapping.
@@ -701,18 +701,52 @@ pub fn cue_pads(state: &PatchState, port: Option<&str>) -> Option<&'static knob_
 /// The last plain cue launch from a pad or note: (cues module, cue, time).
 pub type LastTap = Option<(ModuleId, usize, f64)>;
 
-/// Pad `n` launches cue `n` of the patch's first `cues` module as a click does; the same pad
-/// again within `DOUBLE_TAP_S` (`last`) jumps as a double-click does. A pad with no cue does
-/// nothing. `now` in seconds on one steady clock.
+/// The cue pad `pad` (`knob_maps::Pads::cue`: bank A 1..8, bank B 9..16) launches on cues
+/// module `id`. With no part groups, bank A pad n is cue n and bank B launches nothing. With
+/// part groups, bank A pad n is the n-th section and bank B plays the groups' lanes (each in
+/// cue order, groups in order whatever their numbers): with one or two groups the top row is
+/// group 1's cues 1-4 and the bottom row group 2's, with three or four each column is a group,
+/// its cue 1 on top and 2 below. `None` where no cue is at that place.
+pub fn pad_cue(state: &PatchState, id: ModuleId, pad: usize) -> Option<usize> {
+    let groups = crate::cues::groups(state, id);
+    if groups.is_empty() {
+        return (1..=8).contains(&pad).then_some(pad);
+    }
+    let (g, place) = match pad {
+        1..=8 => (0, pad - 1),
+        9..=16 => {
+            let (row, col) = ((pad - 9) / 4, (pad - 9) % 4);
+            let (group, place) = if groups.len() <= 2 {
+                (row, col)
+            } else {
+                (col, row)
+            };
+            (groups.get(group)?.g, place)
+        }
+        _ => return None,
+    };
+    crate::cues::cues(state, id)
+        .into_iter()
+        .filter(|c| crate::cues::group_of(state, id, c.n) == g)
+        .nth(place)
+        .map(|c| c.n)
+}
+
+/// Pad `pad` launches its cue (`pad_cue`) on the patch's first `cues` module as a click does;
+/// the same cue again within `DOUBLE_TAP_S` (`last`) jumps as a double-click does. A pad with
+/// no cue does nothing. `now` in seconds on one steady clock.
 pub fn tap_cue(
     editor: &PatchEditor,
     ui_state: &mut UiState,
     last: &mut LastTap,
-    n: usize,
+    pad: usize,
     now: f64,
 ) {
-    if let Some(id) = first_cues(editor.state()) {
-        tap(editor, ui_state, last, id, n, now);
+    let state = editor.state();
+    if let Some(id) = first_cues(state) {
+        if let Some(n) = pad_cue(state, id, pad) {
+            tap(editor, ui_state, last, id, n, now);
+        }
     }
 }
 
