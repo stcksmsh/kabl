@@ -2,30 +2,34 @@
 # docs/learning/LESSON-FORMAT.md
 id = "perform"
 title = "Perform"
-summary = "Play a piece from Perform: macros, scenes, your own scene, a MIDI knob, a recording."
+summary = "Play a piece from Perform: macros, cues, your own cue, a MIDI knob, a recording."
 start = { sound = "factory:cue-macros" }
 
 [[step]]
 title = "Open Perform"
 text = """
-Open Perform (top bar). Press Run on the clock card, then turn Brightness, \
-Space or Width: each macro moves several real knobs at once."""
+Open Perform (top bar). Press the play button on the Transport card, then turn \
+Brightness, Space or Width on the Macros card: each macro moves several real \
+knobs at once."""
 anchor = "perform"
 done = ["perform_open", { any_param_moved = { id = 12, kind = "macro", params = ["m1", "m2", "m3"], by = 0.1 } }]
 
 [[step]]
-title = "Launch a scene"
+title = "Launch a cue"
 text = """
-Press Chorus on the Scenes card. It starts on the next bar and moves the \
-macros to its own values over eight beats: watch the macro cards glide."""
+Press Chorus on the Cues card. It waits for the next bar (the chip at the top \
+right says "Next bar"; the Next label and beat dots count down to it), then \
+becomes the playing cue and moves the macros to its own values over eight beats: \
+watch the knobs glide. This piece has one row of cues, Sections; a piece with \
+part groups shows a row per group."""
 done = [{ cue_launched = { id = 13 } }]
 
 [[step]]
-title = "Make the scene yours"
+title = "Make the cue yours"
 text = """
-With Chorus current, set the macros where you like them, then open the Scenes \
-card's … menu and choose Store macros into Chorus. Launch Verse, then Chorus \
-again: it morphs to your values over its eight beats."""
+With Chorus playing (its pad is filled), set the macros where you like them, \
+then open the Cues card's … menu and choose Store macros into Chorus. Launch \
+Verse, then Chorus again: it morphs to your values over its eight beats."""
 done = [{ cue_stored = { id = 13 } }]
 
 [[step]]
@@ -40,12 +44,12 @@ done = ["cc_mapped"]
 title = "Record a take"
 where = "standalone"
 text = """
-Press Record (Perform's top row), launch a scene or two and play for a few \
+Press Record (Perform's top row), launch a cue or two and play for a few \
 seconds. Press Stop when you are done: the WAV is in the folder shown next \
 to Record."""
 done = [{ recorded = { secs = 4.0 } }]
 
 [end]
 unguided = """
-On your own: save this performance with your scene (Save As in the sound menu), \
+On your own: save this performance with your cue (Save As in the sound menu), \
 then record a take that moves from Verse to Bridge."""

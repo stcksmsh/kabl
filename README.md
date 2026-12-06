@@ -11,7 +11,7 @@ validator). Linux is the supported platform for 1.0.
 
 <p align="center"><img src="docs/readme-v1/rack-dark-1280x800.webp" alt="The kabl rack: a sequenced acid bass, its cables listed in the Routing panel" width="800"></p>
 
-<p align="center"><img src="docs/readme-v1/perform-dark-1280x800.webp" alt="The Perform view: transport, scenes, four macros and the step lanes" width="800"></p>
+<p align="center"><img src="docs/readme-v1/perform-dark-1280x800.webp" alt="The Perform view of a patch with part groups: transport and sequences on the left, macros and the Cues card with Sections, Drums and Stab rows on the right" width="800"></p>
 
 <p align="center"><img src="docs/readme-v1/sounds-dark-1280x800.webp" alt="The Sounds browser with a sound previewing" width="800"></p>
 
@@ -32,11 +32,18 @@ validator). Linux is the supported platform for 1.0.
   may change before 1.0.
 - **Functional cables:** a cable can carry a step pattern, a pass probability, an A/B morph
   and glide, all locked to the patch clock, and macros can drive cable parameters.
+- **Perform:** a page for playing a piece. Transport and Sequences are on the left; the Macros
+  card and the Cues card are on the right. A cue pad launches on the next bar and morphs the
+  macros to its values; double-click jumps. A patch can keep one flat row of cues (Sections), or
+  add up to four part groups (lanes of cues that replace each other) with sections that pick one
+  cue per group. An Arturia KeyLab Essential mk3 launches the cues from its pad banks A and B
+  (the "Pads" menu switches a bank to notes), and "KeyLab · show mapping" labels each control a
+  hardware control drives.
 - **Factory bank:** over 100 sounds in `patches/` (installed as `share/kabl/patches`): bass,
   lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
   Automaton have a built-in formant mouth and also take your own voice on `audio.in`), FX
   sounds (bowls, drones, risers, impacts), each played from a few named macros, and self-playing pieces
-  with scenes and cues. The Sounds browser searches them and previews any sound at matched
+  with cues. The Sounds browser searches them and previews any sound at matched
   loudness before you load it, in the app and in the plugin. Your own sounds are saved to
   `~/.local/share/kabl/sounds` and are never touched by an upgrade or an uninstall.
 - **Real-time safe audio path:** no allocation or locking in the callback; the tests enforce it
