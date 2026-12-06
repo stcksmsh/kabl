@@ -51,7 +51,7 @@ presets/estuary 29655f99181d3368
 presets/fault-line b37312561a004f88
 presets/fire-escape 652f11a8839ab562
 presets/fog-bank a808f80d820a32b8
-presets/gantry 6e7f29200d69f8a9
+presets/gantry 67bc2a78d83d97b5
 presets/glacier 717bd1409921bfbc
 presets/glass-coast e5c291f3402bd0ca
 presets/glass-elevator 8e9d2ecc883f8bf6

@@ -34,7 +34,7 @@ that move the macros only while every sequencer keeps playing. The recipe for a 
   stored sound, sections that build, drop, break and peak, and an Outro that thins to near silence. No cue
   stops the transport: the player stops the clock after the Outro.
 - **Clip.** The cue run (`clips`) is the whole song, its cues on musical bars, group cues on their own
-  where the song wants them (Gantry: 112 bars, 3 min 27 s).
+  where the song wants them (Gantry: 120 bars, 3 min 42 s).
 
 All pieces have **4 macros** (the norm; Lichen has a fifth, Focus, on CC 24), no limiter (gain staging
 only), no hiss by default (texture is on a macro), peaks <= -1 dBFS at every macro position and in the
@@ -42,7 +42,7 @@ all-at-1 check. No piece is in `LOUD_EXCEPTIONS`.
 
 | Piece | Genre | BPM | Cues (bar, morph beats) | Drums | Signature |
 |---|---|---|---|---|---|
-| Gantry | techno build and drop, a full song | 132 | Intro 0, Build 32 (16), Drop 40 (0), Break 56 (4), Peak 88 (8), Outro 104 (16); group cues Groove, Verse 16, Busy 72 | yes | no |
+| Gantry | techno, a whole club track | 132 | Intro 0, Verse 16 (8), Build 32 (4), Rise 40 (32), Drop 48 (0), Break 64 (16), Rise 80, Peak 88 (0), Outro 104 (64); group cues Full 8, Main 24, Busy 56, Drive 96 | yes | no |
 | Dead Calm | cinematic swell | 66 | Hush 0, Swell 4 (16), Impact 8 (0), Aftermath 12 (16) | toms, impact | no |
 | Pawn Shop | boom bap | 88 | Verse 0, Hook 6 (4), Bridge 12 (4), Outro 18 (8) | yes | no |
 | Laundromat | filtered disco | 122 | Loop 0, Cut-up 4 (0), Break 12 (4), Full 16 (8) | yes | **yes** (dry: no echo, no room) |
@@ -74,41 +74,53 @@ patches and the tours.
 
 ### 1. Gantry (132 BPM, techno)
 
-Idea: a four-on-the-floor techno track with the music ducking to the kick, built as a whole song (the full
-piece pilot). Bank A of every part is the original phrase and what loads; B to D vary it on the same
-palette and tempo: rumble B a moving off-beat line, C one hit a bar, D an octave jump;
-acid B a three-note line, C repeated A with a high answer, D the busiest line with accents; the pads B and C
-move to other chords (C a pedal), D puts a high line over them; grid B is the verse groove without the clap, C keeps hats and
-toms with no kick (build, break, outro), D the peak groove.
+Idea: a four-on-the-floor techno track with the music ducking to the kick, built as a whole club track
+with a DJ-friendly arc: drums and bass to mix in, a build and a rise that take the kick out, a drop on
+the downbeat, a break that breathes, a peak above the drop, and drums and bass to mix out. Every change
+is on an 8- or 16-bar phrase, and no part plays unchanged for more than 16 bars. Bank A of every part
+is what loads; the stab's bank A is the original one-bar phrase with an answer bar that climbs to the
+high E. The other banks vary the same motif in A minor: stab B sparse E and G (on every break chord),
+C eighths of A pushing to sixteenths (the build), D the original filled in with its answer an octave
+up (the peak); rumble B follows the drop's roots (A A F G), C one note a bar on the break's roots, D
+octave pops on the peak's roots; the pads move from A A F G to F G Am Em in the break, F G with a line
+that climbs A B C D in the rise, and Am C G F in the peak. Grid B is kick and hats (intro, outro), C
+has no kick and a tom roll that thickens to the bar line (rise, break), D the peak groove.
 
-Two part groups, one cue per bank (A to D): **Drums** owns the drum grid (Full, Groove, No kick, Rolling;
-bank B pads 1-4, top row, CC 46-49) and **Stab** owns the acid line, seq 11 (Main, Sparse, Verse, Busy;
-bank B pads 5-8, bottom row, CC 50-53). Six sections (bank A pads 1-6, CC 40-45):
+Generator switch: `GANTRY_VARIANT=b presets_piece write|clips ...` builds a second, deeper and
+rolling arrangement (128 bars, a 24-bar break on C G Am F with a melody in the stab); the factory
+patch is the default, `a`, described here.
+
+Two part groups, one cue per bank (A to D): **Drums** owns the drum grid (Full, Groove, Lift, Rolling;
+bank B pads 1-4, top row, CC 48-51) and **Stab** owns the acid line, seq 11 (Main, Sparse, Drive, Busy;
+bank B pads 5-8, bottom row, CC 52-55). Eight sections (bank A pads 1-8, CC 40-47):
 
 | Section | Bar (morph) | Banks rumble, pad low, pad high | Drums, Stab | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad |
 |---|---|---|---|---|---|
-| Intro | 0 | A A A | Full, Main | 0.20 0.35 0.15 0.55 (stored) | 1 1 1 1 |
-| Build | 32 (16) | C A A | No kick, Main | 0.92 0.40 0.50 0.80 | 1 1 1 1 |
-| Drop | 40 (0) | A A A | Full, Main | 0.75 1 0.60 1 | 1 1 1 1 |
-| Break | 56 (4) | C B B | No kick, Sparse | 0.35 0.10 0.35 0.30 | 0.7 1 1 1 |
-| Peak | 88 (8) | D D D | Rolling, Main | 0.95 0.85 1 0.90 | 1 1 1 1 |
-| Outro | 104 (16) | C C C | No kick, Sparse | 0.05 0 0.10 0.30 | 0.10 0 0 0.08 |
+| Intro | 0 | A A A | Groove, Main | 0.50 0.35 0.15 0.55 (stored) | 1 0 0 0 |
+| Verse | 16 (8) | A A A | Full, Sparse | 0.55 0.80 0.30 0.80 | 1 0.3 1 0.35 |
+| Build | 32 (4) | A C C | Full, Drive | 0.30 0.60 0.55 0.60 | 0.8 0.5 1 0.7 |
+| Rise | 40 (32) | A C C | Lift, Drive | 1 0.20 0.85 0 | 1 1 1 0.9 |
+| Drop | 48 (0) | B A A | Full, Main | 0.80 1 0.60 1 | 0.85 0 1 0.7 |
+| Break | 64 (16) | C B B | Lift, Sparse | 0.45 0.45 0.45 0.25 | 0.35 0 0.4 0.7 |
+| Peak | 88 (0) | D D D | Rolling, Busy | 1 1 0.90 1 | 1 1 1 0.9 |
+| Outro | 104 (64) | A A A | Groove, Sparse | 0.35 0.50 0.20 0.70 | 1 0 0 0 |
 
-The clip's run: Intro at bar 0; the verse at bar 16 is Drums Groove and Stab Verse launched on their own
-over the Intro; Build 32, Drop 40, Break 56; Drop 2 at bar 72 is the Drop with Stab Busy launched after
-it on the same bar; Peak 88, Outro 104. Every section sets its three banks and all eight macros and picks
-a cue in both groups. Parts (the second macro module) scale each part's
-level from 0 to its stored mix level: Top the hats and clap, Toms the toms, Stab the acid line after its
-filter, Pad both pads before the bus drive. The kick and the rumble stay off it (see the recipe). The
-Outro fades the song to about -34 dBFS by bar 108; the player stops the clock. Peak still sets Rumble 0.85
-and Acid 1 so the stabs stay legible.
+The clip's run: Intro at bar 0 (kick and hats), Drums Full at 8, Verse 16, Stab Main at 24, Build 32,
+Rise 40, Drop 48, Stab Busy at 56, Break 64, Rise again at 80, Peak 88, Stab Drive at 96, Outro 104 to
+the end at 120; the keys play the A minor chord on the Drop and the Peak. Every section sets its three
+banks and all eight macros and picks a cue in both groups. Parts (the second macro module) scale each
+part's level from 0 to its stored mix level: Top the hats and clap, Toms the toms, Stab the acid line
+after its filter, Pad both pads before the bus drive. The kick and the rumble stay off it (see the
+recipe). Level per 8 bars over the run: about -20.8 dB in the intro, -19 in the verse, -18.3 in the
+build, -16.8 in the drop and the peak, -18 to -19 in the break, -21 in the second rise, -20.5 in the
+outro; no gap, peak -3.0 dBFS (the first stab of the break, which the duck no longer holds down).
 
 | Macro | Stored | 0 to 1 | Moves |
 |---|---|---|---|
-| Climb | 0.20 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 12 kHz and its resonance, riser gain, hat/clap filter; level-compensated by 8 dB |
+| Climb | 0.50 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 12 kHz and its resonance, riser gain, hat/clap filter; level-compensated by 8 dB |
 | Rumble | 0.35 | the off-beat bass from out to full, and its notes lengthen | bass gain, gate length, its filter |
 | Acid | 0.15 | clipped stabs to squealing, ringing stabs | stab decay, resonance, gain |
-| Pump | 0.55 | music barely ducks to the kick hard pumping | ducker threshold and makeup |
+| Pump | 0.55 | music barely ducks to the kick hard pumping, and the riser goes back down | ducker threshold and makeup, riser gain (down) |
 
 Flags: Pump and Rumble are level-type (pump, bass in). Louder drop: the Drop cue is about 2 dB louder than
 the Intro (Rumble at 1).
@@ -291,7 +303,7 @@ Loudness and peak per piece (`presets_piece levels`; peak dBFS / loudness dB, at
 
 | Piece | normal | all at 1 | m1 | m2 | m3 | m4 |
 |---|---|---|---|---|---|---|
-| Gantry | -6.3 / -21.4 | -5.2 / -18.2 | -7.0 / -22.3 | -4.6 / -18.3 | -2.5 / -20.9 | -5.8 / -19.2 |
+| Gantry | -6.0 / -19.8 | -4.9 / -17.0 | -6.5 / -22.1 | -4.3 / -16.9 | -2.4 / -19.2 | -4.9 / -17.9 |
 | Dead Calm | -8.3 / -19.4 | -2.9 / -17.2 | -9.4 / -20.1 | -6.6 / -18.1 | -4.5 / -19.7 | -2.4 / -15.4 |
 | Pawn Shop | -1.8 / -18.8 | -1.8 / -19.1 | -1.8 / -18.7 | -1.8 / -18.6 | -1.8 / -19.1 | -1.8 / -19.3 |
 | Laundromat | -3.0 / -17.4 | -6.8 / -18.7 | -3.8 / -18.4 | -3.5 / -17.0 | -3.2 / -17.2 | -6.8 / -19.1 |
