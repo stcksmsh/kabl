@@ -243,31 +243,34 @@ pub const CONTROLLERS: &[Controller] = &[
     },
 ];
 
-/// A controller's factory pad notes: pad 1.. (the maker's numbering) launches cue 1.. .
+/// A controller's factory pad notes: bank A pads 1-8 (the maker's numbering, 1-4 the top row),
+/// then bank B pads 1-8 as 9-16. `perform::pad_cue` says which cue each launches.
 #[derive(Debug, PartialEq)]
 pub struct Pads {
     /// Controller name, as in `CONTROLLERS`.
     pub name: &'static str,
     /// MIDI channel from 0.
     pub channel: u8,
-    /// Pad 1.. notes.
-    pub notes: [u8; 8],
+    /// Pad 1..16 notes.
+    pub notes: [u8; 16],
     pub source: &'static str,
 }
 
 /// Only pads with a maker's document. KeyLab Essential mk3 manual 1.0.0, 4.5 "Pads": "In their
-/// default state, they send MIDI notes on channel 10", bank A pads 1-4 = 40-43 (top row), pads
-/// 5-8 = 36-39; User Modes keep these unless changed in MIDI Control Center. Bank B is left out.
+/// default state, they send MIDI notes on channel 10", "Bank B sends other MIDI notes, also on
+/// channel 10": bank A pads 1-4 = 40-43 (top row), pads 5-8 = 36-39; bank B pads 1-4 = 48-51,
+/// pads 5-8 = 44-47. Its table prints bank B pad 2 as "48 (C#2)": C#2 is 49, and 4.3 says bank B
+/// plays 44-51. User Modes keep these unless changed in MIDI Control Center.
 pub const PADS: &[Pads] = &[Pads {
     name: "Arturia KeyLab Essential mk3",
     channel: 9,
-    notes: [40, 41, 42, 43, 36, 37, 38, 39],
+    notes: [40, 41, 42, 43, 36, 37, 38, 39, 48, 49, 50, 51, 44, 45, 46, 47],
     source: "https://downloads.arturia.net/products/keylab-essential-49-mk3/manual/keylab-essential-mk3_Manual_1_0_0_EN.pdf",
 }];
 
 impl Pads {
-    /// The cue (from 1) a message launches: a note-on of one of the pads. Note-offs, and
-    /// note-ons of velocity 0 (note-offs too), launch nothing.
+    /// The pad (1..16, bank B from 9) a message presses: a note-on of one of the pads.
+    /// Note-offs, and note-ons of velocity 0 (note-offs too), press nothing.
     pub fn cue(&self, data: &[u8]) -> Option<usize> {
         let [status, note, velocity] = *data else {
             return None;
@@ -358,17 +361,23 @@ mod tests {
     }
 
     #[test]
-    fn keylab_essential_mk3_pads_are_its_bank_a_notes_on_channel_10() {
+    fn keylab_essential_mk3_pads_are_its_bank_a_and_b_notes_on_channel_10() {
         let p = pads("KL Essential 49 mk3 MIDI 24:0").unwrap();
         assert_eq!(p.cue(&[0x99, 40, 100]), Some(1));
         assert_eq!(p.cue(&[0x99, 43, 1]), Some(4));
         assert_eq!(p.cue(&[0x99, 36, 127]), Some(5));
         assert_eq!(p.cue(&[0x99, 39, 64]), Some(8));
-        // Note-offs, other channels, other notes and the keys' port launch nothing.
+        assert_eq!(p.cue(&[0x99, 48, 100]), Some(9));
+        assert_eq!(p.cue(&[0x99, 49, 100]), Some(10));
+        assert_eq!(p.cue(&[0x99, 51, 100]), Some(12));
+        assert_eq!(p.cue(&[0x99, 44, 100]), Some(13));
+        assert_eq!(p.cue(&[0x99, 47, 100]), Some(16));
+        // Note-offs, other channels, other notes and the keys' port press nothing.
         assert_eq!(p.cue(&[0x99, 40, 0]), None);
         assert_eq!(p.cue(&[0x89, 40, 0]), None);
         assert_eq!(p.cue(&[0x90, 40, 100]), None);
-        assert_eq!(p.cue(&[0x99, 44, 100]), None);
+        assert_eq!(p.cue(&[0x99, 35, 100]), None);
+        assert_eq!(p.cue(&[0x99, 52, 100]), None);
         assert_eq!(p.cue(&[0xB9, 40, 127]), None);
         assert_eq!(pads("KL Essential 61 mk3 DAW"), None);
         assert_eq!(pads("KL mk3 MIDI"), None);

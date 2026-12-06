@@ -40,7 +40,7 @@ pub(crate) struct MidiSink {
 /// A note-on that presses something instead of playing.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Tap {
-    /// A built-in cue pad: its cue, from 1.
+    /// A built-in cue pad: bank A 1..8, bank B 9..16 (`perform::pad_cue`).
     Pad(usize),
     /// A note learned to a button, or one a button learns: `(channel, note)`.
     Note(u8, u8),

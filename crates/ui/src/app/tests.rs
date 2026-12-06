@@ -1022,3 +1022,150 @@ fn a_learned_note_launches_its_cue_and_does_not_play() {
         "the learned note's note-ons do not play; its note-off and other notes do"
     );
 }
+
+/// A KeyLab on a cues module with part groups, through the real input path: what each note-on
+/// becomes, run as the control thread runs it (`session::pump`); the cue it launched, if any.
+struct PadRig {
+    editor: PatchEditor,
+    ui: UiState,
+    last: kabl_ui::perform::LastTap,
+    id: kabl_core::ModuleId,
+    midi: Midi,
+    taps: TapQueue,
+    notes: rtrb::Consumer<Note>,
+    now: f64,
+}
+
+impl PadRig {
+    /// A clock, a sequencer, a cues module with `groups` part groups and `cues` cues, the
+    /// first `in_group` of them in group 1, and a KeyLab connected.
+    fn new(groups: usize, cues: usize, in_group: usize) -> Self {
+        let mut editor = PatchEditor::new();
+        let at = kabl_core::Vec2 { x: 0.0, y: 0.0 };
+        editor.add_module("clock", at);
+        editor.add_module("seq", at);
+        let id = editor.add_module("cues", at);
+        for _ in 0..groups {
+            kabl_ui::cues::add_group(&mut editor, id).unwrap();
+        }
+        for i in 0..cues {
+            let n = kabl_ui::cues::add(&mut editor, id, &|_| 0).unwrap();
+            if i < in_group {
+                kabl_ui::cues::set_group(&mut editor, id, n, 1);
+            }
+        }
+        let (notes, notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+        let (mut midi, _cc, taps) = Midi::new(notes);
+        midi.port = Some("KL Essential 49 mk3 MIDI 24:0".into());
+        let r = PadRig {
+            editor,
+            ui: UiState::default(),
+            last: None,
+            id,
+            midi,
+            taps,
+            notes: notes_rx,
+            now: 0.0,
+        };
+        r.sync();
+        r
+    }
+
+    fn sync(&self) {
+        self.midi.sync_pads(self.editor.state(), &self.ui);
+    }
+
+    /// A note-on on `(channel, note)` a second after the last, through `on_message` and the
+    /// taps it queued.
+    fn press(&mut self, ch: u8, note: u8) -> (Vec<Tap>, Option<usize>) {
+        on_message(&mut self.midi.sink.lock().unwrap(), &[0x90 | ch, note, 100]);
+        self.now += 1.0;
+        self.ui.last_cue.clear();
+        let mut taps = Vec::new();
+        while let Ok((tap, _)) = self.taps.pop() {
+            taps.push(tap);
+            match tap {
+                Tap::Pad(p) => kabl_ui::perform::tap_cue(
+                    &self.editor,
+                    &mut self.ui,
+                    &mut self.last,
+                    p,
+                    self.now,
+                ),
+                Tap::Note(ch, n) => kabl_ui::perform::note_on(
+                    &mut self.editor,
+                    &mut self.ui,
+                    &mut self.last,
+                    (ch, n),
+                    self.now,
+                ),
+            }
+        }
+        self.sync();
+        (taps, self.ui.last_cue.get(&self.id).copied())
+    }
+
+    /// Learns `btn.cue.<n>` from a note-on on `(channel, note)`.
+    fn learn(&mut self, n: usize, ch: u8, note: u8) {
+        self.ui.learn = Some((self.id, format!("btn.cue.{n}")));
+        self.sync();
+        assert_eq!(self.press(ch, note), (vec![Tap::Note(ch, note)], None));
+        assert_eq!(self.ui.learn, None);
+        assert!(self.ui.last_message.take().is_some(), "a learn says so");
+        assert_eq!(
+            kabl_ui::perform::button_mapping(self.editor.state(), self.id, &format!("cue.{n}")),
+            Some(kabl_ui::perform::Button::Note(ch, note))
+        );
+    }
+
+    fn played(&mut self) -> usize {
+        std::iter::from_fn(|| self.notes.pop().ok()).count()
+    }
+}
+
+/// `btn.cue.<N>` learns and launches past cue 8, up to 32; once its cue is deleted the note
+/// does nothing.
+#[test]
+fn cue_buttons_learn_and_launch_up_to_cue_32() {
+    let mut r = PadRig::new(0, 32, 0);
+    r.learn(9, 2, 60);
+    r.learn(32, 2, 61);
+    assert_eq!(r.press(2, 60), (vec![Tap::Note(2, 60)], Some(9)));
+    assert_eq!(r.press(2, 61), (vec![Tap::Note(2, 61)], Some(32)));
+    assert_eq!(r.ui.last_message, None);
+    kabl_ui::cues::delete(&mut r.editor, r.id, 32);
+    assert_eq!(r.press(2, 61), (vec![Tap::Note(2, 61)], None));
+    assert_eq!(r.ui.last_message, None);
+    assert_eq!(r.played(), 0, "button notes do not play");
+}
+
+/// A note learned to a cue button on a default pad's note launches its cue alone: the pad's own
+/// cue does not also fire, and the other pads still do.
+#[test]
+fn a_learned_note_on_a_default_pad_wins() {
+    // Group 1 holds cues 1-2, sections are 3-6: bank A pad 1 = cue 3, bank B pad 1 = cue 1.
+    let mut r = PadRig::new(1, 6, 2);
+    assert_eq!(r.press(9, 40), (vec![Tap::Pad(1)], Some(3)));
+    assert_eq!(r.press(9, 48), (vec![Tap::Pad(9)], Some(1)));
+    r.learn(6, 9, 40);
+    r.learn(5, 9, 48);
+    assert_eq!(r.press(9, 40), (vec![Tap::Note(9, 40)], Some(6)));
+    assert_eq!(r.press(9, 48), (vec![Tap::Note(9, 48)], Some(5)));
+    assert_eq!(r.press(9, 41), (vec![Tap::Pad(2)], Some(4)));
+    assert_eq!(r.press(9, 49), (vec![Tap::Pad(10)], Some(2)));
+    assert_eq!(r.played(), 0, "pad and button notes do not play");
+}
+
+/// Bank B on a patch with no part groups is taken as a pad, as bank A's empty pads are, and
+/// launches nothing.
+#[test]
+fn bank_b_on_a_flat_patch_launches_nothing() {
+    let mut r = PadRig::new(0, 8, 0);
+    for note in [48, 49, 50, 51, 44, 45, 46, 47] {
+        let (taps, cue) = r.press(9, note);
+        assert_eq!(taps.len(), 1);
+        assert_eq!(cue, None, "note {note}");
+        assert!(r.ui.launches.is_empty());
+    }
+    assert_eq!(r.press(9, 36), (vec![Tap::Pad(5)], Some(5)));
+}
