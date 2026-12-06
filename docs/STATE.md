@@ -39,6 +39,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-06 "pads 2": KeyLab pads usable "however we like" (pads mostly used for drum kits). Per bank (A, B) a Cues/Notes switch in the mapping-view menu, stored per patch (new param key, schema 8). Unset default: bank A cues; bank B cues only with part groups, else notes. Replaces the open "bank B a|b" question. Slice after cg8 merge.
 - 12-06 coordinator (from spec §1 "the editor prevents this anyway"; Kosta may override): in grouped presets, Sections Add cue/Capture skip targets a part group owns; part-group Capture stores only owned targets. Flat presets capture everything as before.
 - 12-05 night: cancel b = per-morph cancel in the engine before 1.0 (one group's cancel must not drop other groups' queued cues); golden renders unchanged. selectors b = minimum ~10 px rack selectors at low zoom (#324 follow-up). rc3: "Don't rc3 already" = no rc.3 after cue groups; release only when Kosta says.
 - 12-05: cg1: macro "MIDI learn" in "…" menu until mapping view; pinned control cards untouched (Kosta ok).
