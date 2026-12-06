@@ -18,7 +18,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
 1. Gantry #323: polish pass (mix balance, transitions, intro/outro) on both variants, brief .claude/tmp/coord1206/brief-gantry-polish.md -> Kosta by ear -> pick, merge.
-2. Slice 10: docs + acceptance (README/composition media, lessons and E3 text on the Perform page, ACCEPTANCE-V1.md items: groups, pads, pad modes, mapping view, migration). NO rc.3 tag.
+1b. claude/cue-followups (builder running 12-06 late, brief coord1206/brief-cue-followups.md): cancel-all cue_active, grouped Capture tooltip, drawer scrollbar, Next bar chip overlap, chrome_capture last_cue.
+2. Slice 10 (brief READY coord1206/brief-cg10-docs.md, `nonslop slice new` once a slot frees; max 2 open incl. #323): docs + acceptance (README/composition media, lessons and E3 text on the Perform page, ACCEPTANCE-V1.md items: groups, pads, pad modes, mapping view, migration). NO rc.3 tag.
 3. Other 8 piece presets as club/full pieces on the Gantry recipe, one per PR, after Kosta accepts Gantry.
 4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures); "#n" ids in other lessons.
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A if icons missing. v1.1 idea: performance timeline.
