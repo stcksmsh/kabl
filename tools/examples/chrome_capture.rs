@@ -15,6 +15,7 @@
 //! one waits for the bar. `KABL_CAPTURE_HOVER_CUE=N` holds the pointer over cue N's pad.
 //! In `cues-editor` it gives the scene's cues Drums and Stab groups with a section open;
 //! `=conflict` adds a conflict and a refused pick, `=include` a new group's first-cue prompt.
+//! `KABL_CAPTURE_MAPPING=1` turns on Perform's mapping view with a KeyLab Essential mk3 as input.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::RgbaImage;
@@ -1499,6 +1500,10 @@ impl App {
         }
         ui.perform_open = j.scene == "perform" || j.scene == "perform-face-pin";
         ui.perform_tall = j.scene == "perform" || j.scene == "perform-face-pin";
+        if std::env::var("KABL_CAPTURE_MAPPING").is_ok() {
+            ui.show_mapping = true;
+            ui.midi_input = Some("KL Essential 61 mk3 MIDI".into());
+        }
         if j.scene == "perform-face-pin" {
             ui.pin_reveal = Some((3, "gate_len".into()));
         }

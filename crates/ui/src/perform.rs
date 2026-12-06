@@ -853,6 +853,74 @@ pub fn button_text(state: &PatchState, id: ModuleId, action: &str) -> Option<Str
     Some(format!("MIDI button {}", m.text()))
 }
 
+/// The mapping view's label of a learned CC or note: `CC 74`, `Note 36`.
+fn binding_text(b: Button) -> String {
+    match b {
+        Button::Cc(_, cc) => format!("CC {cc}"),
+        Button::Note(_, n) => format!("Note {n}"),
+    }
+}
+
+/// What drives param `param` of module `id`, for the mapping view: its learned CC, else the
+/// macro knob that drives it (`E1`.. of a built-in map, the CC of a knob profile). A knob
+/// whose CC the patch uses elsewhere drives nothing, so it is not shown.
+pub fn param_binding(
+    state: &PatchState,
+    ui_state: &UiState,
+    id: ModuleId,
+    param: &str,
+) -> Option<String> {
+    if let Some((ch, cc)) = mapping(state, id, param) {
+        return Some(binding_text(Button::Cc(ch, cc)));
+    }
+    let knobs = knobs(&ui_state.knob_profiles, ui_state.midi_input.as_deref())?;
+    let (_, p, ch, cc) = profile_macros(state, ui_state)
+        .into_iter()
+        .find(|&(pid, p, ..)| pid == id && p.name == param)?;
+    let drives = |ch: u32| {
+        profile_target(state, ui_state, ch as u8, cc as u8)
+            .is_some_and(|(pid, pp)| pid == id && pp.name == p.name)
+    };
+    if !ch.map_or_else(|| (0..16).all(drives), drives) {
+        return None;
+    }
+    Some(match knobs {
+        Knobs::BuiltIn(_) => {
+            let i = MACRO_INFO.params.iter().position(|m| m.name == p.name)?;
+            format!("E{}", i + 1)
+        }
+        Knobs::Profile(_) => format!("CC {cc}"),
+    })
+}
+
+/// The learned button of `action` on module `id`, for the mapping view.
+pub fn button_binding(state: &PatchState, id: ModuleId, action: &str) -> Option<String> {
+    button_mapping(state, id, action).map(binding_text)
+}
+
+/// What launches cue `n` of cues module `id`, for the mapping view: its learned button, else
+/// the controller pad (`A1`..`A8`, `B1`..`B8`) whose note no button has taken.
+pub fn cue_binding(
+    state: &PatchState,
+    ui_state: &UiState,
+    id: ModuleId,
+    n: usize,
+) -> Option<String> {
+    if let Some(b) = button_binding(state, id, &format!("cue.{n}")) {
+        return Some(b);
+    }
+    let pads = cue_pads(state, ui_state.midi_input.as_deref())?;
+    if first_cues(state) != Some(id) {
+        return None;
+    }
+    (1..=16)
+        .find(|&pad| {
+            pad_cue(state, id, pad) == Some(n)
+                && mapped_buttons(state, Button::Note(pads.channel, pads.notes[pad - 1])).is_empty()
+        })
+        .map(|pad| format!("{}{}", if pad <= 8 { 'A' } else { 'B' }, (pad - 1) % 8 + 1))
+}
+
 pub fn unlearn(editor: &mut PatchEditor, id: ModuleId, param: &str) {
     editor.set_presentation(&[(id, format!("{CC_PREFIX}{param}"), None)]);
 }

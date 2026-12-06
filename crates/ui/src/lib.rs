@@ -485,6 +485,9 @@ pub struct UiState {
     pub knob_nothing_saved: bool,
     /// The performance panel shows more rows (taller), at the rack's expense.
     pub perform_tall: bool,
+    /// Perform's mapping view: a badge on every control a hardware control drives. View
+    /// state only, never saved.
+    pub show_mapping: bool,
     /// Pin being renamed: (module, pin key, text so far).
     pub renaming: Option<(ModuleId, String, String)>,
     /// A MIDI input notice for the panel ("disconnected", "reconnected").
@@ -692,6 +695,7 @@ impl Default for UiState {
             pin_reveal: None,
             renaming: None,
             perform_tall: false,
+            show_mapping: false,
             midi_note: None,
             all_notes_off: false,
             cc_gesture: None,
@@ -2078,6 +2082,18 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                     })
                     .tip(st, "MIDI input");
                     ui_state.record("midi-menu".into(), r.rect);
+                    let on = ui_state.show_mapping;
+                    let r = ui
+                        .add(
+                            kit::Button::new(st, "KeyLab · show mapping")
+                                .small()
+                                .selected(on),
+                        )
+                        .tip(st, "Label every control a hardware control drives");
+                    ui_state.record("show-mapping".into(), r.rect);
+                    if r.clicked() {
+                        ui_state.show_mapping = !on;
+                    }
                 }
                 Scene::Sounds => {
                     let on = ui_state.browser.filter == browser::Filter::Favorites;
