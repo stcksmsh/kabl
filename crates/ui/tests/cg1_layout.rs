@@ -233,11 +233,40 @@ fn macros_and_cues_paint_names_and_values_only() {
         }
         let cues_id = first(&h.editor, "cues");
         let cues = kabl_ui::cues::cues(&state, cues_id);
+        // A grouped card adds lane labels (the group names), group pads titled "<n>  <name>"
+        // and numbered <n>, and a "Now" / "Next" header that names sections and "<group> <n>"
+        // joined by " · ".
+        let groups = kabl_ui::cues::groups(&state, cues_id);
+        let mut short = Vec::new();
+        let mut numbers = Vec::new();
+        for c in &cues {
+            match groups
+                .iter()
+                .find(|g| g.g == kabl_ui::cues::group_of(&state, cues_id, c.n))
+            {
+                None => short.push(c.name.clone()),
+                Some(g) => {
+                    let k = 1 + cues
+                        .iter()
+                        .take_while(|o| o.n != c.n)
+                        .filter(|o| kabl_ui::cues::group_of(&state, cues_id, o.n) == g.g)
+                        .count();
+                    short.push(format!("{} {k}", g.name));
+                    numbers.push(k.to_string());
+                    numbers.push(format!("{k}  {}", c.name));
+                }
+            }
+        }
         let card = f.card(".cues");
         for t in f.texts_in(card) {
             let ok = t.eq_ignore_ascii_case("cues")
                 || ["?", "\u{2026}", "Next bar", "Sections", "Playing", "Queued"].contains(&t)
-                || cues.iter().any(|c| c.name == t);
+                || cues.iter().any(|c| c.name == t)
+                || (!groups.is_empty() && ["Now", "Next"].contains(&t))
+                || groups.iter().any(|g| g.name == t)
+                || numbers.iter().any(|s| s == t)
+                || (!groups.is_empty()
+                    && t.split(" \u{b7} ").all(|p| short.iter().any(|s| s == p)));
             assert!(ok, "the cues card paints {t:?}");
         }
         // Only the cues that exist get a pad.
