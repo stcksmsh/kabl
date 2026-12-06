@@ -792,6 +792,9 @@ struct Spec {
     chorus: bool,
     /// More sources for the bus, built by the piece (a random melody, say).
     extra: Option<ExtraFn>,
+    /// The master bus after the final mix: glue compressor threshold dB, ratio and makeup dB,
+    /// then the limiter's push dB (None: the mix goes straight to the output).
+    master: Option<[f32; 4]>,
 }
 
 struct H {
@@ -990,7 +993,34 @@ fn assemble(s: &Spec) -> (Rack, H) {
         r.wire(pm, "out", rr, "in3");
     }
     let (mix_l, mix_r) = (l, rr);
-    let master = r.join(mix_l, mix_r);
+    let mut master = r.join(mix_l, mix_r);
+    if let Some([threshold, ratio, makeup, push]) = s.master {
+        // Slow-attack glue on the whole mix lets the kick's click through, then a limiter
+        // holds the peaks under -1 dBTP (it clamps samples; the margin covers inter-sample
+        // overs).
+        let glue = r.add(
+            "compressor",
+            &[
+                ("threshold_db", threshold),
+                ("ratio", ratio),
+                ("attack_ms", 20.0),
+                ("release_ms", 150.0),
+                ("knee_db", 6.0),
+                ("makeup_db", makeup),
+            ],
+        );
+        let limit = r.add(
+            "limiter",
+            &[
+                ("gain_db", push),
+                ("ceiling_db", -1.6),
+                ("release_ms", 120.0),
+            ],
+        );
+        r.stereo(master, glue);
+        r.stereo(glue, limit);
+        master = limit;
+    }
     r.out_stereo(master);
     let h = H {
         knob,
@@ -1159,9 +1189,10 @@ fn gantry_v() -> GantryV {
 // Harmony: the pads' bank A is the original A A F G. Each variant gives the break and the peak
 // chords of their own and the rumble follows the roots.
 
-/// A: driving, peak-time. 120 bars: a 16-bar drums intro, a verse, a two-stage build (the filter
-/// closes, then everything rises with a tom roll into the drop), the drop, a break on F G Am Em,
-/// the rise again and a peak on Am C G F, and a drums-and-bass outro to mix out of.
+/// A: driving, peak-time. 120 bars: a 16-bar drums-and-bass intro, a verse, a two-stage build
+/// (the filter closes, then everything rises with a tom roll into the drop), the drop, a break on F G Am Em,
+/// the rise again and a peak on Am C G F, and an outro that keeps the stab and the pad over
+/// drums and bass, the drums thinning to the Groove for the last bars to mix out of.
 fn gantry_a() -> GantryV {
     GantryV {
         acid: [
@@ -1246,16 +1277,16 @@ fn gantry_a() -> GantryV {
                 4.0,
                 32.0,
                 [0, 2, 2],
-                [0.8, 0.5, 1.0, 0.7],
+                [0.8, 0.5, 0.7, 0.7],
                 [0, 2],
             ),
             (
                 "Rise",
-                [1.0, 0.2, 0.85, 0.0],
+                [1.0, 0.4, 0.85, 0.0],
                 32.0,
                 40.0,
                 [0, 2, 2],
-                [1.0, 1.0, 1.0, 0.9],
+                [1.0, 1.0, 0.6, 0.9],
                 [2, 2],
             ),
             (
@@ -1269,11 +1300,11 @@ fn gantry_a() -> GantryV {
             ),
             (
                 "Break",
-                [0.45, 0.45, 0.45, 0.25],
+                [0.45, 0.95, 0.45, 0.25],
                 16.0,
                 64.0,
                 [2, 1, 1],
-                [0.35, 0.0, 0.4, 0.7],
+                [0.35, 0.0, 0.7, 0.7],
                 [2, 1],
             ),
             (
@@ -1287,12 +1318,12 @@ fn gantry_a() -> GantryV {
             ),
             (
                 "Outro",
-                [0.35, 0.5, 0.2, 0.7],
+                [0.35, 0.6, 0.3, 0.7],
                 64.0,
                 104.0,
                 [0, 0, 0],
-                [1.0, 0.0, 0.0, 0.0],
-                [1, 1],
+                [1.0, 0.3, 1.0, 0.6],
+                [0, 1],
             ),
         ],
         script: &[
@@ -1309,15 +1340,17 @@ fn gantry_a() -> GantryV {
             ("Peak", 88.0),
             ("Drive", 96.0),
             ("Outro", 104.0),
+            ("Groove", 112.0),
         ],
         keys: &[(48.0, 4.0, &[69, 72, 76]), (88.0, 4.0, &[69, 72, 76])],
         bars: 120.0,
     }
 }
 
-/// B: deeper and rolling, more of a song. 128 bars: a 16-bar drums intro, a long verse on a
-/// moving bass, a build, the drop, a 24-bar break on C G Am F with a melody in the stab, the rise
-/// on Dm F G, a peak on Am F C G, and a drums-and-bass outro.
+/// B: deeper and rolling, more of a song. 128 bars: a 16-bar drums-and-bass intro under a low
+/// pad, a long verse on a moving bass, a build, the drop, a 24-bar break on C G Am F with a melody in the stab, the rise
+/// on Dm F G, a peak on Am F C G, and an outro that keeps the stab and the pad over drums and
+/// bass, the drums thinning to the Groove for the last bars.
 fn gantry_b() -> GantryV {
     GantryV {
         acid: [
@@ -1382,7 +1415,7 @@ fn gantry_b() -> GantryV {
                 0.0,
                 0.0,
                 [0, 0, 0],
-                [1.0, 0.5, 0.0, 0.0],
+                [1.0, 0.1, 0.0, 0.25],
                 [1, 0],
             ),
             (
@@ -1396,11 +1429,11 @@ fn gantry_b() -> GantryV {
             ),
             (
                 "Build",
-                [1.0, 0.3, 0.8, 0.05],
+                [1.0, 0.4, 0.8, 0.05],
                 32.0,
                 40.0,
                 [0, 2, 2],
-                [1.0, 1.0, 1.0, 0.9],
+                [1.0, 1.0, 0.6, 0.9],
                 [2, 2],
             ),
             (
@@ -1414,7 +1447,7 @@ fn gantry_b() -> GantryV {
             ),
             (
                 "Break",
-                [0.4, 0.0, 0.5, 0.25],
+                [0.4, 0.6, 0.5, 0.25],
                 32.0,
                 64.0,
                 [0, 1, 1],
@@ -1423,11 +1456,11 @@ fn gantry_b() -> GantryV {
             ),
             (
                 "Rise",
-                [1.0, 0.25, 0.9, 0.0],
+                [1.0, 0.6, 0.9, 0.0],
                 32.0,
                 88.0,
                 [0, 2, 2],
-                [1.0, 1.0, 1.0, 1.0],
+                [1.0, 1.0, 0.6, 1.0],
                 [2, 2],
             ),
             (
@@ -1441,12 +1474,12 @@ fn gantry_b() -> GantryV {
             ),
             (
                 "Outro",
-                [0.4, 0.55, 0.2, 0.7],
+                [0.4, 0.6, 0.3, 0.7],
                 64.0,
                 112.0,
                 [0, 0, 0],
-                [1.0, 0.5, 0.0, 0.0],
-                [1, 1],
+                [1.0, 0.3, 0.8, 0.6],
+                [0, 1],
             ),
         ],
         script: &[
@@ -1463,6 +1496,7 @@ fn gantry_b() -> GantryV {
             ("Peak", 96.0),
             ("Main", 104.0),
             ("Outro", 112.0),
+            ("Groove", 120.0),
         ],
         keys: &[(48.0, 4.0, &[69, 72, 76]), (96.0, 4.0, &[69, 72, 76])],
         bars: 128.0,
@@ -1545,9 +1579,9 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             lens: [16.0; 6],
         }),
         play: [2.0, 2.0, 8.0, 0.0, 3500.0, -12.0],
-        drive: [10.0, -4.0],
+        drive: [6.0, -2.0],
         lad: [500.0, 0.5, 4.0],
-        trim_db: -3.0,
+        trim_db: -1.0,
         comp: [-18.0, 3.0, 120.0, 0.0],
         duck: Some(200.0),
         riser: true,
@@ -1556,6 +1590,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: Some([-14.0, 2.0, 0.0, 7.0]),
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -1569,7 +1604,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         "filter.ladder",
         "cutoff_hz",
         140.0,
-        12000.0,
+        7000.0,
     );
     rise(&mut r, k, 1, h.lad, "filter.ladder", "resonance", 0.62, 0.3);
     r.route(k, "m1", h.riser.unwrap(), "gain", 0.5);
@@ -1587,7 +1622,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
     level_comp(&mut r, &h, 1, h.trim, 8.0);
     // Rumble: the bass part from out to full, and its notes lengthen.
     let rum = &h.lines[0];
-    rise(&mut r, k, 2, rum.gain, "gain", "gain_db", -34.0, -8.0);
+    rise(&mut r, k, 2, rum.gain, "gain", "gain_db", -24.0, -6.0);
     rise(&mut r, k, 2, rum.seq, "seq", "gate_len", 25.0, 90.0);
     rise(
         &mut r,
@@ -1596,12 +1631,12 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         rum.tone.unwrap(),
         "filter.svf",
         "cutoff_hz",
-        140.0,
-        450.0,
+        160.0,
+        700.0,
     );
     // Acid: the stab's filter opens and squeals.
     let acid = &h.lines[1];
-    r.e.set_param(acid.tone.unwrap(), "cutoff_hz", 1400.0);
+    r.e.set_param(acid.tone.unwrap(), "cutoff_hz", 2800.0);
     rise(&mut r, k, 3, acid.env, "env.adsr", "decay_ms", 40.0, 320.0);
     rise(
         &mut r,
@@ -1613,11 +1648,11 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         0.15,
         0.78,
     );
-    rise(&mut r, k, 3, acid.gain, "gain", "gain_db", -18.0, -15.0);
+    rise(&mut r, k, 3, acid.gain, "gain", "gain_db", -8.0, -5.0);
     // Pump: the kick ducks the music harder.
     let duck = h.duck.unwrap();
-    rise(&mut r, k, 4, duck, "compressor", "threshold_db", 0.0, -45.0);
-    rise(&mut r, k, 4, h.comp, "compressor", "makeup_db", 0.0, 8.0);
+    rise(&mut r, k, 4, duck, "compressor", "threshold_db", 0.0, -22.0);
+    rise(&mut r, k, 4, h.comp, "compressor", "makeup_db", 0.0, 5.0);
     // The song: banks B-D of every sequencer and the drum grid, and a second macro module on
     // the part levels, so the sections can bring parts in and out and change what they play.
     // A bank keeps its own length; a launch starts it from its first step on the bar.
@@ -1716,6 +1751,14 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             bar,
         })
         .collect();
+    // `GANTRY_MUTE=stab|bass` takes that part out, for stems: the mix minus the muted render is
+    // the part as it sounds in the mix (the loudness sheet in PIECE.md).
+    match std::env::var("GANTRY_MUTE").as_deref() {
+        Ok("stab") => r.e.remove_module(h.lines[1].tone.unwrap()),
+        Ok("bass") => r.e.remove_module(h.lines[0].tone.unwrap()),
+        Ok(m) => panic!("GANTRY_MUTE {m}: stab or bass"),
+        Err(_) => {}
+    }
     (r, script)
 }
 
@@ -1807,6 +1850,7 @@ fn dead_calm() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -1982,6 +2026,7 @@ fn pawn_shop() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2120,6 +2165,7 @@ fn laundromat() -> (Rack, Vec<CueDef>) {
         crush: true,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2293,6 +2339,7 @@ fn spillway() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2449,6 +2496,7 @@ fn balcony() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: true,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2639,6 +2687,7 @@ fn estuary() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: true,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -3019,6 +3068,7 @@ fn lichen_with(extra: ExtraFn) -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: Some(extra),
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -3238,6 +3288,7 @@ fn roller_rink() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: true,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -3334,8 +3385,8 @@ fn presets() -> Vec<Preset> {
         slug: "gantry",
         name: "Gantry",
         tags: &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        description: "A self-playing techno track at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats and a tom, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole club track in eight sections and two part groups: press Run, then launch the sections in order with pad bank A or CC 40-47 (Intro, Verse, Build, Rise, Drop, Break, Peak, Outro), on a phrase of 8 or 16 bars or whenever you like. The Intro and the Outro are drums and bass to mix in and out of; the Build closes the filter, the Rise takes the kick out under a tom roll and a noise riser, the Drop lands on the next bar, the Break moves to F G Am Em without the kick, and the Peak plays its own chords, Am C G F. Each section brings parts in and out and picks what the Drums and the Stab play; between sections, pad bank B or CC 48-55 switch the Drums (Full, Groove, Lift, Rolling) and the Stab (Main, Sparse, Drive, Busy) on their own until the next section. Climb opens the master filter and brings in the riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music and takes the riser back out. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the sections move it too.",
-        listen: "The whole track: the drums alone, the Verse with the stab coming in, the Build, the Rise with its tom roll, the Drop, the Break on its own chords, the Rise again into the Peak, then the Outro back to drums and bass.",
+        description: "A self-playing techno track at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats and a tom, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole club track in eight sections and two part groups: press Run, then launch the sections in order with pad bank A or CC 40-47 (Intro, Verse, Build, Rise, Drop, Break, Peak, Outro), on a phrase of 8 or 16 bars or whenever you like. The Intro is drums and bass to mix in from, the Outro keeps the stab and the pad over them to mix out of; the Build closes the filter, the Rise takes the kick out under a tom roll and a noise riser, the Drop lands on the next bar, the Break moves to F G Am Em without the kick, and the Peak plays its own chords, Am C G F. Each section brings parts in and out and picks what the Drums and the Stab play; between sections, pad bank B or CC 48-55 switch the Drums (Full, Groove, Lift, Rolling) and the Stab (Main, Sparse, Drive, Busy) on their own until the next section. Climb opens the master filter and brings in the riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music and takes the riser back out. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the sections move it too.",
+        listen: "The whole track: the drums and bass alone, the Verse with the stab coming in, the Build, the Rise with its tom roll, the Drop, the Break on its own chords, the Rise again into the Peak, then the Outro with the stab and the pad over drums and bass.",
         build: gantry,
         phrase: gantry_phrase,
         tour_chord: &[57, 60, 64],

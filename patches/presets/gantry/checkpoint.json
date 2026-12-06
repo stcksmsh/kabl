@@ -49,10 +49,10 @@
         "cue1.macro.1.1": 0.35,
         "cue1.macro.1.2": 0.15,
         "cue1.macro.1.3": 0.55,
-        "cue1.macro.63.0": 1.0,
-        "cue1.macro.63.1": 0.0,
-        "cue1.macro.63.2": 0.0,
-        "cue1.macro.63.3": 0.0,
+        "cue1.macro.65.0": 1.0,
+        "cue1.macro.65.1": 0.0,
+        "cue1.macro.65.2": 0.0,
+        "cue1.macro.65.3": 0.0,
         "cue1.on": 1.0,
         "cue1.pick.1": 10.0,
         "cue1.pick.2": 13.0,
@@ -92,10 +92,10 @@
         "cue2.macro.1.1": 0.8,
         "cue2.macro.1.2": 0.3,
         "cue2.macro.1.3": 0.8,
-        "cue2.macro.63.0": 1.0,
-        "cue2.macro.63.1": 0.3,
-        "cue2.macro.63.2": 1.0,
-        "cue2.macro.63.3": 0.35,
+        "cue2.macro.65.0": 1.0,
+        "cue2.macro.65.1": 0.3,
+        "cue2.macro.65.2": 1.0,
+        "cue2.macro.65.3": 0.35,
         "cue2.morph": 8.0,
         "cue2.on": 1.0,
         "cue2.pick.1": 9.0,
@@ -108,10 +108,10 @@
         "cue3.macro.1.1": 0.6,
         "cue3.macro.1.2": 0.55,
         "cue3.macro.1.3": 0.6,
-        "cue3.macro.63.0": 0.8,
-        "cue3.macro.63.1": 0.5,
-        "cue3.macro.63.2": 1.0,
-        "cue3.macro.63.3": 0.7,
+        "cue3.macro.65.0": 0.8,
+        "cue3.macro.65.1": 0.5,
+        "cue3.macro.65.2": 0.7,
+        "cue3.macro.65.3": 0.7,
         "cue3.morph": 4.0,
         "cue3.on": 1.0,
         "cue3.pick.1": 9.0,
@@ -121,13 +121,13 @@
         "cue3.seq.4": 0.0,
         "cue4.clock": 3.0,
         "cue4.macro.1.0": 1.0,
-        "cue4.macro.1.1": 0.2,
+        "cue4.macro.1.1": 0.4,
         "cue4.macro.1.2": 0.85,
         "cue4.macro.1.3": 0.0,
-        "cue4.macro.63.0": 1.0,
-        "cue4.macro.63.1": 1.0,
-        "cue4.macro.63.2": 1.0,
-        "cue4.macro.63.3": 0.9,
+        "cue4.macro.65.0": 1.0,
+        "cue4.macro.65.1": 1.0,
+        "cue4.macro.65.2": 0.6,
+        "cue4.macro.65.3": 0.9,
         "cue4.morph": 16.0,
         "cue4.on": 1.0,
         "cue4.pick.1": 11.0,
@@ -140,10 +140,10 @@
         "cue5.macro.1.1": 1.0,
         "cue5.macro.1.2": 0.6,
         "cue5.macro.1.3": 1.0,
-        "cue5.macro.63.0": 0.85,
-        "cue5.macro.63.1": 0.0,
-        "cue5.macro.63.2": 1.0,
-        "cue5.macro.63.3": 0.7,
+        "cue5.macro.65.0": 0.85,
+        "cue5.macro.65.1": 0.0,
+        "cue5.macro.65.2": 1.0,
+        "cue5.macro.65.3": 0.7,
         "cue5.on": 1.0,
         "cue5.pick.1": 9.0,
         "cue5.pick.2": 13.0,
@@ -152,13 +152,13 @@
         "cue5.seq.4": 1.0,
         "cue6.clock": 3.0,
         "cue6.macro.1.0": 0.45,
-        "cue6.macro.1.1": 0.45,
+        "cue6.macro.1.1": 0.95,
         "cue6.macro.1.2": 0.45,
         "cue6.macro.1.3": 0.25,
-        "cue6.macro.63.0": 0.35,
-        "cue6.macro.63.1": 0.0,
-        "cue6.macro.63.2": 0.4,
-        "cue6.macro.63.3": 0.7,
+        "cue6.macro.65.0": 0.35,
+        "cue6.macro.65.1": 0.0,
+        "cue6.macro.65.2": 0.7,
+        "cue6.macro.65.3": 0.7,
         "cue6.morph": 16.0,
         "cue6.on": 1.0,
         "cue6.pick.1": 11.0,
@@ -171,10 +171,10 @@
         "cue7.macro.1.1": 1.0,
         "cue7.macro.1.2": 0.9,
         "cue7.macro.1.3": 1.0,
-        "cue7.macro.63.0": 1.0,
-        "cue7.macro.63.1": 1.0,
-        "cue7.macro.63.2": 1.0,
-        "cue7.macro.63.3": 0.9,
+        "cue7.macro.65.0": 1.0,
+        "cue7.macro.65.1": 1.0,
+        "cue7.macro.65.2": 1.0,
+        "cue7.macro.65.3": 0.9,
         "cue7.on": 1.0,
         "cue7.pick.1": 12.0,
         "cue7.pick.2": 16.0,
@@ -183,16 +183,16 @@
         "cue7.seq.4": 3.0,
         "cue8.clock": 3.0,
         "cue8.macro.1.0": 0.35,
-        "cue8.macro.1.1": 0.5,
-        "cue8.macro.1.2": 0.2,
+        "cue8.macro.1.1": 0.6,
+        "cue8.macro.1.2": 0.3,
         "cue8.macro.1.3": 0.7,
-        "cue8.macro.63.0": 1.0,
-        "cue8.macro.63.1": 0.0,
-        "cue8.macro.63.2": 0.0,
-        "cue8.macro.63.3": 0.0,
+        "cue8.macro.65.0": 1.0,
+        "cue8.macro.65.1": 0.3,
+        "cue8.macro.65.2": 1.0,
+        "cue8.macro.65.3": 0.6,
         "cue8.morph": 16.0,
         "cue8.on": 1.0,
-        "cue8.pick.1": 10.0,
+        "cue8.pick.1": 9.0,
         "cue8.pick.2": 14.0,
         "cue8.seq.17": 0.0,
         "cue8.seq.24": 0.0,
@@ -477,7 +477,7 @@
         "y": 320.0
       },
       "params": {
-        "gain_db": -34.0
+        "gain_db": -24.0
       }
     },
     "10": {
@@ -487,7 +487,7 @@
         "y": 320.0
       },
       "params": {
-        "cutoff_hz": 140.0,
+        "cutoff_hz": 160.0,
         "resonance": 0.1
       }
     },
@@ -812,7 +812,7 @@
         "y": 320.0
       },
       "params": {
-        "gain_db": -18.0
+        "gain_db": -8.0
       }
     },
     "16": {
@@ -822,7 +822,7 @@
         "y": 320.0
       },
       "params": {
-        "cutoff_hz": 1400.0,
+        "cutoff_hz": 2800.0,
         "resonance": 0.15
       }
     },
@@ -1210,8 +1210,8 @@
         "y": 920.0
       },
       "params": {
-        "drive_db": 10.0,
-        "trim_db": -4.0
+        "drive_db": 6.0,
+        "trim_db": -2.0
       }
     },
     "39": {
@@ -1279,7 +1279,7 @@
         "y": 920.0
       },
       "params": {
-        "gain_db": 1.0
+        "gain_db": 3.0
       }
     },
     "45": {
@@ -1576,17 +1576,44 @@
       "params": {}
     },
     "62": {
-      "kind": "out",
+      "kind": "compressor",
       "pos": {
         "x": 3064.0,
         "y": 1220.0
       },
-      "params": {}
+      "params": {
+        "attack_ms": 20.0,
+        "knee_db": 6.0,
+        "makeup_db": 0.0,
+        "ratio": 2.0,
+        "release_ms": 150.0,
+        "threshold_db": -14.0
+      }
     },
     "63": {
-      "kind": "macro",
+      "kind": "limiter",
       "pos": {
         "x": 3254.0,
+        "y": 1220.0
+      },
+      "params": {
+        "ceiling_db": -1.6,
+        "gain_db": 7.0,
+        "release_ms": 120.0
+      }
+    },
+    "64": {
+      "kind": "out",
+      "pos": {
+        "x": 3444.0,
+        "y": 1220.0
+      },
+      "params": {}
+    },
+    "65": {
+      "kind": "macro",
+      "pos": {
+        "x": 3634.0,
         "y": 1220.0
       },
       "params": {
@@ -2993,6 +3020,38 @@
     "88": {
       "from": {
         "Module": {
+          "id": 62,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 63,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "89": {
+      "from": {
+        "Module": {
+          "id": 63,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 64,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "90": {
+      "from": {
+        "Module": {
           "id": 1,
           "port": "m1"
         }
@@ -3004,11 +3063,11 @@
         }
       },
       "params": {
-        "amount": 0.6443511
+        "amount": 0.5663233
       },
       "steps": []
     },
-    "89": {
+    "91": {
       "from": {
         "Module": {
           "id": 1,
@@ -3026,7 +3085,7 @@
       },
       "steps": []
     },
-    "90": {
+    "92": {
       "from": {
         "Module": {
           "id": 1,
@@ -3044,7 +3103,7 @@
       },
       "steps": []
     },
-    "91": {
+    "93": {
       "from": {
         "Module": {
           "id": 1,
@@ -3062,7 +3121,7 @@
       },
       "steps": []
     },
-    "92": {
+    "94": {
       "from": {
         "Module": {
           "id": 1,
@@ -3080,7 +3139,7 @@
       },
       "steps": []
     },
-    "93": {
+    "95": {
       "from": {
         "Module": {
           "id": 1,
@@ -3098,7 +3157,7 @@
       },
       "steps": []
     },
-    "94": {
+    "96": {
       "from": {
         "Module": {
           "id": 1,
@@ -3112,11 +3171,11 @@
         }
       },
       "params": {
-        "amount": 0.30952382
+        "amount": 0.2142857
       },
       "steps": []
     },
-    "95": {
+    "97": {
       "from": {
         "Module": {
           "id": 1,
@@ -3134,7 +3193,7 @@
       },
       "steps": []
     },
-    "96": {
+    "98": {
       "from": {
         "Module": {
           "id": 1,
@@ -3148,11 +3207,11 @@
         }
       },
       "params": {
-        "amount": 0.1690282
+        "amount": 0.21365935
       },
       "steps": []
     },
-    "97": {
+    "99": {
       "from": {
         "Module": {
           "id": 1,
@@ -3170,7 +3229,7 @@
       },
       "steps": []
     },
-    "98": {
+    "100": {
       "from": {
         "Module": {
           "id": 1,
@@ -3188,7 +3247,7 @@
       },
       "steps": []
     },
-    "99": {
+    "101": {
       "from": {
         "Module": {
           "id": 1,
@@ -3206,7 +3265,7 @@
       },
       "steps": []
     },
-    "100": {
+    "102": {
       "from": {
         "Module": {
           "id": 1,
@@ -3220,11 +3279,11 @@
         }
       },
       "params": {
-        "amount": -0.75
+        "amount": -0.36666667
       },
       "steps": []
     },
-    "101": {
+    "103": {
       "from": {
         "Module": {
           "id": 1,
@@ -3238,14 +3297,14 @@
         }
       },
       "params": {
-        "amount": 0.33333334
+        "amount": 0.20833333
       },
       "steps": []
     },
-    "102": {
+    "104": {
       "from": {
         "Module": {
-          "id": 63,
+          "id": 65,
           "port": "m1"
         }
       },
@@ -3260,10 +3319,10 @@
       },
       "steps": []
     },
-    "103": {
+    "105": {
       "from": {
         "Module": {
-          "id": 63,
+          "id": 65,
           "port": "m2"
         }
       },
@@ -3278,10 +3337,10 @@
       },
       "steps": []
     },
-    "104": {
+    "106": {
       "from": {
         "Module": {
-          "id": 63,
+          "id": 65,
           "port": "m3"
         }
       },
@@ -3296,10 +3355,10 @@
       },
       "steps": []
     },
-    "105": {
+    "107": {
       "from": {
         "Module": {
-          "id": 63,
+          "id": 65,
           "port": "m4"
         }
       },
@@ -3314,10 +3373,10 @@
       },
       "steps": []
     },
-    "106": {
+    "108": {
       "from": {
         "Module": {
-          "id": 63,
+          "id": 65,
           "port": "m4"
         }
       },
@@ -3360,7 +3419,7 @@
       "group1": "Drums",
       "group2": "Stab"
     },
-    "63": {
+    "65": {
       "name.m1": "Top",
       "name.m2": "Toms",
       "name.m3": "Stab",

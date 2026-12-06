@@ -76,8 +76,9 @@ patches and the tours.
 
 Idea: a four-on-the-floor techno track with the music ducking to the kick, built as a whole club track
 with a DJ-friendly arc: drums and bass to mix in, a build and a rise that take the kick out, a drop on
-the downbeat, a break that breathes, a peak above the drop, and drums and bass to mix out. Every change
-is on an 8- or 16-bar phrase, and no part plays unchanged for more than 16 bars. Bank A of every part
+the downbeat, a break that breathes, a peak above the drop, and an outro that keeps the stab and the
+pad over drums and bass to mix out. Every change is on an 8- or 16-bar phrase, and no part plays
+unchanged for more than 16 bars. Bank A of every part
 is what loads; the stab's bank A is the original one-bar phrase with an answer bar that climbs to the
 high E. The other banks vary the same motif in A minor: stab B sparse E and G (on every break chord),
 C eighths of A pushing to sixteenths (the build), D the original filled in with its answer an octave
@@ -98,32 +99,74 @@ bank B pads 5-8, bottom row, CC 52-55). Eight sections (bank A pads 1-8, CC 40-4
 |---|---|---|---|---|---|
 | Intro | 0 | A A A | Groove, Main | 0.50 0.35 0.15 0.55 (stored) | 1 0 0 0 |
 | Verse | 16 (8) | A A A | Full, Sparse | 0.55 0.80 0.30 0.80 | 1 0.3 1 0.35 |
-| Build | 32 (4) | A C C | Full, Drive | 0.30 0.60 0.55 0.60 | 0.8 0.5 1 0.7 |
-| Rise | 40 (32) | A C C | Lift, Drive | 1 0.20 0.85 0 | 1 1 1 0.9 |
+| Build | 32 (4) | A C C | Full, Drive | 0.30 0.60 0.55 0.60 | 0.8 0.5 0.7 0.7 |
+| Rise | 40 (32) | A C C | Lift, Drive | 1 0.40 0.85 0 | 1 1 0.6 0.9 |
 | Drop | 48 (0) | B A A | Full, Main | 0.80 1 0.60 1 | 0.85 0 1 0.7 |
-| Break | 64 (16) | C B B | Lift, Sparse | 0.45 0.45 0.45 0.25 | 0.35 0 0.4 0.7 |
+| Break | 64 (16) | C B B | Lift, Sparse | 0.45 0.95 0.45 0.25 | 0.35 0 0.7 0.7 |
 | Peak | 88 (0) | D D D | Rolling, Busy | 1 1 0.90 1 | 1 1 1 0.9 |
-| Outro | 104 (64) | A A A | Groove, Sparse | 0.35 0.50 0.20 0.70 | 1 0 0 0 |
+| Outro | 104 (64) | A A A | Full, Sparse | 0.35 0.60 0.30 0.70 | 1 0.3 1 0.6 |
 
 The clip's run: Intro at bar 0 (kick and hats), Drums Full at 8, Verse 16, Stab Main at 24, Build 32,
-Rise 40, Drop 48, Stab Busy at 56, Break 64, Rise again at 80, Peak 88, Stab Drive at 96, Outro 104 to
-the end at 120; the keys play the A minor chord on the Drop and the Peak. Every section sets its three
-banks and all eight macros and picks a cue in both groups. Parts (the second macro module) scale each
-part's level from 0 to its stored mix level: Top the hats and clap, Toms the toms, Stab the acid line
+Rise 40, Drop 48, Stab Busy at 56, Break 64, Rise again at 80, Peak 88, Stab Drive at 96, Outro 104,
+Drums Groove at 112 to the end at 120; the keys play the A minor chord on the Drop and the Peak.
+Every section sets its three banks and all eight macros and picks a cue in both groups. Parts (the
+second macro module) scale each part's level from 0 to its stored mix level: Top the hats and clap, Toms the toms, Stab the acid line
 after its filter, Pad both pads before the bus drive. The kick and the rumble stay off it (see the
-recipe). Level per 8 bars over the run: about -20.8 dB in the intro, -19 in the verse, -18.3 in the
-build, -16.8 in the drop and the peak, -18 to -19 in the break, -21 in the second rise, -20.5 in the
-outro; no gap, peak -3.0 dBFS (the first stab of the break, which the duck no longer holds down).
+recipe). The whole run: integrated -10.6 LUFS, true peak -1.4 dBTP, short-term loudness -13.5 to
+-9.1 LUFS from the Verse on, never more than 1.5 LU between bars (see Mix and transitions).
 
 | Macro | Stored | 0 to 1 | Moves |
 |---|---|---|---|
-| Climb | 0.50 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 12 kHz and its resonance, riser gain, hat/clap filter; level-compensated by 8 dB |
+| Climb | 0.50 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 7 kHz and its resonance, riser gain, hat/clap filter; level-compensated by 8 dB |
 | Rumble | 0.35 | the off-beat bass from out to full, and its notes lengthen | bass gain, gate length, its filter |
 | Acid | 0.15 | clipped stabs to squealing, ringing stabs | stab decay, resonance, gain |
 | Pump | 0.55 | music barely ducks to the kick hard pumping, and the riser goes back down | ducker threshold and makeup, riser gain (down) |
 
 Flags: Pump and Rumble are level-type (pump, bass in). Louder drop: the Drop cue is about 2 dB louder than
 the Intro (Rumble at 1).
+
+#### Mix and transitions
+
+The recipe the other pieces follow when they become whole songs. Gantry's numbers are from the
+offline 48 kHz renders of both variants, bar by bar.
+
+- **Master bus.** `Spec::master` puts a glue compressor (threshold -14 dB, 2:1, 20 ms attack so the
+  kick's click passes, 150 ms release) and a limiter (7 dB push, ceiling -1.6 dBFS) after the final
+  mix. The limiter clamps samples and has no lookahead; the 0.6 dB under -1 dBTP covers inter-sample
+  overs. Target: integrated -11 to -8 LUFS, true peak at most -1 dBTP. Gantry: A -10.6 LUFS, B
+  -10.4 LUFS, both -1.4 dBTP (before: -17.4 and -17.3 LUFS, no bus processing).
+- **Every part legible.** In each section the stab and the bass sit within 12 dB of the mix
+  (K-weighted, energy mean over the section's bars), unless the section takes the part out on
+  purpose (Intro: no stab). Gantry, stab: A -11.3 to -2.4 dB, B -7.2 to -1.4 (before down to
+  -25.9, and out in A's Outro); bass: A -11.9 to -3.4, B -11.4 to -3.1 (before down to -24.7, and
+  out in B's Drive). Tools: the stab filter opens wider (2.8 kHz), the rumble's floor is -24 dB rather than -34 so the bass never falls out of a
+  section, and the part levels pull the stab back where the pads and the riser carry a section.
+- **No jumps.** Short-term loudness (3 s) changes at most 4 LU from one bar to the next, except a
+  hit listed by bar; Gantry has none over 1.5 LU (before: up to 2.6, at the Breaks, A's first Rise and B's Build). The
+  cause of the old spikes was the duck: a kick-less section at Pump 0 released a 45 dB duck at
+  once. The duck now goes at most 22 dB deep and the comp's makeup at most 5 dB, and the sections
+  morph their part levels over the cue's morph.
+- **Intros lead in, outros keep the music.** An intro is drums and bass with a hint of what comes
+  (B: the low pad); the last 16 bars keep the stab and the pad over drums and bass, and only the
+  drums thin out (Drums Groove 8 bars before the end). Gantry's last 16 bars, bands of the mix in
+  dBFS RMS: A 30-160 Hz -11.4, 160 Hz-1 kHz -11.5, 1-4 kHz -24.9, 4-16 kHz -38.6, stab -9.9 dB and
+  bass -6.7 dB under the mix; B -11.7, -11.8, -23.7, -37.5, stab -6.8 dB, bass -7.1 dB.
+- **No shrill pad.** Outside the risers the mix's 2.5-6 kHz band stays at least 18 dB under the
+  whole mix; the Climb ladder tops out at 7 kHz rather than 12 kHz. Gantry B's Break: -23.1 dB
+  (before -18.8).
+
+How to measure. `GANTRY_MUTE=stab` (or `bass`) builds the patch without that part's voice, so the
+mix minus that render is the part as it sounds in the mix:
+
+```
+GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece write <dir> gantry
+GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece clips <dir> <wav dir> gantry
+ffmpeg -v verbose -nostats -i gantry.wav -af ebur128=framelog=verbose:peak=true -f null -
+```
+
+The ffmpeg log gives momentary (M) and short-term (S) loudness every 100 ms and, in its summary,
+the integrated loudness and the true peak; read S on each bar's last sample. For part levels,
+K-weight the mix and the difference, and compare their energy per bar.
 
 ### 2. Dead Calm (66 BPM, cinematic)
 
@@ -303,7 +346,7 @@ Loudness and peak per piece (`presets_piece levels`; peak dBFS / loudness dB, at
 
 | Piece | normal | all at 1 | m1 | m2 | m3 | m4 |
 |---|---|---|---|---|---|---|
-| Gantry | -6.0 / -19.8 | -4.9 / -17.0 | -6.5 / -22.1 | -4.3 / -16.9 | -2.4 / -19.2 | -4.9 / -17.9 |
+| Gantry | -1.6 / -13.9 | -1.6 / -11.8 | -1.6 / -15.4 | -1.6 / -11.5 | -1.6 / -14.5 | -1.6 / -11.3 |
 | Dead Calm | -8.3 / -19.4 | -2.9 / -17.2 | -9.4 / -20.1 | -6.6 / -18.1 | -4.5 / -19.7 | -2.4 / -15.4 |
 | Pawn Shop | -1.8 / -18.8 | -1.8 / -19.1 | -1.8 / -18.7 | -1.8 / -18.6 | -1.8 / -19.1 | -1.8 / -19.3 |
 | Laundromat | -3.0 / -17.4 | -6.8 / -18.7 | -3.8 / -18.4 | -3.5 / -17.0 | -3.2 / -17.2 | -6.8 / -19.1 |
