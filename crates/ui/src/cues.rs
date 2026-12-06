@@ -19,6 +19,10 @@
 //!
 //! Ownership is derived: a sequencer, drum grid or macro belongs to group G when a cue in G
 //! sets it (`owned`); two groups setting one target is a warning in the editor, not an error.
+//!
+//! Pad banks: `pads.a` and `pads.b` say what a controller's pad bank A or B does with this
+//! patch: 0 = launch cues, 1 = play notes. Absent, bank A launches cues and bank B does when
+//! the module has part groups (`pads_launch`).
 
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::morph::{MacroTarget, MAX_MACRO_TARGETS};
@@ -202,6 +206,31 @@ pub fn groups(state: &PatchState, id: ModuleId) -> Vec<Group> {
                 .map_or_else(|| format!("Group {g}"), str::to_string),
         })
         .collect()
+}
+
+/// Controller pad banks: A, then B.
+pub const PAD_BANKS: [&str; 2] = ["A", "B"];
+
+fn pads_key(bank: usize) -> String {
+    format!("pads.{}", PAD_BANKS[bank].to_ascii_lowercase())
+}
+
+/// Whether pad bank `bank` (0 = A, 1 = B) launches cues on cues module `id`, rather than
+/// playing notes: as stored, else bank A does and bank B does when part groups exist.
+pub fn pads_launch(state: &PatchState, id: ModuleId, bank: usize) -> bool {
+    let Some(m) = state.modules.get(&id) else {
+        return false;
+    };
+    match m.params.get(&pads_key(bank)) {
+        Some(&v) => v < 0.5,
+        None => bank == 0 || !groups(state, id).is_empty(),
+    }
+}
+
+/// Stores what pad bank `bank` does with this patch: launch cues, or play notes. One undo step.
+pub fn set_pads_launch(editor: &mut PatchEditor, id: ModuleId, bank: usize, launch: bool) {
+    let v = if launch { 0.0 } else { 1.0 };
+    editor.edit(vec![set(id, pads_key(bank), Some(v))]);
 }
 
 /// Adds the first free part group, named. One undo step. `None` when all exist.

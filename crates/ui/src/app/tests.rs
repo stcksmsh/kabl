@@ -1156,11 +1156,13 @@ fn a_learned_note_on_a_default_pad_wins() {
     assert_eq!(r.played(), 0, "pad and button notes do not play");
 }
 
-/// Bank B on a patch with no part groups is taken as a pad, as bank A's empty pads are, and
-/// launches nothing.
+/// Bank B set to Cues on a patch with no part groups is taken as a pad, as bank A's empty pads
+/// are, and launches nothing.
 #[test]
 fn bank_b_on_a_flat_patch_launches_nothing() {
     let mut r = PadRig::new(0, 8, 0);
+    kabl_ui::cues::set_pads_launch(&mut r.editor, r.id, 1, true);
+    r.sync();
     for note in [48, 49, 50, 51, 44, 45, 46, 47] {
         let (taps, cue) = r.press(9, note);
         assert_eq!(taps.len(), 1);
@@ -1168,4 +1170,58 @@ fn bank_b_on_a_flat_patch_launches_nothing() {
         assert!(r.ui.launches.is_empty());
     }
     assert_eq!(r.press(9, 36), (vec![Tap::Pad(5)], Some(5)));
+}
+
+/// A flat patch with cues and no stored pad modes: bank B's notes play the patch, on their
+/// channel with their velocity, note-offs too, and bank A still launches cues.
+#[test]
+fn bank_b_on_a_flat_patch_plays_notes_by_default() {
+    let mut r = PadRig::new(0, 8, 0);
+    for note in [48, 49, 50, 51, 44, 45, 46, 47] {
+        assert_eq!(r.press(9, note), (vec![], None), "note {note}");
+        on_message(&mut r.midi.sink.lock().unwrap(), &[0x89, note, 0]);
+        let played: Vec<_> = std::iter::from_fn(|| r.notes.pop().ok().map(|n| n.1)).collect();
+        assert_eq!(
+            played,
+            [
+                MidiEvent::new(
+                    Source::Controller,
+                    9,
+                    KeyEvent::On {
+                        note,
+                        velocity: 100
+                    }
+                ),
+                MidiEvent::new(Source::Controller, 9, KeyEvent::Off { note }),
+            ]
+        );
+    }
+    assert!(r.ui.launches.is_empty());
+    assert_eq!(r.press(9, 40), (vec![Tap::Pad(1)], Some(1)));
+    assert_eq!(r.played(), 0, "bank A does not play");
+}
+
+/// A pad held while its bank's mode changes still gets its note-off: a note started in Notes
+/// ends after the bank goes to Cues, and a pad pressed in Cues and released in Notes sends a
+/// note-off that ends nothing.
+#[test]
+fn a_mode_change_while_a_pad_is_held_leaves_no_stuck_note() {
+    let off = |note| MidiEvent::new(Source::Controller, 9, KeyEvent::Off { note });
+    let mut r = PadRig::new(1, 4, 2);
+    kabl_ui::cues::set_pads_launch(&mut r.editor, r.id, 1, false);
+    r.sync();
+    assert_eq!(r.press(9, 48), (vec![], None));
+    kabl_ui::cues::set_pads_launch(&mut r.editor, r.id, 1, true);
+    r.sync();
+    on_message(&mut r.midi.sink.lock().unwrap(), &[0x89, 48, 0]);
+    let played: Vec<_> = std::iter::from_fn(|| r.notes.pop().ok().map(|n| n.1)).collect();
+    assert_eq!(played.len(), 2);
+    assert_eq!(played[1], off(48), "the held note ends");
+
+    assert_eq!(r.press(9, 49), (vec![Tap::Pad(10)], Some(2)));
+    kabl_ui::cues::set_pads_launch(&mut r.editor, r.id, 1, false);
+    r.sync();
+    on_message(&mut r.midi.sink.lock().unwrap(), &[0x89, 49, 0]);
+    let played: Vec<_> = std::iter::from_fn(|| r.notes.pop().ok().map(|n| n.1)).collect();
+    assert_eq!(played, [off(49)]);
 }

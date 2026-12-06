@@ -346,3 +346,29 @@ fn keylab_encoders_drive_the_first_macros_only_on_its_port_and_learned_wins() {
     h.turn(22);
     assert!(h.value(mac, "m1") > m1, "the learned CC does");
 }
+
+/// A pad bank switched to Notes in the top bar's Pads menu loses its cue badges; the other bank
+/// keeps its own.
+#[test]
+fn a_pad_bank_in_notes_shows_no_cue_badges() {
+    let mut h = H::new(&[1]);
+    let section = h.cue(0);
+    let part = h.cue(1);
+    h.ui.show_mapping = true;
+    h.frames(4);
+    let id = h.cues;
+    let (a, b) = (format!("{id}.cue.{section}"), format!("{id}.cue.{part}"));
+    assert_eq!(h.badge(&a), Some("A1".into()));
+    assert_eq!(h.badge(&b), Some("B1".into()));
+    h.click("pads-menu");
+    h.click("pads:B.Notes");
+    assert!(!cues::pads_launch(h.editor.state(), id, 1));
+    assert_eq!(h.badge(&a), Some("A1".into()));
+    assert_eq!(h.badge(&b), None);
+    h.click("pads:A.Notes");
+    assert!(!cues::pads_launch(h.editor.state(), id, 0));
+    assert_eq!(h.badge(&a), None);
+    assert_eq!(h.badge(&b), None);
+    h.click("pads:B.Cues");
+    assert_eq!(h.badge(&b), Some("B1".into()));
+}
