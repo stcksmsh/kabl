@@ -321,7 +321,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Gantry",
         "Piece",
         &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole song in eight cues: press Run, then launch them in order with the pads or CC 40-47 (Intro, Verse, Build, Drop, Break, Drop 2, Peak, Outro), every few bars or whenever you like; each cue switches what every part plays and brings parts in and out, and the Outro thins to near silence before you stop the clock. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the cues move it too.",
+        "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole song in six sections and two part groups: press Run, then launch the sections in order with pad bank A or CC 40-45 (Intro, Build, Drop, Break, Peak, Outro), every few bars or whenever you like; each section brings parts in and out and picks what the Drums and the Stab play, and the Outro thins to near silence before you stop the clock. Between sections, pad bank B or CC 46-53 switch the Drums (Full, Groove, No kick, Rolling) and the Stab (Main, Sparse, Verse, Busy) on their own until the next section. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the sections move it too.",
     ),
     (
         "presets/dead-calm",
@@ -1101,6 +1101,58 @@ fn gantry_is_a_song_its_cues_switch_banks() {
             .any(|c| c.targets.iter().any(|&(_, bank)| bank > 0)),
         "no cue switches a bank"
     );
+}
+
+/// Gantry's parts are grouped: Drums owns the drum grid, Stab the acid line, and every section
+/// picks a cue in both, within one launch's limits, so any section restores every part.
+#[test]
+fn gantry_sections_pick_its_drums_and_stab() {
+    use kabl_ui::cues::{self, Target};
+    let log = kabl_core::load(&source().join("presets/gantry")).unwrap();
+    let state = log.state();
+    let (&id, _) = state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "cues")
+        .expect("a cues module");
+    let groups = cues::groups(state, id);
+    let names: Vec<&str> = groups.iter().map(|g| g.name.as_str()).collect();
+    assert_eq!(names, ["Drums", "Stab"]);
+    let kind = |t: &Target| match t {
+        Target::Seq(s) => state.modules[s].kind.as_str(),
+        Target::Macro(..) => "macro",
+    };
+    let drums: Vec<_> = cues::owned(state, id, groups[0].g);
+    assert_eq!(drums.iter().map(kind).collect::<Vec<_>>(), ["drum.grid"]);
+    let stab: Vec<_> = cues::owned(state, id, groups[1].g);
+    assert_eq!(stab.iter().map(kind).collect::<Vec<_>>(), ["seq"]);
+    assert!(cues::conflicts(state, id).is_empty());
+    let all = cues::cues(state, id);
+    for g in &groups {
+        let lane = all.iter().filter(|c| cues::group_of(state, id, c.n) == g.g);
+        assert!((1..=4).contains(&lane.count()), "{}: a pad per cue", g.name);
+    }
+    let sections: Vec<_> = all
+        .iter()
+        .filter(|c| cues::group_of(state, id, c.n) == 0)
+        .collect();
+    assert!(sections.len() >= 5, "{} sections", sections.len());
+    for s in sections {
+        let picks = cues::picks(state, id, s.n);
+        assert_eq!(
+            picks.iter().map(|&(g, _)| g).collect::<Vec<_>>(),
+            groups.iter().map(|g| g.g).collect::<Vec<_>>(),
+            "{} picks a cue in every group",
+            s.name
+        );
+        for (g, p) in picks {
+            assert!(
+                cues::pick_fits(state, id, s.n, g, p),
+                "{}: pick {p}",
+                s.name
+            );
+        }
+    }
 }
 
 #[test]

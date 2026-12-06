@@ -13,29 +13,36 @@ that move the macros only while every sequencer keeps playing. The recipe for a 
 
 - **Bank switching per cue.** Every `seq` and the `drum.grid` hold four banks. Bank A is the piece's own
   phrase (its identity, and what loads); B to D are variations of it: a verse line, a break on other
-  chords, a busier peak, a groove without the kick. A cue picks a bank for every part, and the switch lands
-  on the next bar.
+  chords, a busier peak, a groove without the kick. A cue switches banks, and the switch lands on the next
+  bar.
+- **Part groups.** The parts a player wants to vary between sections go in part groups (at most four,
+  each at most four cues, so every group cue has a pad in bank B): Gantry has Drums (the drum grid) and
+  Stab (the acid line), one cue per bank. A group owns the targets its cues set; nothing else sets them.
+- **Sections pick.** Sections (group 0, the bank A pads in order) set the sound macros, the part levels
+  and the banks of the parts no group owns, and pick one cue in every part group. So a section launched
+  in any order, or while another one is still morphing, lands on its whole sound, and a group cue
+  launched on its own changes that one part until the next section brings it back; nothing can be left
+  silent with no cue that brings it back. Each section with its picks fits one launch (16 sequencers, 16
+  macro targets: `cues::pick_fits`).
 - **Part levels.** A second macro module sets each part's level, from silent at 0 to its place in the mix at
-  1 (stored). Cues move it with the four sound macros, so a section brings parts in and out. Keep the
+  1 (stored). Sections move it with the four sound macros, so a section brings parts in and out. Keep the
   kick off it: the factory level test turns every macro down to 0.15, and a techno piece's loudness is
   mostly its kick, so the grid banks take the kick out instead. A piece has at most these two macro
-  modules: the sound macros (pinned, CC 20 and up) and the unpinned part levels; a sound preset has
-  exactly one (`every_preset_keeps_to_the_brief` in `crates/ui/tests/presets.rs`).
-- **Every cue sets everything.** Each cue sets the bank of every part and every macro of both modules, so a
-  cue launched in any order, or while another one is still morphing, lands on its whole sound; nothing
-  can be left silent with no cue that brings it back.
-- **Song arc.** Up to eight cues (the first `cues` module is what the pads play): an intro that is the
+  modules: the sound macros (pinned, CC 20 and up) and the part levels (unpinned, no CC); a sound preset
+  has exactly one (`every_preset_keeps_to_the_brief` in `crates/ui/tests/presets.rs`).
+- **Song arc.** Up to eight sections (the first `cues` module is what the pads play): an intro that is the
   stored sound, sections that build, drop, break and peak, and an Outro that thins to near silence. No cue
   stops the transport: the player stops the clock after the Outro.
-- **Clip.** The cue run (`clips`) is the whole song, its cues on musical bars (Gantry: 112 bars, 3 min
-  27 s). All pieces have **4 macros** (the norm; Lichen
-has a fifth, Focus, on CC 24), no
-limiter (gain staging only), no hiss by default (texture is on a macro), peaks <= -1 dBFS at every macro
-position and in the all-at-1 check. No piece is in `LOUD_EXCEPTIONS`.
+- **Clip.** The cue run (`clips`) is the whole song, its cues on musical bars, group cues on their own
+  where the song wants them (Gantry: 112 bars, 3 min 27 s).
+
+All pieces have **4 macros** (the norm; Lichen has a fifth, Focus, on CC 24), no limiter (gain staging
+only), no hiss by default (texture is on a macro), peaks <= -1 dBFS at every macro position and in the
+all-at-1 check. No piece is in `LOUD_EXCEPTIONS`.
 
 | Piece | Genre | BPM | Cues (bar, morph beats) | Drums | Signature |
 |---|---|---|---|---|---|
-| Gantry | techno build and drop, a full song | 132 | Intro 0, Verse 16 (8), Build 32 (16), Drop 40 (0), Break 56 (4), Drop 2 72 (0), Peak 88 (8), Outro 104 (16) | yes | no |
+| Gantry | techno build and drop, a full song | 132 | Intro 0, Build 32 (16), Drop 40 (0), Break 56 (4), Peak 88 (8), Outro 104 (16); group cues Groove, Verse 16, Busy 72 | yes | no |
 | Dead Calm | cinematic swell | 66 | Hush 0, Swell 4 (16), Impact 8 (0), Aftermath 12 (16) | toms, impact | no |
 | Pawn Shop | boom bap | 88 | Verse 0, Hook 6 (4), Bridge 12 (4), Outro 18 (8) | yes | no |
 | Laundromat | filtered disco | 122 | Loop 0, Cut-up 4 (0), Break 12 (4), Full 16 (8) | yes | **yes** (dry: no echo, no room) |
@@ -74,18 +81,23 @@ acid B a three-note line, C repeated A with a high answer, D the busiest line wi
 move to other chords (C a pedal), D puts a high line over them; grid B is the verse groove without the clap, C keeps hats and
 toms with no kick (build, break, outro), D the peak groove.
 
-| Cue | Bar (morph) | Banks rumble, acid, pad low, pad high, grid | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad |
-|---|---|---|---|---|
-| Intro | 0 | A A A A A | 0.20 0.35 0.15 0.55 (stored) | 1 1 1 1 |
-| Verse | 16 (8) | B C A A B | 0.50 0.70 0.30 0.60 | 1 1 0.8 1 |
-| Build | 32 (16) | C A A A C | 0.92 0.40 0.50 0.80 | 1 1 1 1 |
-| Drop | 40 (0) | A A A A A | 0.75 1 0.60 1 | 1 1 1 1 |
-| Break | 56 (4) | C B B B C | 0.35 0.10 0.35 0.30 | 0.7 1 1 1 |
-| Drop 2 | 72 (0) | B D A A A | 0.80 1 0.75 1 | 1 1 1 1 |
-| Peak | 88 (8) | D A D D D | 0.95 0.85 1 0.90 | 1 1 1 1 |
-| Outro | 104 (16) | C B C C C | 0.05 0 0.10 0.30 | 0.10 0 0 0.08 |
+Two part groups, one cue per bank (A to D): **Drums** owns the drum grid (Full, Groove, No kick, Rolling;
+bank B pads 1-4, top row, CC 46-49) and **Stab** owns the acid line, seq 11 (Main, Sparse, Verse, Busy;
+bank B pads 5-8, bottom row, CC 50-53). Six sections (bank A pads 1-6, CC 40-45):
 
-Every cue sets all five banks and all eight macros. Parts (the second macro module) scale each part's
+| Section | Bar (morph) | Banks rumble, pad low, pad high | Drums, Stab | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad |
+|---|---|---|---|---|---|
+| Intro | 0 | A A A | Full, Main | 0.20 0.35 0.15 0.55 (stored) | 1 1 1 1 |
+| Build | 32 (16) | C A A | No kick, Main | 0.92 0.40 0.50 0.80 | 1 1 1 1 |
+| Drop | 40 (0) | A A A | Full, Main | 0.75 1 0.60 1 | 1 1 1 1 |
+| Break | 56 (4) | C B B | No kick, Sparse | 0.35 0.10 0.35 0.30 | 0.7 1 1 1 |
+| Peak | 88 (8) | D D D | Rolling, Main | 0.95 0.85 1 0.90 | 1 1 1 1 |
+| Outro | 104 (16) | C C C | No kick, Sparse | 0.05 0 0.10 0.30 | 0.10 0 0 0.08 |
+
+The clip's run: Intro at bar 0; the verse at bar 16 is Drums Groove and Stab Verse launched on their own
+over the Intro; Build 32, Drop 40, Break 56; Drop 2 at bar 72 is the Drop with Stab Busy launched after
+it on the same bar; Peak 88, Outro 104. Every section sets its three banks and all eight macros and picks
+a cue in both groups. Parts (the second macro module) scale each part's
 level from 0 to its stored mix level: Top the hats and clap, Toms the toms, Stab the acid line after its
 filter, Pad both pads before the bus drive. The kick and the rumble stay off it (see the recipe). The
 Outro fades the song to about -34 dBFS by bar 108; the player stops the clock. Peak still sets Rumble 0.85

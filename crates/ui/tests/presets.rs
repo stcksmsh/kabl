@@ -39,6 +39,16 @@ fn every_preset_keeps_to_the_brief() {
             .iter()
             .find(|(_, m)| m.params.contains_key("pin.m1"))
             .unwrap_or(&macros[0]);
+        // A piece's part levels stay off the Perform panel and off the controller: only the
+        // preset's own macros are pinned and on a CC.
+        for (other, m) in macros.iter().filter(|(&o, _)| o != id) {
+            assert!(
+                !m.params
+                    .keys()
+                    .any(|k| k.starts_with("pin.") || k.starts_with("cc.")),
+                "{name}: macro module {other} is pinned or on a CC"
+            );
+        }
         // Each preset names its own macros after what they do: four is typical, more is
         // discouraged, and the module holds four. Named ones come first, on CC 20 and up.
         let named: Vec<String> = (1..=4)

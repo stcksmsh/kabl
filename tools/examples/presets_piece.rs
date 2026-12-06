@@ -10,7 +10,8 @@
 //! Same recipe as `presets_pilot.rs` (helpers copied from it): every piece names its macros after
 //! what they do (CC 20-23) and the first cue is the stored macro values. A full piece (Gantry)
 //! is a song: its sequencers and drum grid hold banks B-D, a second macro module sets the part
-//! levels, and every cue sets every bank and every macro (docs/presets/PIECE.md). The other
+//! levels, sections set the macros and the banks of the parts they own, and pick a cue in each
+//! part group for the rest (docs/presets/PIECE.md). The other
 //! pieces' cues still move macros only and every sequencer keeps playing. No limiter: headroom
 //! comes from the patch gain.
 //!
@@ -1042,6 +1043,12 @@ struct CueDef {
 /// Adds the cues (macros only: every sequencer keeps playing) and pins everything to Perform.
 /// The first cue is the stored macro values.
 fn finish(r: &mut Rack, h: &H, cues_def: &[CueDef]) {
+    add_sections(r, h, cues_def);
+    perform(r, h.knob, Some(h.clock), Some((h.cue, cues_def.len())));
+}
+
+/// Adds the cues of `finish`, cue n = `cues_def[n - 1]`, without pinning anything.
+fn add_sections(r: &mut Rack, h: &H, cues_def: &[CueDef]) {
     for (n, c) in cues_def.iter().enumerate() {
         let id = cues::add(&mut r.e, h.cue, &|_| 0).expect("cue");
         cues::rename(&mut r.e, h.cue, id, c.name);
@@ -1060,7 +1067,6 @@ fn finish(r: &mut Rack, h: &H, cues_def: &[CueDef]) {
         }
         cues::set_morph(&mut r.e, h.cue, id, c.morph);
     }
-    perform(r, h.knob, Some(h.clock), Some((h.cue, cues_def.len())));
 }
 
 /// Takes the stage's level down by `db` over the whole travel of macro `m` (it adds level when
@@ -1327,44 +1333,49 @@ fn gantry() -> (Rack, Vec<CueDef>) {
     span(&mut r, parts, 3, 1.0, h.after, "mixer", "level2", 0.0, 1.0);
     span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level2", 0.0, 1.0);
     span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level3", 0.0, 1.0);
-    // Per cue: name, macros, morph beats, bar, banks (rumble, acid, pad, pad, grid; 0 = A) and
-    // part levels. Every cue sets every bank and every macro, so a cue launched in any order
-    // lands on its whole sound.
-    type Section = (&'static str, [f32; 4], f32, f32, [usize; 5], [f32; 4]);
-    let song: [Section; 8] = [
-        ("Intro", s.stored, 0.0, 0.0, [0; 5], parts_stored),
-        (
-            "Verse",
-            [0.5, 0.7, 0.3, 0.6],
-            8.0,
-            16.0,
-            [1, 2, 0, 0, 1],
-            [1.0, 1.0, 0.8, 1.0],
-        ),
+    // Sections own the sound macros, the part levels, the rumble and the pads; two part groups
+    // own the rest, one cue per bank: Drums the grid, Stab the acid line. Every section picks a
+    // cue in both groups, so any section lands on its whole sound, and a group cue launched on
+    // its own changes that part only until the next section.
+    // Per section: name, macros, morph beats, bar, banks (rumble, pad, pad; 0 = A), part levels
+    // and its picks (bank of the Drums cue, bank of the Stab cue).
+    type Section = (
+        &'static str,
+        [f32; 4],
+        f32,
+        f32,
+        [usize; 3],
+        [f32; 4],
+        [usize; 2],
+    );
+    let song: [Section; 6] = [
+        ("Intro", s.stored, 0.0, 0.0, [0; 3], parts_stored, [0, 0]),
         (
             "Build",
             [0.92, 0.4, 0.5, 0.8],
             16.0,
             32.0,
-            [2, 0, 0, 0, 2],
+            [2, 0, 0],
             [1.0; 4],
+            [2, 0],
         ),
-        ("Drop", [0.75, 1.0, 0.6, 1.0], 0.0, 40.0, [0; 5], [1.0; 4]),
+        (
+            "Drop",
+            [0.75, 1.0, 0.6, 1.0],
+            0.0,
+            40.0,
+            [0; 3],
+            [1.0; 4],
+            [0, 0],
+        ),
         (
             "Break",
             [0.35, 0.1, 0.35, 0.3],
             4.0,
             56.0,
-            [2, 1, 1, 1, 2],
+            [2, 1, 1],
             [0.7, 1.0, 1.0, 1.0],
-        ),
-        (
-            "Drop 2",
-            [0.8, 1.0, 0.75, 1.0],
-            0.0,
-            72.0,
-            [1, 3, 0, 0, 0],
-            [1.0; 4],
+            [2, 1],
         ),
         // Rumble a little under full and Acid at full, so the stabs stay legible.
         (
@@ -1372,8 +1383,9 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             [0.95, 0.85, 1.0, 0.9],
             8.0,
             88.0,
-            [3, 0, 3, 3, 3],
+            [3, 3, 3],
             [1.0; 4],
+            [3, 0],
         ),
         // Thins to near silence over four bars; the player stops the clock.
         (
@@ -1381,30 +1393,77 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             [0.05, 0.0, 0.1, 0.3],
             16.0,
             104.0,
-            [2, 1, 2, 2, 2],
+            [2, 2, 2],
             [0.1, 0.0, 0.0, 0.08],
+            [2, 1],
         ),
     ];
-    let cues: Vec<CueDef> = song
+    // The group cues, banks A to D in order.
+    let groups = [
+        ("Drums", kit.grid, ["Full", "Groove", "No kick", "Rolling"]),
+        ("Stab", h.lines[1].seq, ["Main", "Sparse", "Verse", "Busy"]),
+    ];
+    let sections: Vec<CueDef> = song
         .iter()
-        .map(|&(name, targets, morph, bar, _, _)| CueDef {
+        .map(|&(name, targets, morph, bar, _, _, _)| CueDef {
             name,
             targets,
             morph,
             bar,
         })
         .collect();
-    finish(&mut r, &h, &cues);
-    for (n, (_, _, _, _, b, lv)) in song.into_iter().enumerate() {
-        let seqs = h.lines.iter().map(|l| l.seq).chain([kit.grid]);
-        for (seq, bank) in seqs.zip(b) {
-            cues::set_target(&mut r.e, h.cue, n + 1, seq, Some(bank));
+    add_sections(&mut r, &h, &sections);
+    let mut group_cues = Vec::new();
+    for (name, seq, banks) in groups {
+        let g = cues::add_group(&mut r.e, h.cue).expect("group");
+        cues::rename_group(&mut r.e, h.cue, g, name);
+        let mut ns = Vec::new();
+        for (bank, cue) in banks.into_iter().enumerate() {
+            let n = cues::add(&mut r.e, h.cue, &|_| 0).expect("cue");
+            cues::rename(&mut r.e, h.cue, n, cue);
+            for l in &h.lines {
+                cues::set_target(&mut r.e, h.cue, n, l.seq, None);
+            }
+            cues::set_target(&mut r.e, h.cue, n, seq, Some(bank));
+            cues::set_group(&mut r.e, h.cue, n, g);
+            ns.push(n);
+        }
+        group_cues.push((g, ns));
+    }
+    for (n, (_, _, _, _, b, lv, picks)) in song.into_iter().enumerate() {
+        for (l, bank) in [0, 2, 3].into_iter().zip(b) {
+            cues::set_target(&mut r.e, h.cue, n + 1, h.lines[l].seq, Some(bank));
         }
         for (k, v) in lv.into_iter().enumerate() {
             cues::set_macro(&mut r.e, h.cue, n + 1, parts, k as u8, Some(v));
         }
+        for ((g, ns), bank) in group_cues.iter().zip(picks) {
+            cues::set_pick(&mut r.e, h.cue, n + 1, *g, Some(ns[bank]));
+        }
     }
-    (r, cues)
+    let total = sections.len() + group_cues.iter().map(|(_, ns)| ns.len()).sum::<usize>();
+    perform(&mut r, h.knob, Some(h.clock), Some((h.cue, total)));
+    // The clip's run, by cue name: the sections on their bars, the verse as two group cues on
+    // their own, and Drop 2 as the Drop with the busy stab launched after it on the same bar.
+    let at = |name: &'static str, bar: f32| CueDef {
+        name,
+        targets: [0.0; 4],
+        morph: 0.0,
+        bar,
+    };
+    let script = vec![
+        at("Intro", 0.0),
+        at("Groove", 16.0),
+        at("Verse", 16.0),
+        at("Build", 32.0),
+        at("Drop", 40.0),
+        at("Break", 56.0),
+        at("Drop", 72.0),
+        at("Busy", 72.0),
+        at("Peak", 88.0),
+        at("Outro", 104.0),
+    ];
+    (r, script)
 }
 
 fn gantry_phrase() -> Vec<Hit> {
@@ -3022,8 +3081,8 @@ fn presets() -> Vec<Preset> {
         slug: "gantry",
         name: "Gantry",
         tags: &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        description: "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole song in eight cues: press Run, then launch them in order with the pads or CC 40-47 (Intro, Verse, Build, Drop, Break, Drop 2, Peak, Outro), every few bars or whenever you like; each cue switches what every part plays and brings parts in and out, and the Outro thins to near silence before you stop the clock. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the cues move it too.",
-        listen: "The whole song: the Verse groove, the kick dropping out for the Build, the Drop, the Break on its own chords, Drop 2 and the Peak, then the Outro fading out.",
+        description: "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole song in six sections and two part groups: press Run, then launch the sections in order with pad bank A or CC 40-45 (Intro, Build, Drop, Break, Peak, Outro), every few bars or whenever you like; each section brings parts in and out and picks what the Drums and the Stab play, and the Outro thins to near silence before you stop the clock. Between sections, pad bank B or CC 46-53 switch the Drums (Full, Groove, No kick, Rolling) and the Stab (Main, Sparse, Verse, Busy) on their own until the next section. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music. A second macro module, Top, Toms, Stab and Pad, sets the level of each part; the sections move it too.",
+        listen: "The whole song: the Groove and Verse group cues on their own, the kick dropping out for the Build, the Drop, the Break on its own chords, the Drop again with the Busy stab, the Peak, then the Outro fading out.",
         build: gantry,
         phrase: gantry_phrase,
         tour_chord: &[57, 60, 64],
@@ -3155,8 +3214,20 @@ fn write_wav(path: &Path, left: &[f32], right: &[f32]) {
     w.finalize().unwrap();
 }
 
+/// The cue named `name` on cues module `id`; the name must be unique, since a clip's run names
+/// its cues and may launch one twice.
+fn cue_named(state: &kabl_core::PatchState, id: ModuleId, name: &str) -> usize {
+    let found: Vec<usize> = cues::cues(state, id)
+        .iter()
+        .filter(|c| c.name == name)
+        .map(|c| c.n)
+        .collect();
+    assert_eq!(found.len(), 1, "cue {name:?}: {found:?}");
+    found[0]
+}
+
 /// Plays `hits` through the engine for `secs` seconds. The clock runs at 0.5 s; with `cues` the
-/// piece launches its sections, each half a bar early so the cue lands on its bar line.
+/// piece launches the cues it names, each half a bar early so the cue lands on its bar line.
 fn render(
     state: &kabl_core::PatchState,
     hits: &[Hit],
@@ -3200,7 +3271,8 @@ fn render(
                 let at = 0.5 + c.bar * bar_s - bar_s * 0.5;
                 if t1 > at {
                     let mut cmds = Vec::new();
-                    cues::launch_stored(&mut cmds, state, id, next_cue + 1).expect("launch");
+                    cues::launch_stored(&mut cmds, state, id, cue_named(state, id, c.name))
+                        .expect("launch");
                     for mut cmd in cmds {
                         if let Command::Launch(la) = &mut cmd {
                             if next_cue == 0 {
@@ -3421,11 +3493,18 @@ fn main() {
                         .map(|h| format!("[{:.3},{},{}]", h.0, h.1, h.2.unwrap_or(0)))
                         .collect();
                     // For host.py: the cue pads (CC 40 up) launched half a bar before their bar.
-                    let (_, defs) = (p.build)();
+                    let (rack, defs) = (p.build)();
+                    let state = rack.e.state();
+                    let id = *state
+                        .modules
+                        .iter()
+                        .find(|(_, m)| m.kind == "cues")
+                        .expect("cues")
+                        .0;
                     let cues: Vec<String> = defs
                         .iter()
-                        .zip(40..)
-                        .map(|(c, cc)| {
+                        .map(|c| {
+                            let cc = 39 + cue_named(state, id, c.name);
                             format!(
                                 "[{cc},{:.3}]",
                                 (0.5 + (c.bar - 0.5).max(0.0) * bar).max(0.6)

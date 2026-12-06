@@ -24,7 +24,7 @@ Categories are by role. The role is the preset's `category` in the Sounds browse
 | Pad | 14 | Poly. Ambient and cinematic (slow, wide, long tails), supersaw and analog pads (synthwave, pop), thick and saturated pads (signature), evolving and textured pads. |
 | Pluck (plucks and mallets) | 10 | Poly. FM and sampled-feel mallets, marimbas, kalimbas, harp and guitar-like plucks, short synth plucks for pop and trap. |
 | Groove (grooves and arps) | 15 | Arpeggiators and sequences that play with a held chord or on their own, at a stated tempo: house and techno loops, pumping arps (signature), trap and breaks patterns, acid bass lines. Start on Run. |
-| Piece | 9 | Self-playing pieces with cues: build-ups and drops (filter house, techno), ambient evolutions, cinematic swells, a pop loop with sections. Pieces are becoming whole songs (Gantry first): cues switch the sequencers' banks and morph the macros and the part levels (`PIECE.md`). |
+| Piece | 9 | Self-playing pieces with cues: build-ups and drops (filter house, techno), ambient evolutions, cinematic swells, a pop loop with sections. Pieces are becoming whole songs (Gantry first): cues switch the sequencers' banks and morph the macros and the part levels, and sections pick cues in part groups (`PIECE.md`). |
 | Voice (voices and FX) | 10 | Vowel, formant, talkbox and robot voices (category `Voice`, five presets); metal, glass, noise, risers and impacts (category `FX`, the first FX presets, five). Vocoder presets when the module lands. |
 
 `Groove`, `Voice` and `Pluck` were added to the category vocabulary (`CATEGORIES` in `crates/ui/src/library.rs`) for the bank.
