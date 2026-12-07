@@ -1,4 +1,4 @@
-# State 2026-12-07 (15)
+# State 2026-12-07 (16)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -7,7 +7,9 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Up to 12-06: see `git show 4d8abd65:docs/STATE.md` (cue groups 1-8 #325-#336, pad modes, CP1, Windows W6-W9c, lessons, composites).
 - 12-06/07: #337 cue-followups 8cfe89ee (minors: 760 px crop can't show chip clearance; cues_editor scrollbar finder hard-coded size.x-44; cancel leaves group with no active cue while earlier cue plays, as #331). #338 slice 10 docs+acceptance 7abb6b05 (minor: README image = Acid Line with cues+groups added in memory; replace with Gantry capture after #323). #339 lesson-names 7494d8c6 (clean). #340 ids-wording 0241e7af (clean; open minor: automation.rs:518-523 double lock).
 
-## In flight (12-07 shutdown; builders die: resume from pushed branch + worktree, never redispatch)
+## In flight (builders die on clear: resume from pushed branch + worktree, never redispatch)
+- claude/cue-cancel-active (builder, opus): cancelling a queued cue gives the group back its playing cue (#331/#337 minor). Brief .claude/tmp/coord1207/brief-cue-cancel-active.md.
+- Queued (slot limit 2, gantry-song holds one): claude/route-knob, brief .claude/tmp/coord1207/brief-route-knob.md (#277 minor: shared knob drag, Escape, dbl-click reset, pulse ring); `nonslop slice new` then dispatch.
 - #323 Gantry @877f1090: B clips done (GANTRY_CLIP=ref|master|human|vary render-only switch; write refuses it). Clips sent to Kosta: .claude/tmp/coord1207/gantry12/{1-ref,2-master,3-human,4-vary}.mp3 + notes.txt. Coordinator check: all -16.0 LUFS, no click outliers. Ref has two onsets ~5 ms late after bar 91/97 lines (not in the others): possible "sloppy" source. Not verified/reviewed yet at 877f1090.
 - Round 2 (gantry11/): 13 sections; ending = End + Fade 2-4, 52 dB master fade over 16 bars, last 3-4 bars inaudible (risk: Kosta's "fade to nothing"; cheap fix: fade to ~-35 dB or reverb/delay tail); hats still 22-31 dB under mix (PIECE.md 32 dB floor fits data); sections 9-13 not on pads (bank A = 8); kick now on part-levels macro (factory_levels_hold_the_target must pass); click detector exempts drum onsets (weak). Stab unison 2 -> 1 fixed undertone; soft drive before limiter; I -10.2/-10.1 LUFS, LRA 5.4/5.2.
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
