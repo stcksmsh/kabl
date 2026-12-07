@@ -617,6 +617,8 @@ pub struct RevealLine {
     pub bypass: bool,
     /// The control whose ring pulses in the rack: a parameter route that is not bypassed.
     pub pulse: Option<(ModuleId, &'static str)>,
+    /// The route whose amount this line's cable drives (not bypassed): its face knob pulses.
+    pub pulse_route: Option<CableId>,
 }
 
 /// What output `port` of macro module `from` changes, deepest route first: the rows of
@@ -677,11 +679,26 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                 depth,
                 bypass,
                 pulse: param.filter(|_| !bypass).map(|p| (d.to, p)),
+                pulse_route: driven_route(state, d.cable),
             }
         })
         .collect();
     out.sort_by(|a, b| b.depth.abs().total_cmp(&a.depth.abs()));
     out
+}
+
+/// The route whose amount `cable` drives, unless `cable` is bypassed.
+fn driven_route(state: &PatchState, cable: CableId) -> Option<CableId> {
+    let c = state.cables.get(&cable)?;
+    match &c.to {
+        PortRef::CableParam { cable, param }
+            if param == crate::panels::ROUTE_AMOUNT.name
+                && !c.params.get("bypass").is_some_and(|&b| b >= 0.5) =>
+        {
+            Some(*cable)
+        }
+        _ => None,
+    }
 }
 
 /// Most destinations a macro card lists while the macro is turned.
@@ -760,19 +777,20 @@ pub(crate) fn track_macros(editor: &PatchEditor, ui_state: &mut UiState, ctx: &e
     }
     if !turning {
         ui_state.macro_pulse.clear();
+        ui_state.macro_pulse_routes.clear();
         return;
     }
-    let mut pulse = Vec::new();
+    let (mut pulse, mut routes) = (Vec::new(), Vec::new());
     for (&(id, k), &(_, at)) in &ui_state.macro_seen {
         if now - at < REVEAL_HOLD && state.modules.contains_key(&id) {
             let port = kabl_modules::builtins::MACRO_INFO.params[k as usize].name;
-            pulse.extend(
-                reveal(state, ui_state, id, port)
-                    .into_iter()
-                    .filter_map(|l| l.pulse),
-            );
+            for l in reveal(state, ui_state, id, port) {
+                pulse.extend(l.pulse);
+                routes.extend(l.pulse_route);
+            }
         }
     }
+    ui_state.macro_pulse_routes = routes;
     ui_state.macro_pulse = pulse;
     // The pulse animates and the reveal settles after the hold.
     ctx.request_repaint_after(std::time::Duration::from_millis(33));

@@ -1,4 +1,5 @@
 //! Composite face authoring and asset preparation. Called only on UI/control threads.
+use crate::routing::{DragGrab, Grab, Held};
 use crate::wheel::OwnedScroll;
 use crate::{composites, PatchEditor, UiState};
 use kabl_core::{
@@ -371,8 +372,8 @@ pub(crate) fn fmt_amount(v: f32) -> String {
     format!("{:+.0} %", v * 100.0 + 0.0)
 }
 /// A composite face knob on the amount of route `cable`, of radius `r` (world units) at screen
-/// `center`: a vertical drag writes the amount through `PatchEditor::set_route_amount`, one
-/// undo step per gesture.
+/// `center`. It drags as a module knob's body does (`routing::drag`), one undo step per
+/// gesture; a double-click resets the amount to the route's default.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn face_route_knob(
     editor: &mut PatchEditor,
@@ -392,19 +393,19 @@ pub(crate) fn face_route_knob(
         egui::Id::new(("kabl-route-knob", cable)),
         egui::Sense::click_and_drag(),
     );
-    if resp.dragged() {
-        let fine = if ui.input(|i| i.modifiers.shift) {
-            0.1
-        } else {
-            1.0
-        };
-        // 150 points of travel sweep the whole range, as on a module knob.
-        let step = -resp.drag_delta().y / 150.0 * 2.0 * fine;
-        if step != 0.0 {
-            let v = route_amount(editor.state(), cable) + step;
-            editor.set_route_amount(cable, v, first_of_gesture(ui, &resp));
-        }
+    // Double-click: back to the default, its own undo step even right after a drag.
+    if resp.double_clicked() && route_amount(editor.state(), cable) != ROUTE_AMOUNT.default {
+        editor.set_route_amount(cable, ROUTE_AMOUNT.default, true);
     }
+    if resp.drag_started() {
+        ui_state.drag = Some(DragGrab::new(
+            ui,
+            Held::Route(cable),
+            Grab::Body,
+            ROUTE_AMOUNT.to_norm(route_amount(editor.state(), cable)),
+        ));
+    }
+    crate::routing::drag(editor, ui_state, ui, &resp, |g| g.is_route(cable));
     let v = route_amount(editor.state(), cable);
     resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(v), "Route amount"));
     let on = resp.hovered() || resp.dragged();

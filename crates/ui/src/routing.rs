@@ -489,13 +489,20 @@ fn keyboard_nav(ctx: &egui::Context, pressed_key: bool) -> bool {
     on
 }
 
+/// The knob a drag is held on: a module parameter's (body, ring or lane dot), or a composite
+/// face knob on a route's amount.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum Held {
+    Param(ModuleId, &'static ParamInfo),
+    Route(CableId),
+}
+
 /// One drag on a knob body, ring or lane dot. The value follows each frame's vertical pointer
 /// motion, from the press point on (so egui's drag threshold loses nothing), ×0.1 while Shift
 /// is held. Escape cancels it (see `show`): the edit is reverted and leaves no undo entry.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct DragGrab {
-    pub id: ModuleId,
-    pub param: &'static str,
+    pub on: Held,
     pub kind: Grab,
     pub value: f32,
     last_y: f32,
@@ -505,10 +512,9 @@ pub(crate) struct DragGrab {
 }
 
 impl DragGrab {
-    fn new(ui: &egui::Ui, id: ModuleId, param: &'static str, kind: Grab, value: f32) -> Self {
+    pub(crate) fn new(ui: &egui::Ui, on: Held, kind: Grab, value: f32) -> Self {
         DragGrab {
-            id,
-            param,
+            on,
             kind,
             value,
             last_y: ui.input(|i| i.pointer.press_origin()).map_or(0.0, |p| p.y),
@@ -544,8 +550,63 @@ impl DragGrab {
     }
 
     fn is(&self, id: ModuleId, param: &str) -> bool {
-        self.id == id && self.param == param
+        matches!(self.on, Held::Param(i, p) if i == id && p.name == param)
     }
+
+    pub(crate) fn is_route(&self, cable: CableId) -> bool {
+        matches!(self.on, Held::Route(c) if c == cable)
+    }
+}
+
+/// Runs this frame of the drag that `resp` carries, if `held` says the grab is this widget's:
+/// a body writes its parameter (a route knob's body, the route's amount), a ring or lane its
+/// route's amount, one undo step per gesture. Every knob drags through here so speed, Shift,
+/// the threshold and Escape agree.
+/// Returns the grab after this frame's step.
+pub(crate) fn drag(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &egui::Ui,
+    resp: &egui::Response,
+    held: impl Fn(&DragGrab) -> bool,
+) -> Option<DragGrab> {
+    let mut grab = ui_state.drag.filter(held);
+    if resp.dragged() {
+        if let Some(g) = grab.as_mut() {
+            match (g.kind, g.on) {
+                (Grab::Ring(cable) | Grab::Lane(cable), _) => {
+                    if let Some((amount, first)) = g.step(ui, resp, -1.0, 1.0) {
+                        editor.set_route_amount(cable, amount, first);
+                    }
+                }
+                (Grab::Body, Held::Param(id, param)) => {
+                    if let Some((n, first)) = g.step(ui, resp, 0.0, 1.0) {
+                        editor.set_param_gesture(
+                            ParamTarget::Module {
+                                id,
+                                param: param.name.into(),
+                            },
+                            param.from_norm(n),
+                            first,
+                        );
+                    }
+                }
+                // A face knob on a route's amount: the whole knob travel is the amount's range.
+                (Grab::Body, Held::Route(cable)) => {
+                    if let Some((n, first)) = g.step(ui, resp, 0.0, 1.0) {
+                        let amount = crate::panels::ROUTE_AMOUNT.from_norm(n);
+                        editor.set_route_amount(cable, amount, first);
+                    }
+                }
+                (Grab::RingNone, _) => {}
+            }
+            ui_state.drag = Some(*g);
+        }
+    }
+    if resp.drag_stopped() && grab.is_some() {
+        ui_state.drag = None;
+    }
+    grab
 }
 
 /// Makes `(id, param)` the inspected knob. Newly inspecting a knob with exactly one route
@@ -857,37 +918,9 @@ pub(crate) fn param_knob_named(
             None if !routes.is_empty() && ring => Some((Grab::RingNone, 0.0)),
             _ => Some((Grab::Body, base_n)),
         };
-        ui_state.drag = grab.map(|(k, v)| DragGrab::new(ui, id, param.name, k, v));
+        ui_state.drag = grab.map(|(k, v)| DragGrab::new(ui, Held::Param(id, param), k, v));
     }
-    let mut grab = ui_state.drag.filter(|g| g.is(id, param.name));
-    if resp.dragged() {
-        if let Some(g) = grab.as_mut() {
-            match g.kind {
-                Grab::Ring(cable) => {
-                    if let Some((amount, first)) = g.step(ui, &resp, -1.0, 1.0) {
-                        editor.set_route_amount(cable, amount, first);
-                    }
-                }
-                Grab::Body => {
-                    if let Some((n, first)) = g.step(ui, &resp, 0.0, 1.0) {
-                        editor.set_param_gesture(
-                            ParamTarget::Module {
-                                id,
-                                param: param.name.into(),
-                            },
-                            param.from_norm(n),
-                            first,
-                        );
-                    }
-                }
-                Grab::RingNone | Grab::Lane(_) => {}
-            }
-            ui_state.drag = Some(*g);
-        }
-    }
-    if resp.drag_stopped() && grab.is_some() {
-        ui_state.drag = None;
-    }
+    let grab = drag(editor, ui_state, ui, &resp, |g| g.is(id, param.name));
     // Re-read after this frame's edit so the drawing below shows the new value.
     let base = base_value(editor.state(), id, param);
     let base_n = param.to_norm(base);
@@ -1344,26 +1377,14 @@ fn source_lanes(
         if resp.drag_started() {
             ui_state.drag = Some(DragGrab::new(
                 ui,
-                id,
-                param.name,
+                Held::Param(id, param),
                 Grab::Lane(rt.cable),
                 rt.amount,
             ));
         }
-        let mut grab = ui_state
-            .drag
-            .filter(|g| g.is(id, param.name) && g.kind == Grab::Lane(rt.cable));
-        if resp.dragged() {
-            if let Some(g) = grab.as_mut() {
-                if let Some((amount, first)) = g.step(ui, &resp, -1.0, 1.0) {
-                    editor.set_route_amount(rt.cable, amount, first);
-                }
-                ui_state.drag = Some(*g);
-            }
-        }
-        if resp.drag_stopped() && grab.is_some() {
-            ui_state.drag = None;
-        }
+        let grab = drag(editor, ui_state, ui, &resp, |g| {
+            g.is(id, param.name) && g.kind == Grab::Lane(rt.cable)
+        });
         if resp.hovered() || resp.dragged() {
             pill(
                 &ui.ctx().layer_painter(egui::LayerId::new(
