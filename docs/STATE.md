@@ -1,4 +1,4 @@
-# State 2026-12-07 (17)
+# State 2026-12-07 (18)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -28,6 +28,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-07 evening Gantry B clips: can't judge master/human/vary, all share the real problem: the stab itself is "too arcadey" and has been an issue the whole time; "the stab needs real work". Next Gantry step = stab sound variants (switch + clips), before mix/feel changes.
 - 12-07 Gantry round 2 rejected ("sloppy ... inhuman", .claude/tmp/coord1206/gantry-feedback-3.md). Chose B first: 4 one-change clips (ref/master/human/vary) of A's 2:41 drop, brief .claude/tmp/coord1207/brief-gantry-clips.md, out to .claude/tmp/coord1207/gantry12/. A (reference track) still offered. Other 8 pieces on hold until Gantry is accepted.
 - 12-07 same-named modules in Explain/reveal/path text: rack name; tie within one list/path -> rack order "VCA (1)", "VCA (2)" (row, x/UNIT, id); never '#id'. Done in #339.
 - 12-06 Gantry by ear: round 1 verbatim .claude/tmp/coord1206/gantry-feedback.md, round 2 gantry-feedback-2.md ("MUCH better"; likes A groove intro, B buildup, A 2:41 drop; parts may be barely audible at times on purpose, the fault was ALWAYS ducked). Both variants stay behind GANTRY_VARIANT until he picks. Direction: ~3-4 min club track, intro/build/break/drop/peak/resolution; lessons feed other pieces ("POP", "WOW").
