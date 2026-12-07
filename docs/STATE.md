@@ -1,21 +1,21 @@
-# State 2026-12-07 (11)
+# State 2026-12-07 (12)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
 
 ## Done
 - Up to 12-06: see `git show 4d8abd65:docs/STATE.md` (cue groups 1-8 #325-#336, pad modes, CP1, Windows W6-W9c, lessons, composites).
-- 12-06/07: #337 cue-followups 8cfe89ee (minors: 760 px crop can't show chip clearance; cues_editor scrollbar finder hard-coded size.x-44; cancel leaves group with no active cue while earlier cue plays, as #331). #338 slice 10 docs+acceptance 7abb6b05 (minor: README image = Acid Line with cues+groups added in memory; replace with Gantry capture after #323).
+- 12-06/07: #337 cue-followups 8cfe89ee (minors: 760 px crop can't show chip clearance; cues_editor scrollbar finder hard-coded size.x-44; cancel leaves group with no active cue while earlier cue plays, as #331). #338 slice 10 docs+acceptance 7abb6b05 (minor: README image = Acid Line with cues+groups added in memory; replace with Gantry capture after #323). #339 lesson-names 7494d8c6 (clean).
 
 ## In flight (12-07, before clear; builders die on clear: resume from pushed branch)
-- #339 claude/lesson-names @b4a5a876: verify ok, review CLEAN, CI was running at clear. Merge when green (auto policy): `gh pr ready 339`, `gh pr merge 339 --merge`, `nonslop slice close claude/lesson-names merged`, delete remote branch.
-- #323 Gantry claude/gantry-song: round 2 pushed 1a8b98fa (review minor @1a8b98fa). verify failed only "does not contain origin/master"; builder (worktree agent-a9ec8374fbc7b7c2b, local claude/gantry-song-11) was merging master + rerunning full workspace tests at clear. On restart: check branch head; if no merge commit, a fresh builder with brief .claude/tmp/coord1206/brief-gantry-polish2.md + "merge origin/master, full test, push" in that worktree. Then verify, delta re-review (merge only), CI. Merge ONLY after Kosta's by-ear OK.
+- claude/ids-wording (no PR yet): builder dispatched 12-07, brief .claude/tmp/coord1207/brief-ids-wording.md (Next 2 below). If it dies: resume from pushed branch.
+- #323 Gantry @0452b61b (master merged, clean merge): verify ok, review minor (carried from 1a8b98fa), builder full workspace test 1998 pass. CI was running. Merge ONLY after Kosta's by-ear OK.
 - Round 2 (gantry11/): 13 sections; ending = End + Fade 2-4, 52 dB master fade over 16 bars, last 3-4 bars inaudible (risk: Kosta's "fade to nothing"; cheap fix: fade to ~-35 dB or reverb/delay tail); hats still 22-31 dB under mix (PIECE.md 32 dB floor fits data); sections 9-13 not on pads (bank A = 8); kick now on part-levels macro (factory_levels_hold_the_target must pass); click detector exempts drum onsets (weak). Stab unison 2 -> 1 fixed undertone; soft drive before limiter; I -10.2/-10.1 LUFS, LRA 5.4/5.2.
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
 
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
 1. Gantry #323 -> Kosta by ear on round 2 -> pick/changes -> merge. Then README Perform image = Gantry capture.
-2. Ids/wording follow-up slice (from #339): inspect.rs "Why no sound?" strings print "Output #5" (inspect.rs:425,633,647,664,1230; Lesson 3 sends learners there); composites.rs:1402 checkboxes "osc.va #2" vs Lesson 7 "Tick VA Oscillator"; help::module_title, automation.rs:379 clap Slot label "#id"; perform_view.rs "Cancel the queued scene", "Store macros (launch a scene first)". Apply Kosta's tie rule.
+2. Ids/wording slice: in flight (above).
 3. Other 8 piece presets as full pieces on the Gantry recipe (docs/presets/PIECE.md "Mix and transitions"), one per PR, after Kosta accepts Gantry.
 4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures).
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A; shared-target build.rs factory repack race; CodeMeta::validate name cap; presets_piece.rs (4075 lines)/lib.rs size. v1.1 idea: performance timeline.
