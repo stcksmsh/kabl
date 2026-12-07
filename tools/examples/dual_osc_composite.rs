@@ -58,6 +58,7 @@ fn mapped(label: &str, targets: &[PortRef], unit: &str, show: Scale, scale: Scal
     let mut x = expose(label, targets[0].clone());
     x.also = targets[1..].to_vec();
     x.mapping = Some(Mapping {
+        default: None,
         display: show,
         unit: unit.into(),
         scales: vec![scale; targets.len()],
