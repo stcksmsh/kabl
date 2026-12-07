@@ -1695,22 +1695,23 @@ fn lesson_seven_encapsulates_exposes_publishes_and_reuses() {
 }
 
 /// The rack shows module names ("VA Oscillator", "VCA"), not "#<id>" suffixes, so the text
-/// Lesson 3 shows (its own steps, the included Filter movement step, its last page) must not
-/// use ids the learner cannot find.
+/// every lesson shows (its steps, included steps, its last page) must not use ids the learner
+/// cannot find.
 #[test]
-fn signal_flow_text_names_modules_without_ids() {
-    let l = lesson("signal-flow");
-    let texts = l
-        .steps
-        .iter()
-        .map(|s| s.text.as_str())
-        .chain([l.end.unguided.as_str()]);
-    for t in texts {
-        let b = t.as_bytes();
-        let has_id = b
-            .windows(2)
-            .enumerate()
-            .any(|(i, w)| w == b" #" && b.get(i + 2).is_some_and(u8::is_ascii_digit));
-        assert!(!has_id, "module id in Lesson 3 text: {t}");
+fn lesson_text_names_modules_without_ids() {
+    for l in lessons::all() {
+        let texts = l
+            .steps
+            .iter()
+            .map(|s| s.text.as_str())
+            .chain([l.end.unguided.as_str()]);
+        for t in texts {
+            let b = t.as_bytes();
+            let has_id = b
+                .windows(2)
+                .enumerate()
+                .any(|(i, w)| w == b" #" && b.get(i + 2).is_some_and(u8::is_ascii_digit));
+            assert!(!has_id, "module id in lesson {} text: {t}", l.id);
+        }
     }
 }

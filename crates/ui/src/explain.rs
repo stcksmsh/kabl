@@ -15,7 +15,7 @@
 //! thread or adds an undo step. An explanation is tied to the editor it was opened on
 //! (`PatchEditor::instance`): opening another sound closes it.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use egui::{Color32, RichText, Vec2 as EguiVec2};
 use kabl_core::{CableId, CompositeId, ModuleId, PatchState, PortRef};
@@ -402,26 +402,67 @@ pub fn path_to_output(
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct PathLimit;
 
-/// `Osc #2 → Filter #3 → VCA #4 → Output #5`.
+/// `VA Oscillator → SVF Filter → VCA → Output`: the names the rack shows, without ids.
 pub fn path_text(state: &PatchState, path: &[ModuleId]) -> String {
+    let names = names_of(state, path.iter().copied());
     path.iter()
-        .map(|id| {
-            let kind = state.modules.get(id).map_or("", |m| m.kind.as_str());
-            format!("{} #{id}", short(kind))
-        })
+        .map(|id| names[id].as_str())
         .collect::<Vec<_>>()
         .join(" → ")
 }
 
-fn short(kind: &str) -> &'static str {
-    match routing::short_name(kind) {
-        "?" => registry::info_for(kind).map_or("?", |i| i.name),
-        s => s,
+/// Module names for one list or path: the rack name, or `VCA (1)`, `VCA (2)` when several
+/// modules in the list share it, numbered in the rack's own order (row, then position along
+/// the row, then id; see `rack::layout`).
+pub type Names = BTreeMap<ModuleId, String>;
+
+pub fn names_of(state: &PatchState, ids: impl IntoIterator<Item = ModuleId>) -> Names {
+    let name = |id: ModuleId| rack_name(state.modules.get(&id).map_or("", |m| m.kind.as_str()));
+    let ids: BTreeSet<ModuleId> = ids.into_iter().collect();
+    let mut by_name: BTreeMap<&str, Vec<ModuleId>> = BTreeMap::new();
+    for &id in &ids {
+        by_name.entry(name(id)).or_default().push(id);
     }
+    let mut out = Names::new();
+    for (n, mut same) in by_name {
+        let rack_key = |id: &ModuleId| {
+            let pos = state.modules.get(id).map_or(Default::default(), |m| m.pos);
+            (
+                crate::rack::row_of(pos.y),
+                (pos.x / crate::rack::UNIT).round() as i64,
+                *id,
+            )
+        };
+        same.sort_by_key(rack_key);
+        let one = same.len() == 1;
+        for (i, id) in same.into_iter().enumerate() {
+            out.insert(
+                id,
+                if one {
+                    n.to_string()
+                } else {
+                    format!("{n} ({})", i + 1)
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The modules a list of destinations names: each target and the module it is reached through.
+pub fn dest_names(state: &PatchState, rows: &[Dest]) -> Names {
+    names_of(
+        state,
+        rows.iter().flat_map(|d| [d.to].into_iter().chain(d.via)),
+    )
+}
+
+fn rack_name(kind: &str) -> &'static str {
+    registry::info_for(kind).map_or("Unknown module", |i| i.name)
 }
 
 fn module_title(state: &PatchState, id: ModuleId) -> String {
-    help::module_title(state.modules.get(&id).map_or("", |m| m.kind.as_str()), id)
+    rack_name(state.modules.get(&id).map_or("", |m| m.kind.as_str())).to_string()
 }
 
 /// `+20 % of travel` for a unipolar source, `±12 %` for a bipolar one; `(inverted)` when a
@@ -556,14 +597,14 @@ fn pinned_as(state: &PatchState, id: ModuleId, param: &str) -> Option<String> {
     ))
 }
 
-/// A destination in words: `Ladder Filter #7 · Cutoff`, then details.
-pub fn dest_title(state: &PatchState, d: &Dest) -> String {
+/// A destination in words: `Ladder Filter · Cutoff`, then details.
+pub fn dest_title(names: &Names, d: &Dest) -> String {
     let what = match &d.reach {
         Reach::Param { param, .. } => routing::target_label(param),
         Reach::Jack(port) => format!("input “{port}” (signal)"),
         Reach::Unknown(name) => format!("“{name}” (unknown to this version)"),
     };
-    format!("{} · {what}", module_title(state, d.to))
+    format!("{} · {what}", names[&d.to])
 }
 
 fn dest_detail(state: &PatchState, d: &Dest) -> String {
@@ -607,7 +648,7 @@ fn dest_detail(state: &PatchState, d: &Dest) -> String {
 /// How long a macro's reveal stays up after the macro last moved, in seconds.
 pub const REVEAL_HOLD: f64 = 1.2;
 
-/// One thing a macro being turned changes, in words: `Ladder #7 Cutoff +40 %`.
+/// One thing a macro being turned changes, in words: `Ladder Filter Cutoff +40 %`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RevealLine {
     pub text: String,
@@ -624,6 +665,7 @@ pub struct RevealLine {
 /// the hidden module in brackets.
 pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) -> Vec<RevealLine> {
     let (rows, _) = destinations(state, from, port);
+    let names = dest_names(state, &rows);
     let mut out: Vec<RevealLine> = rows
         .iter()
         .map(|d| {
@@ -641,7 +683,7 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                 Reach::Jack(port) => (format!("{port} input"), None, 0.0, false),
                 Reach::Unknown(name) => (name.clone(), None, 0.0, false),
             };
-            let plain = format!("{} #{} {what}", kind_short(state, d.to), d.to);
+            let plain = format!("{} {what}", names[&d.to]);
             let mut text = match hidden_in(state, view, d.to) {
                 Some(c) => {
                     let comp = &state.composites[&c];
@@ -663,7 +705,7 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                 text.push_str(&format!(" {:+.0} %", depth * 100.0));
             }
             if let Some(v) = d.via {
-                text.push_str(&format!(" via {} #{v}", kind_short(state, v)));
+                text.push_str(&format!(" via {}", names[&v]));
             }
             if bypass {
                 text.push_str(" (bypassed)");
@@ -695,10 +737,6 @@ pub fn reveal_rows(lines: &[RevealLine]) -> Vec<(String, bool)> {
         rows.push((format!("+{} more", lines.len() - REVEAL_SHOWN), true));
     }
     rows
-}
-
-fn kind_short(state: &PatchState, id: ModuleId) -> &'static str {
-    short(state.modules.get(&id).map_or("", |m| m.kind.as_str()))
 }
 
 /// The outermost composite that hides module `id` in the rack as `view` shows it: one the
@@ -1075,13 +1113,7 @@ fn control(
                             .modules
                             .get(m)
                             .map_or("", |s| s.kind.as_str());
-                        crate::kit::g4::chip_label(
-                            ui,
-                            &st,
-                            &format!("{} #{m}", short(k)),
-                            true,
-                            None,
-                        );
+                        crate::kit::g4::chip_label(ui, &st, rack_name(k), true, None);
                     }
                 });
             }
@@ -1206,6 +1238,7 @@ fn macro_destinations(
         "From the patch's cables, as they are now. The macro does nothing by itself: turning \
          it up adds each route's depth to that control's own base value.",
     );
+    let names = dest_names(state, &rows);
     for d in &rows {
         let indent = if d.via.is_some() { 18.0 } else { 0.0 };
         ui.horizontal(|ui| {
@@ -1219,7 +1252,7 @@ fn macro_destinations(
                 now,
             );
             let bypassed = matches!(d.reach, Reach::Param { bypass: true, .. });
-            let mut t = RichText::new(dest_title(state, d));
+            let mut t = RichText::new(dest_title(&names, d));
             if bypassed {
                 t = t.color(Color32::from_gray(128)).strikethrough();
             }
@@ -1241,7 +1274,7 @@ fn macro_destinations(
                     if n == 0 {
                         "That module's output goes nowhere else that is listed here.".to_string()
                     } else {
-                        format!("Through {}, it then moves:", module_title(state, d.to))
+                        format!("Through {}, it then moves:", names[&d.to])
                     },
                 );
             });
@@ -1377,12 +1410,16 @@ fn module(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, id: M
             }
         }
     }
-    let mut outs = Vec::new();
-    for p in output_ports(state, id) {
-        for d in outgoing(state, id, p) {
-            outs.push(format!("{p} → {}", dest_title(state, &d)));
-        }
-    }
+    let sent: Vec<(&str, Dest)> = output_ports(state, id)
+        .into_iter()
+        .flat_map(|p| outgoing(state, id, p).into_iter().map(move |d| (p, d)))
+        .collect();
+    let dests: Vec<Dest> = sent.iter().map(|(_, d)| d.clone()).collect();
+    let names = dest_names(state, &dests);
+    let outs: Vec<String> = sent
+        .iter()
+        .map(|(p, d)| format!("{p} → {}", dest_title(&names, d)))
+        .collect();
     for (title, rows) in [("Inputs", ins), ("Outputs", outs)] {
         if rows.is_empty() {
             continue;

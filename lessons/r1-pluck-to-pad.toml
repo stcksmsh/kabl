@@ -6,7 +6,7 @@ start = { sound = "factory:recipes/pluck-to-pad" }
 
 [[step]]
 text = """
-Play the 2-second test note: a short pluck. The inspector shows ADSR #6's \
+Play the 2-second test note: a short pluck. The inspector shows the ADSR Envelope's \
 output: it rises and falls back to 0 while the key is still held."""
 inspect = { id = 6, kind = "env.adsr", port = "out" }
 play_note = 2.0
