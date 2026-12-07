@@ -1,4 +1,4 @@
-# State 2026-12-07 (12)
+# State 2026-12-07 (13)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -9,7 +9,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (12-07, before clear; builders die on clear: resume from pushed branch)
 - claude/ids-wording (no PR yet): builder dispatched 12-07, brief .claude/tmp/coord1207/brief-ids-wording.md (Next 2 below). If it dies: resume from pushed branch.
-- #323 Gantry @0452b61b (master merged, clean merge): verify ok, review minor (carried from 1a8b98fa), builder full workspace test 1998 pass. CI was running. Merge ONLY after Kosta's by-ear OK.
+- #323 Gantry clips builder dispatched 12-07 (same branch). Was: @0452b61b (master merged, clean merge): verify ok, review minor (carried from 1a8b98fa), builder full workspace test 1998 pass. CI was running. Merge ONLY after Kosta's by-ear OK.
 - Round 2 (gantry11/): 13 sections; ending = End + Fade 2-4, 52 dB master fade over 16 bars, last 3-4 bars inaudible (risk: Kosta's "fade to nothing"; cheap fix: fade to ~-35 dB or reverb/delay tail); hats still 22-31 dB under mix (PIECE.md 32 dB floor fits data); sections 9-13 not on pads (bank A = 8); kick now on part-levels macro (factory_levels_hold_the_target must pass); click detector exempts drum onsets (weak). Stab unison 2 -> 1 fixed undertone; soft drive before limiter; I -10.2/-10.1 LUFS, LRA 5.4/5.2.
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
 
@@ -26,6 +26,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-07 Gantry round 2 rejected ("sloppy ... inhuman", .claude/tmp/coord1206/gantry-feedback-3.md). Chose B first: 4 one-change clips (ref/master/human/vary) of A's 2:41 drop, brief .claude/tmp/coord1207/brief-gantry-clips.md, out to .claude/tmp/coord1207/gantry12/. A (reference track) still offered. Other 8 pieces on hold until Gantry is accepted.
 - 12-07 same-named modules in Explain/reveal/path text: rack name; tie within one list/path -> rack order "VCA (1)", "VCA (2)" (row, x/UNIT, id); never '#id'. Done in #339.
 - 12-06 Gantry by ear: round 1 verbatim .claude/tmp/coord1206/gantry-feedback.md, round 2 gantry-feedback-2.md ("MUCH better"; likes A groove intro, B buildup, A 2:41 drop; parts may be barely audible at times on purpose, the fault was ALWAYS ducked). Both variants stay behind GANTRY_VARIANT until he picks. Direction: ~3-4 min club track, intro/build/break/drop/peak/resolution; lessons feed other pieces ("POP", "WOW").
 - 12-06: #323 merges only after a by-ear OK. 12-06 "full speed": kabl.slice MemoryMax=22G, no CPU cap; max 2 builders, each cargo 10G scope, -j 4.
