@@ -156,7 +156,7 @@ impl H {
 #[test]
 fn the_design_page_lists_every_leaf_with_a_display_nested_ones_by_their_composites() {
     let (e, top) = nested();
-    let title = |kind: &str, id| help::module_title(kind, id);
+    let title = |kind: &str, _| help::module_title(kind);
     let want = vec![
         (OSC, format!("Mid / Deep / {}", title("osc.va", OSC))),
         (FILTER, title("filter.svf", FILTER)),

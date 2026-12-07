@@ -396,13 +396,13 @@ fn why_no_sound_a_removed_connection_is_a_graph_fact() {
     assert!(
         d.facts
             .iter()
-            .any(|f| f.contains("Nothing is plugged into Output #5")),
+            .any(|f| f.contains("Nothing is plugged into Output.")),
         "{d:?}"
     );
     assert!(d
         .facts
         .iter()
-        .any(|f| f.contains("No signal cable path leads from Osc #2")));
+        .any(|f| f.contains("No signal cable path leads from VA Oscillator to Output")));
     // Facts only from the graph; no measurement is claimed.
     assert!(d.measured.iter().all(|m| !m.contains("peak")));
 }
@@ -428,7 +428,7 @@ fn why_no_sound_a_missing_trigger_is_an_observation() {
     assert!(
         d.measured
             .iter()
-            .any(|m| m.contains("MIDI #1 gate: no rising edge above 0.5 over the last")),
+            .any(|m| m.contains("MIDI In gate: no rising edge above 0.5 over the last")),
         "{d:?}"
     );
     assert!(d
@@ -449,7 +449,7 @@ fn why_no_sound_a_missing_trigger_is_an_observation() {
     assert!(
         d.facts
             .iter()
-            .any(|f| f.contains("No cable into: ADSR #6 gate")),
+            .any(|f| f.contains("No cable into: ADSR Envelope gate")),
         "{d:?}"
     );
 }
@@ -497,7 +497,7 @@ fn why_no_sound_does_not_diagnose_a_valid_quiet_or_stopped_patch() {
     let d = inspect::diagnose(&piece, None, &cx(&stopped, None));
     assert_eq!(
         d.facts,
-        vec!["Clock #1 is stopped (transport): what it drives gets no new steps.".to_string()]
+        vec!["Clock is stopped (transport): what it drives gets no new steps.".to_string()]
     );
     // Audio measured at a stage: present signal points downstream, not at a fault.
     let sel = Sel {
@@ -524,7 +524,7 @@ fn why_no_sound_does_not_diagnose_a_valid_quiet_or_stopped_patch() {
     assert!(d
         .possible
         .iter()
-        .any(|p| p.contains("inspect the next stage, Mixer #6")));
+        .any(|p| p.contains("inspect the next stage, Mixer")));
 }
 
 #[test]
@@ -543,7 +543,7 @@ fn why_no_sound_names_the_output_the_engine_plays() {
     assert!(
         d.facts
             .iter()
-            .any(|f| f.contains("2 Output modules: the engine plays only Output #")),
+            .any(|f| f.contains("2 Output modules: the engine plays only Output (2) (the last in its processing order); Output (1) is not heard.")),
         "{d:?}"
     );
 }
@@ -1045,7 +1045,7 @@ fn why_no_sound_names_an_unplugged_intermediate_audio_input() {
     assert!(
         d.facts
             .iter()
-            .any(|f| f.starts_with("No cable into VCA #4 in: that is its audio input")),
+            .any(|f| f.starts_with("No cable into VCA in: that is its audio input")),
         "{d:?}"
     );
     // The graph fact does not claim the stage is silent (review R-03: a resonant filter or a
@@ -1059,11 +1059,11 @@ fn why_no_sound_names_an_unplugged_intermediate_audio_input() {
     assert!(
         d.possible
             .iter()
-            .any(|p| p.contains("nothing new reaches VCA #4") && p.contains("tail")),
+            .any(|p| p.contains("nothing new reaches VCA") && p.contains("tail")),
         "{d:?}"
     );
     // The measurement stays a measurement; the fact stays a fact.
-    assert!(d.measured.iter().any(|m| m.contains("VCA #4 out")), "{d:?}");
+    assert!(d.measured.iter().any(|m| m.contains("VCA out")), "{d:?}");
     assert!(d.facts.iter().all(|f| !f.contains("measured")));
     // Not the envelope on the cv: a CV reading says nothing about audio arriving.
     assert_ne!(d.next, Some((6, "out".to_string())), "{d:?}");
@@ -1071,16 +1071,13 @@ fn why_no_sound_names_an_unplugged_intermediate_audio_input() {
     assert!(
         d.possible
             .iter()
-            .any(|p| p.contains("Audio outputs that feed nothing: Filter #3 lp")),
+            .any(|p| p.contains("Audio outputs that feed nothing: SVF Filter lp")),
         "{d:?}"
     );
     assert!(d.possible.iter().all(|p| !p.contains("ADSR")), "{d:?}");
     // Without a tap the fact is the same.
     let d = inspect::diagnose(&s, Some(4), &cx(&clocks, None));
-    assert!(d
-        .facts
-        .iter()
-        .any(|f| f.contains("No cable into VCA #4 in")));
+    assert!(d.facts.iter().any(|f| f.contains("No cable into VCA in")));
 
     // The whole patch (the state Undo restores): no missing input, and a quiet VCA still
     // points at its audio feed, the filter.
@@ -1159,7 +1156,7 @@ fn why_no_sound_leaves_optional_inputs_alone() {
     assert!(
         d.facts
             .iter()
-            .any(|f| f.contains("No cable into Mixer #10 in1 / in2 / in3 / in4")),
+            .any(|f| f.contains("No cable into Mixer in1 / in2 / in3 / in4")),
         "{d:?}"
     );
 }

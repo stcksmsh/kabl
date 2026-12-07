@@ -45,6 +45,7 @@ mod label_dim;
 pub mod lessons;
 pub mod library;
 pub mod module_install;
+pub mod names;
 pub mod panels;
 mod pattern;
 #[cfg(test)]
@@ -2586,13 +2587,9 @@ fn show_param_panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut e
         return;
     }
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(info.name).strong());
-        // Kind and id left the face; they are here and in the title tooltip.
-        ui.label(
-            egui::RichText::new(format!("{kind} · #{id}"))
-                .small()
-                .weak(),
-        );
+        ui.label(egui::RichText::new(names::rack_title(editor.state(), id)).strong());
+        // The kind left the face; it is here and in the title tooltip.
+        ui.label(egui::RichText::new(kind.as_str()).small().weak());
         let r = ui
             .small_button("Explain")
             .on_hover_text("What this module does and what it is connected to");
@@ -3439,7 +3436,13 @@ fn draw_module_shapes(
                 format!("{} module", m.info.name),
             )
         });
-        tip.on_hover_text(format!("{} · #{}", m.info.kind, m.id));
+        tip.on_hover_ui(|ui| {
+            ui.label(format!(
+                "{} · {}",
+                names::rack_title(editor.state(), m.id),
+                m.info.kind
+            ));
+        });
     }
     if ui_state.selected_module == Some(m.id) {
         painter.rect_stroke(
@@ -3740,7 +3743,7 @@ fn module_menu(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
         st,
         style::Role::Label,
         kit::Tone::Text2,
-        format!("{} #{}", m.info.name, m.id),
+        names::rack_title(editor.state(), m.id),
     );
     if menu_row(
         ui,
@@ -5957,8 +5960,10 @@ fn draw_default_face(
                 ui.spacing_mut().slider_width = (rect.width() - 92.0).max(20.0);
                 ui.set_clip_rect(ui.clip_rect().intersect(rect.expand(4.0)));
                 ui.add(
-                    egui::Label::new(egui::RichText::new(format!("{} · #{id}", c.name)).strong())
-                        .selectable(false),
+                    egui::Label::new(
+                        egui::RichText::new(names::composite_title(snapshot, id)).strong(),
+                    )
+                    .selectable(false),
                 );
                 let r = ui.small_button("Edit face");
                 view.record(format!("composite:{id}:design"), r.rect);
@@ -5977,9 +5982,9 @@ fn draw_default_face(
                             let dir = composites::direction(snapshot, &e.target)
                                 .unwrap_or(PortDirection::Input);
                             let label = if dir == PortDirection::Output {
-                                format!("OUT {}", e.label)
+                                format!("OUT {}", names::exposure_label(snapshot, e))
                             } else {
-                                format!("IN {}", e.label)
+                                format!("IN {}", names::exposure_label(snapshot, e))
                             };
                             let r = ui.button(label);
                             if !ui.clip_rect().intersects(r.rect) {
@@ -6062,7 +6067,7 @@ fn draw_default_face(
                                     if let Some(param) =
                                         info.params.iter().find(|p| p.name == param)
                                     {
-                                        ui.label(&e.label);
+                                        ui.label(names::exposure_label(snapshot, e));
                                         perform::control_editor(
                                             editor,
                                             view,
@@ -6305,6 +6310,7 @@ fn draw_authored_face(
             }
         }
     }
+    let rack = names::rack_names(editor.state());
     for (&key, p) in panel
         .placements
         .iter()
@@ -6435,11 +6441,17 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_face_text(dir, &e.label),
+                &port_face_text(dir, &names::exposure_label_in(&rack, e)),
                 z,
                 &th,
             );
-            resp.on_hover_text(format!("{} · {:?}", e.label, e.target));
+            resp.on_hover_ui(|ui| {
+                ui.label(format!(
+                    "{} · {}",
+                    names::exposure_label_in(&rack, e),
+                    names::target_text(&rack, &e.target)
+                ));
+            });
         } else {
             let Some(e) = c.controls.get(&key) else {
                 continue;
@@ -6474,7 +6486,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &e.label,
+                    &names::exposure_label_in(&rack, e),
                     z,
                     &th,
                 );
@@ -6505,7 +6517,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &e.label,
+                    &names::exposure_label_in(&rack, e),
                     z,
                     &th,
                 );
@@ -6613,7 +6625,7 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &control_face_text(&e.label, info.kind, param),
+                &control_face_text(&names::exposure_label_in(&rack, e), info.kind, param),
                 z,
                 &th,
             );

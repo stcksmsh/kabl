@@ -28,8 +28,11 @@ fn target_name(state: &kabl_core::PatchState, t: &Target) -> String {
         Target::Control { id, param, .. } => format!("{} {param}", inspect::title(state, *id)),
         Target::Route {
             from, to, param, ..
-        } => format!("route #{from} → #{to} {param}"),
-        Target::Module { id, .. } => format!("module #{id}"),
+        } => {
+            let names = crate::names::names_of(state, [*from, *to]);
+            format!("route {} → {} {param}", names[from], names[to])
+        }
+        Target::Module { id, .. } => inspect::title(state, *id),
     }
 }
 
@@ -236,7 +239,14 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                     .modules
                     .get(&p.id)
                     .is_some_and(|m| m.kind == p.kind);
-                let b = ui.add_enabled(ok, kb(format!("Inspect #{} {}", p.id, p.port)));
+                let b = ui.add_enabled(
+                    ok,
+                    kb(format!(
+                        "Inspect {} {}",
+                        inspect::title(editor.state(), p.id),
+                        p.port
+                    )),
+                );
                 ui_state.record("lesson-inspect".into(), b.rect);
                 if b.clicked() {
                     ui_state.selected_module = Some(p.id);

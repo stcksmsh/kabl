@@ -467,10 +467,7 @@ fn sections_count_their_launch_and_two_groups_on_one_target_warn() {
     };
     assert_eq!(
         conflict(&h),
-        [format!(
-            "Conflict: Seq #{} is set by Sections and Group 1",
-            seqs[0]
-        )]
+        ["Conflict: Sequencer (1) is set by Sections and Group 1"]
     );
     // Group 1 also sets group 2's macro m2.
     cues::set_macro(&mut h.editor, id, a, mac, 1, Some(0.5));
@@ -482,9 +479,11 @@ fn sections_count_their_launch_and_two_groups_on_one_target_warn() {
             (cues::Target::Macro(mac, 1), vec![1, 2]),
         ]
     );
-    assert!(conflict(&h).contains(&format!(
-        "Conflict: Macro #{mac} m2 is set by Group 1 and Group 2"
-    )));
+    assert!(
+        conflict(&h).contains(&"Conflict: Macros m2 is set by Group 1 and Group 2".to_string()),
+        "{:?}",
+        conflict(&h)
+    );
     // Taking it back clears the warning.
     cues::set_macro(&mut h.editor, id, a, mac, 1, None);
     cues::set_macro(&mut h.editor, id, d, mac, 1, None);

@@ -316,7 +316,10 @@ fn a_macro_without_routes_says_so_and_duplicate_labels_stay_distinct() {
     let a = perform::pin_source(h.editor.state(), &pin(MACROS, "m4"));
     let b = perform::pin_source(h.editor.state(), &pin(m, "m4"));
     assert_ne!(a, b);
-    assert!(b.contains(&format!("#{m}")));
+    assert_eq!(
+        (a.as_str(), b.as_str()),
+        ("Macros (2) · M4", "Macros (1) · M4")
+    );
     h.click(&format!("pexplain:{m}.m4"));
     assert_eq!(
         h.ui.explain.subject,
@@ -415,7 +418,7 @@ fn base_and_modulation_are_told_apart_with_units() {
     // LFO: bipolar; velocity: unipolar, signed; combined reach is labelled as configured.
     assert!(lines
         .iter()
-        .any(|l| l.contains("LFO #7") && l.contains("±12 % of travel")));
+        .any(|l| l.starts_with("• LFO ") && !l.contains('#') && l.contains("±12 % of travel")));
     assert!(lines
         .iter()
         .any(|l| l.contains("velocity") && l.contains("+15 % of travel at full")));

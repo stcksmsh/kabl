@@ -206,20 +206,17 @@ pub fn combined_span(routes: &[RouteView], base_norm: f32) -> (f32, f32) {
     (lo, hi)
 }
 
-/// "LFO #9", or "MIDI In #1 velocity" for a non-`out` port; a named macro by its name.
+/// "LFO", or "MIDI In velocity" for a non-`out` port, the module as the rack names it; a
+/// named macro by its name.
 pub fn source_label(state: &PatchState, from_id: ModuleId, port: &str) -> String {
+    let name = crate::names::rack_title(state, from_id);
     if let Some(n) = crate::macro_name(state, from_id, port) {
-        return format!("{n} (Macros #{from_id})");
+        return format!("{n} ({name})");
     }
-    let name = state
-        .modules
-        .get(&from_id)
-        .and_then(|m| registry::info_for(&m.kind))
-        .map_or("?", |i| i.name);
     if port == "out" {
-        format!("{name} #{from_id}")
+        name
     } else {
-        format!("{name} #{from_id} {port}")
+        format!("{name} {port}")
     }
 }
 
@@ -1796,7 +1793,12 @@ pub(crate) fn drawer(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut 
     kit::gap(ui, st, 1);
     let head = ui.horizontal(|ui| {
         kit::label(ui, st, Role::H3, kit::Tone::Text, target_label(param));
-        kit::tag(ui, st, &format!("{kind} #{id}"), st.roles.text2);
+        kit::tag(
+            ui,
+            st,
+            &crate::names::rack_title(editor.state(), id),
+            st.roles.text2,
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui
                 .add(
