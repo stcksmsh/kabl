@@ -367,12 +367,23 @@ fn signal_paths_come_from_cables_and_stay_bounded() {
     let path = explain::path_to_output(e.state(), 2).unwrap().unwrap();
     assert_eq!(path.first(), Some(&2));
     assert_eq!(e.state().modules[path.last().unwrap()].kind, "out");
-    assert!(explain::path_text(e.state(), &path).contains("Osc #2"));
+    let text = explain::path_text(e.state(), &path);
+    assert!(text.contains("VA Oscillator"), "{text}");
+    assert!(!text.contains('#'), "{text}");
     // A cycle with no output: terminates, no path.
     let mut ed = PatchEditor::new();
     let a = ed.add_module("vca", kabl_core::Vec2::default());
     let b = ed.add_module("vca", kabl_core::Vec2::default());
     let port = |id, p: &str| PortRef::Module { id, port: p.into() };
+    // Two modules of one kind in one row, same stored x: rack order falls back to the id.
+    assert_eq!(explain::path_text(ed.state(), &[a, b]), "VCA (1) → VCA (2)");
+    // Further right in the rack reads later, whatever the id.
+    let c = ed.add_module("vca", kabl_core::Vec2 { x: 900.0, y: 10.0 });
+    let d = ed.add_module("vca", kabl_core::Vec2 { x: 300.0, y: 10.0 });
+    assert_eq!(explain::path_text(ed.state(), &[c, d]), "VCA (2) → VCA (1)");
+    // A different kind in the list does not number.
+    let o = ed.add_module("out", kabl_core::Vec2::default());
+    assert_eq!(explain::path_text(ed.state(), &[c, o]), "VCA → Output");
     ed.connect(port(a, "out"), port(b, "in"));
     ed.connect(port(b, "out"), port(a, "in"));
     assert_eq!(explain::path_to_output(ed.state(), a), Ok(None));
@@ -600,10 +611,11 @@ fn coverage_rows() -> Vec<[String; 4]> {
                 "specific (card help + what it acts on)".to_string()
             } else if kind == "macro" {
                 let (d, _) = explain::destinations(s, pin.id, &pin.key);
+                let dn = explain::dest_names(s, &d);
                 let names: Vec<String> = d
                     .iter()
                     .filter(|d| d.via.is_none())
-                    .map(|d| explain::dest_title(s, d))
+                    .map(|d| explain::dest_title(&dn, d))
                     .collect();
                 format!("destinations: {}", names.join("; "))
             } else {
@@ -793,4 +805,28 @@ fn a_save_dialog_over_an_explanation_keeps_escape_and_the_document() {
     h.key(Key::Escape);
     assert!(!h.ui.explain.is_open());
     h.unchanged_since(&before);
+}
+
+/// Explain names modules as the rack does: neither a destination title nor a reveal line
+/// carries a `#<id>`.
+#[test]
+fn explain_destinations_and_reveals_name_modules_without_ids() {
+    let e = load("presets/laundromat");
+    let ui = UiState::default();
+    let s = e.state();
+    let id = *s.modules.iter().find(|(_, m)| m.kind == "macro").unwrap().0;
+    let mut seen = 0;
+    for p in kabl_modules::builtins::MACRO_INFO.params {
+        let (rows, _) = explain::destinations(s, id, p.name);
+        let names = explain::dest_names(s, &rows);
+        for d in &rows {
+            let t = explain::dest_title(&names, d);
+            assert!(!t.contains('#'), "{t}");
+            seen += 1;
+        }
+        for l in explain::reveal(s, &ui, id, p.name) {
+            assert!(!l.text.contains('#'), "{}", l.text);
+        }
+    }
+    assert!(seen > 0);
 }
