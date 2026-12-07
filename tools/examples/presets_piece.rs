@@ -1220,7 +1220,8 @@ fn gantry_clip() -> &'static str {
 
 /// Whether `GANTRY_FIX` (comma-separated) names this suspect for the stab's undertones, each
 /// removed for listening against the song as written: `master` bypasses the master bus (glue,
-/// drive and limiter), `clash` moves the stab notes that clash with the rumble, `beat` takes the
+/// drive and limiter), `clash` drops the chord's fifth (in house and dub the only tone that forms a
+/// major seventh over the rumble, wherever the stab sits a major third above it), `beat` takes the
 /// new stab voices' drift off and narrows their unison. Only `clips` honours it: `write` refuses
 /// to run with it set.
 fn gantry_fix(name: &str) -> bool {
@@ -2252,6 +2253,8 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
     // GANTRY_FIX=beat: no drift, and at most three voices 8 cents apart.
     let beat = gantry_fix("beat");
+    // GANTRY_FIX=clash: the fifth is silent (its oscillator stays, so module ids do not move).
+    let clash = gantry_fix("clash");
     let (unison, detune) = if beat {
         (v.unison.min(3.0), v.detune.min(8.0))
     } else {
@@ -2278,7 +2281,7 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
         if !beat {
             r.route(drift, "out", osc, "fine", 0.045);
         }
-        srcs.push((osc, level));
+        srcs.push((osc, if clash && st == 7.0 { 0.0 } else { level }));
     }
     if v.sub > 0.0 {
         let sub = r.add("osc.va", &[("base_hz", 65.41), ("waveform", 0.0)]);

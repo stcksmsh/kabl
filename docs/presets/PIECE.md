@@ -225,6 +225,17 @@ stab alone (the kick still drives the duck). In the drop from bar 84, alone, `re
 measure -10.8 (house), -9.4 (dub), -11.4 (brass) and -11.3 (big) LUFS, none with a harmonic over
 13.5 dB above 2 kHz or 15 dB above 1 kHz, and no click in the stab.
 
+Undertone suspects. `GANTRY_FIX=master|clash|beat` (comma-separated, `clips` only, `write`
+refuses it) removes one suspect for the stab's undertones at a time: `master` sends the joined
+L/R straight out past the glue, drive and limiter; `clash` silences the chord's fifth; `beat`
+takes the drift off and narrows the unison to three voices at 8 cents. Measured from bar 88 with
+`dub`: without the master, stab and rumble add exactly (their residual is -149 dB); with it they
+interact at -13 dB, mostly the master riding the stab down by up to about 3.5 dB on each rumble
+note, plus sum and difference tones (264, 307, 348 Hz) about 24 dB down. The master takes the
+mix's crest factor from 14.5 to 8.2 dB with 2 to 3 dB of gain reduction. In house and dub, 11 of
+65 stab notes put the fifth a major seventh over the rumble (E or A over C or F). Drift adds
+about 1 dB of slow wobble in dub.
+
 ```
 GANTRY_VARIANT=b presets_piece write <dir> gantry
 GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece clips <dir> <wav dir> gantry
