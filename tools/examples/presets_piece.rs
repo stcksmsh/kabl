@@ -2173,7 +2173,7 @@ fn stab_of(name: &str) -> StabVoice {
         "brass" => StabVoice {
             notes: &[(0.0, 1.0)],
             unison: 3.0,
-            detune: 7.0,
+            detune: 10.0,
             sub: 0.5,
             tick: 0.0,
             amp: [5.0, 220.0, 0.45, 120.0],
@@ -2226,10 +2226,14 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     let seq = h.lines[1].seq;
     r.next_row();
     let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
-    // A slow shared drift of about 9 cents keeps the high harmonics from standing as steady
-    // lines (the "arcade" whistle) without putting the intervals out of tune with each other.
-    let drift = r.add("lfo", &[("rate_hz", 0.31), ("waveform", 0.0)]);
-    for &(st, level) in v.notes {
+    // A slow drift of about 9 cents per oscillator, each at its own rate, keeps the high
+    // harmonics (and those the intervals share) from standing as steady lines: the "arcade"
+    // whistle.
+    for (i, &(st, level)) in v.notes.iter().enumerate() {
+        let drift = r.add(
+            "lfo",
+            &[("rate_hz", 0.31 + 0.07 * i as f32), ("waveform", 0.0)],
+        );
         let osc = r.add(
             "osc.va",
             &[
@@ -2246,7 +2250,6 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     if v.sub > 0.0 {
         let sub = r.add("osc.va", &[("base_hz", 65.41), ("waveform", 0.0)]);
         r.wire(seq, "pitch", sub, "pitch");
-        r.route(drift, "out", sub, "fine", 0.045);
         srcs.push((sub, v.sub));
     }
     if v.tick > 0.0 {
