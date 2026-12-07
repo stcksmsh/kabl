@@ -1026,7 +1026,9 @@ fn assemble(s: &Spec) -> (Rack, H) {
         r.stereo(drive, limit);
         // Gantry's `master` clip leaves the drive and limiter unheard but in the rack, so every
         // later module keeps its id and the noise and chance streams seeded from it.
-        master = if gantry_clip() == "master" {
+        master = if gantry_fix("master") {
+            master
+        } else if gantry_clip() == "master" {
             glue
         } else {
             limit
@@ -1214,6 +1216,28 @@ fn gantry_clip() -> &'static str {
         "vary" => "vary",
         _ => panic!("GANTRY_CLIP {c}: ref, master, human or vary"),
     }
+}
+
+/// Whether `GANTRY_FIX` (comma-separated) names this suspect for the stab's undertones, each
+/// removed for listening against the song as written: `master` bypasses the master bus (glue,
+/// drive and limiter), `clash` moves the stab notes that clash with the rumble, `beat` takes the
+/// new stab voices' drift off and narrows their unison. Only `clips` honours it: `write` refuses
+/// to run with it set.
+fn gantry_fix(name: &str) -> bool {
+    let fix = match std::env::var("GANTRY_FIX") {
+        Err(std::env::VarError::NotPresent) => return false,
+        Err(e) => panic!("GANTRY_FIX: {e}"),
+        Ok(f) => f,
+    };
+    let mut on = false;
+    for f in fix.split(',') {
+        assert!(
+            ["master", "clash", "beat"].contains(&f),
+            "GANTRY_FIX {f}: master, clash or beat"
+        );
+        on |= f == name;
+    }
+    on
 }
 
 /// The stab voice `GANTRY_STAB` names, for choosing a new stab sound by ear against `ref` (the
@@ -2226,6 +2250,13 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     let seq = h.lines[1].seq;
     r.next_row();
     let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
+    // GANTRY_FIX=beat: no drift, and at most three voices 8 cents apart.
+    let beat = gantry_fix("beat");
+    let (unison, detune) = if beat {
+        (v.unison.min(3.0), v.detune.min(8.0))
+    } else {
+        (v.unison, v.detune)
+    };
     // A slow drift of about 9 cents per oscillator, each at its own rate, keeps the high
     // harmonics (and those the intervals share) from standing as steady lines: the "arcade"
     // whistle.
@@ -2239,12 +2270,14 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
             &[
                 ("base_hz", 130.81 * 2f32.powf(st / 12.0)),
                 ("waveform", 2.0),
-                ("unison", v.unison),
-                ("detune", v.detune),
+                ("unison", unison),
+                ("detune", detune),
             ],
         );
         r.wire(seq, "pitch", osc, "pitch");
-        r.route(drift, "out", osc, "fine", 0.045);
+        if !beat {
+            r.route(drift, "out", osc, "fine", 0.045);
+        }
         srcs.push((osc, level));
     }
     if v.sub > 0.0 {
@@ -4365,6 +4398,10 @@ fn main() {
                 std::env::var_os("GANTRY_STAB").is_none(),
                 "GANTRY_STAB is for clips only: unset it to write patches"
             );
+            assert!(
+                std::env::var_os("GANTRY_FIX").is_none(),
+                "GANTRY_FIX is for clips only: unset it to write patches"
+            );
             args.get(3..)
                 .unwrap_or_default()
                 .iter()
@@ -4406,7 +4443,7 @@ fn main() {
                 // A muted Gantry stem, a diagnostic clip or a stab voice is built here, since
                 // `write` refuses those switches.
                 let log = if p.slug == "gantry"
-                    && ["GANTRY_MUTE", "GANTRY_CLIP", "GANTRY_STAB"]
+                    && ["GANTRY_MUTE", "GANTRY_CLIP", "GANTRY_STAB", "GANTRY_FIX"]
                         .iter()
                         .any(|k| std::env::var_os(k).is_some())
                 {
