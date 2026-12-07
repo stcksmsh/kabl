@@ -493,7 +493,11 @@ fn pins_take_labels_that_undo_save_and_keep_their_source() {
     h.frame();
     let pin = &pins(h.editor.state())[0];
     assert_eq!(perform::pin_label(h.editor.state(), pin), "Bass cutoff");
-    assert!(perform::pin_source(h.editor.state(), pin).contains("SVF Filter · Cutoff"));
+    let source = perform::pin_source(h.editor.state(), pin);
+    let filter = kabl_ui::names::rack_title(h.editor.state(), pin.id);
+    assert!(filter.starts_with("SVF Filter"), "{filter}");
+    assert!(source.contains(&format!("{filter} · Cutoff")), "{source}");
+    assert!(!source.contains('#'), "{source}");
     assert!(!h.editor.take_dirty(), "a label never rebuilds audio");
     let dir = tempfile::tempdir().unwrap();
     kabl_core::save(dir.path(), h.editor.log()).unwrap();
