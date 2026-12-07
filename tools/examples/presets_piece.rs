@@ -2094,7 +2094,7 @@ struct StabVoice {
     detune: f32,
     /// A sine an octave under the line (level; 0 for none).
     sub: f32,
-    /// A high-passed noise tick on each note's start (level; 0 for none).
+    /// A band-passed noise tick on each note's start (level; 0 for none).
     tick: f32,
     amp: [f32; 4],
     filter_env: [f32; 4],
@@ -2125,9 +2125,9 @@ fn stab_of(name: &str) -> StabVoice {
         // A house chord stab: root, fifth and octave on detuned saws, a ladder snapped open by
         // a fast filter envelope, a short decay and a small room.
         "house" => StabVoice {
-            notes: &[(0.0, 1.0), (7.0, 0.7), (12.0, 0.5)],
+            notes: &[(0.0, 1.0), (7.0, 0.7), (12.0, 0.4)],
             unison: 3.0,
-            detune: 14.0,
+            detune: 20.0,
             sub: 0.0,
             tick: 0.0,
             amp: [2.0, 160.0, 0.3, 110.0],
@@ -2136,10 +2136,10 @@ fn stab_of(name: &str) -> StabVoice {
             res: 0.2,
             lad_drive: 3.0,
             octaves: 3.5,
-            acid: [240.0, 0.45],
+            acid: [240.0, 0.35],
             drive: 0.0,
             comp: false,
-            db: 0.0,
+            db: -2.8,
             send: 0.3,
             echo: None,
             chorus: false,
@@ -2162,7 +2162,7 @@ fn stab_of(name: &str) -> StabVoice {
             acid: [420.0, 0.55],
             drive: 0.0,
             comp: false,
-            db: 0.0,
+            db: -4.8,
             send: 0.6,
             echo: Some([3.0, 55.0, 1800.0]),
             chorus: false,
@@ -2185,7 +2185,7 @@ fn stab_of(name: &str) -> StabVoice {
             acid: [360.0, 0.4],
             drive: 6.0,
             comp: false,
-            db: 0.0,
+            db: -0.6,
             send: 0.2,
             echo: None,
             chorus: false,
@@ -2195,7 +2195,7 @@ fn stab_of(name: &str) -> StabVoice {
         // note's start, compressed, widened by a chorus and a short room either side.
         "big" => StabVoice {
             notes: &[(0.0, 1.0), (12.0, 0.45)],
-            unison: 5.0,
+            unison: 7.0,
             detune: 22.0,
             sub: 0.35,
             tick: 0.25,
@@ -2204,11 +2204,11 @@ fn stab_of(name: &str) -> StabVoice {
             cutoff: 700.0,
             res: 0.2,
             lad_drive: 6.0,
-            octaves: 3.0,
+            octaves: 2.5,
             acid: [260.0, 0.4],
             drive: 0.0,
             comp: true,
-            db: 0.0,
+            db: -2.3,
             send: 0.5,
             echo: None,
             chorus: true,
@@ -2226,6 +2226,9 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     let seq = h.lines[1].seq;
     r.next_row();
     let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
+    // A slow shared drift of about 6 cents keeps the high harmonics from standing as steady
+    // lines (the "arcade" whistle) without putting the intervals out of tune with each other.
+    let drift = r.add("lfo", &[("rate_hz", 0.31), ("waveform", 0.0)]);
     for &(st, level) in v.notes {
         let osc = r.add(
             "osc.va",
@@ -2237,20 +2240,22 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
             ],
         );
         r.wire(seq, "pitch", osc, "pitch");
+        r.route(drift, "out", osc, "fine", 0.03);
         srcs.push((osc, level));
     }
     if v.sub > 0.0 {
         let sub = r.add("osc.va", &[("base_hz", 65.41), ("waveform", 0.0)]);
         r.wire(seq, "pitch", sub, "pitch");
+        r.route(drift, "out", sub, "fine", 0.03);
         srcs.push((sub, v.sub));
     }
     if v.tick > 0.0 {
         let noise = r.add("noise", &[]);
-        let hp = r.add("filter.svf", &[("cutoff_hz", 3000.0), ("resonance", 0.2)]);
-        let env = r.add("env.adsr", &adsr(0.3, 25.0, 0.0, 20.0));
+        let band = r.add("filter.svf", &[("cutoff_hz", 4000.0), ("resonance", 0.2)]);
+        let env = r.add("env.adsr", &adsr(1.0, 25.0, 0.0, 20.0));
         let vca = r.add("vca", &[("gain", 0.0)]);
-        r.wire(noise, "out", hp, "in");
-        r.wire(hp, "hp", vca, "in");
+        r.wire(noise, "out", band, "in");
+        r.wire(band, "bp", vca, "in");
         r.wire(seq, "gate", env, "gate");
         r.wire(env, "out", vca, "cv");
         srcs.push((vca, v.tick));
