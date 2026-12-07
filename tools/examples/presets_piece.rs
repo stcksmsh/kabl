@@ -2168,12 +2168,12 @@ fn stab_of(name: &str) -> StabVoice {
             chorus: false,
             room: [3.0, 2500.0, 45.0],
         },
-        // A warm analog brass stab: one saw over a sine sub, a 5 ms attack, a filter envelope
-        // that swells in over 12 ms, gentle drive and a little room.
+        // A warm analog brass stab: a lightly detuned saw over a sine sub, a 5 ms attack, a
+        // filter envelope that swells in over 12 ms, gentle drive and a little room.
         "brass" => StabVoice {
             notes: &[(0.0, 1.0)],
-            unison: 1.0,
-            detune: 0.0,
+            unison: 3.0,
+            detune: 7.0,
             sub: 0.5,
             tick: 0.0,
             amp: [5.0, 220.0, 0.45, 120.0],
@@ -2199,7 +2199,7 @@ fn stab_of(name: &str) -> StabVoice {
             detune: 22.0,
             sub: 0.35,
             tick: 0.25,
-            amp: [1.5, 170.0, 0.3, 110.0],
+            amp: [3.0, 170.0, 0.3, 110.0],
             filter_env: [0.5, 130.0, 0.0, 90.0],
             cutoff: 700.0,
             res: 0.2,
@@ -2226,7 +2226,7 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     let seq = h.lines[1].seq;
     r.next_row();
     let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
-    // A slow shared drift of about 6 cents keeps the high harmonics from standing as steady
+    // A slow shared drift of about 9 cents keeps the high harmonics from standing as steady
     // lines (the "arcade" whistle) without putting the intervals out of tune with each other.
     let drift = r.add("lfo", &[("rate_hz", 0.31), ("waveform", 0.0)]);
     for &(st, level) in v.notes {
@@ -2240,13 +2240,13 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
             ],
         );
         r.wire(seq, "pitch", osc, "pitch");
-        r.route(drift, "out", osc, "fine", 0.03);
+        r.route(drift, "out", osc, "fine", 0.045);
         srcs.push((osc, level));
     }
     if v.sub > 0.0 {
         let sub = r.add("osc.va", &[("base_hz", 65.41), ("waveform", 0.0)]);
         r.wire(seq, "pitch", sub, "pitch");
-        r.route(drift, "out", sub, "fine", 0.03);
+        r.route(drift, "out", sub, "fine", 0.045);
         srcs.push((sub, v.sub));
     }
     if v.tick > 0.0 {
