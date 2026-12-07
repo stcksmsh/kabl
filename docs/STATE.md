@@ -1,4 +1,4 @@
-# State 2026-12-07 (24)
+# State 2026-12-07 (25, shutdown)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -9,8 +9,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (builders die on clear: resume from pushed branch + worktree, never redispatch)
 - #323 Gantry @2679ff98: isolation round done. Master chain (glue+drive+limiter) is the main cause: stab ridden -3.5 dB per bass note, IMD 264/307/348 Hz at -24 dB, crest 14.5->8.2, mix hits master +0.8 dBFS. Clash (fifth = maj7 over bass) in house/dub 11/65 notes; beating not confirmed. Clips .claude/tmp/coord1207/gantry-isolate/ sent to Kosta.
-- claude/master-audit (builder, opus): master_audit tool over all ~100 factory presets -> docs/presets/MASTER-AUDIT.md + "Master chain" rule in docs/presets/BRIEF.md. Brief .claude/tmp/coord1207/brief-master-audit.md. Then fix slices per generator family.
-- Pushing this state branch reopens record claude/state-1127d and eats a slot: `nonslop slice close claude/state-1127d closed` before `slice new`.
+- claude/master-audit: STOPPED at Kosta's request (another agent needed the machine). Record closed. Worktree under .claude/worktrees/agent-a3e377376720fe56a may hold early uncommitted work: check it before redispatching. Restart: `nonslop slice new .claude/tmp/coord1207/brief-master-audit.md`, then a builder continues that branch or starts fresh if empty.
+- Record claude/gantry-song closed at shutdown (waiting on Kosta): re-register with the next Gantry brief. Pushing this state branch reopens record claude/state-1127d and eats a slot: `nonslop slice close claude/state-1127d closed` before `slice new`.
 - #323 Gantry @877f1090: B clips done (GANTRY_CLIP=ref|master|human|vary render-only switch; write refuses it). Clips sent to Kosta: .claude/tmp/coord1207/gantry12/{1-ref,2-master,3-human,4-vary}.mp3 + notes.txt. Coordinator check: all -16.0 LUFS, no click outliers. Ref has two onsets ~5 ms late after bar 91/97 lines (not in the others): possible "sloppy" source. Not verified/reviewed yet at 877f1090.
 - Round 2 (gantry11/): 13 sections; ending = End + Fade 2-4, 52 dB master fade over 16 bars, last 3-4 bars inaudible (risk: Kosta's "fade to nothing"; cheap fix: fade to ~-35 dB or reverb/delay tail); hats still 22-31 dB under mix (PIECE.md 32 dB floor fits data); sections 9-13 not on pads (bank A = 8); kick now on part-levels macro (factory_levels_hold_the_target must pass); click detector exempts drum onsets (weak). Stab unison 2 -> 1 fixed undertone; soft drive before limiter; I -10.2/-10.1 LUFS, LRA 5.4/5.2.
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
