@@ -1,0 +1,135 @@
+//! Module and composite names as the rack shows them, never by id: `VCA`, or `VCA (1)`,
+//! `VCA (2)` when several in one list share a name, numbered in rack order.
+
+use std::collections::{BTreeMap, BTreeSet};
+
+use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
+use kabl_modules::registry;
+
+/// Module names for one list or path: the rack name, or `VCA (1)`, `VCA (2)` when several
+/// modules in the list share it, numbered in the rack's own order (row, then position along
+/// the row, then id; see `rack::layout`).
+pub type Names = BTreeMap<ModuleId, String>;
+
+pub fn names_of(state: &PatchState, ids: impl IntoIterator<Item = ModuleId>) -> Names {
+    let ids: BTreeSet<ModuleId> = ids.into_iter().collect();
+    tie_names(ids.into_iter().map(|id| {
+        let m = state.modules.get(&id);
+        (
+            id,
+            rack_name(m.map_or("", |m| m.kind.as_str())).to_string(),
+            m.map_or(Default::default(), |m| m.pos),
+        )
+    }))
+}
+
+/// [`names_of`] over the whole patch: the name one module carries on its own (a drawer
+/// header, a tag, a menu title), numbered when the rack holds several of its kind.
+pub fn rack_names(state: &PatchState) -> Names {
+    names_of(state, state.modules.keys().copied())
+}
+
+/// One module's entry in [`rack_names`].
+pub fn rack_title(state: &PatchState, id: ModuleId) -> String {
+    rack_names(state)
+        .remove(&id)
+        .unwrap_or_else(|| rack_name("").to_string())
+}
+
+/// Composite instances for one list, named like [`names_of`]: the composite's name, or
+/// `Analog Voice (1)`, `Analog Voice (2)` when several in the list share it, in rack order.
+pub fn composite_names(
+    state: &PatchState,
+    ids: impl IntoIterator<Item = CompositeId>,
+) -> BTreeMap<CompositeId, String> {
+    let ids: BTreeSet<CompositeId> = ids.into_iter().collect();
+    tie_names(ids.into_iter().map(|id| {
+        let c = state.composites.get(&id);
+        (
+            id,
+            c.map_or_else(|| "Unknown composite".to_string(), |c| c.name.clone()),
+            c.map_or(Default::default(), |c| c.pos),
+        )
+    }))
+}
+
+/// One instance's entry in [`composite_names`] over every composite in the patch.
+pub fn composite_title(state: &PatchState, id: CompositeId) -> String {
+    composite_names(state, state.composites.keys().copied())
+        .remove(&id)
+        .unwrap_or_else(|| "Unknown composite".to_string())
+}
+
+/// The tie rule behind [`names_of`] and [`composite_names`]: a name several items share gets
+/// `(1)`, `(2)` in rack order (row, then position along the row, then id).
+fn tie_names(items: impl IntoIterator<Item = (u64, String, Vec2)>) -> BTreeMap<u64, String> {
+    let mut by_name: BTreeMap<String, Vec<(u64, Vec2)>> = BTreeMap::new();
+    for (id, n, pos) in items {
+        by_name.entry(n).or_default().push((id, pos));
+    }
+    let mut out = BTreeMap::new();
+    for (n, mut same) in by_name {
+        same.sort_by_key(|&(id, pos)| rack_order(pos, id));
+        let one = same.len() == 1;
+        for (i, (id, _)) in same.into_iter().enumerate() {
+            out.insert(
+                id,
+                if one {
+                    n.clone()
+                } else {
+                    format!("{n} ({})", i + 1)
+                },
+            );
+        }
+    }
+    out
+}
+
+/// The rack's own order (row, then position along the row, then id), as a sort key.
+pub fn rack_order(pos: Vec2, id: u64) -> (usize, i64, u64) {
+    (
+        crate::rack::row_of(pos.y),
+        (pos.x / crate::rack::UNIT).round() as i64,
+        id,
+    )
+}
+
+/// An exposure's label as the player reads it. An automatic label (the stored
+/// `composites::binding_label`, `cutoff · #4`) names its module as [`rack_title`] does,
+/// `cutoff · SVF Filter`; a label someone wrote passes through. The stored label is unchanged.
+pub fn exposure_label(state: &PatchState, e: &Exposure) -> String {
+    exposure_label_in(&rack_names(state), e)
+}
+
+/// [`exposure_label`] with the patch's [`rack_names`] already at hand, for callers that label
+/// many exposures at once.
+pub fn exposure_label_in(names: &Names, e: &Exposure) -> String {
+    if e.label != crate::composites::binding_label(&e.target) {
+        return e.label.clone();
+    }
+    match &e.target {
+        PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
+            format!("{key} · {}", module_in(names, *id))
+        }
+        PortRef::CableParam { .. } => e.label.clone(),
+    }
+}
+
+/// What an exposure reaches, for a hover: `cutoff on SVF Filter`, or a cable's amount.
+pub fn target_text(names: &Names, target: &PortRef) -> String {
+    match target {
+        PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
+            format!("{key} on {}", module_in(names, *id))
+        }
+        PortRef::CableParam { param, .. } => format!("a cable's {param}"),
+    }
+}
+
+fn module_in(names: &Names, id: ModuleId) -> &str {
+    names.get(&id).map_or_else(|| rack_name(""), String::as_str)
+}
+
+/// The name a module kind's face shows.
+pub fn rack_name(kind: &str) -> &'static str {
+    registry::info_for(kind).map_or("Unknown module", |i| i.name)
+}

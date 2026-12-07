@@ -400,8 +400,8 @@ fn learn_row(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
             Role::Label,
             Tone::Accent,
             format!(
-                "Learning {} #{id} {label}: move a control…",
-                perform::module_name(editor.state(), id)
+                "Learning {} {label}: move a control…",
+                crate::names::rack_title(editor.state(), id)
             ),
         );
     }
@@ -1237,7 +1237,7 @@ fn cues_card(
             let r = kit::menu_item_tone(
                 ui,
                 st,
-                "Cancel the queued scene",
+                "Cancel the queued cue",
                 false,
                 Tone::Text,
                 any_queued,
@@ -1256,7 +1256,7 @@ fn cues_card(
                 ui.close();
             }
             let label = current.map_or_else(
-                || "Store macros (launch a scene first)".to_string(),
+                || "Store macros (launch a cue first)".to_string(),
                 |c| format!("Store macros into {}", c.name),
             );
             let store = kit::menu_item_tone(ui, st, &label, false, Tone::Text, current.is_some());
@@ -2134,16 +2134,15 @@ fn sequences_card(
         size,
         |ui, ui_state| {
             let state = editor.state().clone();
+            let lane_names = crate::names::names_of(&state, banks.iter().map(|(_, p)| p.id));
             let title_of = |pin: &Pin| {
                 let named = state
                     .label(pin.id, &format!("{}{}", perform::PIN_PREFIX, pin.key))
                     .is_some();
                 if named {
                     pin_label(&state, pin)
-                } else if banks.len() > 1 {
-                    format!("{} #{}", perform::module_name(&state, pin.id), pin.id)
                 } else {
-                    perform::module_name(&state, pin.id).to_string()
+                    lane_names[&pin.id].clone()
                 }
             };
             // Explain and the menu sit in the kicker row, for the sequencer under the pointer

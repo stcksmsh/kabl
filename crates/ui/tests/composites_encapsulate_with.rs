@@ -26,9 +26,6 @@ struct Fixture {
     delay: ModuleId,
     macros: ModuleId,
     cues: ModuleId,
-    osc: ModuleId,
-    env: ModuleId,
-    out: ModuleId,
 }
 
 /// The default voice (midi → osc → filter → VCA → out) with a delay before the output, a macro
@@ -68,9 +65,6 @@ fn fixture() -> Fixture {
         delay,
         macros,
         cues: cue_module,
-        osc: id(&e, "osc.va"),
-        env: id(&e, "env.adsr"),
-        out,
     }
 }
 
@@ -298,8 +292,7 @@ fn edges_fail_with_a_named_error() {
     let err = refused(&mut log, &ports(&f), &controls(&f));
     assert!(
         err.contains(&format!(
-            "No curated port covers cable {g1} (cable #{route}.amount inside, #{}.m2 outside)",
-            f.macros
+            "No curated port covers cable {g1} (cable #{route}.amount inside, Macros.m2 outside)"
         )),
         "{err}"
     );
@@ -311,8 +304,7 @@ fn edges_fail_with_a_named_error() {
     let err = refused(&mut log, &ports(&f), &controls(&f));
     assert!(
         err.contains(&format!(
-            "No curated port covers cable {fan} (#{}.mix inside, #{}.m1 outside)",
-            f.delay, f.macros
+            "No curated port covers cable {fan} (Delay.mix inside, Macros.m1 outside)"
         )),
         "{err}"
     );
@@ -341,12 +333,10 @@ fn edges_fail_with_a_named_error() {
         .0;
     assert!(
         err.contains(&format!(
-            "cable {input} (#{}.in inside, #{}.out outside)",
-            f.filter, f.osc
+            "cable {input} (SVF Filter.in inside, VA Oscillator.out outside)"
         )) && err.contains(&format!(
-            "cable {output} (#{}.out inside, #{}.in outside)",
-            f.delay, f.out
-        )) && !err.contains(&format!("#{}.out outside", f.env)),
+            "cable {output} (Delay.out inside, Output.in outside)"
+        )) && !err.contains("ADSR Envelope.out outside"),
         "{err}"
     );
 
@@ -355,10 +345,7 @@ fn edges_fail_with_a_named_error() {
     perform::toggle_pin(&mut e, f.vca, "gain");
     let mut log = e.log().clone();
     let err = refused(&mut log, &ports(&f), &controls(&f));
-    assert!(
-        err.contains(&format!("Pinned parameter #{}.gain", f.vca)),
-        "{err}"
-    );
+    assert!(err.contains("Pinned parameter VCA.gain"), "{err}");
     let mut pinned = controls(&f);
     pinned.push(exposure("Level", param(f.vca, "gain")));
     wrap(&mut log, &f, &ports(&f), &pinned).unwrap();

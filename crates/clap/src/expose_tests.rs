@@ -298,7 +298,7 @@ fn a_load_publishes_its_slot_names_and_hidden_slots() {
         let target = c.lanes[i].target.as_ref();
         assert_eq!(
             p.shared.slot_names.name(i),
-            automation::slot_name(i, target)
+            automation::slot_name(&c.patch, i, target)
         );
     }
 }

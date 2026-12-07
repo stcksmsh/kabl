@@ -626,7 +626,12 @@ fn header(
     let n = v.frames.len();
     kit::label(ui, st, Role::H3, Tone::Text, "Wavetable");
     if let Some(id) = v.module {
-        kit::tag(ui, st, &format!("osc.wt #{id}"), st.roles.text2);
+        kit::tag(
+            ui,
+            st,
+            &crate::names::rack_title(editor.state(), id),
+            st.roles.text2,
+        );
     }
     kit::label(
         ui,

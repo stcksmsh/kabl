@@ -844,7 +844,7 @@ impl NiceEguiApp for RackApp {
                                     let named =
                                         kabl_ui::daw_name::name(c.editor.state(), t.module, &t.param)
                                             .map_or(String::new(), |n| format!(" “{n}”"));
-                                    format!("{} #{} · {}{named}{note}", t.kind, t.module, t.param)
+                                    format!("{} · {}{named}{note}", kabl_ui::names::rack_title(c.editor.state(), t.module), t.param)
                                 },
                             );
                             ui.horizontal(|ui| {
@@ -866,13 +866,18 @@ impl NiceEguiApp for RackApp {
                                             }) {
                                                 continue;
                                             }
+                                            let text = format!(
+                                                "{} · {}",
+                                                kabl_ui::names::rack_title(
+                                                    c.editor.state(),
+                                                    target.module
+                                                ),
+                                                target.param
+                                            );
                                             ui.selectable_value(
                                                 &mut c.lanes[i].target,
                                                 Some(target.clone()),
-                                                format!(
-                                                    "{} #{} · {}",
-                                                    target.kind, target.module, target.param
-                                                ),
+                                                text,
                                             );
                                         }
                                     });

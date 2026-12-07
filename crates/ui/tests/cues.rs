@@ -341,7 +341,7 @@ fn macros_are_named_pinned_and_learnable_like_any_knob() {
     assert_eq!(perform::pin_label(h.editor.state(), &pin), "Energy");
     assert_eq!(
         kabl_ui::routing::source_label(h.editor.state(), m, "m1"),
-        format!("Energy (Macros #{m})")
+        "Energy (Macros)"
     );
     h.ui.learn = Some((m, "m1".into()));
     h.cc(90, 64);

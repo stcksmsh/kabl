@@ -122,7 +122,12 @@ pub(crate) fn seq_panel(
     // Header: title, kind chip, Explain.
     ui.horizontal(|ui| {
         kit::label(ui, st, style::Role::H3, kit::Tone::Text, "Sequencer");
-        kit::tag(ui, st, &format!("seq #{id}"), st.roles.text2);
+        kit::tag(
+            ui,
+            st,
+            &crate::names::rack_title(editor.state(), id),
+            st.roles.text2,
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.add(
                 kit::Button::new(st, "Explain")
@@ -234,7 +239,12 @@ pub(crate) fn seq_panel(
                         ui.close();
                     }
                     for (&c, _) in state.modules.iter().filter(|(_, m)| m.kind == "clock") {
-                        let r = kit::menu_item(ui, st, &format!("Clock #{c}"), chosen == Some(c));
+                        let r = kit::menu_item(
+                            ui,
+                            st,
+                            &crate::names::rack_title(state, c),
+                            chosen == Some(c),
+                        );
                         ui_state.record(format!("menu:seq-clock.{c}"), r.rect);
                         if r.clicked() {
                             pick = Some(Some(c as f32));
@@ -537,14 +547,11 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         .map(|(&c, _)| c)
         .collect();
     let mut edit = None;
-    // The name Perform shows for a sequencer's banks ("Bass"), else "Seq #3" / "Grid #5".
+    // The name Perform shows for a sequencer's banks ("Bass"), else its rack name.
     let seq_name = |s: ModuleId| {
         state
             .label(s, &format!("{}{}", perform::PIN_PREFIX, perform::BANKS))
-            .map_or_else(
-                || format!("{} #{s}", if is_grid(s) { "Grid" } else { "Seq" }),
-                str::to_string,
-            )
+            .map_or_else(|| crate::names::rack_title(state, s), str::to_string)
     };
     let groups = cues::groups(state, id);
     let grouped = !groups.is_empty();
@@ -569,7 +576,12 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     // Header: title, kind chip, Explain.
     ui.horizontal(|ui| {
         kit::label(ui, st, style::Role::H3, kit::Tone::Text, "Cues");
-        kit::tag(ui, st, &format!("cues #{id}"), st.roles.text2);
+        kit::tag(
+            ui,
+            st,
+            &crate::names::rack_title(editor.state(), id),
+            st.roles.text2,
+        );
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             let r = ui.add(
                 kit::Button::new(st, "Explain")
@@ -654,9 +666,10 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     for (t, gs) in cues::conflicts(state, id) {
         let what = match t {
             cues::Target::Seq(s) => seq_name(s),
-            cues::Target::Macro(m, k) => state
-                .label(m, &format!("name.m{}", k + 1))
-                .map_or_else(|| format!("Macro #{m} m{}", k + 1), str::to_string),
+            cues::Target::Macro(m, k) => state.label(m, &format!("name.m{}", k + 1)).map_or_else(
+                || format!("{} m{}", crate::names::rack_title(state, m), k + 1),
+                str::to_string,
+            ),
         };
         let who: Vec<String> = gs.iter().map(|&g| lane_name(g)).collect();
         kit::paragraph(
@@ -1006,14 +1019,19 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                     });
                 }
                 cue_row(ui, st, "Clock", |ui| {
-                    let current = c
-                        .clock
-                        .map_or("choose clock".into(), |k| format!("Clock #{k}"));
+                    let current = c.clock.map_or("choose clock".into(), |k| {
+                        crate::names::rack_title(state, k)
+                    });
                     let w = ui.available_width();
                     let r = kit::dropdown(ui, st, ("cue-clock", id, c.n), &current, w, |ui| {
                         for &k in &clocks {
-                            if kit::menu_item(ui, st, &format!("Clock #{k}"), c.clock == Some(k))
-                                .clicked()
+                            if kit::menu_item(
+                                ui,
+                                st,
+                                &crate::names::rack_title(state, k),
+                                c.clock == Some(k),
+                            )
+                            .clicked()
                             {
                                 edit = Some(Edit::Clock(c.n, k));
                                 ui.close();
@@ -1035,7 +1053,7 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                 });
                 for &s in &seqs {
                     let grid = is_grid(s);
-                    let label = format!("{} #{s}", if grid { "Grid" } else { "Seq" });
+                    let label = crate::names::rack_title(state, s);
                     cue_row(ui, st, &label, |ui| {
                         let current = c.targets.iter().find(|t| t.0 == s).map(|t| t.1);
                         kit::segmented(ui, st, |ui| {

@@ -498,9 +498,9 @@ fn learn(
     editor.set_presentation(&changes);
     ui_state.takeover.insert((id, param.to_string()), t);
     ui_state.last_message = Some(format!(
-        "{} → {} #{id} {}",
+        "{} → {} {}",
         cc_text((ch, cc)),
-        module_name(editor.state(), id),
+        crate::names::rack_title(editor.state(), id),
         routing::target_label(p)
     ));
 }
@@ -633,9 +633,9 @@ fn learn_button(
     changes.push((id, format!("{BTN_PREFIX}{action}"), Some(button.code())));
     editor.set_presentation(&changes);
     ui_state.last_message = Some(format!(
-        "{} button → {} #{id} · {label}",
+        "{} button → {} · {label}",
         button.text(),
-        module_name(editor.state(), id)
+        crate::names::rack_title(editor.state(), id)
     ));
 }
 
@@ -945,14 +945,6 @@ pub fn unlearn(editor: &mut PatchEditor, id: ModuleId, param: &str) {
     editor.set_presentation(&[(id, format!("{CC_PREFIX}{param}"), None)]);
 }
 
-pub(crate) fn module_name(state: &PatchState, id: ModuleId) -> &'static str {
-    state
-        .modules
-        .get(&id)
-        .and_then(|m| registry::info_for(&m.kind))
-        .map_or("?", |i| i.name)
-}
-
 /// A param's value control: option buttons for a stepped param, else a slider with the knob's
 /// text. Edits go through the same gesture path as a knob drag.
 pub(crate) fn param_editor(
@@ -1134,6 +1126,26 @@ pub fn move_mapped(editor: &mut PatchEditor, e: &Exposure, shown: f32, first: bo
 /// The label a pin shows: the user's, else the control's own name.
 pub fn pin_label(state: &PatchState, pin: &Pin) -> String {
     if let Some(l) = state.label(pin.id, &format!("{PIN_PREFIX}{}", pin.key)) {
+        // A pin made from a composite control keeps its automatic label (`cutoff · #4`): it
+        // reads by the module's rack name, which follows the rack.
+        let auto = Exposure {
+            label: l.to_string(),
+            target: kabl_core::PortRef::Param {
+                id: pin.id,
+                param: pin.key.clone(),
+            },
+            also: Vec::new(),
+            mapping: None,
+        };
+        return crate::names::exposure_label(state, &auto);
+    }
+    pin_label_raw(state, pin)
+}
+
+/// [`pin_label`] as it is saved: an automatic label stays `cutoff · #4`, so whatever stores it
+/// still recognises it as automatic when the rack changes.
+pub(crate) fn pin_label_raw(state: &PatchState, pin: &Pin) -> String {
+    if let Some(l) = state.label(pin.id, &format!("{PIN_PREFIX}{}", pin.key)) {
         return l.to_string();
     }
     match pin.key.as_str() {
@@ -1164,7 +1176,7 @@ pub fn pin_source(state: &PatchState, pin: &Pin) -> String {
         CUE_PADS => "Launch cues".to_string(),
         _ => pin_param(state, pin).map_or(pin.key.clone(), routing::target_label),
     };
-    let mut s = format!("{} #{} · {control}", module_name(state, pin.id), pin.id);
+    let mut s = format!("{} · {control}", crate::names::rack_title(state, pin.id));
     if let Some(src) = mixer_source(state, pin.id, &pin.key) {
         s.push_str(&format!(" · from {src}"));
     }

@@ -14,7 +14,7 @@ use kabl_engine::patch_engine::Command;
 use kabl_engine::probe::{ProbeReport, ProbeStatus, ProbeTarget, GATE_THRESHOLD, PROBE_LANES};
 use kabl_modules::{registry, PortDirection, PortType};
 
-use crate::{explain, routing, PatchEditor, UiState};
+use crate::{explain, PatchEditor, UiState};
 
 /// Reports older than this are stale: the audio thread stopped delivering them.
 pub const STALE_SECS: f64 = 0.5;
@@ -415,15 +415,8 @@ pub fn pitch_text(st: f32) -> String {
     format!("{st:+.2} st ({name})")
 }
 
-/// Module title as the drawer writes it: `ADSR #6`.
-pub fn title(state: &PatchState, id: ModuleId) -> String {
-    let kind = state.modules.get(&id).map_or("", |m| m.kind.as_str());
-    let short = match routing::short_name(kind) {
-        "?" => registry::info_for(kind).map_or("Module", |i| i.name),
-        s => s,
-    };
-    format!("{short} #{id}")
-}
+/// Module title as the rack names it: `ADSR Envelope`, or `VCA (2)` beside another VCA.
+pub use crate::names::rack_title as title;
 
 fn lane_scope(s: &Summary) -> String {
     if s.voiced {
@@ -623,14 +616,16 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
             .push("There is no Output module, so nothing reaches the audio device.".into());
         return d;
     };
+    let out_names = explain::names_of(state, outs.iter().copied());
+    let out_name = &out_names[&out];
     if outs.len() > 1 {
         let others: Vec<String> = outs
             .iter()
             .filter(|&&o| o != out)
-            .map(|&o| format!("#{o}"))
+            .map(|o| out_names[o].clone())
             .collect();
         d.facts.push(format!(
-            "{} Output modules: the engine plays only Output #{out} (the last in its processing \
+            "{} Output modules: the engine plays only {out_name} (the last in its processing \
              order); {} not heard.",
             outs.len(),
             others.join(", ") + if others.len() == 1 { " is" } else { " are" }
@@ -643,8 +638,7 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
             .any(|c| matches!(&c.to, PortRef::Module { id, port: p } if *id == out && p == port))
     };
     if !plugged("in") {
-        d.facts
-            .push(format!("Nothing is plugged into Output #{out}."));
+        d.facts.push(format!("Nothing is plugged into {out_name}."));
     }
 
     let focus = cx.tap.as_ref().map(|(s, _, _)| s.id).or(focus);
@@ -661,7 +655,7 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
             }
             Ok(None) => {
                 d.facts.push(format!(
-                    "No signal cable path leads from {} to Output #{out} (routes into knobs \
+                    "No signal cable path leads from {} to {out_name} (routes into knobs \
                      are modulation, not signal).",
                     title(state, f)
                 ));
@@ -1227,7 +1221,7 @@ pub fn panel(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, no
             .strong(),
         );
         match &status {
-            Status::Missing(id) => para(ui, format!("Module #{id} or this output is no longer in the patch. Undo brings it back.")),
+            Status::Missing(_) => para(ui, "That module is no longer in the patch. Undo brings it back."),
             Status::NoAudio => para(ui, "Unavailable: no audio engine is running, so nothing can be measured."),
             Status::NotCompiled(e) => para(ui, format!("Unavailable: the current patch did not compile ({e}). Audio still plays the last version that did.")),
             Status::Waiting => para(ui, "Waiting for the first measurement…"),

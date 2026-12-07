@@ -379,7 +379,7 @@ pub fn insert_composite(
     ui.selected_composite = Some(cid);
     message(
         ui,
-        format!("Inserted {id} v{version} as instance #{cid}; it keeps this version when the library changes."),
+        format!("Inserted {id} v{version} as instance {}; it keeps this version when the library changes.", crate::names::composite_title(editor.state(), cid)),
     );
     Ok(cid)
 }

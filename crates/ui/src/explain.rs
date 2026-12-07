@@ -15,12 +15,14 @@
 //! thread or adds an undo step. An explanation is tied to the editor it was opened on
 //! (`PatchEditor::instance`): opening another sound closes it.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeSet, VecDeque};
 
 use egui::{Color32, RichText, Vec2 as EguiVec2};
 use kabl_core::{CableId, CompositeId, ModuleId, PatchState, PortRef};
 use kabl_modules::{registry, ParamInfo, PortDirection};
 
+use crate::names::rack_name;
+pub use crate::names::{names_of, Names};
 use crate::perform::{self, BANKS, CUE_PADS, PIN_PREFIX, TRANSPORT};
 use crate::routing::{self, RouteView};
 use crate::{help, PatchEditor, UiState};
@@ -411,54 +413,12 @@ pub fn path_text(state: &PatchState, path: &[ModuleId]) -> String {
         .join(" → ")
 }
 
-/// Module names for one list or path: the rack name, or `VCA (1)`, `VCA (2)` when several
-/// modules in the list share it, numbered in the rack's own order (row, then position along
-/// the row, then id; see `rack::layout`).
-pub type Names = BTreeMap<ModuleId, String>;
-
-pub fn names_of(state: &PatchState, ids: impl IntoIterator<Item = ModuleId>) -> Names {
-    let name = |id: ModuleId| rack_name(state.modules.get(&id).map_or("", |m| m.kind.as_str()));
-    let ids: BTreeSet<ModuleId> = ids.into_iter().collect();
-    let mut by_name: BTreeMap<&str, Vec<ModuleId>> = BTreeMap::new();
-    for &id in &ids {
-        by_name.entry(name(id)).or_default().push(id);
-    }
-    let mut out = Names::new();
-    for (n, mut same) in by_name {
-        let rack_key = |id: &ModuleId| {
-            let pos = state.modules.get(id).map_or(Default::default(), |m| m.pos);
-            (
-                crate::rack::row_of(pos.y),
-                (pos.x / crate::rack::UNIT).round() as i64,
-                *id,
-            )
-        };
-        same.sort_by_key(rack_key);
-        let one = same.len() == 1;
-        for (i, id) in same.into_iter().enumerate() {
-            out.insert(
-                id,
-                if one {
-                    n.to_string()
-                } else {
-                    format!("{n} ({})", i + 1)
-                },
-            );
-        }
-    }
-    out
-}
-
 /// The modules a list of destinations names: each target and the module it is reached through.
 pub fn dest_names(state: &PatchState, rows: &[Dest]) -> Names {
     names_of(
         state,
         rows.iter().flat_map(|d| [d.to].into_iter().chain(d.via)),
     )
-}
-
-fn rack_name(kind: &str) -> &'static str {
-    registry::info_for(kind).map_or("Unknown module", |i| i.name)
 }
 
 fn module_title(state: &PatchState, id: ModuleId) -> String {
@@ -695,7 +655,9 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                         comp.controls.values().find(|e| e.target == t)
                     });
                     match exposed {
-                        Some(e) => format!("{} {}", comp.name, e.label),
+                        Some(e) => {
+                            format!("{} {}", comp.name, crate::names::exposure_label(state, e))
+                        }
                         None => format!("{} ({plain})", comp.name),
                     }
                 }
@@ -924,7 +886,7 @@ fn control(
     let Some(kind) = state.modules.get(&id).map(|m| m.kind.clone()) else {
         para(
             ui,
-            format!("Module #{id} is no longer in the patch. Undo brings it back."),
+            "That module is no longer in the patch. Undo brings it back.",
         );
         return;
     };
@@ -1377,7 +1339,7 @@ fn module(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, id: M
     else {
         para(
             ui,
-            format!("Module #{id} is no longer in the patch. Undo brings it back."),
+            "That module is no longer in the patch. Undo brings it back.",
         );
         return;
     };

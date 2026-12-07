@@ -381,6 +381,75 @@ fn right_click_pins_a_nested_leaf_param_under_the_exposure_label() {
 }
 
 #[test]
+fn a_pin_from_an_automatic_label_stores_it_and_reads_by_rack_name() {
+    let f = fixture();
+    let (outer, gate) = (f.outer, f.gate);
+    let mut e = f.editor;
+    let mut c = e.state().composites[&outer].clone();
+    let x = c.controls.get_mut(&gate).unwrap();
+    x.label = composites::binding_label(&x.target);
+    composites::set(&mut e, outer, c).unwrap();
+    let mut h = H::with(e);
+    h.pin(&format!("composite:{outer}:control:{gate}"));
+    let key = format!("{}gate_len", perform::PIN_PREFIX);
+    // Saved data keeps the automatic label, never a tie-numbered name.
+    assert_eq!(h.editor.state().label(BASS, &key), Some("gate_len · #3"));
+    let pin = &gate_pins(h.editor.state())[0];
+    assert_eq!(
+        perform::pin_label(h.editor.state(), pin),
+        "gate_len · Sequencer (1)"
+    );
+    // A sequencer added first in the rack renumbers it where it shows, not in saved data.
+    let bass = &h.editor.state().modules[&BASS];
+    let (kind, at) = (bass.kind.clone(), bass.pos);
+    h.editor.add_module(
+        &kind,
+        Vec2 {
+            x: at.x - 3000.0,
+            ..at
+        },
+    );
+    let pin = &gate_pins(h.editor.state())[0];
+    assert_eq!(
+        perform::pin_label(h.editor.state(), pin),
+        "gate_len · Sequencer (2)"
+    );
+    assert_eq!(h.editor.state().label(BASS, &key), Some("gate_len · #3"));
+}
+
+#[test]
+fn wrapping_a_pinned_automatic_control_stores_its_raw_label() {
+    let f = fixture();
+    let (outer, gate) = (f.outer, f.gate);
+    let mut e = f.editor;
+    let mut c = e.state().composites[&outer].clone();
+    let x = c.controls.get_mut(&gate).unwrap();
+    x.label = composites::binding_label(&x.target);
+    composites::set(&mut e, outer, c).unwrap();
+    let mut h = H::with(e);
+    h.pin(&format!("composite:{outer}:control:{gate}"));
+    let parent =
+        composites::encapsulate(&mut h.editor, BTreeSet::new(), [outer].into(), "Parent").unwrap();
+    let state = h.editor.state();
+    let target = PortRef::Param {
+        id: BASS,
+        param: "gate_len".into(),
+    };
+    let wrapped: Vec<_> = state.composites[&parent]
+        .controls
+        .values()
+        .filter(|x| x.target == target)
+        .collect();
+    assert_eq!(wrapped.len(), 1);
+    // Saved as the automatic label, so it stays automatic; shown by rack name.
+    assert_eq!(wrapped[0].label, "gate_len · #3");
+    assert_eq!(
+        kabl_ui::names::exposure_label(state, wrapped[0]),
+        "gate_len · Sequencer (1)"
+    );
+}
+
+#[test]
 fn pin_source_names_the_composite_path() {
     let f = fixture();
     let mut h = H::with(f.editor);
@@ -393,7 +462,8 @@ fn pin_source_names_the_composite_path() {
         perform::pin_source(state, pin),
         format!("Outer / Inner · {}", perform::pin_source(&flat, pin))
     );
-    assert!(perform::pin_source(&flat, pin).starts_with(&format!("Sequencer #{BASS} · ")));
+    let source = perform::pin_source(&flat, pin);
+    assert!(source.starts_with("Sequencer (1) · "), "{source}");
 }
 
 #[test]
