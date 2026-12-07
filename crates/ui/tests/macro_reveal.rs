@@ -406,15 +406,11 @@ fn a_target_in_a_closed_composite_is_named_by_its_exposed_control_or_the_composi
         id: to,
         param: param.into(),
     };
-    composites::add_exposure(&mut h.editor, comp, target.clone(), true).expect("expose");
-    let label = h.editor.state().composites[&comp]
-        .controls
-        .values()
-        .find(|e| e.target == target)
-        .unwrap()
-        .label
-        .clone();
-    assert_eq!(line_for(&h).text, format!("Comp {label}{signed}"));
+    composites::add_exposure(&mut h.editor, comp, target, true).expect("expose");
+    assert_eq!(
+        line_for(&h).text,
+        format!("Comp cutoff_hz · Ladder Filter (2){signed}")
+    );
 
     // Opened, the module shows in the rack again and reads by its own number.
     h.ui.composites.open.insert(comp);
