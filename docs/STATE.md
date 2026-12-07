@@ -25,8 +25,6 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 ## Waiting on owner
 - Gantry isolation clips by ear (0 as-is / 1 no-master / 2 no-clash / 3 no-beat / 4 all).
 - Mapping editor for 1.0? No UI creates mappings (CI5 #294 built model only). Proposed 3 slices: add target + per-target range; display range/unit/curve + "set default to current"; factory composite defaults (package version bump). Answer: "yes 1.0" / "1.1" / "yes, but".
-- Gantry B verdict: for clips 2 master / 3 human / 4 vary, better/worse/same vs 1 ref; plus what still sounds wrong. Then fold picked changes into the song (one slice), re-render full A.
-- Gantry round 2 by ear: .claude/tmp/coord1206/gantry11/a.mp3, b.mp3 (+ wav, notes-before-after.txt); also: ending OK? 13 sections with 9-13 off the pads OK?
 - rc.3 / release: Kosta calls it; do not propose it.
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
