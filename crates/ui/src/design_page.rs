@@ -206,19 +206,20 @@ fn row(
     .inner
 }
 
-/// Leaf `leaf`'s name seen from composite `id`: `Module #N`, after the composites between.
+/// Leaf `leaf`'s name seen from composite `id`: its rack name among the members of its own
+/// composite (`VCA (2)` beside another VCA there), after the composites between.
 fn leaf_name(state: &PatchState, id: CompositeId, leaf: ModuleId) -> String {
-    let name = state
-        .modules
-        .get(&leaf)
-        .map(|m| crate::help::module_title(&m.kind, leaf))
-        .unwrap_or_default();
     let at = state
         .composites
         .iter()
-        .find(|(_, c)| c.members.contains(&leaf))
-        .map(|(&c, _)| c);
-    within(state, id, at, name)
+        .find(|(_, c)| c.members.contains(&leaf));
+    let name = match at {
+        Some((_, c)) => crate::names::names_of(state, c.members.iter().copied()),
+        None => crate::names::rack_names(state),
+    }
+    .remove(&leaf)
+    .unwrap_or_default();
+    within(state, id, at.map(|(&c, _)| c), name)
 }
 
 /// `name` after the names of composite `at` and its parents up to, not including, `id`.
@@ -1218,7 +1219,13 @@ fn top_bar(
                 st,
                 Role::H3,
                 Tone::Text,
-                format!("{} · #{}", c.name, page.id),
+                // The saved name carries the tie number; a renamed draft shows its new name.
+                match editor.state().composites.get(&page.id) {
+                    Some(saved) if saved.name == c.name => {
+                        crate::names::composite_title(editor.state(), page.id)
+                    }
+                    _ => c.name.clone(),
+                },
             );
             ui.add_space(8.0);
             let w = page.draft.panel.width;
@@ -1269,7 +1276,10 @@ fn top_bar(
                     .and_then(|pkg| composites::insert(editor, &pkg));
                 match result {
                     Ok(id) => {
-                        view.last_message = Some(format!("Imported independent instance #{id}"))
+                        view.last_message = Some(format!(
+                            "Imported independent instance {}",
+                            crate::names::composite_title(editor.state(), id)
+                        ))
                     }
                     Err(e) => page.note = Some(e),
                 }

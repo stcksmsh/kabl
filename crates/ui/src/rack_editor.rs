@@ -370,21 +370,30 @@ fn external_dependencies(p: &PatchState, id: CompositeId) -> Vec<String> {
     for &mid in p.modules.keys() {
         if leaves.contains(&mid) {
             if let Some(clock) = banks::reference_clock(p, mid).filter(|c| !leaves.contains(c)) {
-                deps.insert(format!("clock #{clock}"));
+                deps.insert(crate::names::rack_title(p, clock));
             }
         }
         for cue in cues::cues(p, mid) {
             if leaves.contains(&mid) {
                 if let Some(clock) = cue.clock.filter(|c| !leaves.contains(c)) {
-                    deps.insert(format!("cue {} uses clock #{clock}", cue.name));
+                    deps.insert(format!(
+                        "cue {} uses {}",
+                        cue.name,
+                        crate::names::rack_title(p, clock)
+                    ));
                 }
                 for (seq, _) in cue.targets.iter().filter(|(seq, _)| !leaves.contains(seq)) {
-                    deps.insert(format!("cue {} targets sequencer #{seq}", cue.name));
+                    deps.insert(format!(
+                        "cue {} targets {}",
+                        cue.name,
+                        crate::names::rack_title(p, *seq)
+                    ));
                 }
             } else if cue.targets.iter().any(|(seq, _)| leaves.contains(seq)) {
                 deps.insert(format!(
-                    "cue {} on outside module #{mid} launches these internals",
-                    cue.name
+                    "cue {} on outside module {} launches these internals",
+                    cue.name,
+                    crate::names::rack_title(p, mid)
                 ));
             }
         }
@@ -468,16 +477,16 @@ pub(crate) fn more(
         .show(&ctx, |ui| {
             focused_height(ui);
             ui.set_width(width - 48.);
-            // Header: name, kind and id, close.
+            // Header: name, kind, close.
             ui.horizontal(|ui| {
-                kit::label(ui, st, style::Role::Title, kit::Tone::Text, info.name);
                 kit::label(
                     ui,
                     st,
-                    style::Role::Value,
-                    kit::Tone::Text2,
-                    format!("{kind} · #{id}"),
+                    style::Role::Title,
+                    kit::Tone::Text,
+                    crate::names::rack_title(editor.state(), id),
                 );
+                kit::label(ui, st, style::Role::Value, kit::Tone::Text2, kind.as_str());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let r = kit::icon_button(ui, st, kit::Ic::Close, false, true)
                         .on_hover_text("Close (Esc)");

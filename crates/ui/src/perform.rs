@@ -498,9 +498,9 @@ fn learn(
     editor.set_presentation(&changes);
     ui_state.takeover.insert((id, param.to_string()), t);
     ui_state.last_message = Some(format!(
-        "{} → {} #{id} {}",
+        "{} → {} {}",
         cc_text((ch, cc)),
-        module_name(editor.state(), id),
+        crate::names::rack_title(editor.state(), id),
         routing::target_label(p)
     ));
 }
@@ -633,9 +633,9 @@ fn learn_button(
     changes.push((id, format!("{BTN_PREFIX}{action}"), Some(button.code())));
     editor.set_presentation(&changes);
     ui_state.last_message = Some(format!(
-        "{} button → {} #{id} · {label}",
+        "{} button → {} · {label}",
         button.text(),
-        module_name(editor.state(), id)
+        crate::names::rack_title(editor.state(), id)
     ));
 }
 
@@ -945,14 +945,6 @@ pub fn unlearn(editor: &mut PatchEditor, id: ModuleId, param: &str) {
     editor.set_presentation(&[(id, format!("{CC_PREFIX}{param}"), None)]);
 }
 
-pub(crate) fn module_name(state: &PatchState, id: ModuleId) -> &'static str {
-    state
-        .modules
-        .get(&id)
-        .and_then(|m| registry::info_for(&m.kind))
-        .map_or("?", |i| i.name)
-}
-
 /// A param's value control: option buttons for a stepped param, else a slider with the knob's
 /// text. Edits go through the same gesture path as a knob drag.
 pub(crate) fn param_editor(
@@ -1164,7 +1156,7 @@ pub fn pin_source(state: &PatchState, pin: &Pin) -> String {
         CUE_PADS => "Launch cues".to_string(),
         _ => pin_param(state, pin).map_or(pin.key.clone(), routing::target_label),
     };
-    let mut s = format!("{} #{} · {control}", module_name(state, pin.id), pin.id);
+    let mut s = format!("{} · {control}", crate::names::rack_title(state, pin.id));
     if let Some(src) = mixer_source(state, pin.id, &pin.key) {
         s.push_str(&format!(" · from {src}"));
     }

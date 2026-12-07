@@ -39,7 +39,7 @@ pub(crate) fn clock_pos(editor: &PatchEditor, ui_state: &UiState) -> Option<f64>
     ui_state.clock_pos.get(&clock).copied()
 }
 
-/// "Filter #4 cutoff", for the end a cable goes to.
+/// "SVF Filter cutoff", for the end a cable goes to.
 fn dest_label(editor: &PatchEditor, to: &PortRef) -> String {
     match to {
         PortRef::Module { id, port } => source_label(editor.state(), *id, port),

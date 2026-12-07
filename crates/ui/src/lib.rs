@@ -45,6 +45,7 @@ mod label_dim;
 pub mod lessons;
 pub mod library;
 pub mod module_install;
+pub mod names;
 pub mod panels;
 mod pattern;
 #[cfg(test)]
@@ -2586,13 +2587,9 @@ fn show_param_panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut e
         return;
     }
     ui.horizontal(|ui| {
-        ui.label(egui::RichText::new(info.name).strong());
-        // Kind and id left the face; they are here and in the title tooltip.
-        ui.label(
-            egui::RichText::new(format!("{kind} · #{id}"))
-                .small()
-                .weak(),
-        );
+        ui.label(egui::RichText::new(names::rack_title(editor.state(), id)).strong());
+        // The kind left the face; it is here and in the title tooltip.
+        ui.label(egui::RichText::new(kind.as_str()).small().weak());
         let r = ui
             .small_button("Explain")
             .on_hover_text("What this module does and what it is connected to");
@@ -3439,7 +3436,11 @@ fn draw_module_shapes(
                 format!("{} module", m.info.name),
             )
         });
-        tip.on_hover_text(format!("{} · #{}", m.info.kind, m.id));
+        tip.on_hover_text(format!(
+            "{} · {}",
+            names::rack_title(editor.state(), m.id),
+            m.info.kind
+        ));
     }
     if ui_state.selected_module == Some(m.id) {
         painter.rect_stroke(
@@ -3740,7 +3741,7 @@ fn module_menu(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
         st,
         style::Role::Label,
         kit::Tone::Text2,
-        format!("{} #{}", m.info.name, m.id),
+        names::rack_title(editor.state(), m.id),
     );
     if menu_row(
         ui,
@@ -5957,8 +5958,10 @@ fn draw_default_face(
                 ui.spacing_mut().slider_width = (rect.width() - 92.0).max(20.0);
                 ui.set_clip_rect(ui.clip_rect().intersect(rect.expand(4.0)));
                 ui.add(
-                    egui::Label::new(egui::RichText::new(format!("{} · #{id}", c.name)).strong())
-                        .selectable(false),
+                    egui::Label::new(
+                        egui::RichText::new(names::composite_title(snapshot, id)).strong(),
+                    )
+                    .selectable(false),
                 );
                 let r = ui.small_button("Edit face");
                 view.record(format!("composite:{id}:design"), r.rect);

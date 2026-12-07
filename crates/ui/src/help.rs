@@ -6,7 +6,7 @@
 //! Nothing here reads the patch: `explain.rs` combines this with the current graph.
 
 use kabl_modules::builtins::seq;
-use kabl_modules::{registry, ParamInfo, Taper};
+use kabl_modules::{ParamInfo, Taper};
 
 use crate::routing;
 
@@ -650,15 +650,16 @@ pub fn range_text(kind: &str, p: &ParamInfo) -> String {
     )
 }
 
-/// Module title with its user-facing name and id: `Ladder Filter #7`.
-pub fn module_title(kind: &str, id: kabl_core::ModuleId) -> String {
-    let name = registry::info_for(kind).map_or("Unknown module", |i| i.name);
-    format!("{name} #{id}")
+/// Module title as the rack shows it, `Ladder Filter`, never with its id; numbering among
+/// same-named modules is `names::names_of`'s job, as the caller's list decides.
+pub fn module_title(kind: &str, _id: kabl_core::ModuleId) -> String {
+    crate::names::rack_name(kind).to_string()
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kabl_modules::registry;
 
     /// Every parameter of every built-in kind has authored help, and every module a
     /// description. A new module or param added without help fails here.

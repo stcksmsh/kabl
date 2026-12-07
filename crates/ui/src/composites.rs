@@ -91,7 +91,7 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
             };
             if let Some((target, kind)) = reference {
                 if p.modules.get(&target).is_none_or(|m| m.kind != kind) {
-                    return Err(format!("Module {id}: unresolved dependency {key} → {kind} #{target}; include referenced module before export/import"));
+                    return Err(format!("{}: unresolved dependency {key} → a {} that is not included; include referenced module before export/import", crate::names::rack_title(p, id), crate::names::rack_name(kind)));
                 }
             }
         }
@@ -326,14 +326,14 @@ pub fn encapsulate_with(
                 return Err(format!(
                     "Exposure \"{}\": target {} is not inside the wrapped modules",
                     e.label,
-                    end(t)
+                    end(p, t)
                 ));
             }
             if control && (!e.target.is_route() || !e.also.is_empty()) {
                 return Err(format!(
                     "Control \"{}\": {} is not a parameter",
                     e.label,
-                    end(&e.target)
+                    end(p, &e.target)
                 ));
             }
             if !labels.insert(e.label.as_str()) {
@@ -344,7 +344,7 @@ pub fn encapsulate_with(
                     return Err(format!(
                         "Exposure \"{}\": {} is exposed twice",
                         e.label,
-                        end(t)
+                        end(p, t)
                     ));
                 }
                 targets.push(t);
@@ -364,8 +364,8 @@ pub fn encapsulate_with(
             };
             format!(
                 "cable {cid} ({} inside, {} outside)",
-                end(inside),
-                end(outside)
+                end(p, inside),
+                end(p, outside)
             )
         })
         .collect();
@@ -387,7 +387,7 @@ pub fn encapsulate_with(
         {
             return Err(format!(
                 "Pinned parameter {} is not a curated control",
-                end(&target)
+                end(p, &target)
             ));
         }
     }
@@ -424,11 +424,12 @@ pub fn encapsulate_with(
     log.append_new(Op::SetComposite { id, value: Some(c) }, t_ms, Source::User);
     Ok(id)
 }
-/// `#<module>.<port or param>`, as refusals name the ends of a crossing.
-fn end(t: &PortRef) -> String {
+/// `<module>.<port or param>` with the module's rack name, as refusals name the ends of a
+/// crossing.
+fn end(p: &PatchState, t: &PortRef) -> String {
     match t {
-        PortRef::Module { id, port } => format!("#{id}.{port}"),
-        PortRef::Param { id, param } => format!("#{id}.{param}"),
+        PortRef::Module { id, port } => format!("{}.{port}", crate::names::rack_title(p, *id)),
+        PortRef::Param { id, param } => format!("{}.{param}", crate::names::rack_title(p, *id)),
         PortRef::CableParam { cable, param } => format!("cable #{cable}.{param}"),
     }
 }
@@ -734,7 +735,7 @@ fn inserted(
                     .get(&old)
                     .copied()
                     .or_else(|| external.then_some(old))
-                    .ok_or_else(|| format!("Unresolved clock #{old}; include dependency"))?;
+                    .ok_or("A Clock it uses is not included; include that dependency")?;
                 value = fresh as f32;
                 if value as u64 != fresh {
                     return Err("Clock identity cannot be represented exactly".into());
@@ -1405,19 +1406,21 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
             if let Some(message) = &view.last_message { ui.label(message); }
             ui.label("Select ungrouped modules, or top-level composites to nest.");
             let state = editor.state().clone();
-            for (&id, m) in &state.modules {
-                if state.composites.values().any(|c| c.members.contains(&id)) { continue; }
+            let ungrouped = state.modules.keys().copied().filter(|id| !state.composites.values().any(|c| c.members.contains(id)));
+            let names = crate::names::names_of(&state, ungrouped);
+            for (&id, name) in &names {
                 let mut selected = view.composites.members.contains(&id);
-                let r = ui.checkbox(&mut selected, format!("{} #{id}", m.kind));
+                let r = ui.checkbox(&mut selected, name);
                 view.record(format!("composite:select:{id}"), r.rect);
                 if r.changed() {
                     if selected { view.composites.members.insert(id); }
                     else { view.composites.members.remove(&id); }
                 }
             }
-            for (&id, c) in state.composites.iter().filter(|(_, c)| c.parent.is_none()) {
+            let top = state.composites.iter().filter(|(_, c)| c.parent.is_none()).map(|(&id, _)| id);
+            for (&id, name) in &crate::names::composite_names(&state, top) {
                 let mut selected = view.composites.children.contains(&id);
-                if ui.checkbox(&mut selected, format!("{} · composite #{id}", c.name)).changed() {
+                if ui.checkbox(&mut selected, format!("{name} · composite")).changed() {
                     if selected { view.composites.children.insert(id); }
                     else { view.composites.children.remove(&id); }
                 }
@@ -1436,9 +1439,10 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                 }
             }
             ui.separator();
+            let instances = crate::names::composite_names(&state, state.composites.keys().copied());
             for (&id, c) in &state.composites {
                 let r = ui.push_id(id, |ui| {
-                    ui.collapsing(format!("{} · instance #{id}", c.name), |ui| {
+                    ui.collapsing(format!("{} · instance", instances[&id]), |ui| {
                         // A second page would drop the open one's draft without asking.
                         let r = ui.add_enabled(view.panels.page.is_none(), egui::Button::new("Edit face"));
                         view.record(format!("composite:{id}:list-design"), r.rect);
@@ -1464,10 +1468,12 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                             if let Err(e) = set(editor, id, renamed) { view.last_message = Some(e); }
                         }
                         ui.label("Expose a real target (IDs stay fixed when renamed):");
-                        for leaf in kabl_core::composite::leaves(&state, id) {
+                        let leaves = kabl_core::composite::leaves(&state, id);
+                        let leaf_names = crate::names::names_of(&state, leaves.iter().copied());
+                        for leaf in leaves {
                             let m = &state.modules[&leaf];
                             if let Some(info) = registry::info_for(&m.kind) {
-                                ui.collapsing(format!("{} #{leaf}", info.name), |ui| {
+                                ui.collapsing(&leaf_names[&leaf], |ui| {
                                     for param in info.params {
                                         if ui.small_button(format!("Control: {}", param.name)).clicked() {
                                             if let Err(e) = add_exposure(editor, id, PortRef::Param { id: leaf, param: param.name.into() }, true) { view.last_message = Some(e); }
@@ -1532,7 +1538,7 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
             let r=ui.button("Import package file");view.record("package:import".into(),r.rect);
             if r.clicked() {
                 let result=crate::panels::read_package(Path::new(&view.panels.path)).and_then(|pkg|insert(editor,&pkg));
-                view.last_message=Some(match result {Ok(id)=>format!("Imported independent instance #{id}"),Err(e)=>e});
+                view.last_message=Some(match result {Ok(id)=>format!("Imported independent instance {}", crate::names::composite_title(editor.state(), id)),Err(e)=>e});
             }
             ui.separator();
             // Library versions are found and inserted in one place, the Sounds browser.

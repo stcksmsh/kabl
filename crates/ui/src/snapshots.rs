@@ -199,7 +199,9 @@ pub(crate) fn design_list(
                             let _ = page.set_morph(editor.state(), s.id, b, s.clock);
                         }
                         ui.label("beats");
-                        let current = s.clock.map_or("no clock".into(), |k| format!("Clock #{k}"));
+                        let current = s.clock.map_or("no clock".into(), |k| {
+                            crate::names::rack_title(editor.state(), k)
+                        });
                         let mut clock = None;
                         let r =
                             kit::dropdown(ui, st, ("snap-clock", s.id), &current, 130.0, |ui| {
@@ -211,7 +213,7 @@ pub(crate) fn design_list(
                                     if kit::menu_item(
                                         ui,
                                         st,
-                                        &format!("Clock #{k}"),
+                                        &crate::names::rack_title(editor.state(), k),
                                         s.clock == Some(k),
                                     )
                                     .clicked()
