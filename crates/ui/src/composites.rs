@@ -1815,6 +1815,7 @@ mod tests {
             curve: Curve::Linear,
         };
         e.mapping = Some(Mapping {
+            default: None,
             display: scale(0.0, 100.0),
             unit: "%".into(),
             scales: vec![scale(0.0, 1.0)],

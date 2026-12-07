@@ -83,6 +83,10 @@ pub struct Mapping {
     pub unit: String,
     /// One per target, `target` then `also`: the values it takes across `display`.
     pub scales: Vec<Scale>,
+    /// The position (0..1 along `display`) a reset returns the control to, as the composite
+    /// was designed. Without one, a reset maps the first target's own default back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<f32>,
 }
 
 impl Exposure {

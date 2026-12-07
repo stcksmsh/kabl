@@ -451,7 +451,8 @@ pub(crate) fn face_route_knob(
 }
 /// A composite face knob (`Some(center, r)`) or slider (`rect`, `None`) on mapped control
 /// `e`: it reads and writes through the mapping, so a drag moves every target, one undo step
-/// per gesture (the knob drags as a module knob does), and the readout is the mapped value with its unit. A stored value outside the
+/// per gesture (the knob drags as a module knob does, and a double-click resets it to
+/// `perform::mapped_default`), and the readout is the mapped value with its unit. A stored value outside the
 /// mapping draws pinned at the end and is only written once the control moves.
 pub(crate) fn face_mapped(
     editor: &mut PatchEditor,
@@ -490,6 +491,12 @@ pub(crate) fn face_mapped(
         egui::Sense::click_and_drag(),
     );
     if knob.is_some() {
+        // Double-click: back to the default, its own undo step even right after a drag.
+        if resp.double_clicked() {
+            if let Some(d) = crate::perform::mapped_default(editor.state(), e).filter(|&d| d != t) {
+                crate::perform::move_mapped(editor, e, m.display.at(d), true);
+            }
+        }
         // The knob drags as a module knob's body does (`routing::drag`).
         if resp.drag_started() {
             if let Some(held) = Held::mapped(editor.state(), e) {

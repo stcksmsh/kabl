@@ -1,6 +1,7 @@
 //! A composite face knob on a mapped control drags like every other knob: Escape restores
-//! every target's start value with no undo step, the first pixels count, and a drag whose
-//! control is deleted lets go. The slider form still sets the position it is pressed at.
+//! every target's start value with no undo step, the first pixels count, a double-click resets
+//! it to its default, and a drag whose control is deleted lets go. The slider form still sets
+//! the position it is pressed at.
 use egui::{Event, Key, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::composite::{Curve, Mapping, Scale};
 use kabl_core::{
@@ -33,8 +34,9 @@ struct H {
 
 impl H {
     /// The envelope and filter as a composite with one control "Tone", 0-10, on cutoff
-    /// 200-2000 Hz and decay 100-1000 ms, drawn as `kind` (`w` × `h` points) on its face.
-    fn new(kind: Kind, w: f32, h: f32) -> Self {
+    /// 200-2000 Hz and decay 100-1000 ms, drawn as `kind` (`w` × `h` points) on its face, with
+    /// stored default position `default`.
+    fn new(kind: Kind, w: f32, h: f32, default: Option<f32>) -> Self {
         let mut e = PatchEditor::seed_from(&kabl_standalone::default_patch());
         let env = *e
             .state()
@@ -64,6 +66,7 @@ impl H {
                     display: lin(0.0, 10.0),
                     unit: String::new(),
                     scales: vec![lin(200.0, 2000.0), lin(100.0, 1000.0)],
+                    default,
                 }),
             },
         );
@@ -98,7 +101,25 @@ impl H {
     }
 
     fn knob() -> Self {
-        H::new(Kind::Knob, 84.0, 110.0)
+        H::new(Kind::Knob, 84.0, 110.0, None)
+    }
+
+    /// Drags the knob away, then double-clicks it. Returns (targets, undo steps) after the
+    /// drag.
+    fn drag_then_double_click(&mut self) -> ((f32, f32), usize) {
+        self.set(0.9);
+        let end = self.press_and_drag(40.0);
+        self.button(end, false);
+        self.frames(30);
+        let dragged = (self.targets(), self.steps());
+        let at = self.control().center();
+        self.move_to(at);
+        for _ in 0..2 {
+            self.button(at, true);
+            self.button(at, false);
+        }
+        self.frames(2);
+        dragged
     }
 
     fn frames(&mut self, n: usize) {
@@ -271,7 +292,7 @@ fn a_knob_whose_control_is_deleted_mid_drag_ends_the_drag() {
 
 #[test]
 fn the_slider_sets_the_position_it_is_pressed_and_dragged_to() {
-    let mut h = H::new(Kind::Slider, 60.0, 160.0);
+    let mut h = H::new(Kind::Slider, 60.0, 160.0, None);
     h.set(0.1);
     let steps = h.steps();
     let r = h.control();
@@ -294,4 +315,35 @@ fn the_slider_sets_the_position_it_is_pressed_and_dragged_to() {
     h.frames(2);
     assert!(close(h.targets(), (2000.0, 1000.0)), "{:?}", h.targets());
     assert_eq!(h.steps(), steps + 2);
+}
+
+#[test]
+fn a_double_click_resets_to_the_stored_default_in_one_undo_step() {
+    let mut h = H::new(Kind::Knob, 84.0, 110.0, Some(0.25));
+    let (dragged, steps) = h.drag_then_double_click();
+    assert!(close(h.targets(), (650.0, 325.0)), "{:?}", h.targets());
+    assert_eq!(h.steps(), steps + 1);
+    h.editor.undo();
+    assert_eq!(h.targets(), dragged);
+}
+
+#[test]
+fn a_stored_default_outside_the_range_is_clamped() {
+    let mut h = H::new(Kind::Knob, 84.0, 110.0, Some(2.0));
+    h.drag_then_double_click();
+    assert!(close(h.targets(), (2000.0, 1000.0)), "{:?}", h.targets());
+}
+
+#[test]
+fn without_a_stored_default_a_double_click_maps_the_first_targets_default_back() {
+    let mut h = H::knob();
+    let kind = &h.editor.state().modules[&FILTER].kind;
+    let info = kabl_modules::registry::info_for(kind).unwrap();
+    let cutoff = info.params.iter().find(|p| p.name == "cutoff_hz").unwrap();
+    let t = ((cutoff.default - 200.0) / 1800.0).clamp(0.0, 1.0);
+    let (dragged, steps) = h.drag_then_double_click();
+    let want = (200.0 + 1800.0 * t, 100.0 + 900.0 * t);
+    assert!(!close(dragged, want), "the drag moved it away");
+    assert!(close(h.targets(), want), "{:?} want {want:?}", h.targets());
+    assert_eq!(h.steps(), steps + 1);
 }

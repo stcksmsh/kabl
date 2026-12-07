@@ -1064,6 +1064,7 @@ impl App {
             if j.scene.starts_with("face-slider-mapped") {
                 use kabl_core::composite::{Curve, Mapping, Scale};
                 c.controls.get_mut(&keys[0]).unwrap().mapping = Some(Mapping {
+                    default: None,
                     display: Scale {
                         lo: 0.0,
                         hi: 100.0,

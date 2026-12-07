@@ -36,6 +36,7 @@ fn amount() -> Exposure {
         target: param(COMP, "makeup_db"),
         also: vec![param(VERB, "decay_s")],
         mapping: Some(Mapping {
+            default: None,
             display: lin(0.0, 100.0),
             unit: "%".into(),
             scales: vec![
@@ -332,6 +333,7 @@ fn a_mapping_on_a_route_amount_is_refused() {
         },
         also: Vec::new(),
         mapping: Some(Mapping {
+            default: None,
             display: lin(0.0, 100.0),
             unit: "%".into(),
             scales: vec![lin(-1.0, 1.0)],
@@ -388,4 +390,24 @@ fn removing_the_first_target_carries_snapshot_values_to_the_next() {
     assert!(log.undo());
     assert_eq!(log.state(), &before);
     assert_eq!(log.state().composites[&1].snapshots[0].values[&1], 6.0);
+}
+
+/// The stored default position is optional: a mapping written before it existed loads with
+/// none, and a mapping without one writes exactly the bytes it did before.
+#[test]
+fn a_mapping_without_a_default_loads_and_writes_as_before() {
+    let before = r#"{"display":{"lo":0.0,"hi":100.0,"curve":"linear"},"unit":"%","scales":[{"lo":0.0,"hi":12.0,"curve":"linear"},{"lo":0.5,"hi":8.0,"curve":"exponential"}]}"#;
+    let m: Mapping = serde_json::from_str(before).unwrap();
+    assert_eq!(m.default, None);
+    assert_eq!(Some(&m), amount().mapping.as_ref());
+    assert_eq!(serde_json::to_string(&m).unwrap(), before);
+}
+
+#[test]
+fn a_stored_default_round_trips() {
+    let mut e = amount();
+    e.mapping.as_mut().unwrap().default = Some(0.25);
+    let json = serde_json::to_string(&e).unwrap();
+    assert!(json.contains(r#""default":0.25"#), "{json}");
+    assert_eq!(serde_json::from_str::<Exposure>(&json).unwrap(), e);
 }

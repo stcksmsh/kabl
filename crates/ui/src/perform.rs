@@ -1072,6 +1072,21 @@ pub(crate) fn mapped_shown(state: &PatchState, e: &Exposure) -> Option<(f32, f32
     })
 }
 
+/// The position (0..1) a reset returns mapped control `e` to: its mapping's stored default,
+/// else the first target's own default mapped back through its scale. Clamped, since a
+/// hand-edited file may store one outside the range.
+pub(crate) fn mapped_default(state: &PatchState, e: &Exposure) -> Option<f32> {
+    let m = e.mapping.as_ref()?;
+    let t = match m.default {
+        Some(t) => t,
+        None => {
+            let (_, _, p) = crate::snapshots::control(state, &e.target)?;
+            m.scales.first()?.position(p.default)
+        }
+    };
+    t.is_finite().then(|| t.clamp(0.0, 1.0))
+}
+
 /// A mapped value with its unit, to a precision that fits the display range.
 pub(crate) fn fmt_mapped(m: &Mapping, v: f32) -> String {
     let span = (m.display.hi - m.display.lo).abs();
