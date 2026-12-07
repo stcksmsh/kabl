@@ -2126,7 +2126,7 @@ fn stab_of(name: &str) -> StabVoice {
         // a fast filter envelope, a short decay and a small room.
         "house" => StabVoice {
             notes: &[(0.0, 1.0), (7.0, 0.7), (12.0, 0.4)],
-            unison: 3.0,
+            unison: 5.0,
             detune: 20.0,
             sub: 0.0,
             tick: 0.0,
@@ -2172,8 +2172,8 @@ fn stab_of(name: &str) -> StabVoice {
         // filter envelope that swells in over 12 ms, gentle drive and a little room.
         "brass" => StabVoice {
             notes: &[(0.0, 1.0)],
-            unison: 3.0,
-            detune: 10.0,
+            unison: 5.0,
+            detune: 18.0,
             sub: 0.5,
             tick: 0.0,
             amp: [5.0, 220.0, 0.45, 120.0],
@@ -2196,7 +2196,7 @@ fn stab_of(name: &str) -> StabVoice {
         "big" => StabVoice {
             notes: &[(0.0, 1.0), (12.0, 0.45)],
             unison: 7.0,
-            detune: 22.0,
+            detune: 30.0,
             sub: 0.35,
             tick: 0.25,
             amp: [3.0, 170.0, 0.3, 110.0],
