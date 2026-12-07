@@ -1139,6 +1139,15 @@ pub fn pin_label(state: &PatchState, pin: &Pin) -> String {
         };
         return crate::names::exposure_label(state, &auto);
     }
+    pin_label_raw(state, pin)
+}
+
+/// [`pin_label`] as it is saved: an automatic label stays `cutoff · #4`, so whatever stores it
+/// still recognises it as automatic when the rack changes.
+pub(crate) fn pin_label_raw(state: &PatchState, pin: &Pin) -> String {
+    if let Some(l) = state.label(pin.id, &format!("{PIN_PREFIX}{}", pin.key)) {
+        return l.to_string();
+    }
     match pin.key.as_str() {
         TRANSPORT => return "Transport".into(),
         BANKS => return "Banks".into(),

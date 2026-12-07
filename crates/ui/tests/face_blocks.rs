@@ -418,6 +418,38 @@ fn a_pin_from_an_automatic_label_stores_it_and_reads_by_rack_name() {
 }
 
 #[test]
+fn wrapping_a_pinned_automatic_control_stores_its_raw_label() {
+    let f = fixture();
+    let (outer, gate) = (f.outer, f.gate);
+    let mut e = f.editor;
+    let mut c = e.state().composites[&outer].clone();
+    let x = c.controls.get_mut(&gate).unwrap();
+    x.label = composites::binding_label(&x.target);
+    composites::set(&mut e, outer, c).unwrap();
+    let mut h = H::with(e);
+    h.pin(&format!("composite:{outer}:control:{gate}"));
+    let parent =
+        composites::encapsulate(&mut h.editor, BTreeSet::new(), [outer].into(), "Parent").unwrap();
+    let state = h.editor.state();
+    let target = PortRef::Param {
+        id: BASS,
+        param: "gate_len".into(),
+    };
+    let wrapped: Vec<_> = state.composites[&parent]
+        .controls
+        .values()
+        .filter(|x| x.target == target)
+        .collect();
+    assert_eq!(wrapped.len(), 1);
+    // Saved as the automatic label, so it stays automatic; shown by rack name.
+    assert_eq!(wrapped[0].label, "gate_len · #3");
+    assert_eq!(
+        kabl_ui::names::exposure_label(state, wrapped[0]),
+        "gate_len · Sequencer (1)"
+    );
+}
+
+#[test]
 fn pin_source_names_the_composite_path() {
     let f = fixture();
     let mut h = H::with(f.editor);

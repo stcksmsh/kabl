@@ -255,7 +255,7 @@ pub fn encapsulate(
                     id: pin.id,
                     param: pin.key.clone(),
                 }],
-                Some(crate::perform::pin_label(&p, &pin)),
+                Some(crate::perform::pin_label_raw(&p, &pin)),
                 true,
             )?;
         }
