@@ -1,4 +1,4 @@
-# State 2026-12-07 (23)
+# State 2026-12-07 (24)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -8,7 +8,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - 12-06/07: #337 cue-followups 8cfe89ee (minors: 760 px crop can't show chip clearance; cues_editor scrollbar finder hard-coded size.x-44; cancel leaves group with no active cue while earlier cue plays, as #331). #338 slice 10 docs+acceptance 7abb6b05 (minor: README image = Acid Line with cues+groups added in memory; replace with Gantry capture after #323). #339 lesson-names 7494d8c6 (clean). #340 ids-wording 0241e7af (clean; open minor: automation.rs:518-523 double lock). #341 cue-cancel-active 6403cd09 (minor: cue_active now also holds fallback keys usize::MAX-g; docs lib.rs:332 and cues.rs:58 say "keyed (module, group)": cleaner = separate cue_back map). #343 mapped-knob 595feb73 (clean; Mapping.default Option<f32>, no schema bump; nothing writes defaults yet: no mapping editor). #342 route-knob 3443dc64 (clean; also fixed Escape after delete-mid-drag restoring the deleted cable via DragGrab::live).
 
 ## In flight (builders die on clear: resume from pushed branch + worktree, never redispatch)
-- #323 Gantry (builder, opus): isolation round (master IMD / note clash / beating clips + measurements) to .claude/tmp/coord1207/gantry-isolate/. Brief .claude/tmp/coord1207/brief-gantry-isolate.md. Stab variants GANTRY_STAB=house|dub|brass|big at 6c229512.
+- #323 Gantry @2679ff98: isolation round done. Master chain (glue+drive+limiter) is the main cause: stab ridden -3.5 dB per bass note, IMD 264/307/348 Hz at -24 dB, crest 14.5->8.2, mix hits master +0.8 dBFS. Clash (fifth = maj7 over bass) in house/dub 11/65 notes; beating not confirmed. Clips .claude/tmp/coord1207/gantry-isolate/ sent to Kosta.
+- claude/master-audit (builder, opus): master_audit tool over all ~100 factory presets -> docs/presets/MASTER-AUDIT.md + "Master chain" rule in docs/presets/BRIEF.md. Brief .claude/tmp/coord1207/brief-master-audit.md. Then fix slices per generator family.
 - Pushing this state branch reopens record claude/state-1127d and eats a slot: `nonslop slice close claude/state-1127d closed` before `slice new`.
 - #323 Gantry @877f1090: B clips done (GANTRY_CLIP=ref|master|human|vary render-only switch; write refuses it). Clips sent to Kosta: .claude/tmp/coord1207/gantry12/{1-ref,2-master,3-human,4-vary}.mp3 + notes.txt. Coordinator check: all -16.0 LUFS, no click outliers. Ref has two onsets ~5 ms late after bar 91/97 lines (not in the others): possible "sloppy" source. Not verified/reviewed yet at 877f1090.
 - Round 2 (gantry11/): 13 sections; ending = End + Fade 2-4, 52 dB master fade over 16 bars, last 3-4 bars inaudible (risk: Kosta's "fade to nothing"; cheap fix: fade to ~-35 dB or reverb/delay tail); hats still 22-31 dB under mix (PIECE.md 32 dB floor fits data); sections 9-13 not on pads (bank A = 8); kick now on part-levels macro (factory_levels_hold_the_target must pass); click detector exempts drum onsets (weak). Stab unison 2 -> 1 fixed undertone; soft drive before limiter; I -10.2/-10.1 LUFS, LRA 5.4/5.2.
@@ -22,6 +23,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A; shared-target build.rs factory repack race; CodeMeta::validate name cap; presets_piece.rs (4075 lines)/lib.rs size. v1.1 idea: performance timeline.
 
 ## Waiting on owner
+- Gantry isolation clips by ear (0 as-is / 1 no-master / 2 no-clash / 3 no-beat / 4 all).
 - Mapping editor for 1.0? No UI creates mappings (CI5 #294 built model only). Proposed 3 slices: add target + per-target range; display range/unit/curve + "set default to current"; factory composite defaults (package version bump). Answer: "yes 1.0" / "1.1" / "yes, but".
 - Gantry B verdict: for clips 2 master / 3 human / 4 vary, better/worse/same vs 1 ref; plus what still sounds wrong. Then fold picked changes into the song (one slice), re-render full A.
 - Gantry round 2 by ear: .claude/tmp/coord1206/gantry11/a.mp3, b.mp3 (+ wav, notes-before-after.txt); also: ending OK? 13 sections with 9-13 off the pads OK?
@@ -29,6 +31,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-07 "the master chain is shit ... a master chain should be minimal" -> fix everywhere and remember: rule = master only catches peaks, no whole-mix drive, gentle/no glue, gain-stage before it; every preset passes master_audit before a listening round. (memory feedback_minimal_master_chain)
 - 12-07 stab variants: all 4 better than the old stab, none polished. In mix all have "the old mastering/level issues, this is recurrent". Still "dissonance/strange undertones/aftertones", maybe "reacting with the bassline". Next: isolation clips (master chain on/off, stab+bass note clashes, drift/unison off) before picking a variant.
 - 12-07 mapped face knob double-click (#343): option C. A mapped knob is the composite's macro; macros reset to their own default, so Mapping stores its own default (optional serde field, older files without it fall back to the first target's default mapped back). Format change approved by this choice.
 - 12-07 evening Gantry B clips: can't judge master/human/vary, all share the real problem: the stab itself is "too arcadey" and has been an issue the whole time; "the stab needs real work". Next Gantry step = stab sound variants (switch + clips), before mix/feel changes.
