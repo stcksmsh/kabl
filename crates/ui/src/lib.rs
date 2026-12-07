@@ -443,6 +443,8 @@ pub struct UiState {
     macro_seen_of: u64,
     /// Controls a macro being turned changes: their rings pulse in the rack.
     pub macro_pulse: Vec<(ModuleId, &'static str)>,
+    /// Routes whose amount a macro being turned changes: their face knobs pulse.
+    pub macro_pulse_routes: Vec<CableId>,
     /// Module to pan into view after the next layout (just expanded or revealed).
     reveal: Option<ModuleId>,
     canvas: Rect,
@@ -672,6 +674,7 @@ impl Default for UiState {
             macro_seen: HashMap::new(),
             macro_seen_of: 0,
             macro_pulse: Vec::new(),
+            macro_pulse_routes: Vec::new(),
             reveal: None,
             canvas: Rect::NOTHING,
             fitted: false,
@@ -1199,13 +1202,14 @@ impl UiState {
         now: f64,
         sel: egui::Color32,
     ) -> Option<egui::Color32> {
-        self.macro_pulse
-            .iter()
-            .any(|&(m, p)| m == id && p == param)
-            .then(|| {
-                sel.gamma_multiply(0.65 + 0.35 * (now * std::f64::consts::TAU * 1.5).sin() as f32)
-            })
+        let on = self.macro_pulse.iter().any(|&(m, p)| m == id && p == param);
+        pulse_ink(on, now, sel)
     }
+}
+
+/// The flash ring's breathing colour while `on`.
+fn pulse_ink(on: bool, now: f64, sel: egui::Color32) -> Option<egui::Color32> {
+    on.then(|| sel.gamma_multiply(0.65 + 0.35 * (now * std::f64::consts::TAU * 1.5).sin() as f32))
 }
 
 /// Draws the rack editor for one frame and applies user edits to `editor` directly. Call once
@@ -1338,6 +1342,11 @@ pub fn show_with(
     // stays captured (and inert) until the button is released. Otherwise Escape leaves choose
     // mode without changing the face.
     let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    // A knob whose module or route was deleted mid-drag lets go: its Escape would otherwise
+    // cancel the deletion.
+    if ui_state.drag.is_some_and(|g| !g.live(editor.state())) {
+        ui_state.drag = None;
+    }
     if let Some(g) = ui_state.drag.as_mut() {
         if !g.cancelled && esc {
             if g.committed {
@@ -6482,6 +6491,10 @@ fn draw_authored_face(
                     r,
                     look,
                 );
+                let now = ui.input(|i| i.time);
+                if let Some(col) = pulse_ink(view.macro_pulse_routes.contains(cable), now, th.sel) {
+                    painter.circle_stroke(xf.p(cen), (r + 20.0) * z, Stroke::new(3.0 * z, col));
+                }
                 view.record(format!("composite:{id}:control:{key}"), screen);
                 face_label(
                     &painter,
