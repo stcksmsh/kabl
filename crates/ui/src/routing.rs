@@ -553,6 +553,18 @@ impl DragGrab {
         matches!(self.on, Held::Param(i, p) if i == id && p.name == param)
     }
 
+    /// Whether everything this grab writes still exists: its module, or the route it edits.
+    pub(crate) fn live(&self, state: &PatchState) -> bool {
+        let held = match self.on {
+            Held::Param(id, _) => state.modules.contains_key(&id),
+            Held::Route(c) => state.cables.contains_key(&c),
+        };
+        held && match self.kind {
+            Grab::Ring(c) | Grab::Lane(c) => state.cables.contains_key(&c),
+            Grab::Body | Grab::RingNone => true,
+        }
+    }
+
     pub(crate) fn is_route(&self, cable: CableId) -> bool {
         matches!(self.on, Held::Route(c) if c == cable)
     }

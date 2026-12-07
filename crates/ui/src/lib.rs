@@ -1342,6 +1342,11 @@ pub fn show_with(
     // stays captured (and inert) until the button is released. Otherwise Escape leaves choose
     // mode without changing the face.
     let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));
+    // A knob whose module or route was deleted mid-drag lets go: its Escape would otherwise
+    // cancel the deletion.
+    if ui_state.drag.is_some_and(|g| !g.live(editor.state())) {
+        ui_state.drag = None;
+    }
     if let Some(g) = ui_state.drag.as_mut() {
         if !g.cancelled && esc {
             if g.committed {

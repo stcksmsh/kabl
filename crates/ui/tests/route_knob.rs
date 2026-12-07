@@ -156,6 +156,17 @@ impl H {
         at + egui::vec2(0.0, dy)
     }
 
+    fn escape(&mut self) {
+        self.events.push(Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        });
+        self.frames(1);
+    }
+
     /// Whether the last frame drew a ring around the knob, outside its own body.
     fn ring(&self) -> bool {
         let k = self.knob();
@@ -177,14 +188,7 @@ fn escape_mid_drag_restores_the_start_value_with_no_undo_step() {
         "the drag moved it: {}",
         h.amount()
     );
-    h.events.push(Event::Key {
-        key: Key::Escape,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::NONE,
-    });
-    h.frames(1);
+    h.escape();
     // Still held after Escape: further motion changes nothing.
     h.move_to(end + egui::vec2(0.0, 30.0));
     h.button(end + egui::vec2(0.0, 30.0), false);
@@ -239,10 +243,15 @@ fn a_knob_whose_route_is_deleted_mid_drag_ends_the_drag() {
     let mut h = H::new();
     let end = h.press_and_drag(30.0);
     h.editor.disconnect(h.route);
+    let (state, steps) = (h.editor.state().clone(), h.steps());
     h.move_to(end + egui::vec2(0.0, 20.0));
+    // Still pressed. A drag still held would take this Escape as its own and cancel the last
+    // edit, the deletion; an ended one leaves it alone.
+    h.escape();
     h.button(end + egui::vec2(0.0, 20.0), false);
     h.frames(2);
-    assert!(!h.editor.state().cables.contains_key(&h.route));
+    assert_eq!(h.editor.state(), &state);
+    assert_eq!(h.steps(), steps);
 }
 
 #[test]
