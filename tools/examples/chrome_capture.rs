@@ -844,7 +844,11 @@ impl App {
         if j.scene == "names-why-no-sound" {
             self.editor = kabl_ui::lessons::patches::filter_movement();
             let s = self.editor.state();
-            let out = s.modules.iter().find(|(_, m)| m.kind == "out").map(|(&id, _)| id);
+            let out = s
+                .modules
+                .iter()
+                .find(|(_, m)| m.kind == "out")
+                .map(|(&id, _)| id);
             let cable = s
                 .cables
                 .iter()
@@ -860,9 +864,12 @@ impl App {
         // them in rack order. The window opens once the first frames are past.
         if j.scene == "names-encapsulate" {
             self.editor = PatchEditor::new();
-            self.editor.add_module("osc.va", kabl_core::Vec2 { x: 600.0, y: 0.0 });
-            self.editor.add_module("osc.va", kabl_core::Vec2 { x: 0.0, y: 0.0 });
-            self.editor.add_module("vca", kabl_core::Vec2 { x: 0.0, y: 400.0 });
+            self.editor
+                .add_module("osc.va", kabl_core::Vec2 { x: 600.0, y: 0.0 });
+            self.editor
+                .add_module("osc.va", kabl_core::Vec2 { x: 0.0, y: 0.0 });
+            self.editor
+                .add_module("vca", kabl_core::Vec2 { x: 0.0, y: 400.0 });
         }
         // The mockup's playhead sits on step 5 (index 4) of every sequencer.
         let seqs: Vec<_> = self
@@ -1650,9 +1657,10 @@ impl App {
             .iter()
             .find(|(_, m)| m.kind == "filter.svf")
             .map(|(&id, _)| id);
-        if j.scene == "inspect" {
+        if j.scene == "inspect" || j.scene == "names-why-no-sound" {
             ui.selected_module = None;
         }
+        ui.inspect.why = j.scene == "names-why-no-sound";
         if j.scene == "seq-pattern-editor" {
             // The mockup's state: editing A, B playing, step 5 under the playhead.
             let seq = self
@@ -2644,6 +2652,7 @@ impl eframe::App for App {
             || self.jobs[self.i].scene.starts_with("design-page")
             || self.jobs[self.i].scene.starts_with("settings")
             || self.jobs[self.i].scene.starts_with("learn-")
+            || self.jobs[self.i].scene == "names-encapsulate"
             || (self.jobs[self.i].scene == "cues-editor"
                 && std::env::var("KABL_CAPTURE_GROUPS").is_ok_and(|m| m == "conflict"))
         {
