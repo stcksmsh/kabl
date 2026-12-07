@@ -1115,12 +1115,14 @@ pub(crate) fn mapped_writes(
 }
 
 /// Moves mapped control `e` to display value `shown`: every target in one undo step, which
-/// `first` starts and later frames of the same gesture join.
-pub fn move_mapped(editor: &mut PatchEditor, e: &Exposure, shown: f32, first: bool) {
+/// `first` starts and later frames of the same gesture join. False when it wrote nothing.
+pub fn move_mapped(editor: &mut PatchEditor, e: &Exposure, shown: f32, first: bool) -> bool {
     let writes = mapped_writes(editor.state(), e, shown);
+    let wrote = !writes.is_empty();
     for (k, (target, _, v)) in writes.into_iter().enumerate() {
         editor.set_param_group(target, v, !first || k > 0);
     }
+    wrote
 }
 
 /// The label a pin shows: the user's, else the control's own name.

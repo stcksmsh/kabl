@@ -451,7 +451,7 @@ pub(crate) fn face_route_knob(
 }
 /// A composite face knob (`Some(center, r)`) or slider (`rect`, `None`) on mapped control
 /// `e`: it reads and writes through the mapping, so a drag moves every target, one undo step
-/// per gesture, and the readout is the mapped value with its unit. A stored value outside the
+/// per gesture (the knob drags as a module knob does), and the readout is the mapped value with its unit. A stored value outside the
 /// mapping draws pinned at the end and is only written once the control moves.
 pub(crate) fn face_mapped(
     editor: &mut PatchEditor,
@@ -489,30 +489,24 @@ pub(crate) fn face_mapped(
         egui::Id::new(("kabl-mapped", format!("{:?}", e.target))),
         egui::Sense::click_and_drag(),
     );
-    let to = match knob {
-        // 150 points of travel sweep the whole range, as on a module knob.
-        Some(_) if resp.dragged() => {
-            let fine = if ui.input(|i| i.modifiers.shift) {
-                0.1
-            } else {
-                1.0
-            };
-            let step = -resp.drag_delta().y / 150.0 * fine;
-            (step != 0.0).then(|| t.clamp(0.0, 1.0) + step)
+    if knob.is_some() {
+        // The knob drags as a module knob's body does (`routing::drag`).
+        if resp.drag_started() {
+            if let Some(held) = Held::mapped(editor.state(), e) {
+                ui_state.drag = Some(DragGrab::new(ui, held, Grab::Body, t.clamp(0.0, 1.0)));
+            }
         }
-        Some(_) => None,
-        None if resp.dragged() || resp.clicked() => resp.interact_pointer_pos().map(|p| {
-            if vertical {
+        crate::routing::drag(editor, ui_state, ui, &resp, |g| g.is_mapped(&e.target));
+    } else if resp.dragged() || resp.clicked() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let to = if vertical {
                 (track.bottom() - p.y) / track.height()
             } else {
                 (p.x - track.left()) / track.width()
-            }
-        }),
-        None => None,
-    };
-    if let Some(to) = to {
-        let first = first_of_gesture(ui, &resp);
-        crate::perform::move_mapped(editor, e, m.display.at(to.clamp(0.0, 1.0)), first);
+            };
+            let first = first_of_gesture(ui, &resp);
+            crate::perform::move_mapped(editor, e, m.display.at(to.clamp(0.0, 1.0)), first);
+        }
     }
     let (shown, t) = crate::perform::mapped_shown(editor.state(), e).unwrap_or((shown, t));
     let t = t.clamp(0.0, 1.0);
