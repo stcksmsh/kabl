@@ -184,9 +184,9 @@ offline 48 kHz renders of both variants, bar by bar (round 2, December 2026; "be
 - **No shrill pad.** Outside the risers the mix's 2.5-6 kHz band stays at least 18 dB under the
   whole mix; the Climb ladder tops out at 7 kHz rather than 12 kHz.
 
-How to measure. `GANTRY_MUTE=stab|bass|pad|hat|clap|drums` (comma-separated for several) builds the
-clips without those parts, so the mix minus that render is the part as it sounds in the mix. Only
-`clips` reads it: `write` refuses to run with it set, so it can never reach the patches.
+How to measure. `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-separated for
+several) builds the clips without those parts, so the mix minus that render is the part as it
+sounds in the mix. Only `clips` reads it: `write` refuses to run with it set, so it can never reach the patches.
 
 Diagnostic clips. `GANTRY_CLIP=ref|master|human|vary` builds the clips with one change against the
 song as written (`ref`, the default), for judging by ear which one moves it the right way. Like the
@@ -202,10 +202,34 @@ written, so the noise and chance streams match `ref`.
   under the Drive stab, so from the 2:41 drop the stab and the hats change every four bars. The
   intro and verse that play those banks change with them.
 
+Stab voices. The stab as written (a 30 % pulse through a resonant filter, gated hard, no space of
+its own) reads as arcadey. `GANTRY_STAB=ref|house|dub|brass|big` swaps its voice and keeps
+everything else: the same sequencer, notes, rhythm, accents, Acid and Vary moves. Like the clips
+above, only `clips` reads it and `write` refuses to run with it set; the pulse stays in the rack
+unheard, so the ids of every other module are as written. Every variant is saws through a ladder
+with its own envelope (opened further on accents, its decay and resonance on Acid), shaped attack
+and release, each oscillator drifting slowly by about 9 cents at its own rate, and a send into a
+space of its own that joins the final mix after the duck. The send follows the Stab part level.
+
+- `house`: root, fifth and octave, five detuned saws each, a fast filter snap, a small room.
+- `dub`: root, fourth and fifth, dark and softly attacked, into a dotted-eighth ping-pong echo and
+  a long, dark room.
+- `brass`: one note on five detuned saws over a sine sub, a filter that swells in over 12 ms,
+  gentle drive and a little room.
+- `big`: a wide seven-voice stack and its octave, a sub, a band-passed noise tick on each note,
+  compressed, then a chorus and a short room.
+
+`GANTRY_MUTE` also takes `riser` and `keys`; `GANTRY_MUTE=bass,pad,drums,riser,keys` leaves the
+stab alone (the kick still drives the duck). In the drop from bar 84, alone, `ref` measures
+-12.2 LUFS and its strongest harmonic stands 25 dB over its neighbours (4.8 kHz); the variants
+measure -10.8 (house), -9.4 (dub), -11.4 (brass) and -11.3 (big) LUFS, none with a harmonic over
+13.5 dB above 2 kHz or 15 dB above 1 kHz, and no click in the stab.
+
 ```
 GANTRY_VARIANT=b presets_piece write <dir> gantry
 GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece clips <dir> <wav dir> gantry
 GANTRY_CLIP=human presets_piece clips <dir> <wav dir> gantry
+GANTRY_STAB=dub GANTRY_MUTE=bass,pad,drums,riser,keys presets_piece clips <dir> <wav dir> gantry
 ffmpeg -v verbose -nostats -i gantry.wav -af ebur128=framelog=verbose:peak=true -f null -
 ```
 
