@@ -8,7 +8,7 @@
 //! telemetry, and the drawer says so.
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Vec2 as EguiVec2};
-use kabl_core::{CableId, ModuleId, ParamTarget, PatchState, PortRef};
+use kabl_core::{CableId, CompositeId, ModuleId, ParamTarget, PatchState, PortRef};
 use kabl_engine::compile::DEFAULT_ROUTE_AMOUNT;
 use kabl_modules::builtins::{seq, SEQ_INFO};
 use kabl_modules::{registry, ParamInfo, PortDirection, Taper};
@@ -489,12 +489,25 @@ fn keyboard_nav(ctx: &egui::Context, pressed_key: bool) -> bool {
     on
 }
 
-/// The knob a drag is held on: a module parameter's (body, ring or lane dot), or a composite
-/// face knob on a route's amount.
+/// The knob a drag is held on: a module parameter's (body, ring or lane dot), a composite
+/// face knob on a route's amount, or one on a mapped control.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Held {
     Param(ModuleId, &'static ParamInfo),
     Route(CableId),
+    /// A mapped composite control, by its composite and control key. The grab's value is the
+    /// mapped position, 0..1.
+    Mapped(CompositeId, u64),
+}
+
+/// Mapped control `key` of composite `id`, if it still exists and is mapped.
+pub(crate) fn mapped_exposure(
+    state: &PatchState,
+    id: CompositeId,
+    key: u64,
+) -> Option<&kabl_core::Exposure> {
+    let e = state.composites.get(&id)?.controls.get(&key)?;
+    e.mapping.is_some().then_some(e)
 }
 
 /// One drag on a knob body, ring or lane dot. The value follows each frame's vertical pointer
@@ -541,9 +554,15 @@ impl DragGrab {
         } else {
             1.0
         };
+        let before = self.value;
         self.value =
             (self.value - (y - self.last_y) / DRAG_PIXELS_FOR_FULL_SWEEP * scale).clamp(lo, hi);
         self.last_y = y;
+        // Nothing moved: nothing to write. A mapped control's stored value outside its
+        // mapping stays as it is until the control really moves.
+        if self.value == before {
+            return None;
+        }
         let first = !self.committed;
         self.committed = true;
         Some((self.value, first))
@@ -553,11 +572,13 @@ impl DragGrab {
         matches!(self.on, Held::Param(i, p) if i == id && p.name == param)
     }
 
-    /// Whether everything this grab writes still exists: its module, or the route it edits.
+    /// Whether everything this grab writes still exists: its module, the route it edits, or
+    /// its mapped control.
     pub(crate) fn live(&self, state: &PatchState) -> bool {
         let held = match self.on {
             Held::Param(id, _) => state.modules.contains_key(&id),
             Held::Route(c) => state.cables.contains_key(&c),
+            Held::Mapped(id, key) => mapped_exposure(state, id, key).is_some(),
         };
         held && match self.kind {
             Grab::Ring(c) | Grab::Lane(c) => state.cables.contains_key(&c),
@@ -567,6 +588,10 @@ impl DragGrab {
 
     pub(crate) fn is_route(&self, cable: CableId) -> bool {
         matches!(self.on, Held::Route(c) if c == cable)
+    }
+
+    pub(crate) fn is_mapped(&self, id: CompositeId, key: u64) -> bool {
+        matches!(self.on, Held::Mapped(i, k) if i == id && k == key)
     }
 }
 
@@ -608,6 +633,21 @@ pub(crate) fn drag(
                     if let Some((n, first)) = g.step(ui, resp, 0.0, 1.0) {
                         let amount = crate::panels::ROUTE_AMOUNT.from_norm(n);
                         editor.set_route_amount(cable, amount, first);
+                    }
+                }
+                // A mapped control: the whole knob travel is the mapping's range, and every
+                // target moves through its own scale.
+                (Grab::Body, Held::Mapped(id, key)) => {
+                    let e = mapped_exposure(editor.state(), id, key).cloned();
+                    if let Some((e, m)) = e.as_ref().and_then(|e| Some((e, e.mapping.as_ref()?))) {
+                        if let Some((t, first)) = g.step(ui, resp, 0.0, 1.0) {
+                            let wrote =
+                                crate::perform::move_mapped(editor, e, m.display.at(t), first);
+                            // No undo entry yet: Escape must not discard someone else's.
+                            if first && !wrote {
+                                g.committed = false;
+                            }
+                        }
                     }
                 }
                 (Grab::RingNone, _) => {}

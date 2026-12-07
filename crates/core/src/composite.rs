@@ -83,6 +83,10 @@ pub struct Mapping {
     pub unit: String,
     /// One per target, `target` then `also`: the values it takes across `display`.
     pub scales: Vec<Scale>,
+    /// The position (0..1 along `display`) a reset returns the control to, as the composite
+    /// was designed. Without one, a reset maps the first target's own default back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default: Option<f32>,
 }
 
 impl Exposure {
@@ -519,6 +523,13 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
                 return Err(format!(
                     "Composite {id}: control {key} mapping needs finite ranges with distinct ends \
                      (exponential: one sign) and one scale per target"
+                ));
+            }
+            // A default outside 0..1 is clamped where it is used; one that is not a number
+            // cannot be.
+            if m.default.is_some_and(|d| !d.is_finite()) {
+                return Err(format!(
+                    "Composite {id}: control {key} mapping default must be a finite position"
                 ));
             }
             if m.unit.chars().count() > MAX_UNIT {

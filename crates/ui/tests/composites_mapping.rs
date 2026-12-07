@@ -44,6 +44,7 @@ fn fixture() -> (PatchEditor, CompositeId) {
                 param: "decay_ms".into(),
             }],
             mapping: Some(Mapping {
+                default: None,
                 display: lin(0.0, 10.0),
                 unit: String::new(),
                 scales: vec![lin(200.0, 2000.0), lin(100.0, 1000.0)],

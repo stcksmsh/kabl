@@ -50,6 +50,7 @@ impl H {
         let key = *c.controls.keys().next().unwrap();
         if mapped {
             c.controls.get_mut(&key).unwrap().mapping = Some(Mapping {
+                default: None,
                 display: Scale {
                     lo: 0.0,
                     hi: 100.0,

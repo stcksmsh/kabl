@@ -54,6 +54,7 @@ fn both(label: &str, targets: [PortRef; 2]) -> Exposure {
     let mut x = expose(label, first);
     x.also = vec![second];
     x.mapping = Some(Mapping {
+        default: None,
         display: unit,
         unit: String::new(),
         scales: vec![unit; 2],

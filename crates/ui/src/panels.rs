@@ -450,19 +450,24 @@ pub(crate) fn face_route_knob(
     }
 }
 /// A composite face knob (`Some(center, r)`) or slider (`rect`, `None`) on mapped control
-/// `e`: it reads and writes through the mapping, so a drag moves every target, one undo step
-/// per gesture, and the readout is the mapped value with its unit. A stored value outside the
+/// `key` of composite `id`: it reads and writes through the mapping, so a drag moves every target, one undo step
+/// per gesture (the knob drags as a module knob does, and a double-click resets it to
+/// `perform::mapped_default`), and the readout is the mapped value with its unit. A stored value outside the
 /// mapping draws pinned at the end and is only written once the control moves.
 pub(crate) fn face_mapped(
     editor: &mut PatchEditor,
     ui_state: &mut UiState,
     ui: &mut egui::Ui,
     painter: &egui::Painter,
-    e: &kabl_core::Exposure,
+    (id, key): (kabl_core::CompositeId, u64),
     (rect, knob): (egui::Rect, Option<(egui::Pos2, f32)>),
     look: crate::routing::Look,
 ) {
     let vertical = ui_state.vertical_sliders;
+    let Some(e) = crate::routing::mapped_exposure(editor.state(), id, key).cloned() else {
+        return;
+    };
+    let e = &e;
     let (Some(m), Some((shown, t))) = (&e.mapping, crate::perform::mapped_shown(editor.state(), e))
     else {
         return;
@@ -486,33 +491,37 @@ pub(crate) fn face_mapped(
     };
     let resp = ui.interact(
         rect,
-        egui::Id::new(("kabl-mapped", format!("{:?}", e.target))),
+        egui::Id::new(("kabl-mapped", id, key)),
         egui::Sense::click_and_drag(),
     );
-    let to = match knob {
-        // 150 points of travel sweep the whole range, as on a module knob.
-        Some(_) if resp.dragged() => {
-            let fine = if ui.input(|i| i.modifiers.shift) {
-                0.1
-            } else {
-                1.0
-            };
-            let step = -resp.drag_delta().y / 150.0 * fine;
-            (step != 0.0).then(|| t.clamp(0.0, 1.0) + step)
+    if knob.is_some() {
+        // Double-click: back to the default, its own undo step even right after a drag. It
+        // writes when any target is off its default, not only the first.
+        if resp.double_clicked() {
+            if let Some(d) = crate::perform::mapped_default(editor.state(), e) {
+                let shown = m.display.at(d);
+                let writes = crate::perform::mapped_writes(editor.state(), e, shown);
+                if writes.iter().any(|(_, now, v)| now != v) {
+                    crate::perform::move_mapped(editor, e, shown, true);
+                }
+            }
         }
-        Some(_) => None,
-        None if resp.dragged() || resp.clicked() => resp.interact_pointer_pos().map(|p| {
-            if vertical {
+        // The knob drags as a module knob's body does (`routing::drag`).
+        if resp.drag_started() {
+            let held = Held::Mapped(id, key);
+            ui_state.drag = Some(DragGrab::new(ui, held, Grab::Body, t.clamp(0.0, 1.0)));
+        }
+        crate::routing::drag(editor, ui_state, ui, &resp, |g| g.is_mapped(id, key));
+    } else if resp.dragged() || resp.clicked() {
+        if let Some(p) = resp.interact_pointer_pos() {
+            let to = if vertical {
                 (track.bottom() - p.y) / track.height()
             } else {
                 (p.x - track.left()) / track.width()
-            }
-        }),
-        None => None,
-    };
-    if let Some(to) = to {
-        let first = first_of_gesture(ui, &resp);
-        crate::perform::move_mapped(editor, e, m.display.at(to.clamp(0.0, 1.0)), first);
+            };
+            let first = first_of_gesture(ui, &resp);
+            crate::perform::move_mapped(editor, e, m.display.at(to.clamp(0.0, 1.0)), first);
+        }
     }
     let (shown, t) = crate::perform::mapped_shown(editor.state(), e).unwrap_or((shown, t));
     let t = t.clamp(0.0, 1.0);
@@ -563,7 +572,7 @@ pub(crate) fn face_mapped(
     };
     let hover = crate::kit::smooth_to(
         ui.ctx(),
-        egui::Id::new(("kabl-mapped-hover", format!("{:?}", e.target))),
+        egui::Id::new(("kabl-mapped-hover", id, key)),
         if hot { 1.0 } else { 0.0 },
         st.motion.hover,
     );
