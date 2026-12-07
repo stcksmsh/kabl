@@ -1216,6 +1216,24 @@ fn gantry_clip() -> &'static str {
     }
 }
 
+/// The stab voice `GANTRY_STAB` names, for choosing a new stab sound by ear against `ref` (the
+/// default, the song as written): `house`, `dub`, `brass` or `big` (see `stab_of`). Only `clips`
+/// honours it: `write` refuses to run with it set.
+fn gantry_stab() -> &'static str {
+    match std::env::var("GANTRY_STAB") {
+        Err(std::env::VarError::NotPresent) => "ref",
+        Err(e) => panic!("GANTRY_STAB: {e}"),
+        Ok(c) => match c.as_str() {
+            "ref" => "ref",
+            "house" => "house",
+            "dub" => "dub",
+            "brass" => "brass",
+            "big" => "big",
+            _ => panic!("GANTRY_STAB {c}: ref, house, dub, brass or big"),
+        },
+    }
+}
+
 // Notes are semitones over C (9 = A); the rumble sits two octaves down, the pads one.
 // Harmony: the pads' bank A is the original A A F G. Each variant gives the break and the peak
 // chords of their own and the rumble follows the roots.
@@ -1889,12 +1907,16 @@ fn gantry() -> (Rack, Vec<CueDef>) {
     let per_bar = divided(&mut r, h.clock, 16.0);
     r.wire(per_bar.0, per_bar.1, shift, "clock");
     r.wire(per_bar.2, per_bar.3, shift, "reset");
+    let mut moved = None;
     for (src, to) in [(turn, None), (shift, acid.tone)] {
         let vca = r.add("vca", &[("gain", 0.0)]);
         r.wire(src, "out", vca, "in");
         r.wire(parts, "m5", vca, "cv");
         match to {
-            Some(svf) => r.wire(vca, "out", svf, "cutoff_cv"),
+            Some(svf) => {
+                r.wire(vca, "out", svf, "cutoff_cv");
+                moved = Some(vca);
+            }
             None => r.route(vca, "out", acid.seq, "direction", 0.5),
         }
     }
@@ -2024,10 +2046,18 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         }
         _ => {}
     }
-    // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums` (comma-separated for several) takes those
-    // parts out, for stems: the mix minus the muted render is the part as it sounds in the mix
-    // (the loudness sheet in PIECE.md). `drums` keeps the kick on the duck, so the music moves
-    // as in the mix. Only `clips` honours it: `write` refuses to run with it set.
+    // A stab voice from `GANTRY_STAB` replaces the pulse on the stab's place in the mix; the
+    // pulse's modules stay in the rack unheard, so every other module keeps its id.
+    let stab = match gantry_stab() {
+        "ref" => h.lines[1].tone.unwrap(),
+        name => stab_voice(&mut r, &h, parts, moved.unwrap(), &stab_of(name)),
+    };
+    // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-separated for several) takes
+    // those parts out, for stems: the mix minus the muted render is the part as it sounds in the
+    // mix (the loudness sheet in PIECE.md), and muting all but one part leaves that part alone
+    // (`keys` is the played voice, which plays the phrase's chords). `drums` keeps the kick on
+    // the duck, so the music moves as in the mix. Only `clips` honours it: `write` refuses to
+    // run with it set.
     let of_kind = |r: &Rack, kind: &str| {
         let st = r.e.state();
         *st.modules.iter().find(|(_, m)| m.kind == kind).unwrap().0
@@ -2037,7 +2067,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         .split_terminator(',')
     {
         match m {
-            "stab" => r.e.remove_module(h.lines[1].tone.unwrap()),
+            "stab" => r.e.remove_module(stab),
             "bass" => r.e.remove_module(h.lines[0].tone.unwrap()),
             "pad" => {
                 r.e.remove_module(h.lines[2].gain);
@@ -2046,10 +2076,322 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             "hat" => r.e.remove_module(of_kind(&r, "drum.hat")),
             "clap" => r.e.remove_module(of_kind(&r, "drum.clap")),
             "drums" => r.e.remove_module(kit.out),
-            _ => panic!("GANTRY_MUTE {m}: stab, bass, pad, hat, clap or drums"),
+            "riser" => r.e.remove_module(h.riser.unwrap()),
+            "keys" => r.e.remove_module(h.play_gain),
+            _ => panic!("GANTRY_MUTE {m}: stab, bass, pad, hat, clap, drums, riser or keys"),
         }
     }
     (r, script)
+}
+
+/// A stab voice on the stab line's sequencer, in place of the bare pulse: saws through a ladder
+/// low-pass with its own envelope, a shaped amplitude envelope and a space of its own.
+struct StabVoice {
+    /// Semitones over each note of the line and the level of the saw there. Fourths, fifths
+    /// and octaves only: every note of the line takes them inside A minor.
+    notes: &'static [(f32, f32)],
+    unison: f32,
+    detune: f32,
+    /// A sine an octave under the line (level; 0 for none).
+    sub: f32,
+    /// A high-passed noise tick on each note's start (level; 0 for none).
+    tick: f32,
+    amp: [f32; 4],
+    filter_env: [f32; 4],
+    /// Ladder cutoff (Hz) and resonance with Acid at 0, the ladder's drive (dB), and how many
+    /// octaves the filter envelope opens it on an accent (a plain step opens it 70 % of that).
+    cutoff: f32,
+    res: f32,
+    lad_drive: f32,
+    octaves: f32,
+    /// The filter envelope's decay (ms) and the resonance with Acid at 1.
+    acid: [f32; 2],
+    /// A soft drive (dB in; 0 for none) and a compressor on the voice.
+    drive: f32,
+    comp: bool,
+    db: f32,
+    /// Send level into the voice's own space, at the Stab part's full level.
+    send: f32,
+    /// A tempo-synced echo before the room: sync (1/16, 1/8, dotted 1/8, 1/4), feedback, tone.
+    echo: Option<[f32; 3]>,
+    /// A chorus at full wet before the room: the copies spread left and right.
+    chorus: bool,
+    /// The room: decay (s), damping (Hz), wet mix (%).
+    room: [f32; 3],
+}
+
+fn stab_of(name: &str) -> StabVoice {
+    match name {
+        // A house chord stab: root, fifth and octave on detuned saws, a ladder snapped open by
+        // a fast filter envelope, a short decay and a small room.
+        "house" => StabVoice {
+            notes: &[(0.0, 1.0), (7.0, 0.7), (12.0, 0.5)],
+            unison: 3.0,
+            detune: 14.0,
+            sub: 0.0,
+            tick: 0.0,
+            amp: [2.0, 160.0, 0.3, 110.0],
+            filter_env: [0.5, 110.0, 0.0, 90.0],
+            cutoff: 450.0,
+            res: 0.2,
+            lad_drive: 3.0,
+            octaves: 3.5,
+            acid: [240.0, 0.45],
+            drive: 0.0,
+            comp: false,
+            db: 0.0,
+            send: 0.3,
+            echo: None,
+            chorus: false,
+            room: [0.8, 6000.0, 100.0],
+        },
+        // A dub-techno chord: root, fourth and fifth, dark and softly attacked, its tail in a
+        // dotted-eighth echo and a long, dark room.
+        "dub" => StabVoice {
+            notes: &[(0.0, 1.0), (5.0, 0.6), (7.0, 0.7)],
+            unison: 3.0,
+            detune: 8.0,
+            sub: 0.0,
+            tick: 0.0,
+            amp: [6.0, 260.0, 0.3, 220.0],
+            filter_env: [4.0, 260.0, 0.0, 200.0],
+            cutoff: 380.0,
+            res: 0.35,
+            lad_drive: 2.0,
+            octaves: 2.0,
+            acid: [420.0, 0.55],
+            drive: 0.0,
+            comp: false,
+            db: 0.0,
+            send: 0.6,
+            echo: Some([3.0, 55.0, 1800.0]),
+            chorus: false,
+            room: [3.0, 2500.0, 45.0],
+        },
+        // A warm analog brass stab: one saw over a sine sub, a 5 ms attack, a filter envelope
+        // that swells in over 12 ms, gentle drive and a little room.
+        "brass" => StabVoice {
+            notes: &[(0.0, 1.0)],
+            unison: 1.0,
+            detune: 0.0,
+            sub: 0.5,
+            tick: 0.0,
+            amp: [5.0, 220.0, 0.45, 120.0],
+            filter_env: [12.0, 220.0, 0.2, 120.0],
+            cutoff: 500.0,
+            res: 0.15,
+            lad_drive: 6.0,
+            octaves: 2.5,
+            acid: [360.0, 0.4],
+            drive: 6.0,
+            comp: false,
+            db: 0.0,
+            send: 0.2,
+            echo: None,
+            chorus: false,
+            room: [1.0, 5000.0, 100.0],
+        },
+        // A bigger, modern stab: a wide saw stack and its octave, a sub, a noise tick on each
+        // note's start, compressed, widened by a chorus and a short room either side.
+        "big" => StabVoice {
+            notes: &[(0.0, 1.0), (12.0, 0.45)],
+            unison: 5.0,
+            detune: 22.0,
+            sub: 0.35,
+            tick: 0.25,
+            amp: [1.5, 170.0, 0.3, 110.0],
+            filter_env: [0.5, 130.0, 0.0, 90.0],
+            cutoff: 700.0,
+            res: 0.2,
+            lad_drive: 6.0,
+            octaves: 3.0,
+            acid: [260.0, 0.4],
+            drive: 0.0,
+            comp: true,
+            db: 0.0,
+            send: 0.5,
+            echo: None,
+            chorus: true,
+            room: [1.2, 7000.0, 30.0],
+        },
+        _ => unreachable!("{name}"),
+    }
+}
+
+/// Builds `v` on the stab line's sequencer and puts it in the pulse's place in the mix (Stab
+/// part level, trim, glue and duck as before); its space joins the final mix beside the drums,
+/// on the Stab part level too. Acid lengthens the filter envelope and raises the resonance,
+/// Vary moves the cutoff as it moved the pulse's. Returns the voice's last module.
+fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoice) -> ModuleId {
+    let seq = h.lines[1].seq;
+    r.next_row();
+    let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
+    for &(st, level) in v.notes {
+        let osc = r.add(
+            "osc.va",
+            &[
+                ("base_hz", 130.81 * 2f32.powf(st / 12.0)),
+                ("waveform", 2.0),
+                ("unison", v.unison),
+                ("detune", v.detune),
+            ],
+        );
+        r.wire(seq, "pitch", osc, "pitch");
+        srcs.push((osc, level));
+    }
+    if v.sub > 0.0 {
+        let sub = r.add("osc.va", &[("base_hz", 65.41), ("waveform", 0.0)]);
+        r.wire(seq, "pitch", sub, "pitch");
+        srcs.push((sub, v.sub));
+    }
+    if v.tick > 0.0 {
+        let noise = r.add("noise", &[]);
+        let hp = r.add("filter.svf", &[("cutoff_hz", 3000.0), ("resonance", 0.2)]);
+        let env = r.add("env.adsr", &adsr(0.3, 25.0, 0.0, 20.0));
+        let vca = r.add("vca", &[("gain", 0.0)]);
+        r.wire(noise, "out", hp, "in");
+        r.wire(hp, "hp", vca, "in");
+        r.wire(seq, "gate", env, "gate");
+        r.wire(env, "out", vca, "cv");
+        srcs.push((vca, v.tick));
+    }
+    assert!(srcs.len() <= 4, "a stab voice mixes four sources at most");
+    let mix = r.add("mixer", &[]);
+    for (i, &(src, level)) in srcs.iter().enumerate() {
+        r.wire(src, "out", mix, &format!("in{}", i + 1));
+        r.e.set_param(mix, &format!("level{}", i + 1), level);
+    }
+    for i in srcs.len() + 1..=4 {
+        r.e.set_param(mix, &format!("level{i}"), 0.0);
+    }
+    // The filter: its envelope, deeper on accents (the sequencer's velocity, slewed so a step
+    // change under a held note does not step the cutoff), plus Vary's moves; half key tracking.
+    let lad = r.add(
+        "filter.ladder",
+        &[
+            ("cutoff_hz", v.cutoff),
+            ("resonance", v.res),
+            ("drive_db", v.lad_drive),
+        ],
+    );
+    r.wire(mix, "out", lad, "in");
+    r.route(seq, "pitch", lad, "cutoff_hz", 0.25);
+    let [a, d, s, rel] = v.filter_env;
+    let fenv = r.add("env.adsr", &adsr(a, d, s, rel));
+    r.wire(seq, "gate", fenv, "gate");
+    let slew = r.add("slew", &[("rise_ms", 3.0), ("fall_ms", 3.0)]);
+    r.wire(seq, "velocity", slew, "in");
+    let accent = r.add("vca", &[("gain", 0.0)]);
+    r.wire(fenv, "out", accent, "in");
+    r.wire(slew, "out", accent, "cv");
+    let depth = r.add("gain", &[("gain_db", 20.0 * v.octaves.log10())]);
+    r.wire(accent, "out", depth, "in");
+    let cv = r.add("mixer", &[("level1", 1.0), ("level2", 1.0)]);
+    r.wire(depth, "out", cv, "in1");
+    r.wire(moved, "out", cv, "in2");
+    r.wire(cv, "out", lad, "cutoff_cv");
+    rise(r, h.knob, 3, fenv, "env.adsr", "decay_ms", d, v.acid[0]);
+    rise(
+        r,
+        h.knob,
+        3,
+        lad,
+        "filter.ladder",
+        "resonance",
+        v.res,
+        v.acid[1],
+    );
+    let [a, d, s, rel] = v.amp;
+    let aenv = r.add("env.adsr", &adsr(a, d, s, rel));
+    r.wire(seq, "gate", aenv, "gate");
+    let vca = r.add("vca", &[("gain", 0.0)]);
+    r.wire(lad, "out", vca, "in");
+    r.wire(aenv, "out", vca, "cv");
+    let mut last = vca;
+    if v.drive > 0.0 {
+        let d = r.add(
+            "drive",
+            &[("drive_db", v.drive), ("trim_db", -v.drive * 0.7)],
+        );
+        r.wire(last, "out", d, "in");
+        last = d;
+    }
+    if v.comp {
+        let c = r.add(
+            "compressor",
+            &[
+                ("threshold_db", -20.0),
+                ("ratio", 4.0),
+                ("attack_ms", 3.0),
+                ("release_ms", 80.0),
+                ("makeup_db", 6.0),
+            ],
+        );
+        r.wire(last, "out", c, "in");
+        last = c;
+    }
+    let out = r.add("gain", &[("gain_db", v.db)]);
+    r.wire(last, "out", out, "in");
+    // The pulse's place: input 2 of the mixer after the master filter (input 1 is the filter).
+    r.wire(out, "out", h.after, "in2");
+    let send = r.add("mixer", &[]);
+    r.wire(out, "out", send, "in1");
+    span(r, parts, 3, 1.0, send, "mixer", "level1", 0.0, v.send);
+    let mut fx = send;
+    if let Some([sync, feedback, tone]) = v.echo {
+        let e = r.add(
+            "delay",
+            &[
+                ("sync", sync),
+                ("feedback", feedback),
+                ("tone_hz", tone),
+                ("mix", 100.0),
+                ("mode", 1.0),
+            ],
+        );
+        r.wire(h.clock, "gate", e, "clock");
+        r.wire(fx, "out", e, "in");
+        fx = e;
+    }
+    if v.chorus {
+        let c = r.add(
+            "chorus",
+            &[
+                ("rate_hz", 0.6),
+                ("depth", 40.0),
+                ("mix", 100.0),
+                ("width", 100.0),
+            ],
+        );
+        r.wire(fx, "out", c, "in");
+        fx = c;
+    }
+    let [decay, damp, wet] = v.room;
+    let room = r.add(
+        "reverb",
+        &[
+            ("decay_s", decay),
+            ("damp_hz", damp),
+            ("mix", wet),
+            ("predelay_ms", 10.0),
+        ],
+    );
+    r.wire(fx, "out", room, "in");
+    // The final mix's left and right mixers take the space on their free fourth input.
+    let side = r.split(room);
+    let fed = |r: &Rack, from: PortRef| -> ModuleId {
+        let c = r.e.state().cables.values().find(|c| c.from == from);
+        match c.map(|c| &c.to) {
+            Some(PortRef::Module { id, .. }) => *id,
+            _ => panic!("nothing on {from:?}"),
+        }
+    };
+    let split = fed(r, jack(h.duck.unwrap(), "out"));
+    for p in ["left", "right"] {
+        let m = fed(r, jack(split, p));
+        r.wire(side, p, m, "in4");
+    }
+    out
 }
 
 fn gantry_phrase() -> Vec<Hit> {
@@ -4011,6 +4353,10 @@ fn main() {
                 std::env::var_os("GANTRY_CLIP").is_none(),
                 "GANTRY_CLIP is for clips only: unset it to write patches"
             );
+            assert!(
+                std::env::var_os("GANTRY_STAB").is_none(),
+                "GANTRY_STAB is for clips only: unset it to write patches"
+            );
             args.get(3..)
                 .unwrap_or_default()
                 .iter()
@@ -4049,11 +4395,12 @@ fn main() {
                 if args.len() > 4 && !args[4..].iter().any(|a| a == p.slug) {
                     continue;
                 }
-                // A muted Gantry stem or a diagnostic clip is built here, since `write` refuses
-                // both switches.
+                // A muted Gantry stem, a diagnostic clip or a stab voice is built here, since
+                // `write` refuses those switches.
                 let log = if p.slug == "gantry"
-                    && (std::env::var_os("GANTRY_MUTE").is_some()
-                        || std::env::var_os("GANTRY_CLIP").is_some())
+                    && ["GANTRY_MUTE", "GANTRY_CLIP", "GANTRY_STAB"]
+                        .iter()
+                        .any(|k| std::env::var_os(k).is_some())
                 {
                     flat(p.slug)
                 } else {
