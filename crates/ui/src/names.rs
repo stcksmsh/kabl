@@ -69,13 +69,7 @@ fn tie_names(items: impl IntoIterator<Item = (u64, String, Vec2)>) -> BTreeMap<u
     }
     let mut out = BTreeMap::new();
     for (n, mut same) in by_name {
-        same.sort_by_key(|&(id, pos)| {
-            (
-                crate::rack::row_of(pos.y),
-                (pos.x / crate::rack::UNIT).round() as i64,
-                id,
-            )
-        });
+        same.sort_by_key(|&(id, pos)| rack_order(pos, id));
         let one = same.len() == 1;
         for (i, (id, _)) in same.into_iter().enumerate() {
             out.insert(
@@ -91,19 +85,48 @@ fn tie_names(items: impl IntoIterator<Item = (u64, String, Vec2)>) -> BTreeMap<u
     out
 }
 
+/// The rack's own order (row, then position along the row, then id), as a sort key.
+pub fn rack_order(pos: Vec2, id: u64) -> (usize, i64, u64) {
+    (
+        crate::rack::row_of(pos.y),
+        (pos.x / crate::rack::UNIT).round() as i64,
+        id,
+    )
+}
+
 /// An exposure's label as the player reads it. An automatic label (the stored
 /// `composites::binding_label`, `cutoff · #4`) names its module as [`rack_title`] does,
 /// `cutoff · SVF Filter`; a label someone wrote passes through. The stored label is unchanged.
 pub fn exposure_label(state: &PatchState, e: &Exposure) -> String {
+    exposure_label_in(&rack_names(state), e)
+}
+
+/// [`exposure_label`] with the patch's [`rack_names`] already at hand, for callers that label
+/// many exposures at once.
+pub fn exposure_label_in(names: &Names, e: &Exposure) -> String {
     if e.label != crate::composites::binding_label(&e.target) {
         return e.label.clone();
     }
     match &e.target {
         PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
-            format!("{key} · {}", rack_title(state, *id))
+            format!("{key} · {}", module_in(names, *id))
         }
         PortRef::CableParam { .. } => e.label.clone(),
     }
+}
+
+/// What an exposure reaches, for a hover: `cutoff on SVF Filter`, or a cable's amount.
+pub fn target_text(names: &Names, target: &PortRef) -> String {
+    match target {
+        PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
+            format!("{key} on {}", module_in(names, *id))
+        }
+        PortRef::CableParam { param, .. } => format!("a cable's {param}"),
+    }
+}
+
+fn module_in(names: &Names, id: ModuleId) -> &str {
+    names.get(&id).map_or_else(|| rack_name(""), String::as_str)
 }
 
 /// The name a module kind's face shows.

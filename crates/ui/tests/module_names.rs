@@ -78,7 +78,7 @@ fn why_no_sound_on_lesson_three_names_modules_without_ids() {
 fn why_no_sound_numbers_two_outputs_in_rack_order() {
     let mut e = lesson_three_broken();
     // Left of the lesson's Output in the same row: first in rack order.
-    let first = e.add_module(
+    e.add_module(
         "out",
         Vec2 {
             x: -400.0,
@@ -90,14 +90,11 @@ fn why_no_sound_numbers_two_outputs_in_rack_order() {
         .iter()
         .find(|l| l.starts_with("2 Output modules"))
         .unwrap_or_else(|| panic!("{lines:?}"));
-    assert!(!two.contains('#'), "{two}");
-    let played = if two.contains("plays only Output (1)") {
-        "Output (2)"
-    } else {
-        "Output (1)"
-    };
-    assert!(two.contains(&format!("{played} is not heard")), "{two}");
-    assert!(e.state().modules.contains_key(&first));
+    assert_eq!(
+        two,
+        "2 Output modules: the engine plays only Output (2) (the last in its processing order); \
+         Output (1) is not heard."
+    );
 }
 
 /// Every string the composites window paints for `e`.
@@ -139,9 +136,9 @@ fn encapsulate_checkboxes_number_two_oscillators_in_rack_order() {
             .position(|t| t == label)
             .unwrap_or_else(|| panic!("{label} not in {shown:?}"))
     };
-    // Listed by id, named by rack order: the right one (lower id) is the second.
-    assert!(pos("VA Oscillator (2)") < pos("VA Oscillator (1)"));
-    pos("VCA");
+    // Listed and numbered in rack order, whatever the ids.
+    assert!(pos("VA Oscillator (1)") < pos("VA Oscillator (2)"));
+    assert!(pos("VA Oscillator (2)") < pos("VCA"));
 }
 
 #[test]

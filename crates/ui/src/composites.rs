@@ -1415,7 +1415,9 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
             let state = editor.state().clone();
             let ungrouped = state.modules.keys().copied().filter(|id| !state.composites.values().any(|c| c.members.contains(id)));
             let names = crate::names::names_of(&state, ungrouped);
-            for (&id, name) in &names {
+            let mut listed: Vec<_> = names.iter().collect();
+            listed.sort_by_key(|&(&id, _)| crate::names::rack_order(state.modules[&id].pos, id));
+            for (&id, name) in listed {
                 let mut selected = view.composites.members.contains(&id);
                 let r = ui.checkbox(&mut selected, name);
                 view.record(format!("composite:select:{id}"), r.rect);
@@ -1504,8 +1506,12 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                                 ui.push_id((control, key), |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(format!("ID {key}"));
-                                        let mut label = crate::names::exposure_label(editor.state(), e);
-                                        if ui.text_edit_singleline(&mut label).changed() {
+                                        // An automatic label starts the field empty, its shown text as the
+                                        // hint: tie numbers never get saved as typed text.
+                                        let auto = e.label == binding_label(&e.target);
+                                        let mut label = if auto { String::new() } else { e.label.clone() };
+                                        let hint = crate::names::exposure_label(editor.state(), e);
+                                        if ui.add(egui::TextEdit::singleline(&mut label).hint_text(hint)).changed() {
                                             let mut latest = editor.state().composites[&id].clone();
                                             let map = if control { &mut latest.controls } else { &mut latest.ports };
                                             map.get_mut(&key).unwrap().label = label;

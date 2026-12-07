@@ -366,15 +366,17 @@ pub fn resolve(patch: &PatchState, target: &Target) -> Option<Resolved> {
 /// Cutoff`, the module named as the rack shows it in `patch` (`VCA (2)` when several share the
 /// name) and the param as its face labels it.
 pub fn slot_name(patch: &PatchState, i: usize, target: Option<&Target>) -> String {
+    slot_name_in(&kabl_ui::names::rack_names(patch), i, target)
+}
+/// [`slot_name`] with the patch's rack names already at hand.
+fn slot_name_in(rack: &kabl_ui::names::Names, i: usize, target: Option<&Target>) -> String {
     let Some(t) = target else {
         return format!("Slot {}", i + 1);
     };
     let info = registry::info_for(&t.kind);
-    let module = if patch.modules.contains_key(&t.module) {
-        kabl_ui::names::rack_title(patch, t.module)
-    } else {
-        info.map_or("Module", |i| i.name).to_string()
-    };
+    let module = rack
+        .get(&t.module)
+        .map_or_else(|| info.map_or("Module", |i| i.name), String::as_str);
     let param = info
         .and_then(|i| i.params.iter().find(|p| p.name == t.param))
         .map_or_else(|| t.param.clone(), kabl_ui::routing::param_label);
@@ -388,18 +390,30 @@ pub fn host_name(
     target: Option<&Target>,
     custom: Option<&str>,
 ) -> String {
+    host_name_in(&kabl_ui::names::rack_names(patch), i, target, custom)
+}
+fn host_name_in(
+    rack: &kabl_ui::names::Names,
+    i: usize,
+    target: Option<&Target>,
+    custom: Option<&str>,
+) -> String {
     match custom.filter(|c| !c.is_empty() && target.is_some()) {
         Some(c) => format!("Slot {}: {c}", i + 1),
-        None => slot_name(patch, i, target),
+        None => slot_name_in(rack, i, target),
     }
+}
+/// Slot `i`'s custom name as stored, before [`custom_names`] tells repeats apart.
+fn raw_custom<'a>(patch: &'a PatchState, lanes: &Lanes, hidden: Mask, i: usize) -> Option<&'a str> {
+    let t = lanes[i].target.as_ref().filter(|_| !hidden.has(i))?;
+    kabl_ui::daw_name::name(patch, t.module, &t.param)
 }
 /// The custom names of the lanes' targets as the host shows them: a name an earlier shown
 /// slot already has gets ` (2)`, ` (3)`… Hidden slots get none.
 pub fn custom_names(patch: &PatchState, lanes: &Lanes, hidden: Mask) -> PerSlot<Option<String>> {
     let mut seen = std::collections::HashMap::<&str, usize>::new();
     per_slot(|i| {
-        let t = lanes[i].target.as_ref().filter(|_| !hidden.has(i))?;
-        let name = kabl_ui::daw_name::name(patch, t.module, &t.param)?;
+        let name = raw_custom(patch, lanes, hidden, i)?;
         let n = seen.entry(name).or_default();
         *n += 1;
         Some(match *n {
@@ -411,19 +425,48 @@ pub fn custom_names(patch: &PatchState, lanes: &Lanes, hidden: Mask) -> PerSlot<
 /// The slot names the host sees: a bound slot is named after its target, an unbound one is
 /// `Slot N` (docs/plugin/slot-names.md).
 pub struct SlotNames {
-    /// The names and hidden slots the host was last told about; `get_info` reads these.
+    /// What the host was last told; `get_info` reads these.
     targets: Mutex<Published>,
     /// A name changed: the next main-thread callback asks the host to rescan param info.
     pub changed: AtomicBool,
 }
-type Published = (PerSlot<String>, Mask);
+struct Published {
+    names: PerSlot<String>,
+    hidden: Mask,
+    /// What the names were made from: the lanes' targets, their stored custom names and each
+    /// module's id, kind and place (rack names and their tie numbers follow these). A worker
+    /// pass that finds them unchanged builds nothing.
+    targets: PerSlot<Option<Target>>,
+    custom: PerSlot<Option<String>>,
+    rack: Vec<(u64, String, kabl_core::Vec2)>,
+}
+impl Published {
+    fn current(&self, patch: &PatchState, lanes: &Lanes, hidden: Mask) -> bool {
+        self.hidden == hidden
+            && self
+                .targets
+                .iter()
+                .zip(lanes.iter())
+                .all(|(t, l)| *t == l.target)
+            && (0..SLOTS).all(|i| self.custom[i].as_deref() == raw_custom(patch, lanes, hidden, i))
+            && self.rack.len() == patch.modules.len()
+            && self
+                .rack
+                .iter()
+                .zip(&patch.modules)
+                .all(|((id, kind, pos), (m_id, m))| id == m_id && *kind == m.kind && *pos == m.pos)
+    }
+}
 impl Default for SlotNames {
     fn default() -> Self {
         Self {
-            targets: Mutex::new((
-                per_slot(|i| slot_name(&PatchState::default(), i, None)),
-                Mask::all(),
-            )),
+            targets: Mutex::new(Published {
+                names: per_slot(|i| format!("Slot {}", i + 1)),
+                hidden: Mask::all(),
+                targets: per_slot(|_| None),
+                custom: per_slot(|_| None),
+                rack: Vec::new(),
+            }),
             changed: AtomicBool::new(false),
         }
     }
@@ -440,13 +483,20 @@ impl SlotNames {
         custom: &PerSlot<Option<String>>,
         hidden: Mask,
     ) -> bool {
+        let rack = kabl_ui::names::rack_names(patch);
         let names =
-            per_slot(|i| host_name(patch, i, lanes[i].target.as_ref(), custom[i].as_deref()));
+            per_slot(|i| host_name_in(&rack, i, lanes[i].target.as_ref(), custom[i].as_deref()));
         let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
-        if named.1 == hidden && named.0 == names {
+        named.targets = per_slot(|i| lanes[i].target.clone());
+        named.custom = per_slot(|i| raw_custom(patch, lanes, hidden, i).map(str::to_string));
+        named.rack = (patch.modules.iter())
+            .map(|(&id, m)| (id, m.kind.clone(), m.pos))
+            .collect();
+        if named.hidden == hidden && named.names == names {
             return false;
         }
-        *named = (names, hidden);
+        named.names = names;
+        named.hidden = hidden;
         self.changed.store(true, Ordering::Release);
         true
     }
@@ -459,18 +509,25 @@ impl SlotNames {
         names
     }
     /// [`sync`](Self::sync) with the custom names and hidden slots of `lanes` under `expose`.
+    /// Builds nothing when the targets, custom names, hidden slots and modules are as last
+    /// published: the control worker calls it every pass.
     pub fn sync_all(&self, patch: &PatchState, lanes: &Lanes, expose: &Expose) -> bool {
         let hidden = hidden(patch, lanes, expose);
+        let current =
+            (self.targets.lock().unwrap_or_else(|e| e.into_inner())).current(patch, lanes, hidden);
+        if current {
+            return false;
+        }
         self.sync(patch, lanes, &custom_names(patch, lanes, hidden), hidden)
     }
     pub fn name(&self, slot: usize) -> String {
-        self.targets.lock().unwrap_or_else(|e| e.into_inner()).0[slot].clone()
+        self.targets.lock().unwrap_or_else(|e| e.into_inner()).names[slot].clone()
     }
     pub fn hidden(&self, slot: usize) -> bool {
         self.targets
             .lock()
             .unwrap_or_else(|e| e.into_inner())
-            .1
+            .hidden
             .has(slot)
     }
 }

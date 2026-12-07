@@ -124,16 +124,10 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         let bound = names(plugin);
         let first = automation::slot_name(&c.patch, 0, Some(&targets[0]));
         let target = first.strip_prefix("Slot 1: ").unwrap().to_owned();
-        // The module as the rack names it, never by id; the slot's parameter ID is unchanged
-        // (slot_ids_are_those_of_the_16_slot_builds_and_go_on_to_slot_1024).
-        assert!(!first.contains('#'), "{first}");
-        assert!(
-            target.starts_with(&format!(
-                "{} ",
-                kabl_ui::names::rack_title(&c.patch, targets[0].module)
-            )),
-            "{first}"
-        );
+        // The module as the rack names it, never by id, and the slot keeps the parameter ID
+        // of slot_ids_are_those_of_the_16_slot_builds_and_go_on_to_slot_1024.
+        assert_eq!(first, "Slot 1: VA Oscillator Frequency");
+        assert_eq!(info(plugin, 1).id, 1248030256);
         assert_eq!(bound[0], first);
         assert_eq!(bound[1], "Slot 2");
         assert_eq!(
@@ -507,4 +501,27 @@ fn a_custom_name_names_the_slot_and_the_host_rescans() {
         drop(c);
         p.destroy.unwrap()(plugin);
     }
+}
+
+/// The control worker syncs every pass: names are rebuilt only when a target or the rack
+/// changes, and a second module of a kind renumbers the first where the host reads it.
+#[test]
+fn slot_names_rebuild_only_when_targets_or_the_rack_change() {
+    let mut e = kabl_ui::PatchEditor::new();
+    let osc = e.add_module("osc.va", kabl_core::Vec2 { x: 600.0, y: 0.0 });
+    let target = automation::candidates(e.state())
+        .into_iter()
+        .find(|t| t.module == osc && t.param == "base_hz")
+        .unwrap();
+    let mut lanes = automation::per_slot(|_| Lane::default());
+    lanes[0].target = Some(target);
+    let expose = automation::Expose::default();
+    let names = automation::SlotNames::default();
+    assert!(names.sync_all(e.state(), &lanes, &expose));
+    assert!(!names.sync_all(e.state(), &lanes, &expose));
+    assert_eq!(names.name(0), "Slot 1: VA Oscillator Frequency");
+    e.add_module("osc.va", kabl_core::Vec2 { x: 0.0, y: 0.0 });
+    assert!(names.sync_all(e.state(), &lanes, &expose));
+    assert_eq!(names.name(0), "Slot 1: VA Oscillator (2) Frequency");
+    assert!(!names.sync_all(e.state(), &lanes, &expose));
 }

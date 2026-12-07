@@ -316,13 +316,10 @@ fn a_macro_without_routes_says_so_and_duplicate_labels_stay_distinct() {
     let a = perform::pin_source(h.editor.state(), &pin(MACROS, "m4"));
     let b = perform::pin_source(h.editor.state(), &pin(m, "m4"));
     assert_ne!(a, b);
-    let name = |id| kabl_ui::names::rack_title(h.editor.state(), id);
-    assert_ne!(name(MACROS), name(m));
-    assert!(
-        a.starts_with(&name(MACROS)) && b.starts_with(&name(m)),
-        "{a} / {b}"
+    assert_eq!(
+        (a.as_str(), b.as_str()),
+        ("Macros (2) · M4", "Macros (1) · M4")
     );
-    assert!(!a.contains('#') && !b.contains('#'), "{a} / {b}");
     h.click(&format!("pexplain:{m}.m4"));
     assert_eq!(
         h.ui.explain.subject,

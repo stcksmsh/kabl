@@ -3436,11 +3436,13 @@ fn draw_module_shapes(
                 format!("{} module", m.info.name),
             )
         });
-        tip.on_hover_text(format!(
-            "{} · {}",
-            names::rack_title(editor.state(), m.id),
-            m.info.kind
-        ));
+        tip.on_hover_ui(|ui| {
+            ui.label(format!(
+                "{} · {}",
+                names::rack_title(editor.state(), m.id),
+                m.info.kind
+            ));
+        });
     }
     if ui_state.selected_module == Some(m.id) {
         painter.rect_stroke(
@@ -6308,6 +6310,7 @@ fn draw_authored_face(
             }
         }
     }
+    let rack = names::rack_names(editor.state());
     for (&key, p) in panel
         .placements
         .iter()
@@ -6438,11 +6441,17 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_face_text(dir, &names::exposure_label(editor.state(), e)),
+                &port_face_text(dir, &names::exposure_label_in(&rack, e)),
                 z,
                 &th,
             );
-            resp.on_hover_text(format!("{} · {:?}", e.label, e.target));
+            resp.on_hover_ui(|ui| {
+                ui.label(format!(
+                    "{} · {}",
+                    names::exposure_label_in(&rack, e),
+                    names::target_text(&rack, &e.target)
+                ));
+            });
         } else {
             let Some(e) = c.controls.get(&key) else {
                 continue;
@@ -6477,7 +6486,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &names::exposure_label(editor.state(), e),
+                    &names::exposure_label_in(&rack, e),
                     z,
                     &th,
                 );
@@ -6508,7 +6517,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &names::exposure_label(editor.state(), e),
+                    &names::exposure_label_in(&rack, e),
                     z,
                     &th,
                 );
@@ -6609,15 +6618,14 @@ fn draw_authored_face(
             view.record(format!("composite:{id}:control:{key}"), screen);
             // The design page's canvas draws this face under its own handles: no menu there.
             if view.panels.page.is_none() {
-                let label = names::exposure_label(editor.state(), e);
                 perform::face_menu(
-                    editor, view, &local, screen, id, key, *leaf, param.name, &label,
+                    editor, view, &local, screen, id, key, *leaf, param.name, &e.label,
                 );
             }
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &control_face_text(&names::exposure_label(editor.state(), e), info.kind, param),
+                &control_face_text(&names::exposure_label_in(&rack, e), info.kind, param),
                 z,
                 &th,
             );

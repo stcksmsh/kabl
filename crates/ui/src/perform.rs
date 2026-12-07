@@ -1126,7 +1126,18 @@ pub fn move_mapped(editor: &mut PatchEditor, e: &Exposure, shown: f32, first: bo
 /// The label a pin shows: the user's, else the control's own name.
 pub fn pin_label(state: &PatchState, pin: &Pin) -> String {
     if let Some(l) = state.label(pin.id, &format!("{PIN_PREFIX}{}", pin.key)) {
-        return l.to_string();
+        // A pin made from a composite control keeps its automatic label (`cutoff · #4`): it
+        // reads by the module's rack name, which follows the rack.
+        let auto = Exposure {
+            label: l.to_string(),
+            target: kabl_core::PortRef::Param {
+                id: pin.id,
+                param: pin.key.clone(),
+            },
+            also: Vec::new(),
+            mapping: None,
+        };
+        return crate::names::exposure_label(state, &auto);
     }
     match pin.key.as_str() {
         TRANSPORT => return "Transport".into(),
