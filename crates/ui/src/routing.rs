@@ -8,7 +8,7 @@
 //! telemetry, and the drawer says so.
 
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Vec2 as EguiVec2};
-use kabl_core::{CableId, ModuleId, ParamTarget, PatchState, PortRef};
+use kabl_core::{CableId, CompositeId, ModuleId, ParamTarget, PatchState, PortRef};
 use kabl_engine::compile::DEFAULT_ROUTE_AMOUNT;
 use kabl_modules::builtins::{seq, SEQ_INFO};
 use kabl_modules::{registry, ParamInfo, PortDirection, Taper};
@@ -495,52 +495,19 @@ fn keyboard_nav(ctx: &egui::Context, pressed_key: bool) -> bool {
 pub(crate) enum Held {
     Param(ModuleId, &'static ParamInfo),
     Route(CableId),
-    /// A mapped composite control, by its exposure's first target. The grab's value is the
+    /// A mapped composite control, by its composite and control key. The grab's value is the
     /// mapped position, 0..1.
-    Mapped(MappedOn, &'static ParamInfo),
+    Mapped(CompositeId, u64),
 }
 
-/// What owns a mapped control's first target: a module's param or a route's.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(crate) enum MappedOn {
-    Module(ModuleId),
-    Cable(CableId),
-}
-
-impl Held {
-    /// The grab key of mapped control `e`, or `None` when its target is not a param.
-    pub(crate) fn mapped(state: &PatchState, e: &kabl_core::Exposure) -> Option<Held> {
-        let (_, _, p) = crate::snapshots::control(state, &e.target)?;
-        let on = match e.target {
-            PortRef::Param { id, .. } => MappedOn::Module(id),
-            PortRef::CableParam { cable, .. } => MappedOn::Cable(cable),
-            PortRef::Module { .. } => return None,
-        };
-        Some(Held::Mapped(on, p))
-    }
-}
-
-/// The target a mapped grab is keyed by.
-fn mapped_target(on: MappedOn, p: &ParamInfo) -> PortRef {
-    match on {
-        MappedOn::Module(id) => PortRef::Param {
-            id,
-            param: p.name.into(),
-        },
-        MappedOn::Cable(cable) => PortRef::CableParam {
-            cable,
-            param: p.name.into(),
-        },
-    }
-}
-
-/// The mapped control whose first target is `target`, in any composite.
-fn mapped_exposure<'a>(state: &'a PatchState, target: &PortRef) -> Option<&'a kabl_core::Exposure> {
-    state
-        .composites
-        .values()
-        .flat_map(|c| c.controls.values())
-        .find(|e| e.mapping.is_some() && &e.target == target)
+/// Mapped control `key` of composite `id`, if it still exists and is mapped.
+pub(crate) fn mapped_exposure(
+    state: &PatchState,
+    id: CompositeId,
+    key: u64,
+) -> Option<&kabl_core::Exposure> {
+    let e = state.composites.get(&id)?.controls.get(&key)?;
+    e.mapping.is_some().then_some(e)
 }
 
 /// One drag on a knob body, ring or lane dot. The value follows each frame's vertical pointer
@@ -611,7 +578,7 @@ impl DragGrab {
         let held = match self.on {
             Held::Param(id, _) => state.modules.contains_key(&id),
             Held::Route(c) => state.cables.contains_key(&c),
-            Held::Mapped(on, p) => mapped_exposure(state, &mapped_target(on, p)).is_some(),
+            Held::Mapped(id, key) => mapped_exposure(state, id, key).is_some(),
         };
         held && match self.kind {
             Grab::Ring(c) | Grab::Lane(c) => state.cables.contains_key(&c),
@@ -623,8 +590,8 @@ impl DragGrab {
         matches!(self.on, Held::Route(c) if c == cable)
     }
 
-    pub(crate) fn is_mapped(&self, target: &PortRef) -> bool {
-        matches!(self.on, Held::Mapped(on, p) if &mapped_target(on, p) == target)
+    pub(crate) fn is_mapped(&self, id: CompositeId, key: u64) -> bool {
+        matches!(self.on, Held::Mapped(i, k) if i == id && k == key)
     }
 }
 
@@ -670,8 +637,8 @@ pub(crate) fn drag(
                 }
                 // A mapped control: the whole knob travel is the mapping's range, and every
                 // target moves through its own scale.
-                (Grab::Body, Held::Mapped(on, p)) => {
-                    let e = mapped_exposure(editor.state(), &mapped_target(on, p)).cloned();
+                (Grab::Body, Held::Mapped(id, key)) => {
+                    let e = mapped_exposure(editor.state(), id, key).cloned();
                     if let Some((e, m)) = e.as_ref().and_then(|e| Some((e, e.mapping.as_ref()?))) {
                         if let Some((t, first)) = g.step(ui, resp, 0.0, 1.0) {
                             let wrote =

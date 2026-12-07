@@ -525,6 +525,13 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
                      (exponential: one sign) and one scale per target"
                 ));
             }
+            // A default outside 0..1 is clamped where it is used; one that is not a number
+            // cannot be.
+            if m.default.is_some_and(|d| !d.is_finite()) {
+                return Err(format!(
+                    "Composite {id}: control {key} mapping default must be a finite position"
+                ));
+            }
             if m.unit.chars().count() > MAX_UNIT {
                 return Err(format!(
                     "Composite {id}: control {key} unit must be at most {MAX_UNIT} characters"

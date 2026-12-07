@@ -403,6 +403,23 @@ fn a_mapping_without_a_default_loads_and_writes_as_before() {
     assert_eq!(serde_json::to_string(&m).unwrap(), before);
 }
 
+/// A default too large for f32 reads as infinity: refused at load, as no position could use it.
+#[test]
+fn a_non_finite_default_is_refused_at_load() {
+    let log = log_with(composite(vec![amount()]));
+    let unit = r#""unit":"%""#;
+    let err = load_edited(&log, |t| {
+        assert!(t.contains(unit), "{t}");
+        t.replace(unit, &format!(r#"{unit},"default":1e39"#))
+    })
+    .unwrap_err();
+    assert!(err.contains("mapping default"), "{err}");
+    let ok = load_edited(&log, |t| {
+        t.replace(unit, &format!(r#"{unit},"default":0.5"#))
+    });
+    assert!(ok.is_ok(), "{ok:?}");
+}
+
 #[test]
 fn a_stored_default_round_trips() {
     let mut e = amount();

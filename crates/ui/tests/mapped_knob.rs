@@ -159,6 +159,25 @@ impl H {
         self.frames(1);
     }
 
+    /// Adds a second knob with the same first target, cutoff 1000-2000 Hz and decay 500-1000
+    /// ms over 0-10, beside the first, and makes it the one the helpers press.
+    fn twin(&mut self) {
+        let mut c = self.editor.state().composites[&self.id].clone();
+        let key = c.next_interface;
+        c.next_interface += 1;
+        let mut e = c.controls[&self.key].clone();
+        e.label = "Twin".into();
+        e.mapping.as_mut().unwrap().scales = vec![lin(1000.0, 2000.0), lin(500.0, 1000.0)];
+        c.controls.insert(key, e);
+        let panel = c.panel.as_mut().unwrap();
+        let mut p = panel.placements[&self.key].clone();
+        p.x += 100.0;
+        panel.placements.insert(key, p);
+        composites::set(&mut self.editor, self.id, c).unwrap();
+        self.key = key;
+        self.frames(3);
+    }
+
     /// The control's whole placement on screen.
     fn control(&self) -> Rect {
         self.ui.hits[&format!("composite:{}:control:{}", self.id, self.key)]
@@ -345,5 +364,55 @@ fn without_a_stored_default_a_double_click_maps_the_first_targets_default_back()
     let want = (200.0 + 1800.0 * t, 100.0 + 900.0 * t);
     assert!(!close(dragged, want), "the drag moved it away");
     assert!(close(h.targets(), want), "{:?} want {want:?}", h.targets());
+    assert_eq!(h.steps(), steps + 1);
+}
+
+#[test]
+fn a_drag_on_the_second_of_two_controls_on_one_target_writes_through_its_own_scales() {
+    let mut h = H::knob();
+    h.twin();
+    // Cutoff 1500 Hz is the twin's middle (and the first control's 0.72).
+    h.editor.set_param(FILTER, "cutoff_hz", 1500.0);
+    h.editor.set_param(h.env, "decay_ms", 750.0);
+    h.frames(2);
+    let end = h.press_and_drag(30.0);
+    h.button(end, false);
+    h.frames(2);
+    // 30 points down from 0.5 is 0.3 on the twin's scales.
+    assert!(close(h.targets(), (1300.0, 650.0)), "{:?}", h.targets());
+}
+
+#[test]
+fn deleting_the_dragged_one_of_two_controls_on_one_target_ends_the_drag() {
+    let mut h = H::knob();
+    h.twin();
+    let end = h.press_and_drag(30.0);
+    composites::remove_exposure(&mut h.editor, h.id, h.key, true).unwrap();
+    let (state, steps) = (h.editor.state().clone(), h.steps());
+    h.move_to(end + egui::vec2(0.0, 20.0));
+    // The other control on the same target still exists: the grab must still let go.
+    h.escape();
+    h.button(end + egui::vec2(0.0, 20.0), false);
+    h.frames(2);
+    assert_eq!(h.editor.state(), &state);
+    assert_eq!(h.steps(), steps);
+}
+
+#[test]
+fn a_double_click_resets_when_only_a_later_target_is_off_its_default() {
+    let mut h = H::new(Kind::Knob, 84.0, 110.0, Some(0.25));
+    // The first target sits at the default position; decay does not.
+    h.editor.set_param(FILTER, "cutoff_hz", 650.0);
+    h.editor.set_param(h.env, "decay_ms", 900.0);
+    h.frames(2);
+    let steps = h.steps();
+    let at = h.control().center();
+    h.move_to(at);
+    for _ in 0..2 {
+        h.button(at, true);
+        h.button(at, false);
+    }
+    h.frames(2);
+    assert!(close(h.targets(), (650.0, 325.0)), "{:?}", h.targets());
     assert_eq!(h.steps(), steps + 1);
 }
