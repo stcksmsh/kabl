@@ -2168,8 +2168,8 @@ fn stab_of(name: &str) -> StabVoice {
             chorus: false,
             room: [3.0, 2500.0, 45.0],
         },
-        // A warm analog brass stab: a lightly detuned saw over a sine sub, a 5 ms attack, a
-        // filter envelope that swells in over 12 ms, gentle drive and a little room.
+        // A warm analog brass stab: one note on five detuned saws over a sine sub, a 5 ms
+        // attack, a filter envelope that swells in over 12 ms, gentle drive and a little room.
         "brass" => StabVoice {
             notes: &[(0.0, 1.0)],
             unison: 5.0,
