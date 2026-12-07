@@ -1,4 +1,4 @@
-# State 2026-12-07 (19)
+# State 2026-12-07 (20)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -29,6 +29,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-07 mapped face knob double-click (#343): option C. A mapped knob is the composite's macro; macros reset to their own default, so Mapping stores its own default (optional serde field, older files without it fall back to the first target's default mapped back). Format change approved by this choice.
 - 12-07 evening Gantry B clips: can't judge master/human/vary, all share the real problem: the stab itself is "too arcadey" and has been an issue the whole time; "the stab needs real work". Next Gantry step = stab sound variants (switch + clips), before mix/feel changes.
 - 12-07 Gantry round 2 rejected ("sloppy ... inhuman", .claude/tmp/coord1206/gantry-feedback-3.md). Chose B first: 4 one-change clips (ref/master/human/vary) of A's 2:41 drop, brief .claude/tmp/coord1207/brief-gantry-clips.md, out to .claude/tmp/coord1207/gantry12/. A (reference track) still offered. Other 8 pieces on hold until Gantry is accepted.
 - 12-07 same-named modules in Explain/reveal/path text: rack name; tie within one list/path -> rack order "VCA (1)", "VCA (2)" (row, x/UNIT, id); never '#id'. Done in #339.
