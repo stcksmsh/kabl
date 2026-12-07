@@ -412,6 +412,8 @@ struct Ramp {
     target: RuntimeTarget,
     from: f32,
     to: f32,
+    /// Samples, rounded like the render's length, so a ramp ending on the last bar ends no
+    /// later than the last block and writes `to`.
     start: f64,
     end: f64,
     curve: Curve,
@@ -571,8 +573,8 @@ fn plan(state: &PatchState, score: &Score, sr: u32) -> Result<Plan, String> {
                     },
                     from,
                     to,
-                    start: bar_sample(score, sr, e.bar as f64),
-                    end: bar_sample(score, sr, end as f64),
+                    start: bar_sample(score, sr, e.bar as f64).round(),
+                    end: bar_sample(score, sr, end as f64).round(),
                     curve,
                     done: false,
                 });

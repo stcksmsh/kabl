@@ -32,9 +32,10 @@ fn connect(p: &mut PatchState, cables: &[(Jack, Jack)]) {
         id,
         port: port.into(),
     };
+    let first = p.cables.len() as u64 + 1;
     for (i, &(from, to)) in cables.iter().enumerate() {
         p.cables.insert(
-            i as u64 + 1,
+            first + i as u64,
             CableState {
                 from: m(from),
                 to: m(to),
@@ -101,6 +102,49 @@ fn seq_patch() -> PatchState {
             ((CLOCK, "reset"), (SEQ, "reset")),
             ((SEQ, "pitch"), (JOIN, "left")),
             ((JOIN, "out"), (OUT, "in")),
+        ],
+    );
+    p
+}
+
+const SEQ2: ModuleId = 6;
+
+/// `seq_patch` plus a second seq on the right output and part group 1 holding cue 4 (seq 2 to
+/// bank 2, macro 8 m1 to 0.5). Cue 3 is a section (seq 1 to bank 3) picking cue 4. Cue 5 is a
+/// section setting 16 macros on modules 2 and 7, so picking cue 4's macro is over the limit.
+fn group_patch() -> PatchState {
+    let mut p = seq_patch();
+    p.modules.insert(SEQ2, p.modules[&SEQ].clone());
+    for id in [MACRO, 7, 8] {
+        p.modules.insert(id, module("macro", &[]));
+    }
+    let cues = p.modules.get_mut(&CUES).unwrap();
+    let mut set = |k: String, v: f32| {
+        cues.params.insert(k, v);
+    };
+    set("group1.on".into(), 1.0);
+    for n in [3, 4, 5] {
+        set(format!("cue{n}.on"), 1.0);
+        set(format!("cue{n}.clock"), CLOCK as f32);
+    }
+    set(format!("cue3.seq.{SEQ}"), 3.0);
+    set("cue3.pick.1".into(), 4.0);
+    set("cue4.group".into(), 1.0);
+    set(format!("cue4.seq.{SEQ2}"), 2.0);
+    set("cue4.macro.8.0".into(), 0.5);
+    set(format!("cue5.seq.{SEQ}"), 1.0);
+    for id in [MACRO, 7] {
+        for k in 0..8 {
+            set(format!("cue5.macro.{id}.{k}"), 0.5);
+        }
+    }
+    set("cue5.pick.1".into(), 4.0);
+    connect(
+        &mut p,
+        &[
+            ((CLOCK, "gate"), (SEQ2, "clock")),
+            ((CLOCK, "reset"), (SEQ2, "reset")),
+            ((SEQ2, "pitch"), (JOIN, "right")),
         ],
     );
     p
@@ -377,4 +421,54 @@ fn renders_are_bit_identical() {
         .zip(&b.left)
         .all(|(x, y)| x.to_bits() == y.to_bits()));
     assert_eq!((a.report.cues, a.report.macros), (2, 1));
+}
+
+#[test]
+fn a_section_launches_its_group_picks_unless_they_exceed_the_launch() {
+    let p = group_patch();
+    let r = run(
+        &p,
+        &score(131.0, 1, r#"{"bar": 0, "type": "cue", "cue": 3}"#),
+    )
+    .unwrap();
+    assert!(r.report.warnings.is_empty(), "{:?}", r.report.warnings);
+    // The section's own bank, and the pick's on the other seq.
+    assert_eq!((r.left[1], r.right[1]), (30.0, 20.0));
+
+    let r = run(
+        &p,
+        &score(131.0, 1, r#"{"bar": 0, "type": "cue", "cue": 5}"#),
+    )
+    .unwrap();
+    let w = &r.report.warnings;
+    assert!(
+        w.len() == 1 && w[0].contains("picks of groups [1] left out"),
+        "{w:?}"
+    );
+    // Left out whole: not even the pick's seq, which would have fit.
+    assert_eq!((r.left[1], r.right[1]), (10.0, 0.0));
+
+    // A pick naming a cue outside that group is no pick.
+    let mut p = p;
+    p.modules
+        .get_mut(&CUES)
+        .unwrap()
+        .params
+        .insert("cue4.group".into(), 0.0);
+    let r = run(
+        &p,
+        &score(131.0, 1, r#"{"bar": 0, "type": "cue", "cue": 3}"#),
+    )
+    .unwrap();
+    assert_eq!((r.left[1], r.right[1]), (30.0, 0.0));
+}
+
+#[test]
+fn a_ramp_ending_on_the_last_bar_ends_on_to() {
+    // 79.4 bpm: 2 bars are 290176.32 samples, rendered as 290176, a whole number of blocks.
+    let ramp = r#"{"bar": 0, "type": "macro", "macro": 1, "from": 0.0, "to": 1.0, "bars": 2, "curve": "lin"}"#;
+    let r = run(&macro_patch(79.4), &score(79.4, 2, ramp)).unwrap();
+    assert_eq!(r.left.len(), 290176);
+    assert_eq!(r.left.len() % BLOCK, 0);
+    assert_eq!(r.report.macros, 1);
 }
