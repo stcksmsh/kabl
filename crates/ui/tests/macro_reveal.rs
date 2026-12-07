@@ -253,7 +253,11 @@ fn a_bypassed_route_is_dimmed_and_does_not_pulse() {
     let lines = explain::reveal(h.editor.state(), &h.ui, id, port);
     let line = lines.iter().find(|l| l.bypass).expect("bypassed line");
     assert_eq!(lines.iter().filter(|l| l.bypass).count(), 1);
-    assert!(line.text.contains(&format!("{} ", name_of(h.editor.state(), off_to))), "{line:?}");
+    assert!(
+        line.text
+            .contains(&format!("{} ", name_of(h.editor.state(), off_to))),
+        "{line:?}"
+    );
     assert!(line.text.ends_with("(bypassed)"), "{line:?}");
     assert_eq!(line.pulse, None);
     let rows = explain::reveal_rows(&lines);
@@ -387,7 +391,10 @@ fn a_target_in_a_closed_composite_is_named_by_its_exposed_control_or_the_composi
     let open = line_for(&h);
     let signed = format!(" {:+.0} %", amount * 100.0);
     let plain = open.text.strip_suffix(&signed).expect("ends in its depth");
-    assert!(plain.contains(&format!("{} ", name_of(h.editor.state(), to))), "{plain}");
+    assert!(
+        plain.contains(&format!("{} ", name_of(h.editor.state(), to))),
+        "{plain}"
+    );
 
     let comp = composites::encapsulate(&mut h.editor, [to].into(), Default::default(), "Comp")
         .expect("encapsulate");
@@ -428,4 +435,33 @@ fn a_macro_moved_by_midi_reveals_too() {
     h.frame();
     assert!(h.ui.hits.contains_key(&format!("preveal:{id}.{port}")));
     assert_eq!(pulsing(&h), live_targets(&h, id, port));
+}
+
+/// Two targets of one kind read apart by their order in the rack (row, then position along
+/// the row), never by id: the one added first but placed further right is "(2)".
+#[test]
+fn two_targets_of_one_kind_read_by_rack_order_without_ids() {
+    let mut e = PatchEditor::new();
+    let mac = e.add_module("macro", kabl_core::Vec2 { x: 24.0, y: 10.0 });
+    let right = e.add_module("vca", kabl_core::Vec2 { x: 900.0, y: 10.0 });
+    let left = e.add_module("vca", kabl_core::Vec2 { x: 300.0, y: 10.0 });
+    let from = PortRef::Module {
+        id: mac,
+        port: "m1".into(),
+    };
+    e.connect_route(from.clone(), right, "gain");
+    e.connect_route(from, left, "gain");
+    let (rows, _) = explain::destinations(e.state(), mac, "m1");
+    let names = explain::dest_names(e.state(), &rows);
+    assert_eq!(names[&left], "VCA (1)");
+    assert_eq!(names[&right], "VCA (2)");
+    let lines = explain::reveal(e.state(), &UiState::default(), mac, "m1");
+    assert_eq!(lines.len(), 2, "{lines:?}");
+    let has = |name: &str, id: ModuleId| {
+        lines
+            .iter()
+            .any(|l| l.pulse == Some((id, "gain")) && l.text.starts_with(name))
+    };
+    assert!(has("VCA (1) ", left) && has("VCA (2) ", right), "{lines:?}");
+    assert!(lines.iter().all(|l| !l.text.contains('#')), "{lines:?}");
 }
