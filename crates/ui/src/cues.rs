@@ -1002,11 +1002,43 @@ pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
                 Timing::NextTwoBars => Some(line(2 * BAR_TICKS)),
             }
         });
-    ui.cue_active
-        .insert((id, group_of(state, id, n)), Active { n, clock, at });
+    set_active(ui, id, group_of(state, id, n), Active { n, clock, at });
     for (g, p) in fit {
-        ui.cue_active.insert((id, g), Active { n: p, clock, at });
+        set_active(ui, id, g, Active { n: p, clock, at });
     }
+}
+
+/// Where `cue_active` keeps, under module `id`, the landed cue that group `g` goes back to if
+/// its waiting cue is cancelled. A key no group uses, so readers by group never see it, while
+/// moving or deleting a cue updates it as it does every entry of the module.
+fn under(g: usize) -> usize {
+    usize::MAX - g
+}
+
+/// Makes `a` the active cue of group `g`. A cue that has landed is kept under it until `a`
+/// lands, so cancelling `a` gives the group back what still plays.
+fn set_active(ui: &mut UiState, id: ModuleId, g: usize, a: Active) {
+    let old = ui.cue_active.insert((id, g), a);
+    if let Some(old) = old.filter(|o| landed(o, ui.clock_pos.get(&o.clock))) {
+        ui.cue_active
+            .insert((id, under(g)), Active { at: None, ..old });
+    }
+    if a.at.is_none() {
+        ui.cue_active.remove(&(id, under(g)));
+    }
+}
+
+/// Drops the active cue of group `g` of module `id` if `cancel` says so: the group goes back to
+/// the cue it replaced, or to none, unless the dropped cue had landed.
+fn drop_active(ui: &mut UiState, id: ModuleId, g: usize, cancel: impl Fn(&Active) -> bool) {
+    let Some(&a) = ui.cue_active.get(&(id, g)).filter(|a| cancel(a)) else {
+        return;
+    };
+    let back = ui.cue_active.remove(&(id, under(g)));
+    match back.filter(|_| !landed(&a, ui.clock_pos.get(&a.clock))) {
+        Some(b) => ui.cue_active.insert((id, g), b),
+        None => ui.cue_active.remove(&(id, g)),
+    };
 }
 
 /// Takes a clock report: the clock's run state and position. A Restart (the position going
@@ -1016,17 +1048,22 @@ pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
 /// with sequencers reads them from the banks).
 pub fn clock_report(ui: &mut UiState, clock: ModuleId, running: bool, pos: f64) {
     let back = ui.clock_pos.get(&clock).is_some_and(|&p| pos < p);
-    for a in ui.cue_active.values_mut().filter(|a| a.clock == clock) {
-        if back || a.at.is_some_and(|at| pos >= at) {
+    let mut gone = Vec::new();
+    for (&(m, g), a) in ui.cue_active.iter_mut().filter(|(_, a)| a.clock == clock) {
+        if g <= GROUPS && (back || a.at.is_some_and(|at| pos >= at)) {
             a.at = None;
+            gone.push((m, under(g)));
         }
+    }
+    for k in gone {
+        ui.cue_active.remove(&k);
     }
     ui.clock_running.insert(clock, running);
     ui.clock_pos.insert(clock, pos);
 }
 
 /// Drops the queued cues `queued` of module `id`: their sequencer launches and the pending
-/// morphs of their macros, and their groups no longer count them as active. Other cues keep
+/// morphs of their macros, and their groups go back to the cue that still plays. Other cues keep
 /// waiting, except that a cue sharing a macro with a dropped one loses that macro's morph (the
 /// engine holds one pending morph per macro).
 pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
@@ -1037,17 +1074,27 @@ pub fn cancel(ui: &mut UiState, id: ModuleId, queued: &[&Cue]) {
         for &(m, index, _) in c.macros.iter().take(MAX_MACRO_TARGETS) {
             ui.launches.push(Command::CancelMacro { id: m, index });
         }
-        ui.cue_active.retain(|&(m, _), a| m != id || a.n != c.n);
+        for g in 0..=GROUPS {
+            drop_active(ui, id, g, |a| a.n == c.n);
+        }
     }
 }
 
-/// Cancels every queued launch and pending morph. A cue still waiting for its boundary no
-/// longer counts as its group's active cue; one that has landed keeps its morph, as the engine
-/// lets a started morph run.
+/// Cancels every queued launch and pending morph. A cue still waiting for its boundary gives
+/// its group back the cue that still plays, or none; one that has landed keeps its morph, as
+/// the engine lets a started morph run.
 pub fn cancel_all(ui: &mut UiState) {
     ui.launches.push(Command::Cancel(None));
     let pos = &ui.clock_pos;
-    ui.cue_active.retain(|_, a| landed(a, pos.get(&a.clock)));
+    let keys: Vec<(ModuleId, usize)> = ui
+        .cue_active
+        .iter()
+        .filter(|&(k, a)| k.1 <= GROUPS && !landed(a, pos.get(&a.clock)))
+        .map(|(&k, _)| k)
+        .collect();
+    for (id, g) in keys {
+        drop_active(ui, id, g, |_| true);
+    }
 }
 
 /// The launch has reached its boundary at clock position `pos` (`None`: no report yet).
