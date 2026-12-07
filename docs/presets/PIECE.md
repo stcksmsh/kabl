@@ -188,9 +188,24 @@ How to measure. `GANTRY_MUTE=stab|bass|pad|hat|clap|drums` (comma-separated for 
 clips without those parts, so the mix minus that render is the part as it sounds in the mix. Only
 `clips` reads it: `write` refuses to run with it set, so it can never reach the patches.
 
+Diagnostic clips. `GANTRY_CLIP=ref|master|human|vary` builds the clips with one change against the
+song as written (`ref`, the default), for judging by ear which one moves it the right way. Like the
+mute, only `clips` reads it and `write` refuses to run with it set. The ids of every module stay as
+written, so the noise and chance streams match `ref`.
+
+- `master`: the master bus is the glue compressor alone; its soft drive and limiter stay in the rack
+  unheard. The mix comes out about 6 dB quieter and peaks under -1 dBFS.
+- `human`: the clock swings 20 %, the hats play a velocity per step position (beats and the
+  off-beat open hat loud, ghosts between) and the stab's sequencer velocities play through a VCA
+  (by step position, accents at 100 %, 3 dB make-up), where before every stab step had one level.
+- `vary`: Groove and Sparse hold variants of Rolling and Busy, launched at bar 92, and Full at bar 96
+  under the Drive stab, so from the 2:41 drop the stab and the hats change every four bars. The
+  intro and verse that play those banks change with them.
+
 ```
 GANTRY_VARIANT=b presets_piece write <dir> gantry
 GANTRY_VARIANT=b GANTRY_MUTE=stab presets_piece clips <dir> <wav dir> gantry
+GANTRY_CLIP=human presets_piece clips <dir> <wav dir> gantry
 ffmpeg -v verbose -nostats -i gantry.wav -af ebur128=framelog=verbose:peak=true -f null -
 ```
 

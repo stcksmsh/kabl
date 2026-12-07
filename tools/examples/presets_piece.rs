@@ -627,6 +627,8 @@ fn grid_row(r: &mut Rack, grid: ModuleId, pattern: usize, row: usize, text: &str
     for (step, c) in text.into_iter().enumerate() {
         let (vel, chance) = match c {
             '.' => continue,
+            // The softest level, for Gantry's `human` clip.
+            ',' => (0, 0),
             'o' => (1, 0),
             'x' => (2, 0),
             'X' => (3, 0),
@@ -1022,7 +1024,13 @@ fn assemble(s: &Spec) -> (Rack, H) {
         r.stereo(master, glue);
         r.stereo(glue, drive);
         r.stereo(drive, limit);
-        master = limit;
+        // Gantry's `master` clip leaves the drive and limiter unheard but in the rack, so every
+        // later module keeps its id and the noise and chance streams seeded from it.
+        master = if gantry_clip() == "master" {
+            glue
+        } else {
+            limit
+        };
     }
     r.out_stereo(master);
     let h = H {
@@ -1185,6 +1193,26 @@ fn gantry_v() -> GantryV {
         Ok("b") => gantry_b(),
         Ok("a") | Err(_) => gantry_a(),
         Ok(v) => panic!("GANTRY_VARIANT {v}: a or b"),
+    }
+}
+
+/// The one-change diagnostic clip `GANTRY_CLIP` names, each against `ref` (the default, the song
+/// as written): `master` the master bus without its soft drive and limiter, `human` swing and
+/// per-step velocities on the hats and the stab, `vary` the stab and hats changing every four
+/// bars after the 2:41 drop. Only `clips` honours it: `write` refuses to run with it set.
+fn gantry_clip() -> &'static str {
+    let c = match std::env::var("GANTRY_CLIP") {
+        Ok(c) => c,
+        // Unset is the song as written.
+        Err(std::env::VarError::NotPresent) => return "ref",
+        Err(e) => panic!("GANTRY_CLIP: {e}"),
+    };
+    match c.as_str() {
+        "ref" => "ref",
+        "master" => "master",
+        "human" => "human",
+        "vary" => "vary",
+        _ => panic!("GANTRY_CLIP {c}: ref, master, human or vary"),
     }
 }
 
@@ -1616,12 +1644,29 @@ fn gantry_b() -> GantryV {
 }
 
 fn gantry() -> (Rack, Vec<CueDef>) {
-    let v = gantry_v();
+    let clip = gantry_clip();
+    let mut v = gantry_v();
+    if clip == "vary" {
+        // Variants of Busy and Rolling in the banks the peak never plays (Sparse and Groove),
+        // for the script below to launch in the four bars after the drop's first four. Rolling's
+        // kick, clap and toms stay; only the hats change.
+        v.acid[1] =
+            "9! - - 12 - 9 16 - - 9! - 19 - 16 12 - 9! - - 12 - 9 16 - 21! - 19 16 - 14 12 -";
+        v.grid[0] = [
+            "X...X...X...X...",
+            "................",
+            "....X.......X..o",
+            "x.xox.xox.xoxxXx",
+            "..X...X...X.....",
+            "...o...?...o..x?",
+        ];
+    }
     let s = Spec {
         names: ["Climb", "Rumble", "Acid", "Pump"],
         stored: [0.50, 0.35, 0.15, 0.55],
         bpm: 132.0,
-        swing: 0.0,
+        // A light sixteenth shuffle on the one clock, so the hats, stab and bass swing together.
+        swing: if clip == "human" { 20.0 } else { 0.0 },
         lines: vec![
             // The rumble: off-beat A1s, low-passed, between the kicks.
             Line {
@@ -1904,7 +1949,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
     perform(&mut r, h.knob, Some(h.clock), Some((h.cue, total)));
     // The clip's run, by cue name: the sections on their bars, and group cues on their own
     // between them, so no part plays unchanged for more than 16 bars.
-    let script = v
+    let mut script: Vec<CueDef> = v
         .script
         .iter()
         .map(|&(name, bar)| CueDef {
@@ -1914,6 +1959,71 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             bar,
         })
         .collect();
+    match clip {
+        "vary" => {
+            // Peak plays Rolling and Busy from bar 88; then the variants, then Full's hats
+            // under the Drive stab, a new stab and hat pattern every four bars.
+            for (name, bar) in [("Groove", 92.0), ("Sparse", 92.0), ("Full", 96.0)] {
+                script.push(CueDef {
+                    name,
+                    targets: [0.0; 4],
+                    morph: 0.0,
+                    bar,
+                });
+            }
+            script.sort_by(|a, b| a.bar.total_cmp(&b.bar));
+        }
+        "human" => {
+            // Velocity by position in the bar instead of one level a part: the hats lean on the
+            // beats and the off-beat open hat, with ghosts between (0 is the grid's softest
+            // level, 3 its loudest).
+            const HAT: [usize; 16] = [3, 0, 2, 1, 2, 0, 3, 0, 3, 1, 2, 0, 2, 0, 3, 1];
+            let rows = std::iter::once(&s.kit.as_ref().unwrap().rows).chain(&v.grid);
+            for (pattern, rows) in rows.enumerate() {
+                for row in [3, 4] {
+                    let text: String = rows[row]
+                        .chars()
+                        .enumerate()
+                        .map(|(i, c)| match c {
+                            'o' | 'x' | 'X' => [',', 'o', 'x', 'X'][HAT[i]],
+                            _ => c,
+                        })
+                        .collect();
+                    grid_row(&mut r, kit.grid, pattern, row, &text);
+                }
+            }
+            // The stab's steps get velocities (percent) by position, accents stay at 100, and
+            // its sequencer's velocity output now plays them through a VCA (slewed over 3 ms so
+            // a change under a release tail does not click). The make-up gain puts the average
+            // step back near the old level.
+            const STAB: [f32; 16] = [
+                100.0, 55.0, 75.0, 60.0, 85.0, 55.0, 70.0, 65.0, 95.0, 55.0, 75.0, 60.0, 85.0,
+                60.0, 70.0, 65.0,
+            ];
+            let acid = &h.lines[1];
+            for (pre, steps) in ["", "b.", "c.", "d."].into_iter().zip(v.acid) {
+                for (k, tok) in steps.split_whitespace().enumerate() {
+                    if tok != "-" {
+                        let vel = if tok.ends_with('!') {
+                            100.0
+                        } else {
+                            STAB[k % 16]
+                        };
+                        r.e.set_param(acid.seq, &format!("{pre}v{}", k + 1), vel);
+                    }
+                }
+            }
+            let slew = r.add("slew", &[("rise_ms", 3.0), ("fall_ms", 3.0)]);
+            r.wire(acid.seq, "velocity", slew, "in");
+            let vel = r.add("vca", &[("gain", 0.0)]);
+            r.wire(slew, "out", vel, "cv");
+            r.wire(acid.gain, "out", vel, "in");
+            let make_up = r.add("gain", &[("gain_db", 3.0)]);
+            r.wire(vel, "out", make_up, "in");
+            r.wire(make_up, "out", acid.tone.unwrap(), "in");
+        }
+        _ => {}
+    }
     // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums` (comma-separated for several) takes those
     // parts out, for stems: the mix minus the muted render is the part as it sounds in the mix
     // (the loudness sheet in PIECE.md). `drums` keeps the kick on the duck, so the music moves
@@ -3897,6 +4007,10 @@ fn main() {
                 std::env::var_os("GANTRY_MUTE").is_none(),
                 "GANTRY_MUTE is for clips only: unset it to write patches"
             );
+            assert!(
+                std::env::var_os("GANTRY_CLIP").is_none(),
+                "GANTRY_CLIP is for clips only: unset it to write patches"
+            );
             args.get(3..)
                 .unwrap_or_default()
                 .iter()
@@ -3935,8 +4049,12 @@ fn main() {
                 if args.len() > 4 && !args[4..].iter().any(|a| a == p.slug) {
                     continue;
                 }
-                // A muted Gantry stem is built here, since `write` refuses the mute.
-                let log = if p.slug == "gantry" && std::env::var_os("GANTRY_MUTE").is_some() {
+                // A muted Gantry stem or a diagnostic clip is built here, since `write` refuses
+                // both switches.
+                let log = if p.slug == "gantry"
+                    && (std::env::var_os("GANTRY_MUTE").is_some()
+                        || std::env::var_os("GANTRY_CLIP").is_some())
+                {
                     flat(p.slug)
                 } else {
                     kabl_core::load(&Path::new(&args[2]).join("presets").join(p.slug))
