@@ -26,7 +26,7 @@ use kabl_ui::{show, PatchEditor, UiState};
 use std::path::PathBuf;
 
 const SIZES: [(u32, u32); 3] = [(1440, 900), (1280, 800), (1180, 680)];
-const SCENES: [&str; 116] = [
+const SCENES: [&str; 118] = [
     "rack",
     "patch-face",
     "composites",
@@ -54,6 +54,8 @@ const SCENES: [&str; 116] = [
     "compare",
     "explain",
     "inspect",
+    "names-why-no-sound",
+    "names-encapsulate",
     "learn",
     "learn-step",
     "learn-done",
@@ -836,6 +838,31 @@ impl App {
         );
         if j.scene == "empty" {
             self.editor = PatchEditor::new();
+        }
+        // Lesson 3's patch with the VCA → Output cable pulled, as "Break the chain" asks, in
+        // Why no sound?.
+        if j.scene == "names-why-no-sound" {
+            self.editor = kabl_ui::lessons::patches::filter_movement();
+            let s = self.editor.state();
+            let out = s.modules.iter().find(|(_, m)| m.kind == "out").map(|(&id, _)| id);
+            let cable = s
+                .cables
+                .iter()
+                .find(|(_, c)| c.to.module_id() == out)
+                .map(|(&id, _)| id)
+                .unwrap();
+            self.editor.disconnect(cable);
+            ui.selected_module = None;
+            ui.drawer_open = true;
+            ui.inspect.open = true;
+        }
+        // Two oscillators of one kind, the higher id on the left: the Encapsulate list numbers
+        // them in rack order. The window opens once the first frames are past.
+        if j.scene == "names-encapsulate" {
+            self.editor = PatchEditor::new();
+            self.editor.add_module("osc.va", kabl_core::Vec2 { x: 600.0, y: 0.0 });
+            self.editor.add_module("osc.va", kabl_core::Vec2 { x: 0.0, y: 0.0 });
+            self.editor.add_module("vca", kabl_core::Vec2 { x: 0.0, y: 400.0 });
         }
         // The mockup's playhead sits on step 5 (index 4) of every sequencer.
         let seqs: Vec<_> = self
@@ -2118,6 +2145,9 @@ impl eframe::App for App {
                 self.ui.perform_open = scene == "learn-perform";
                 self.ui.composites.panel = scene == "learn-reusable";
             }
+        }
+        if self.f == 12 && scene == "names-encapsulate" {
+            self.ui.composites.panel = true;
         }
         if self.f == 6 && scene.starts_with("design-page") {
             // The toggle, icon and display scenes design the composite made last, the others the

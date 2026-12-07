@@ -325,25 +325,28 @@ pub fn encapsulate_with(
             {
                 return Err(format!(
                     "Exposure \"{}\": target {} is not inside the wrapped modules",
-                    e.label,
+                    crate::names::exposure_label(p, e),
                     end(p, t)
                 ));
             }
             if control && (!e.target.is_route() || !e.also.is_empty()) {
                 return Err(format!(
                     "Control \"{}\": {} is not a parameter",
-                    e.label,
+                    crate::names::exposure_label(p, e),
                     end(p, &e.target)
                 ));
             }
             if !labels.insert(e.label.as_str()) {
-                return Err(format!("Two exposures are labelled \"{}\"", e.label));
+                return Err(format!(
+                    "Two exposures are labelled \"{}\"",
+                    crate::names::exposure_label(p, e)
+                ));
             }
             for t in e.targets() {
                 if targets.contains(&t) {
                     return Err(format!(
                         "Exposure \"{}\": {} is exposed twice",
-                        e.label,
+                        crate::names::exposure_label(p, e),
                         end(p, t)
                     ));
                 }
@@ -1009,7 +1012,11 @@ fn add_listed(out: &mut Shelf, factory: bool, path: std::path::PathBuf, pkg: Pac
         versions: vec![(version, path)],
         name: root.name.clone(),
         help: root.help.clone(),
-        controls: root.controls.values().map(|e| e.label.clone()).collect(),
+        controls: root
+            .controls
+            .values()
+            .map(|e| crate::names::exposure_label(&pkg.patch, e))
+            .collect(),
         kinds: pkg
             .patch
             .modules
@@ -1497,7 +1504,7 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                                 ui.push_id((control, key), |ui| {
                                     ui.horizontal(|ui| {
                                         ui.label(format!("ID {key}"));
-                                        let mut label = e.label.clone();
+                                        let mut label = crate::names::exposure_label(editor.state(), e);
                                         if ui.text_edit_singleline(&mut label).changed() {
                                             let mut latest = editor.state().composites[&id].clone();
                                             let map = if control { &mut latest.controls } else { &mut latest.ports };

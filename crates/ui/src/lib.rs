@@ -5980,9 +5980,9 @@ fn draw_default_face(
                             let dir = composites::direction(snapshot, &e.target)
                                 .unwrap_or(PortDirection::Input);
                             let label = if dir == PortDirection::Output {
-                                format!("OUT {}", e.label)
+                                format!("OUT {}", names::exposure_label(snapshot, e))
                             } else {
-                                format!("IN {}", e.label)
+                                format!("IN {}", names::exposure_label(snapshot, e))
                             };
                             let r = ui.button(label);
                             if !ui.clip_rect().intersects(r.rect) {
@@ -6065,7 +6065,7 @@ fn draw_default_face(
                                     if let Some(param) =
                                         info.params.iter().find(|p| p.name == param)
                                     {
-                                        ui.label(&e.label);
+                                        ui.label(names::exposure_label(snapshot, e));
                                         perform::control_editor(
                                             editor,
                                             view,
@@ -6438,7 +6438,7 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_face_text(dir, &e.label),
+                &port_face_text(dir, &names::exposure_label(editor.state(), e)),
                 z,
                 &th,
             );
@@ -6477,7 +6477,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &e.label,
+                    &names::exposure_label(editor.state(), e),
                     z,
                     &th,
                 );
@@ -6508,7 +6508,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &e.label,
+                    &names::exposure_label(editor.state(), e),
                     z,
                     &th,
                 );
@@ -6609,14 +6609,15 @@ fn draw_authored_face(
             view.record(format!("composite:{id}:control:{key}"), screen);
             // The design page's canvas draws this face under its own handles: no menu there.
             if view.panels.page.is_none() {
+                let label = names::exposure_label(editor.state(), e);
                 perform::face_menu(
-                    editor, view, &local, screen, id, key, *leaf, param.name, &e.label,
+                    editor, view, &local, screen, id, key, *leaf, param.name, &label,
                 );
             }
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &control_face_text(&e.label, info.kind, param),
+                &control_face_text(&names::exposure_label(editor.state(), e), info.kind, param),
                 z,
                 &th,
             );

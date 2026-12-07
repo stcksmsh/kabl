@@ -347,7 +347,7 @@ pub(crate) fn boundary(editor: &mut PatchEditor, view: &mut UiState, ui: &mut eg
                 } else {
                     "IN"
                 },
-                e.label
+                crate::names::exposure_label(editor.state(), e)
             ));
             view.record(format!("boundary:{id}:{key}"), r.rect);
             if r.clicked() {

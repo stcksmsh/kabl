@@ -4,7 +4,7 @@ use std::collections::HashMap;
 
 use egui::{vec2, Pos2, RawInput, Rect};
 use kabl_core::{PortRef, Vec2};
-use kabl_ui::{composites, inspect, lessons, PatchEditor, UiState};
+use kabl_ui::{composites, inspect, lessons, names, PatchEditor, UiState};
 
 fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
     match shape {
@@ -142,4 +142,32 @@ fn encapsulate_checkboxes_number_two_oscillators_in_rack_order() {
     // Listed by id, named by rack order: the right one (lower id) is the second.
     assert!(pos("VA Oscillator (2)") < pos("VA Oscillator (1)"));
     pos("VCA");
+}
+
+#[test]
+fn automatic_exposure_labels_read_by_rack_name() {
+    let mut e = lessons::patches::filter_movement();
+    let members = e
+        .state()
+        .modules
+        .iter()
+        .filter(|(_, m)| m.kind != "out" && m.kind != "midi.in")
+        .map(|(&id, _)| id)
+        .collect();
+    let id = composites::encapsulate(&mut e, members, Default::default(), "Voice").unwrap();
+    let s = e.state();
+    let ports: Vec<_> = s.composites[&id].ports.values().collect();
+    assert!(!ports.is_empty());
+    let mut shown = Vec::new();
+    for x in ports {
+        // The stored label stays the automatic one; only the shown text changes.
+        assert_eq!(x.label, composites::binding_label(&x.target));
+        let label = names::exposure_label(s, x);
+        assert!(!label.contains('#'), "{label}");
+        shown.push(label);
+    }
+    assert!(shown.iter().any(|l| l == "out · VCA"), "{shown:?}");
+    let mut custom = s.composites[&id].ports.values().next().unwrap().clone();
+    custom.label = "Voice out".into();
+    assert_eq!(names::exposure_label(s, &custom), "Voice out");
 }

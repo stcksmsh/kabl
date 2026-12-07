@@ -655,7 +655,9 @@ pub fn reveal(state: &PatchState, view: &UiState, from: ModuleId, port: &str) ->
                         comp.controls.values().find(|e| e.target == t)
                     });
                     match exposed {
-                        Some(e) => format!("{} {}", comp.name, e.label),
+                        Some(e) => {
+                            format!("{} {}", comp.name, crate::names::exposure_label(state, e))
+                        }
                         None => format!("{} ({plain})", comp.name),
                     }
                 }

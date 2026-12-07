@@ -3,7 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
-use kabl_core::{CompositeId, ModuleId, PatchState, Vec2};
+use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
 use kabl_modules::registry;
 
 /// Module names for one list or path: the rack name, or `VCA (1)`, `VCA (2)` when several
@@ -89,6 +89,21 @@ fn tie_names(items: impl IntoIterator<Item = (u64, String, Vec2)>) -> BTreeMap<u
         }
     }
     out
+}
+
+/// An exposure's label as the player reads it. An automatic label (the stored
+/// `composites::binding_label`, `cutoff · #4`) names its module as [`rack_title`] does,
+/// `cutoff · SVF Filter`; a label someone wrote passes through. The stored label is unchanged.
+pub fn exposure_label(state: &PatchState, e: &Exposure) -> String {
+    if e.label != crate::composites::binding_label(&e.target) {
+        return e.label.clone();
+    }
+    match &e.target {
+        PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
+            format!("{key} · {}", rack_title(state, *id))
+        }
+        PortRef::CableParam { .. } => e.label.clone(),
+    }
 }
 
 /// The name a module kind's face shows.

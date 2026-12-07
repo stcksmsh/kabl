@@ -652,7 +652,7 @@ pub fn range_text(kind: &str, p: &ParamInfo) -> String {
 
 /// Module title as the rack shows it, `Ladder Filter`, never with its id; numbering among
 /// same-named modules is `names::names_of`'s job, as the caller's list decides.
-pub fn module_title(kind: &str, _id: kabl_core::ModuleId) -> String {
+pub fn module_title(kind: &str) -> String {
     crate::names::rack_name(kind).to_string()
 }
 

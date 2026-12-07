@@ -209,7 +209,7 @@ impl H {
 fn the_design_page_lists_every_leaf_action_and_the_buttons_of_nested_faces() {
     let (e, [top, mid, deep], cue_module, k) = fixture();
     let state = e.state();
-    let title = |kind: &str, id| help::module_title(kind, id);
+    let title = |kind: &str, _| help::module_title(kind);
     let bank_buttons = |seq: ModuleId, at: &str| {
         (0..BANKS)
             .map(|b| {

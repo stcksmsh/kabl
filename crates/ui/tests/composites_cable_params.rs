@@ -190,8 +190,8 @@ fn encapsulate_with_takes_the_cable_amount_as_a_port() {
     .unwrap_err();
     assert!(
         err.contains(&format!(
-            "cable {} (cable #{}.amount inside, #{}.m1 outside)",
-            f.depth, f.route, f.macros
+            "cable {} (cable #{}.amount inside, Macros.m1 outside)",
+            f.depth, f.route
         )),
         "{err}"
     );

@@ -515,7 +515,8 @@ pub(crate) fn face_mapped(
     }
     let (shown, t) = crate::perform::mapped_shown(editor.state(), e).unwrap_or((shown, t));
     let t = t.clamp(0.0, 1.0);
-    resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(shown), &e.label));
+    let label = crate::names::exposure_label(editor.state(), e);
+    resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(shown), &label));
     let hot = resp.hovered() || resp.dragged();
     let text = crate::perform::fmt_mapped(m, shown);
     // Line panels read values in the dimmer text colour, as on a module knob.
@@ -917,7 +918,7 @@ pub fn editor(editor: &mut PatchEditor, view: &mut UiState, ctx: &egui::Context)
                                 );
                             }
                             if let PortRef::Param { .. } = &e.target {
-                                ui.label(&e.label);
+                                ui.label(crate::names::exposure_label(editor.state(), e));
                                 crate::perform::control_editor(
                                     editor,
                                     view,
@@ -937,7 +938,7 @@ pub fn editor(editor: &mut PatchEditor, view: &mut UiState, ctx: &egui::Context)
                                 } else {
                                     "IN"
                                 },
-                                e.label
+                                crate::names::exposure_label(editor.state(), e)
                             ));
                             view.record(format!("fallback:{id}:port:{key}"), r.rect);
                             if r.clicked() {

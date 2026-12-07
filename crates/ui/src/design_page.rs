@@ -1324,10 +1324,20 @@ fn palette(
                         .flatten();
                     ui.horizontal(|ui| {
                         let mut r = ui.add(
-                            kit::Button::new(st, format!("{kind} · {}", e.label))
-                                .g4(32.0)
-                                .ghost()
-                                .min_width(if placed { 160.0 } else { 236.0 }),
+                            kit::Button::new(
+                                st,
+                                format!(
+                                    "{kind} · {}",
+                                    crate::names::exposure_label(editor.state(), e)
+                                ),
+                            )
+                            .g4(32.0)
+                            .ghost()
+                            .min_width(if placed {
+                                160.0
+                            } else {
+                                236.0
+                            }),
                         );
                         view.record(format!("design:palette:{key}"), r.rect);
                         if placed {
@@ -1422,7 +1432,7 @@ fn inspector(
                 .controls
                 .get(&key)
                 .or_else(|| page.draft.base.ports.get(&key))
-                .map(|e| e.label.clone())
+                .map(|e| crate::names::exposure_label(editor.state(), e))
                 .or_else(|| match &p.source {
                     Some(Source::Module { id: leaf, .. }) if p.kind == Kind::Display => {
                         displays(editor.state(), page.id)

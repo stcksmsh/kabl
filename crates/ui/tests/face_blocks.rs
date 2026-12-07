@@ -393,7 +393,8 @@ fn pin_source_names_the_composite_path() {
         perform::pin_source(state, pin),
         format!("Outer / Inner · {}", perform::pin_source(&flat, pin))
     );
-    assert!(perform::pin_source(&flat, pin).starts_with(&format!("Sequencer #{BASS} · ")));
+    let source = perform::pin_source(&flat, pin);
+    assert!(source.starts_with("Sequencer (1) · "), "{source}");
 }
 
 #[test]

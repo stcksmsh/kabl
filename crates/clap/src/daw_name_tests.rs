@@ -61,7 +61,7 @@ fn a_state_without_custom_names_loads_unchanged() {
     for (i, lane) in c.lanes.iter().enumerate() {
         assert_eq!(
             p.shared.slot_names.name(i),
-            automation::slot_name(i, lane.target.as_ref())
+            automation::slot_name(&c.patch, i, lane.target.as_ref())
         );
     }
 }
@@ -73,15 +73,19 @@ fn the_host_name_is_the_custom_name_when_set_else_the_automatic_one() {
         kind: "filter.svf".into(),
         param: "cutoff_hz".into(),
     };
-    let auto = automation::slot_name(2, Some(&t));
+    let patch = kabl_core::PatchState::default();
+    let auto = automation::slot_name(&patch, 2, Some(&t));
     assert!(auto.starts_with("Slot 3: "), "{auto}");
     assert_eq!(
-        automation::host_name(2, Some(&t), Some("Bass cut")),
+        automation::host_name(&patch, 2, Some(&t), Some("Bass cut")),
         "Slot 3: Bass cut"
     );
-    assert_eq!(automation::host_name(2, Some(&t), Some("")), auto);
-    assert_eq!(automation::host_name(2, Some(&t), None), auto);
-    assert_eq!(automation::host_name(2, None, Some("Bass cut")), "Slot 3");
+    assert_eq!(automation::host_name(&patch, 2, Some(&t), Some("")), auto);
+    assert_eq!(automation::host_name(&patch, 2, Some(&t), None), auto);
+    assert_eq!(
+        automation::host_name(&patch, 2, None, Some("Bass cut")),
+        "Slot 3"
+    );
 }
 
 /// A rename publishes the new slot name, so the worker asks the host for the main-thread
@@ -114,7 +118,7 @@ fn a_rename_asks_for_a_rescan_and_keeps_every_binding() {
     assert!(p.shared.slot_names.changed.load(Ordering::Acquire));
     assert_eq!(
         p.shared.slot_names.name(slot),
-        automation::slot_name(slot, before[slot].target.as_ref())
+        automation::slot_name(&c.patch, slot, before[slot].target.as_ref())
     );
     assert_eq!(daw_name::name(c.editor.state(), 3, "cutoff_hz"), None);
 }

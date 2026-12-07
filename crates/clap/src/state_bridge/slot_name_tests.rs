@@ -95,6 +95,7 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         // The worker may already have published auto-bound lanes; unbinding everything
         // must give back the plain names.
         shared.slot_names.sync(
+            &c.patch,
             &automation::per_slot(|_| Lane::default()),
             &automation::per_slot(|_| None),
             automation::Mask::all(),
@@ -103,6 +104,7 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         RESCANS.store(0, Ordering::SeqCst);
         assert_eq!(names(plugin), fixed);
         assert!(!shared.slot_names.sync(
+            &c.patch,
             &automation::per_slot(|_| Lane::default()),
             &automation::per_slot(|_| None),
             automation::Mask::all()
@@ -112,6 +114,7 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
 
         c.lanes = lanes.clone();
         assert!(shared.slot_names.sync(
+            &c.patch,
             &lanes,
             &automation::per_slot(|_| None),
             automation::Mask::default()
@@ -119,21 +122,31 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.swap(0, Ordering::SeqCst), CLAP_PARAM_RESCAN_INFO);
         let bound = names(plugin);
-        let first = automation::slot_name(0, Some(&targets[0]));
+        let first = automation::slot_name(&c.patch, 0, Some(&targets[0]));
         let target = first.strip_prefix("Slot 1: ").unwrap().to_owned();
+        // The module as the rack names it, never by id; the slot's parameter ID is unchanged
+        // (slot_ids_are_those_of_the_16_slot_builds_and_go_on_to_slot_1024).
+        assert!(!first.contains('#'), "{first}");
         assert!(
-            target.contains(&format!("#{}", targets[0].module)),
+            target.starts_with(&format!(
+                "{} ",
+                kabl_ui::names::rack_title(&c.patch, targets[0].module)
+            )),
             "{first}"
         );
         assert_eq!(bound[0], first);
         assert_eq!(bound[1], "Slot 2");
-        assert_eq!(bound[2], automation::slot_name(2, Some(&targets[1])));
+        assert_eq!(
+            bound[2],
+            automation::slot_name(&c.patch, 2, Some(&targets[1]))
+        );
         assert_eq!(bound[5], format!("Slot 6: {target}"));
         assert_ne!(bound[0][8..], bound[2][8..]);
 
         lanes[0].target = Some(targets[2].clone());
         c.lanes = lanes.clone();
         assert!(shared.slot_names.sync(
+            &c.patch,
             &lanes,
             &automation::per_slot(|_| None),
             automation::Mask::default()
@@ -141,11 +154,15 @@ fn bound_slots_are_named_after_their_targets_and_unbound_ones_slot_n() {
         p.on_main_thread.unwrap()(plugin);
         assert_eq!(RESCANS.swap(0, Ordering::SeqCst), CLAP_PARAM_RESCAN_INFO);
         let rebound = names(plugin);
-        assert_eq!(rebound[0], automation::slot_name(0, Some(&targets[2])));
+        assert_eq!(
+            rebound[0],
+            automation::slot_name(&c.patch, 0, Some(&targets[2]))
+        );
         assert_ne!(rebound[0], bound[0]);
         assert_eq!(rebound[1..], bound[1..]);
 
         assert!(!shared.slot_names.sync(
+            &c.patch,
             &lanes,
             &automation::per_slot(|_| None),
             automation::Mask::default()
@@ -165,10 +182,11 @@ fn a_long_slot_name_is_cut_to_the_clap_buffer_on_a_character_boundary() {
     let target = automation::Target {
         module: 7,
         kind: "nonexistent".into(),
-        param: "é".repeat(300),
+        param: format!("x{}", "é".repeat(300)),
     };
-    let full = automation::slot_name(0, Some(&target));
-    assert!(full.starts_with("Slot 1: Module #7 é"));
+    let patch = kabl_core::PatchState::default();
+    let full = automation::slot_name(&patch, 0, Some(&target));
+    assert!(full.starts_with("Slot 1: Module xé"));
     unsafe {
         let plugin = create(&FACTORY, &host, descriptor().clap_id().as_ptr());
         assert!(!plugin.is_null());
@@ -180,12 +198,13 @@ fn a_long_slot_name_is_cut_to_the_clap_buffer_on_a_character_boundary() {
         let mut lanes = automation::per_slot(|_| Lane::default());
         lanes[0].target = Some(target);
         assert!(shared.slot_names.sync(
+            &patch,
             &lanes,
             &automation::per_slot(|_| None),
             automation::Mask::default()
         ));
         let cut = &names(plugin)[0];
-        // 18 ASCII bytes, then two-byte characters: 255 bytes would split one.
+        // 16 ASCII bytes, then two-byte characters: 255 bytes would split one.
         assert_eq!(cut.len(), 254);
         assert!(full.starts_with(cut.as_str()));
         drop(c);
@@ -347,7 +366,10 @@ fn the_slots_are_named_and_hidden_from_the_first_get_info() {
         );
         for (i, (name, flag)) in seen.into_iter().enumerate() {
             assert_eq!(flag, hidden.has(i), "slot {}", i + 1);
-            assert_eq!(name, automation::slot_name(i, c.lanes[i].target.as_ref()));
+            assert_eq!(
+                name,
+                automation::slot_name(&c.patch, i, c.lanes[i].target.as_ref())
+            );
         }
         drop(c);
         p.destroy.unwrap()(plugin);
@@ -450,7 +472,7 @@ fn a_custom_name_names_the_slot_and_the_host_rescans() {
         RENAME_RESCANS.store(0, Ordering::SeqCst);
         let slot = (0..SLOTS).find(|&i| c.lanes[i].target.is_some()).unwrap();
         let target = c.lanes[slot].target.clone().unwrap();
-        let automatic = automation::slot_name(slot, Some(&target));
+        let automatic = automation::slot_name(&c.patch, slot, Some(&target));
         assert_eq!(names(plugin)[slot], automatic);
 
         assert!(kabl_ui::daw_name::rename(
