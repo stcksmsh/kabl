@@ -1,4 +1,4 @@
-# State 2026-12-07 (25, shutdown)
+# State 2026-12-08 (26, ready for clear)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -16,6 +16,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
 
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
+0. Restart claude/master-audit (brief .claude/tmp/coord1207/brief-master-audit.md), then Gantry master fix on #323 (brief to write: minimal master, gain staging, pass audit; deliver full-mix A/B current vs fixed + 4 stabs on fixed master), then per-family master fixes from MASTER-AUDIT.md.
 1. Gantry #323 -> Kosta by ear on round 2 -> pick/changes -> merge. Then README Perform image = Gantry capture.
 2. (done) Ids/wording #340.
 3. Other 8 piece presets as full pieces on the Gantry recipe (docs/presets/PIECE.md "Mix and transitions"), one per PR, after Kosta accepts Gantry.
@@ -23,12 +24,12 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A; shared-target build.rs factory repack race; CodeMeta::validate name cap; presets_piece.rs (4075 lines)/lib.rs size. v1.1 idea: performance timeline.
 
 ## Waiting on owner
-- Gantry isolation clips by ear (0 as-is / 1 no-master / 2 no-clash / 3 no-beat / 4 all).
 - Mapping editor for 1.0? No UI creates mappings (CI5 #294 built model only). Proposed 3 slices: add target + per-target range; display range/unit/curve + "set default to current"; factory composite defaults (package version bump). Answer: "yes 1.0" / "1.1" / "yes, but".
 - rc.3 / release: Kosta calls it; do not propose it.
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-08 isolation clips: "a clip I've never heard before, it doesn't sound good in none of these". Never send diagnostic/stripped clips again; decide from measurements (master chain = cause). Next Gantry round: rebuild master to the minimal rule (pass master_audit), then Kosta hears full-mix drop/song current vs fixed, with the 4 stabs on the fixed master. (memory feedback_no_diagnostic_listening)
 - 12-07 "the master chain is shit ... a master chain should be minimal" -> fix everywhere and remember: rule = master only catches peaks, no whole-mix drive, gentle/no glue, gain-stage before it; every preset passes master_audit before a listening round. (memory feedback_minimal_master_chain)
 - 12-07 stab variants: all 4 better than the old stab, none polished. In mix all have "the old mastering/level issues, this is recurrent". Still "dissonance/strange undertones/aftertones", maybe "reacting with the bassline". Next: isolation clips (master chain on/off, stab+bass note clashes, drift/unison off) before picking a variant.
 - 12-07 mapped face knob double-click (#343): option C. A mapped knob is the composite's macro; macros reset to their own default, so Mapping stores its own default (optional serde field, older files without it fall back to the first target's default mapped back). Format change approved by this choice.
