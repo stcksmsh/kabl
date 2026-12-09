@@ -2204,6 +2204,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "kabl-render"
+version = "1.0.0"
+dependencies = [
+ "basedrop",
+ "hound",
+ "kabl-core",
+ "kabl-engine",
+ "kabl-modules",
+ "serde_json",
+]
+
+[[package]]
 name = "kabl-standalone"
 version = "1.0.0"
 dependencies = [
