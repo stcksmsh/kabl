@@ -92,6 +92,16 @@ References for the signature: Justice (distortion, compression, hard cut-up rhyt
 
 The level rule is `docs/factory-levels/README.md`: no sample above -1 dBFS, loudness -19 dBFS RMS within +-5.5 dB (aim for +-3), rendered the way the preset demonstrates itself (a held chord for keys, the clock run for sequences). Level a preset with its `gain` module, or the makeup of its compressor when a heavy compressor makes the gain stage insensitive; do not change the sound to fix the level. `factory_levels_hold_the_target` renders every patch under `patches/`, so a new preset is checked as soon as it is saved. Presets with cues are leveled at their stored macro values (the first cue); say in the description if the drop is louder.
 
+## Master chain
+
+The master chain is everything between the final mix point and the `out` module. Gantry's glue, drive and limiter (PR #323) rode the stab down on every bass note, added sum and difference tones in the undertone range and took 6 dB off the mix's crest. So:
+
+- The master only catches occasional peaks. It is not where the loudness or the sound comes from.
+- No drive or saturation on the whole mix: no `drive`, `bitcrusher` or `filter.ladder` after the mix point. Distort a part, never the sum of parts.
+- Glue compression is gentle or none: about 1 dB of gain reduction on average and never more than 3 dB.
+- Per-part gain staging leaves headroom before the master: the mix reaches it at or under -3 dBFS.
+- Every preset passes `master_audit` (`cargo run -p kabl-tools --example master_audit -- <preset>`, thresholds in `docs/presets/MASTER-AUDIT.md`) before any listening round.
+
 ## Names
 
 - Evocative, usually two words, in the style of "Iron Bell" and "Rust Bass": an image, a material or a place, not a spec.
