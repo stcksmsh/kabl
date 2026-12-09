@@ -74,7 +74,7 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | afterglow | bass_lead | voice sum after gain#12 (one part) | chorus > compressor > delay > reverb | -6.8 | 2.7 | 1.2 | 13.7 | 13.2 | 0.5 | -24.1 | no | n/a | FAIL: GR mean |
 | automaton | voice | ambiguous: vocoder#19 takes 2 signals and is not a mixer | compressor | 0.2 | 14.3 | 7.4 | 12.8 | 9.3 | 3.5 | -30.0 | no | n/a | FAIL: peak, GR mean, GR max, crest, mix point ambiguous |
 | balcony | piece | mixer#74 + mixer#75 | none | -2.7 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
-| boxwood | pilot | voice sum after gain#6 (one part) | chorus > delay > reverb | -3.8 | 0.0 | 0.0 | 17.6 | 17.6 | 0.0 | -140.4 | no | n/a | ok |
+| boxwood | pilot | voice sum after gain#6 (one part) | chorus > delay > reverb | -3.8 | 0.0 | 0.0 | 17.6 | 17.6 | 0.0 | -141.5 | no | n/a | ok |
 | brass-filament | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -7.1 | 0.0 | 0.0 | 16.0 | 16.0 | 0.0 | -140.9 | no | n/a | ok |
 | brick-dust | groove | mixer#38 + mixer#39 | none | -3.8 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | cellar-door | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -5.3 | 0.0 | 0.0 | 17.0 | 17.0 | 0.0 | -141.0 | no | n/a | ok |
@@ -92,7 +92,7 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | deep-field | pad | voice sum after gain#13 (one part) | chorus > delay > reverb | -7.1 | 0.0 | 0.0 | 13.5 | 13.5 | 0.0 | -141.2 | no | n/a | ok |
 | depth-charge | voice | voice sum after gain#19 (one part) | compressor > delay > reverb | -15.6 | 0.9 | 0.3 | 12.2 | 12.2 | 0.0 | -30.3 | no | n/a | ok |
 | dry-cleaner | pad | voice sum after gain#12 (one part) | phaser > compressor > delay > reverb | 0.9 | 9.4 | 5.1 | 15.0 | 15.8 | -0.8 | -26.7 | no | n/a | FAIL: peak, GR mean, GR max |
-| dry-creek | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -14.6 | 0.0 | 0.0 | 11.4 | 11.4 | 0.0 | -140.0 | no | n/a | ok |
+| dry-creek | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -14.5 | 0.0 | 0.0 | 11.4 | 11.4 | 0.0 | -139.9 | no | n/a | ok |
 | dune-buggy | groove | mixer#44 + mixer#45 | none | -2.9 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | estuary | piece | voice sum after gain#93 (one part) | compressor > chorus > delay > reverb | 0.6 | 8.5 | 6.1 | 15.4 | 14.6 | 0.8 | -23.3 | no | n/a | FAIL: peak, GR mean, GR max |
 | fault-line | groove | mixer#37 + mixer#38 | none | -2.1 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
@@ -101,26 +101,26 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | gantry | piece | mixer#58 + mixer#59 | none | -5.6 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | glacier | pad | voice sum after gain#12 (one part) | chorus > delay > reverb | -5.5 | 0.0 | 0.0 | 13.7 | 13.7 | 0.0 | -140.1 | no | n/a | ok |
 | glass-coast | groove | mixer#45 + mixer#46 | none | -3.6 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
-| glass-elevator | pilot | voice sum after gain#6 (one part) | chorus > delay > reverb | -1.8 | 0.0 | 0.0 | 20.3 | 20.3 | 0.0 | -140.9 | no | n/a | FAIL: peak |
-| glass-needle | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -9.3 | 3.2 | 2.1 | 11.0 | 10.9 | 0.2 | -31.6 | no | n/a | FAIL: GR mean, GR max |
-| gossamer | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -14.4 | 0.0 | 0.0 | 15.2 | 15.2 | 0.0 | -140.3 | no | n/a | ok |
-| gumdrop | keys_pluck | voice sum after gain#11 (one part) | chorus > delay > reverb | -10.3 | 0.0 | 0.0 | 13.7 | 13.7 | 0.0 | -140.4 | no | n/a | ok |
+| glass-elevator | pilot | voice sum after gain#6 (one part) | chorus > delay > reverb | -1.8 | 0.0 | 0.0 | 20.3 | 20.3 | 0.0 | -140.7 | no | n/a | FAIL: peak |
+| glass-needle | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -9.3 | 3.2 | 2.1 | 10.9 | 10.7 | 0.2 | -31.6 | no | n/a | FAIL: GR mean, GR max |
+| gossamer | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -14.4 | 0.0 | 0.0 | 15.2 | 15.2 | 0.0 | -140.4 | no | n/a | ok |
+| gumdrop | keys_pluck | voice sum after gain#11 (one part) | chorus > delay > reverb | -10.3 | 0.0 | 0.0 | 13.7 | 13.7 | 0.0 | -139.9 | no | n/a | ok |
 | gutter | bass_lead | voice sum after gain#12 (one part) | bitcrusher > compressor > delay > reverb | -16.3 | 3.5 | 2.1 | 8.0 | 9.6 | -1.6 | -26.6 | bitcrusher | n/a | FAIL: GR mean, GR max, drive |
-| hand-bell | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -13.9 | 0.0 | 0.0 | 15.0 | 15.0 | 0.0 | -140.1 | no | n/a | ok |
+| hand-bell | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -13.9 | 0.0 | 0.0 | 14.9 | 14.9 | 0.0 | -140.3 | no | n/a | ok |
 | horn-section | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -8.4 | 6.6 | 2.8 | 10.6 | 9.7 | 0.9 | -25.4 | no | n/a | FAIL: GR mean, GR max |
 | hot-wire | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -10.5 | 3.0 | 1.7 | 10.9 | 11.0 | -0.2 | -28.9 | no | n/a | FAIL: GR mean |
 | lamp-oil | groove | mixer#46 + mixer#47 | none | -3.3 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | lantern | bass_lead | voice sum after gain#11 (one part) | chorus > compressor > delay > reverb | -9.2 | 6.3 | 3.8 | 14.3 | 13.3 | 1.0 | -19.9 | no | n/a | FAIL: GR mean, GR max |
 | laundromat | piece | mixer#49 + mixer#50 | none | -3.1 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | lichen | piece | mixer#73 + mixer#74 | none | -2.5 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
-| linoleum | keys_pluck | voice sum after gain#6 (one part) | phaser > compressor > delay > reverb | -7.9 | 6.7 | 3.3 | 14.7 | 17.5 | -2.8 | -25.6 | no | n/a | FAIL: GR mean, GR max |
+| linoleum | keys_pluck | voice sum after gain#6 (one part) | phaser > compressor > delay > reverb | -7.9 | 6.7 | 3.3 | 14.8 | 17.5 | -2.7 | -25.6 | no | n/a | FAIL: GR mean, GR max |
 | loading-dock | pilot | mixer#31 + mixer#32 | none | -7.0 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | loud-mouth | bass_lead | voice sum after filter.formant#12 (one part) | compressor > delay > reverb | -4.5 | 18.3 | 5.2 | 13.9 | 12.1 | 1.8 | -21.2 | no | n/a | FAIL: GR mean, GR max |
 | low-tide | bass_lead | voice sum after gain#11 (one part) | chorus > compressor > delay > reverb | -8.0 | 3.9 | 1.7 | 15.5 | 15.6 | -0.0 | -28.7 | no | n/a | FAIL: GR mean, GR max |
 | matinee | keys_pluck | voice sum after gain#11 (one part) | chorus > delay > reverb | -5.4 | 0.0 | 0.0 | 14.9 | 14.9 | 0.0 | -141.1 | no | n/a | ok |
 | maw | voice | voice sum after gain#16 (one part) | bitcrusher > compressor | -11.3 | 3.4 | 1.1 | 14.5 | 13.0 | 1.5 | -31.2 | bitcrusher | n/a | FAIL: GR mean, GR max, drive |
 | neon-highway | pilot | voice sum after gain#10 (one part) | delay > chorus > reverb | -13.4 | 0.0 | 0.0 | 10.3 | 10.3 | 0.0 | -141.1 | no | n/a | ok |
-| oak-stave | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -6.2 | 6.7 | 3.9 | 10.5 | 12.2 | -1.6 | -32.5 | no | n/a | FAIL: GR mean, GR max |
+| oak-stave | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -6.2 | 6.7 | 3.9 | 10.5 | 12.2 | -1.6 | -32.6 | no | n/a | FAIL: GR mean, GR max |
 | oatmeal | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -12.5 | 3.0 | 2.0 | 7.0 | 8.0 | -1.1 | -29.3 | no | n/a | FAIL: GR mean |
 | oracle | voice | voice sum after gain#17 (one part) | chorus > compressor > delay > reverb | -5.5 | 8.4 | 2.0 | 15.7 | 14.0 | 1.7 | -17.4 | no | n/a | FAIL: GR mean, GR max |
 | ore-cart | groove | mixer#43 + mixer#44 | none | -5.3 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
@@ -132,11 +132,11 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | pump-house | pad | voice sum after gain#11 (one part) | chorus > delay > reverb | -5.9 | 0.0 | 0.0 | 14.1 | 14.1 | 0.0 | -140.9 | no | n/a | ok |
 | rail-yard | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -11.1 | 5.3 | 2.9 | 8.5 | 12.3 | -3.9 | -20.9 | no | n/a | FAIL: GR mean, GR max |
 | rain-gutter | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -11.9 | 0.0 | 0.0 | 13.6 | 13.6 | 0.0 | -140.8 | no | n/a | ok |
-| rivet-gun | keys_pluck | voice sum after gain#11 (one part) | phaser > compressor > delay > reverb | -15.2 | 3.4 | 0.8 | 13.3 | 13.7 | -0.3 | -36.6 | no | n/a | FAIL: GR max |
-| roller-rink | piece | mixer#71 + mixer#72 | none | -2.7 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
+| rivet-gun | keys_pluck | voice sum after gain#11 (one part) | phaser > compressor > delay > reverb | -15.2 | 3.4 | 0.8 | 13.3 | 13.6 | -0.3 | -36.6 | no | n/a | FAIL: GR max |
+| roller-rink | piece | mixer#71 + mixer#72 | none | -2.8 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | rooftop | pad | voice sum after gain#12 (one part) | chorus > delay > reverb | -4.3 | 0.0 | 0.0 | 14.8 | 14.8 | 0.0 | -140.2 | no | n/a | ok |
 | rope-walk | groove | mixer#46 + mixer#47 | none | -6.3 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
-| rosewood | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -7.4 | 0.0 | 0.0 | 14.2 | 14.2 | 0.0 | -139.5 | no | n/a | ok |
+| rosewood | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -7.4 | 0.0 | 0.0 | 14.2 | 14.2 | 0.0 | -139.8 | no | n/a | ok |
 | rubber-band | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -13.9 | 3.8 | 2.2 | 7.9 | 9.6 | -1.6 | -25.7 | no | n/a | FAIL: GR mean, GR max |
 | salt-flat | pilot | voice sum after gain#11 (one part) | chorus > delay > reverb | -7.9 | 0.0 | 0.0 | 13.9 | 13.9 | 0.0 | -140.2 | no | n/a | ok |
 | scaffold | keys_pluck | voice sum after gain#11 (one part) | phaser > compressor > delay > reverb | -2.6 | 7.3 | 3.5 | 15.1 | 16.3 | -1.3 | -26.7 | no | n/a | FAIL: peak, GR mean, GR max |
@@ -145,21 +145,21 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | slab-city | groove | mixer#38 + mixer#39 | none | -3.6 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | slate-roof | bass_lead | voice sum after gain#12 (one part) | bitcrusher > compressor > delay > reverb | -14.3 | 3.5 | 2.2 | 6.3 | 7.4 | -1.0 | -32.7 | bitcrusher | n/a | FAIL: GR mean, GR max, drive |
 | snowmelt | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -2.4 | 0.0 | 0.0 | 17.6 | 17.6 | 0.0 | -140.7 | no | n/a | FAIL: peak |
-| sock-puppet | voice | ambiguous: vocoder#19 takes 2 signals and is not a mixer | bitcrusher > compressor | 0.1 | 13.7 | 4.3 | 17.9 | 11.5 | 6.3 | -29.4 | bitcrusher | n/a | FAIL: peak, GR mean, GR max, crest, drive, mix point ambiguous |
+| sock-puppet | voice | ambiguous: vocoder#19 takes 2 signals and is not a mixer | bitcrusher > compressor | 0.1 | 13.7 | 4.3 | 17.8 | 11.6 | 6.2 | -29.4 | bitcrusher | n/a | FAIL: peak, GR mean, GR max, crest, drive, mix point ambiguous |
 | soft-sine | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -10.5 | 3.3 | 1.7 | 7.5 | 8.2 | -0.7 | -35.4 | no | n/a | FAIL: GR mean, GR max |
 | spark-plug | keys_pluck | voice sum after gain#11 (one part) | compressor > delay > reverb | -17.7 | 1.4 | 0.5 | 9.6 | 10.3 | -0.7 | -37.3 | no | n/a | ok |
 | spillway | piece | mixer#59 + mixer#60 | none | -3.9 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
-| spinet | keys_pluck | voice sum after gain#11 (one part) | chorus > delay > reverb | -11.2 | 0.0 | 0.0 | 11.9 | 11.9 | 0.0 | -140.5 | no | n/a | ok |
-| spun-sugar | bass_lead | voice sum after gain#11 (one part) | chorus > compressor > delay > reverb | -11.4 | 4.5 | 2.4 | 11.6 | 11.5 | 0.1 | -25.5 | no | n/a | FAIL: GR mean, GR max |
+| spinet | keys_pluck | voice sum after gain#11 (one part) | chorus > delay > reverb | -11.2 | 0.0 | 0.0 | 11.9 | 11.9 | 0.0 | -139.6 | no | n/a | ok |
+| spun-sugar | bass_lead | voice sum after gain#11 (one part) | chorus > compressor > delay > reverb | -11.5 | 4.5 | 2.4 | 11.7 | 11.7 | -0.1 | -25.4 | no | n/a | FAIL: GR mean, GR max |
 | static-garden | pad | voice sum after gain#11 (one part) | chorus > delay > reverb | -4.9 | 0.0 | 0.0 | 13.3 | 13.3 | 0.0 | -141.2 | no | n/a | ok |
 | steel-toe | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -12.4 | 5.1 | 3.1 | 9.2 | 9.2 | 0.1 | -23.1 | no | n/a | FAIL: GR mean, GR max |
 | still-water | groove | mixer#43 + mixer#44 | none | -10.2 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | stoop-sale | groove | mixer#45 + mixer#46 | none | -2.7 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
-| tail-light | bass_lead | voice sum after gain#12 (one part) | chorus > compressor > delay > reverb | -12.6 | 3.0 | 1.1 | 10.3 | 11.2 | -1.0 | -30.3 | no | n/a | FAIL: GR mean, GR max |
+| tail-light | bass_lead | voice sum after gain#12 (one part) | chorus > compressor > delay > reverb | -12.6 | 3.0 | 1.1 | 10.2 | 11.2 | -1.0 | -30.3 | no | n/a | FAIL: GR mean, GR max |
 | tar-pit | bass_lead | voice sum after gain#11 (one part) | compressor > delay > reverb | -9.9 | 9.2 | 6.4 | 4.3 | 6.9 | -2.7 | -38.1 | no | n/a | FAIL: GR mean, GR max |
 | temple-bowl | voice | voice sum after gain#19 (one part) | chorus > compressor > delay > reverb | -7.2 | 8.0 | 4.0 | 15.4 | 14.2 | 1.2 | -20.6 | no | n/a | FAIL: GR mean, GR max |
 | tidepool | pad | voice sum after gain#11 (one part) | chorus > delay > reverb | -5.0 | 0.0 | 0.0 | 13.5 | 13.5 | 0.0 | -140.5 | no | n/a | ok |
-| tin-roof | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -4.4 | 0.0 | 0.0 | 14.2 | 14.2 | 0.0 | -140.4 | no | n/a | ok |
+| tin-roof | keys_pluck | voice sum after gain#6 (one part) | chorus > delay > reverb | -4.4 | 0.0 | 0.0 | 14.2 | 14.2 | 0.0 | -140.6 | no | n/a | ok |
 | tin-voice | pad | voice sum after filter.formant#12 (one part) | bitcrusher > compressor > delay > reverb | 2.4 | 17.9 | 10.4 | 13.3 | 12.4 | 0.9 | -24.7 | bitcrusher | n/a | FAIL: peak, GR mean, GR max, drive |
 | turnstile | keys_pluck | voice sum after gain#14 (one part) | phaser > compressor > delay > reverb | -9.0 | 0.0 | 0.0 | 13.3 | 13.3 | -0.0 | -137.9 | no | n/a | ok |
 | undertow | pilot | voice sum after gain#12 (one part) | compressor > reverb | -8.5 | 7.0 | 5.5 | 6.0 | 7.2 | -1.2 | -34.3 | no | n/a | FAIL: GR mean, GR max |

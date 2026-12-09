@@ -278,56 +278,53 @@ fn bypass(state: &PatchState, ids: &[ModuleId]) -> Result<PatchState, String> {
     Ok(s)
 }
 
+/// What `render` sends the engine, at a time.
+enum Event {
+    Clock(ModuleId, Transport),
+    Command(Box<Command>),
+}
+
 /// Plays `input` as the clips do: clocks stopped, then run from 0.5 s; each cue launched at its
-/// time (the first at once); the phrase's keys at their times.
+/// time (the first at once); the phrase's keys at their times. Clocks and cues go into one
+/// time-ordered schedule, sent in the block they fall in.
 fn render(state: &PatchState, input: &Input) -> Result<(Vec<f32>, Vec<f32>), String> {
     let collector = Collector::new();
     let mut engine = PatchEngine::new(&collector.handle(), state, SR, 8)
         .map_err(|e| format!("compile: {e:?}"))?;
-    let clocks: Vec<ModuleId> = state
-        .modules
-        .iter()
-        .filter(|(_, m)| m.kind == "clock")
-        .map(|(&id, _)| id)
-        .collect();
-    let cue_id = state
-        .modules
-        .iter()
-        .find(|(_, m)| m.kind == "cues")
-        .map(|(&id, _)| id);
-    let (mut left, mut right) = (Vec::new(), Vec::new());
-    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
-    let mut next_cue = 0;
-    for b in 0..(input.secs * SR) as usize / BLOCK {
-        let t0 = (b * BLOCK) as f32 / SR;
-        let t1 = t0 + BLOCK as f32 / SR;
-        if b == 0 {
-            for &c in &clocks {
-                engine.transport(c, Transport::Stop);
-            }
-        }
-        if t0 <= 0.5 && 0.5 < t1 {
-            for &c in &clocks {
-                engine.transport(c, Transport::Run);
-            }
-        }
-        while let (Some(id), Some(&(n, at))) = (cue_id, input.cues.get(next_cue)) {
-            if at >= t1 {
-                break;
-            }
+    let mut events: Vec<(f32, Event)> = Vec::new();
+    for (&id, _) in state.modules.iter().filter(|(_, m)| m.kind == "clock") {
+        events.push((0.0, Event::Clock(id, Transport::Stop)));
+        events.push((0.5, Event::Clock(id, Transport::Run)));
+    }
+    if let Some((&id, _)) = state.modules.iter().find(|(_, m)| m.kind == "cues") {
+        for (i, &(n, at)) in input.cues.iter().enumerate() {
             let mut cmds = Vec::new();
             cues::launch_stored(&mut cmds, state, id, n)?;
             for mut cmd in cmds {
-                if let Command::Launch(la) = &mut cmd {
-                    if next_cue == 0 {
-                        la.timing = Timing::Now;
-                    }
+                if let (Command::Launch(la), 0) = (&mut cmd, i) {
+                    la.timing = Timing::Now;
                 }
-                engine.command(&cmd);
+                events.push((at, Event::Command(Box::new(cmd))));
             }
-            next_cue += 1;
         }
-        for h in input.hits.iter().filter(|h| h.0 >= t0 && h.0 < t1) {
+    }
+    // Stable, so a clock's stop stays ahead of its run and a cue's commands keep their order.
+    events.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut events = events.into_iter().peekable();
+    let mut keys: Vec<&Hit> = input.hits.iter().collect();
+    keys.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let mut keys = keys.into_iter().peekable();
+    let (mut left, mut right) = (Vec::new(), Vec::new());
+    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+    for b in 1..=(input.secs * SR) as usize / BLOCK {
+        let end = (b * BLOCK) as f32 / SR;
+        while let Some((_, e)) = events.next_if(|e| e.0 < end) {
+            match e {
+                Event::Clock(id, t) => engine.transport(id, t),
+                Event::Command(cmd) => engine.command(&cmd),
+            }
+        }
+        while let Some(h) = keys.next_if(|h| h.0 < end) {
             engine.key(match h.2 {
                 Some(velocity) => KeyEvent::On {
                     note: h.1,
