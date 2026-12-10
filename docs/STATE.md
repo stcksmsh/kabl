@@ -17,6 +17,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
 
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
+Queue (briefs in .claude/tmp/coord1210/, dispatch in this order as slots free; max 2): (1) brief-win-plugins-page.md (website branch, PR base website), (2) brief-store-app.md (store feature, note, Help items), (3) brief-store-msix.md (after store-app merges; gate files, coordinator applies workflow patch via API), (4) Gantry video (after stab merges), (5) mapping 3 (factory composite defaults).
 0. Gantry stab redesign (own slice): measure stab dry/wet + note length first; short, dry, legible stab; full-mix clips on the fixed master. Then README Perform image = Gantry capture. Then per-family master fixes from docs/presets/MASTER-AUDIT.md per Kosta's A/B answer.
 2. (done) Ids/wording #340.
 3. Other 8 piece presets as full pieces on the Gantry recipe (docs/presets/PIECE.md "Mix and transitions"), one per PR, after Kosta accepts Gantry.
