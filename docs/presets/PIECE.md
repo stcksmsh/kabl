@@ -152,13 +152,16 @@ Flags: Pump and Rumble are level-type (pump, bass in).
 The recipe the other pieces follow when they become whole songs. Gantry's numbers are from the
 offline 48 kHz renders of both variants, bar by bar (round 2, December 2026; "before" is round 1).
 
-- **Master bus.** `Spec::master` puts a glue compressor (threshold -14 dB, 2:1, 20 ms attack so the
-  kick's click passes, 150 ms release), a soft drive (12 dB in, -5 dB trim) and a limiter (3 dB push,
-  ceiling -1.6 dBFS) after the final mix. The drive makes the loudness and the limiter only catches
-  what is left: the limiter has no lookahead and moves its gain within a sample, so pushed hard (7 dB
-  in round 1) it grabbed the loud peaks of every stab and pad note, and every grab was a click. Target:
-  integrated -11 to -8 LUFS, true peak at most -1 dBTP. Gantry: A -10.2 and B -10.1 LUFS, true peak -2.0 dBTP (before: A -10.6, B -10.4
-  LUFS, -1.4 dBTP, and 8298 and 9674 samples sitting on the ceiling; after: 0).
+- **Master bus.** The master only catches peaks (BRIEF.md, "Master chain"): `Spec::master` brings
+  every part into the final mix 4.6 dB down (the levels of the two final mixers) and puts a limiter
+  after it with no push and a -1.6 dBFS ceiling, as a safety catch. No glue compressor and no drive
+  on the whole mix: until December 2026 a glue compressor (-14 dB, 2:1), a soft drive (12 dB in) and
+  a limiter pushed 3 dB stood here, and they rode the stab down by up to 3.5 dB on every bass note,
+  made sum and difference tones at 260-350 Hz between stab and bass, and took the crest from 18.2 to
+  9.9 dB. Now the mix reaches the limiter at -3.3 dBFS at most and `master_audit` measures 0.0 dB of
+  gain reduction, no crest change and no intermodulation (below -120 dB). The song is quieter for it:
+  integrated -19.8 LUFS, LRA 6.8 LU, sample peak -4.2 dBFS (A; before -10.2 LUFS, LRA 5.4 LU). The
+  glue's and drive's ids stay unused, so every later module keeps its id and its random stream.
 - **No clicks.** The detector (`clicks` below) finds 0 clicks in the drums-muted renders of both variants, and in the full mix 5 (A) and 10 (B) off-grid events, every one a drum onset (before: 146 (A) and 191 (B) in the drums-muted renders; 53 and 74 off-grid events in the full mix, 6 and 19 of them outside drum onsets).
 - **One voice per stab note.** A detuned unison on a free-running oscillator starts each note at a
   random phase between its two voices, so some notes lose their fundamental: with unison 2 the
@@ -188,13 +191,11 @@ How to measure. `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-sep
 several) builds the clips without those parts, so the mix minus that render is the part as it
 sounds in the mix. Only `clips` reads it: `write` refuses to run with it set, so it can never reach the patches.
 
-Diagnostic clips. `GANTRY_CLIP=ref|master|human|vary` builds the clips with one change against the
+Diagnostic clips. `GANTRY_CLIP=ref|human|vary` builds the clips with one change against the
 song as written (`ref`, the default), for judging by ear which one moves it the right way. Like the
 mute, only `clips` reads it and `write` refuses to run with it set. The ids of every module stay as
 written, so the noise and chance streams match `ref`.
 
-- `master`: the master bus is the glue compressor alone; its soft drive and limiter stay in the rack
-  unheard. The mix comes out about 6 dB quieter and peaks under -1 dBFS.
 - `human`: the clock swings 20 %, the hats play a velocity per step position (beats and the
   off-beat open hat loud, ghosts between) and the stab's sequencer velocities play through a VCA
   (by step position, accents at 100 %, 3 dB make-up), where before every stab step had one level.
@@ -227,11 +228,11 @@ measure -10.8 (house), -9.4 (dub), -11.4 (brass) and -11.3 (big) LUFS, none with
 
 Undertone suspects. `GANTRY_FIX=master|clash|beat` (comma-separated, `clips` only, `write`
 refuses it) removes one suspect for the stab's undertones at a time: `master` sends the joined
-L/R straight out past the glue, drive and limiter; `clash` silences the chord's fifth; `beat`
+L/R straight out past the master (then the glue, drive and limiter; now the safety limiter); `clash` silences the chord's fifth; `beat`
 takes the drift off and narrows the unison to three voices at 8 cents. Measured from bar 88 with
-`dub`: without the master, stab and rumble add exactly (their residual is -149 dB); with it they
-interact at -13 dB, mostly the master riding the stab down by up to about 3.5 dB on each rumble
-note, plus sum and difference tones (264, 307, 348 Hz) about 24 dB down. The master takes the
+`dub`: without the master, stab and rumble add exactly (their residual is -149 dB); with the old
+master (glue, drive and pushed limiter) they interacted at -13 dB, mostly the master riding the stab down by up to about 3.5 dB on each rumble
+note, plus sum and difference tones (264, 307, 348 Hz) about 24 dB down. That master took the
 mix's crest factor from 14.5 to 8.2 dB with 2 to 3 dB of gain reduction. In house and dub, 11 of
 65 stab notes put the fifth a major seventh over the rumble (E or A over C or F). Drift adds
 about 1 dB of slow wobble in dub.

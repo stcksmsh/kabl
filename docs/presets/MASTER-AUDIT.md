@@ -64,6 +64,13 @@ cargo run -p kabl-tools --example master_audit -- --patches <gantry-song>/patche
 
 All within 1 dB. The remaining differences: the branch stores the `ref` stab (#323 measured `dub` through a render-time variable); #323's IM rendered stab and bass alone with the other parts muted, the audit renders every part alone and sums them; #323 reported the median reduction, the audit the mean.
 
+#323 then rebuilt Gantry's master to the rule: every part comes into the final mixers 4.6 dB down and the master is a limiter with no push and a -1.6 dBFS ceiling, a safety catch only; the glue compressor and the drive are gone. Over the whole run (`master_audit -- gantry`):
+
+| Gantry master | master | pre-master peak dBFS | GR max dB | GR mean dB | crest in / out dB | crest drop dB | drive residual dB | drive/saturation | IM residual dB | verdict |
+|---|---|---|---|---|---|---|---|---|---|---|
+| before (2679ff98) | compressor > drive > limiter | 1.3 | 4.6 | 1.2 | 18.2 / 9.9 | 8.3 | -22.1 | drive | -15.6 | FAIL: peak, GR mean, GR max, crest, drive, IM |
+| after | limiter | -3.3 | 0.0 | 0.0 | 18.1 / 18.1 | 0.0 | -140.6 | no | < -120 | ok |
+
 <!-- master_audit: generated, begin -->
 100 presets (every folder under `patches/presets/`), 44 fail.
 
@@ -98,7 +105,7 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | fault-line | groove | mixer#37 + mixer#38 | none | -2.1 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | fire-escape | bass_lead | voice sum after gain#11 (one part) | chorus > compressor > delay > reverb | -8.1 | 6.6 | 3.2 | 11.1 | 12.5 | -1.4 | -21.3 | no | n/a | FAIL: GR mean, GR max |
 | fog-bank | pad | voice sum after gain#12 (one part) | chorus > delay > reverb | -4.6 | 0.0 | 0.0 | 14.0 | 14.0 | 0.0 | -140.7 | no | n/a | ok |
-| gantry | piece | mixer#58 + mixer#59 | none | -5.6 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
+| gantry | piece | mixer#58 + mixer#59 | limiter | -3.3 | 0.0 | 0.0 | 18.1 | 18.1 | 0.0 | -140.6 | no | < -120 | ok |
 | glacier | pad | voice sum after gain#12 (one part) | chorus > delay > reverb | -5.5 | 0.0 | 0.0 | 13.7 | 13.7 | 0.0 | -140.1 | no | n/a | ok |
 | glass-coast | groove | mixer#45 + mixer#46 | none | -3.6 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | glass-elevator | pilot | voice sum after gain#6 (one part) | chorus > delay > reverb | -1.8 | 0.0 | 0.0 | 20.3 | 20.3 | 0.0 | -140.7 | no | n/a | FAIL: peak |

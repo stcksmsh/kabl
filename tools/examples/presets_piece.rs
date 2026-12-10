@@ -794,9 +794,9 @@ struct Spec {
     chorus: bool,
     /// More sources for the bus, built by the piece (a random melody, say).
     extra: Option<ExtraFn>,
-    /// The master bus after the final mix: glue compressor threshold dB, ratio and makeup dB,
-    /// a fixed soft drive, then the limiter's push dB (None: the mix goes straight to the output).
-    master: Option<[f32; 4]>,
+    /// The level dB of every part at the final mix, then a safety limiter's ceiling dBFS after
+    /// it (None: the parts at 0 dB and the mix straight to the output).
+    master: Option<[f32; 2]>,
 }
 
 struct H {
@@ -975,14 +975,13 @@ fn assemble(s: &Spec) -> (Rack, H) {
         None => src,
     };
     let split = r.split(tail);
-    let l = r.add(
-        "mixer",
-        &[("level1", 1.0), ("level2", 1.0), ("level3", 1.0)],
-    );
-    let rr = r.add(
-        "mixer",
-        &[("level1", 1.0), ("level2", 1.0), ("level3", 1.0)],
-    );
+    // With a master, every part comes into the final mix this much lower, so the mix reaches the
+    // safety limiter with headroom and the limiter has nothing to do.
+    let g = s
+        .master
+        .map_or(1.0, |[mix_db, _]| 10f32.powf(mix_db / 20.0));
+    let l = r.add("mixer", &[("level1", g), ("level2", g), ("level3", g)]);
+    let rr = r.add("mixer", &[("level1", g), ("level2", g), ("level3", g)]);
     r.wire(split, "left", l, "in1");
     r.wire(split, "right", rr, "in1");
     if let Some(k) = &kit {
@@ -996,43 +995,26 @@ fn assemble(s: &Spec) -> (Rack, H) {
     }
     let (mix_l, mix_r) = (l, rr);
     let mut master = r.join(mix_l, mix_r);
-    if let Some([threshold, ratio, makeup, push]) = s.master {
-        // Slow-attack glue on the whole mix lets the kick's click through, a soft drive rounds
-        // the peaks off, then a limiter holds what is left under -1 dBTP (it clamps samples;
-        // the margin covers inter-sample overs). The drive does the loudness: a limiter pushed
-        // hard grabs every loud peak in one sample, and each grab is a click.
-        let glue = r.add(
-            "compressor",
-            &[
-                ("threshold_db", threshold),
-                ("ratio", ratio),
-                ("attack_ms", 20.0),
-                ("release_ms", 150.0),
-                ("knee_db", 6.0),
-                ("makeup_db", makeup),
-            ],
-        );
+    if let Some([_, ceiling]) = s.master {
+        // A safety catch only: no push, so the gain-staged mix passes untouched and the limiter
+        // acts on a peak no ordinary phrase reaches (a macro thrown past its stored value, say).
+        // No glue or drive on the whole mix: distorting or riding the sum makes the parts
+        // modulate each other. The glue compressor and drive that stood here leave their ids
+        // unused, so every later module keeps its id and the random streams seeded from it.
+        let glue_id = r.add("gain", &[]);
+        r.e.remove_module(glue_id);
         let limit = r.add(
             "limiter",
             &[
-                ("gain_db", push),
-                ("ceiling_db", -1.6),
+                ("gain_db", 0.0),
+                ("ceiling_db", ceiling),
                 ("release_ms", 120.0),
             ],
         );
-        let drive = r.add("drive", &[("drive_db", 12.0), ("trim_db", -5.0)]);
-        r.stereo(master, glue);
-        r.stereo(glue, drive);
-        r.stereo(drive, limit);
-        // Gantry's `master` clip leaves the drive and limiter unheard but in the rack, so every
-        // later module keeps its id and the noise and chance streams seeded from it.
-        master = if gantry_fix("master") {
-            master
-        } else if gantry_clip() == "master" {
-            glue
-        } else {
-            limit
-        };
+        let drive_id = r.add("gain", &[]);
+        r.e.remove_module(drive_id);
+        r.stereo(master, limit);
+        master = if gantry_fix("master") { master } else { limit };
     }
     r.out_stereo(master);
     let h = H {
@@ -1199,9 +1181,9 @@ fn gantry_v() -> GantryV {
 }
 
 /// The one-change diagnostic clip `GANTRY_CLIP` names, each against `ref` (the default, the song
-/// as written): `master` the master bus without its soft drive and limiter, `human` swing and
-/// per-step velocities on the hats and the stab, `vary` the stab and hats changing every four
-/// bars after the 2:41 drop. Only `clips` honours it: `write` refuses to run with it set.
+/// as written): `human` swing and per-step velocities on the hats and the stab, `vary` the stab
+/// and hats changing every four bars after the 2:41 drop. Only `clips` honours it: `write`
+/// refuses to run with it set.
 fn gantry_clip() -> &'static str {
     let c = match std::env::var("GANTRY_CLIP") {
         Ok(c) => c,
@@ -1211,16 +1193,15 @@ fn gantry_clip() -> &'static str {
     };
     match c.as_str() {
         "ref" => "ref",
-        "master" => "master",
         "human" => "human",
         "vary" => "vary",
-        _ => panic!("GANTRY_CLIP {c}: ref, master, human or vary"),
+        _ => panic!("GANTRY_CLIP {c}: ref, human or vary"),
     }
 }
 
 /// Whether `GANTRY_FIX` (comma-separated) names this suspect for the stab's undertones, each
-/// removed for listening against the song as written: `master` bypasses the master bus (glue,
-/// drive and limiter), `clash` drops the chord's fifth (in house and dub the only tone that forms a
+/// removed for listening against the song as written: `master` bypasses the master's safety
+/// limiter, `clash` drops the chord's fifth (in house and dub the only tone that forms a
 /// major seventh over the rumble, wherever the stab sits a major third above it), `beat` takes the
 /// new stab voices' drift off and narrows their unison. Only `clips` honours it: `write` refuses
 /// to run with it set.
@@ -1790,7 +1771,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
-        master: Some([-14.0, 2.0, 0.0, 3.0]),
+        master: Some([-4.6, -1.6]),
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
