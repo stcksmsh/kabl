@@ -479,7 +479,7 @@ fn a_knob_whose_curve_no_mapping_reproduces_refuses_a_second_target() {
     let err = h.add(param(ATT, "offset")).unwrap_err();
     assert_eq!(
         err,
-        "A mapping can't follow this knob's curve; add its parameter to another control instead"
+        "Knobs with this curve can't drive more than one parameter yet."
     );
     assert_eq!(h.page().note.as_deref(), Some(err.as_str()));
     assert_eq!(h.page().draft, before);
@@ -487,6 +487,25 @@ fn a_knob_whose_curve_no_mapping_reproduces_refuses_a_second_target() {
     h.click("design:apply");
     assert!(h.applied().mapping.is_none());
     assert_eq!(h.editor.state().modules[&ATT].params["amount"], -3.0);
+}
+
+#[test]
+fn an_unmapped_control_shows_no_display_fields_or_default_action() {
+    let mut h = H::new();
+    assert!(h.draft().mapping.is_none());
+    h.hit("design:map:add");
+    for key in [
+        "design:display:lo",
+        "design:display:hi",
+        "design:display:unit",
+        "design:default:value",
+        "design:default:set",
+    ] {
+        assert!(!h.ui.hits.contains_key(key), "{key} shown");
+    }
+    h.add(param(FILTER, "resonance")).unwrap();
+    h.hit("design:display:unit");
+    h.hit("design:default:set");
 }
 
 /// Cutoff (and resonance) mapped through a 0-100 % display, in the draft.

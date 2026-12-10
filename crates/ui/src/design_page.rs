@@ -1041,7 +1041,10 @@ impl Page {
             // An unmapped knob travels by its parameter's taper; the mapping must keep that
             // travel, or the knob would jump when it gains a target.
             if curve(p).is_none() {
-                return refuse(self, "A mapping can't follow this knob's curve; add its parameter to another control instead");
+                return refuse(
+                    self,
+                    "Knobs with this curve can't drive more than one parameter yet.",
+                );
             }
             let first = identity(state, &e.target).expect("a parameter");
             e.mapping = Some(Mapping {
@@ -2050,7 +2053,7 @@ fn display(
         None => "the first target's own".into(),
     };
     let r = kit::label(ui, st, Role::Body, Tone::Text2, format!("Default: {reset}"));
-    view.record("design:default".into(), r.rect);
+    view.record("design:default:value".into(), r.rect);
     let mut default = None;
     ui.horizontal(|ui| {
         if button(ui, view, st, "default:set", "Set default to current", true) {
