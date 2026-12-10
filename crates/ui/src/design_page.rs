@@ -1032,6 +1032,11 @@ impl Page {
                 Ok(p) => p,
                 Err(why) => return refuse(self, &why),
             };
+            // An unmapped knob travels by its parameter's taper; the mapping must keep that
+            // travel, or the knob would jump when it gains a target.
+            if curve(p).is_none() {
+                return refuse(self, "This knob's curve can't be mapped yet");
+            }
             let first = identity(state, &e.target).expect("a parameter");
             e.mapping = Some(Mapping {
                 display: first,
@@ -1134,16 +1139,20 @@ impl Page {
 /// Module parameter `target`'s own range, exponential where its knob is.
 fn identity(state: &PatchState, target: &PortRef) -> Result<Scale, String> {
     let p = panels::param_info(state, target)?;
-    let curve = if p.taper == Taper::Exponential && p.min * p.max > 0.0 {
-        Curve::Exponential
-    } else {
-        Curve::Linear
-    };
     Ok(Scale {
         lo: p.min,
         hi: p.max,
-        curve,
+        curve: curve(p).unwrap_or(Curve::Linear),
     })
+}
+
+/// The mapping curve that travels exactly like the parameter's own taper, if one does.
+fn curve(p: &kabl_modules::ParamInfo) -> Option<Curve> {
+    match p.taper {
+        Taper::Linear => Some(Curve::Linear),
+        Taper::Exponential if p.min * p.max > 0.0 => Some(Curve::Exponential),
+        _ => None,
+    }
 }
 
 /// Writes the draft over the current composite as one project undo step: its panel, snapshots,
@@ -1855,7 +1864,14 @@ fn targets(
                             }
                         });
                     }
-                    if button(ui, view, st, &format!("map:{i}:remove"), "Remove", n > 1) {
+                    if button(
+                        ui,
+                        view,
+                        st,
+                        &format!("map:{i}:remove"),
+                        "Remove target",
+                        n > 1,
+                    ) {
                         remove = Some(i);
                     }
                 });

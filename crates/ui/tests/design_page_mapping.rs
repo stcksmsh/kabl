@@ -4,7 +4,7 @@ use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::composite::{Curve, Scale};
 use kabl_core::{
     panel::{Kind, Panel, Placement},
-    CompositeId, Exposure, PortRef,
+    CompositeId, Exposure, ModuleState, PatchState, PortRef, Vec2,
 };
 use kabl_ui::{composites, design_page::Page, perform, show, PatchEditor, UiState};
 
@@ -37,10 +37,15 @@ impl H {
     /// The filter as a composite whose cutoff control is a knob on its face, on its page with
     /// the knob selected.
     fn new() -> Self {
-        let mut e = PatchEditor::seed_from(&kabl_standalone::default_patch());
+        Self::on(kabl_standalone::default_patch(), FILTER, "cutoff_hz")
+    }
+
+    /// Module `leaf` of `patch` as a composite whose control on `p` is a knob on its face.
+    fn on(patch: PatchState, leaf: u64, p: &str) -> Self {
+        let mut e = PatchEditor::seed_from(&patch);
         let id =
-            composites::encapsulate(&mut e, [FILTER].into(), Default::default(), "Tone").unwrap();
-        composites::add_exposure(&mut e, id, param(FILTER, "cutoff_hz"), true).unwrap();
+            composites::encapsulate(&mut e, [leaf].into(), Default::default(), "Tone").unwrap();
+        composites::add_exposure(&mut e, id, param(leaf, p), true).unwrap();
         let mut c = e.state().composites[&id].clone();
         let key = *c.controls.keys().next().unwrap();
         let mut panel = Panel::default();
@@ -393,4 +398,29 @@ fn a_control_that_gains_a_second_target_moves_its_first_as_before() {
         let now = h.value("cutoff_hz");
         assert!((now - was).abs() <= was * 1e-5, "at {t}: {now} was {was}");
     }
+}
+
+#[test]
+fn a_knob_whose_curve_no_mapping_reproduces_refuses_a_second_target() {
+    // An attenuverter's amount travels on a cubic taper: -3 sits at a quarter of the knob.
+    const ATT: u64 = 100;
+    let mut patch = kabl_standalone::default_patch();
+    patch.modules.insert(
+        ATT,
+        ModuleState {
+            kind: "attenuverter".into(),
+            pos: Vec2 { x: 0.0, y: 400.0 },
+            params: [("amount".into(), -3.0), ("offset".into(), 0.0)].into(),
+        },
+    );
+    let mut h = H::on(patch, ATT, "amount");
+    let before = h.page().draft.clone();
+    let err = h.add(param(ATT, "offset")).unwrap_err();
+    assert_eq!(err, "This knob's curve can't be mapped yet");
+    assert_eq!(h.page().note.as_deref(), Some(err.as_str()));
+    assert_eq!(h.page().draft, before);
+    assert!(h.draft().mapping.is_none());
+    h.click("design:apply");
+    assert!(h.applied().mapping.is_none());
+    assert_eq!(h.editor.state().modules[&ATT].params["amount"], -3.0);
 }
