@@ -2003,6 +2003,8 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             bar,
         })
         .collect();
+    // `human`'s velocity VCA and its make-up gain, moved onto the stab voice once it is built.
+    let mut velocity = None;
     match clip {
         "vary" => {
             // Peak plays Rolling and Busy from bar 80; then the variants, then Full's hats
@@ -2065,6 +2067,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             let make_up = r.add("gain", &[("gain_db", 3.0)]);
             r.wire(vel, "out", make_up, "in");
             r.wire(make_up, "out", acid.tone.unwrap(), "in");
+            velocity = Some((vel, make_up));
         }
         _ => {}
     }
@@ -2090,6 +2093,22 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             for m in [pulse.osc, pulse.env, vca, pulse.gain, pulse.tone.unwrap()] {
                 r.e.remove_module(m);
             }
+            // `human`: the velocities play through the VCA in front of the voice's output gain,
+            // so the dry path and any send both follow them.
+            if let Some((vel, make_up)) = velocity {
+                let cable = *r
+                    .e
+                    .state()
+                    .cables
+                    .iter()
+                    .find(|(_, c)| c.to == jack(out, "in"))
+                    .expect("the voice feeds its output gain")
+                    .0;
+                let from = r.e.state().cables[&cable].from.clone();
+                r.e.disconnect(cable);
+                r.e.connect(from, jack(vel, "in"));
+                r.wire(make_up, "out", out, "in");
+            }
             out
         }
     };
@@ -2111,6 +2130,17 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         r.wire(stab, "out", lim, "in");
         r.wire(lim, "out", h.after, "in2");
     }
+    // The mod wheel (CC 1) raises Acid over the section's value, up to 1 at full wheel; at rest
+    // it adds nothing, so the song plays as its cues set it. Acid stays on CC 22 as well.
+    let keys = {
+        let st = r.e.state();
+        *st.modules
+            .iter()
+            .find(|(_, m)| m.kind == "midi.in")
+            .expect("the played voice's keyboard")
+            .0
+    };
+    r.route(keys, "wheel", h.knob, "m3", 1.0);
     // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-separated for several) takes
     // those parts out, for stems: the mix minus the muted render is the part as it sounds in the
     // mix (the loudness sheet in PIECE.md), and muting all but one part leaves that part alone
@@ -4395,12 +4425,21 @@ fn render_until(
     let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
     let blocks = (secs * rate) as usize / BLOCK;
     let mut next_cue = 0;
+    // `GANTRY_WHEEL=<0..127>` holds the mod wheel (CC 1) there for the whole render.
+    let wheel = std::env::var("GANTRY_WHEEL").ok().map(|w| {
+        let w: u8 = w.parse().expect("GANTRY_WHEEL: 0..127");
+        assert!(w <= 127, "GANTRY_WHEEL {w}: 0..127");
+        w
+    });
     for b in 0..blocks {
         let t0 = (b * BLOCK) as f32 / rate;
         let t1 = t0 + BLOCK as f32 / rate;
         if b == 0 {
             for &c in &clocks {
                 engine.transport(c, Transport::Stop);
+            }
+            if let Some(w) = wheel {
+                engine.key(KeyEvent::Wheel(w));
             }
         }
         if t0 <= 0.5 && 0.5 < t1 {

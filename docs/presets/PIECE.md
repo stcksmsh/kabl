@@ -198,7 +198,7 @@ written, so the noise and chance streams match `ref`.
 
 - `human`: the clock swings 20 %, the hats play a velocity per step position (beats and the
   off-beat open hat loud, ghosts between) and the stab's sequencer velocities play through a VCA
-  (by step position, accents at 100 %, 3 dB make-up), where before every stab step had one level.
+  in front of the stab voice's output gain (by step position, accents at 100 %, 3 dB make-up), where before every stab step had one level.
 - `vary`: Groove and Sparse hold variants of Rolling and Busy, launched at bar 84, and Full at bar 88
   under the Drive stab, so from the Peak at bar 80 (2:26) the stab and the hats change every four bars. The
   intro and verse that play those banks change with them.
@@ -230,13 +230,16 @@ Measured on the stab alone in the Peak window (bars 80 to 96.5, 154 notes) with 
 No note is still within 20 dB of its peak when the next one starts, at any Acid. The full mix of
 the window measures -17.8 LUFS at all three.
 
-Mod wheel. CC 1 does not drive Acid. A preset can carry a CC mapping on a macro (`cc.m3`), but
-one param holds one CC, and `every_preset_keeps_to_the_brief` (`crates/ui/tests/presets.rs`)
-requires a preset's named macros on CC 20 and up, so Acid stays on CC 22. Putting it on CC 1
-needs that test (or the one-CC-per-param mapping) to change.
+Mod wheel. CC 1 drives Acid: the played voice's keyboard (`midi.in`) sends its `wheel` output
+(CC 1, 0..1) on a modulation route of amount 1 onto the macro's `m3`, as the factory presets'
+wheel routes do. The route adds to the value the sections set and the sum stops at 1, so the wheel
+pushes the stab from the section's Acid toward the full punch (all the way at full wheel, whatever
+the section), and at rest it adds nothing: the song plays as its cues set it. Acid's own CC stays
+22 (`cc.m3`), as `every_preset_keeps_to_the_brief` (`crates/ui/tests/presets.rs`) asks.
 
 `GANTRY_ACID=<0..1>` (`clips` only, `write` refuses it) holds Acid there in every section and the
-stored sound, for hearing the stab from pluck to punch on one passage.
+stored sound, for hearing the stab from pluck to punch on one passage. `GANTRY_WHEEL=<0..127>`
+(`clips` only) holds the mod wheel there for the whole render, for measuring it.
 
 The stab has a limiter of its own. Without it the stab breaks the master rule:
 `master_audit -- gantry` measures a pre-master peak of +1.2 dBFS (`FAIL: peak, crest`). The
