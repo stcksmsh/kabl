@@ -17,8 +17,10 @@
 //! The master is read from the patch graph: from the `out` module upstream along audio inputs
 //! (a compressor's sidechain does not count) to the final mix point, the first module where two
 //! signals meet. A `join` of two mixers is that point when the mixers sum more than one source.
-//! A preset with one part has no mixer there; its mix point is the voice sum, where the walk
-//! reaches a module the compiler instances per voice. `split`, `join` and one-input `mixer`s are
+//! A preset with one part has no mixer there; the walk stops at the voice sum, where it reaches a
+//! module the compiler instances per voice. In a one-part preset every stage up to the last
+//! compressor, drive or bitcrusher after the voice sum shapes the voice and is part of the sound,
+//! not master; a limiter is a master catch, so the voice stops at the first one. `split`, `join` and one-input `mixer`s are
 //! wiring, not master.
 //!
 //! Each preset is rendered as stored (out), with the master's gain-riding and drive stages
@@ -29,8 +31,10 @@
 //! - gain reduction: per 50 ms the least-squares gain of out against in; the reduction is the
 //!   loosest 5 % of those gains (95th percentile) minus each, max and mean over the frames.
 //! - drive residual: the part of out no single gain per 50 ms explains, median over the frames.
-//! - crest factor: sample peak over RMS, in and out, over the frames above -60 dBFS.
+//! - crest factor: sample peak over RMS, in and out, both over the frames above -60 dBFS.
 //! - intermodulation residual: out minus the sum of the parts alone, relative to out.
+//! - voice GR: in a one-part preset, the gain reduction (max) of its voice compressors, measured
+//!   at the voice's end: the pre-master render against it with the voice compressors bypassed.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
@@ -62,6 +66,8 @@ const CUE_CC: u64 = 40;
 const DYNAMIC: [&str; 4] = ["compressor", "limiter", "drive", "bitcrusher"];
 /// Stages that saturate or distort whatever passes them (the ladder's input stage is a tanh).
 const SATURATING: [&str; 3] = ["drive", "bitcrusher", "filter.ladder"];
+/// After a one-part preset's voice sum, these shape the voice: part of the sound, not master.
+const VOICE: [&str; 3] = ["compressor", "drive", "bitcrusher"];
 /// Measurement frame: 50 ms.
 const FRAME: usize = 2400;
 /// Frames under this level (dBFS RMS of the in render) are left out of every measure.
@@ -73,6 +79,8 @@ const MAX_GR_MEAN_DB: f64 = 1.0;
 const MAX_GR_MAX_DB: f64 = 3.0;
 const MAX_CREST_DROP_DB: f64 = 2.0;
 const MAX_IM_DB: f64 = -30.0;
+/// A voice compressor reducing more than this is flagged "check by ear", neither ok nor FAIL.
+const MAX_VOICE_GR_DB: f64 = 6.0;
 
 const BEGIN: &str = "<!-- master_audit: generated, begin -->";
 const END: &str = "<!-- master_audit: generated, end -->";
@@ -100,6 +108,8 @@ enum Mix {
 
 struct Master {
     mix: Mix,
+    /// A one-part preset's voice stages after the voice sum, in signal order.
+    voice: Vec<ModuleId>,
     /// The master's modules, from the mix point to the output.
     chain: Vec<ModuleId>,
 }
@@ -244,7 +254,31 @@ fn find_master(state: &PatchState) -> Result<Master, String> {
         }
     };
     chain.reverse();
-    Ok(Master { mix, chain })
+    let voice = match mix {
+        Mix::Single(_) => {
+            let kinds: Vec<&str> = chain
+                .iter()
+                .map(|id| state.modules[id].kind.as_str())
+                .collect();
+            let k = voice_len(&kinds);
+            chain.drain(..k).collect()
+        }
+        _ => Vec::new(),
+    };
+    Ok(Master { mix, voice, chain })
+}
+
+/// How many of a one-part chain's stages (in signal order from the voice sum) are voice: up to
+/// the last `VOICE` kind, but never a limiter or anything after it, which stay master.
+fn voice_len(kinds: &[&str]) -> usize {
+    let stop = kinds
+        .iter()
+        .position(|&k| k == "limiter")
+        .unwrap_or(kinds.len());
+    kinds[..stop]
+        .iter()
+        .rposition(|k| VOICE.contains(k))
+        .map_or(0, |k| k + 1)
 }
 
 /// `state` with each of `ids` taken out of the signal path: whatever its audio output fed now
@@ -347,9 +381,15 @@ fn db(x: f64) -> f64 {
     10.0 * x.max(1e-30).log10()
 }
 
+fn peak(a: &Audio, i: std::ops::Range<usize>) -> f32 {
+    a.0[i.clone()]
+        .iter()
+        .chain(&a.1[i])
+        .fold(0.0f32, |m, s| m.max(s.abs()))
+}
+
 fn peak_db(a: &Audio) -> f64 {
-    let p = a.0.iter().chain(&a.1).fold(0.0f32, |m, s| m.max(s.abs()));
-    2.0 * db(p as f64)
+    2.0 * db(peak(a, 0..a.0.len()) as f64)
 }
 
 fn energy(a: &Audio, i: std::ops::Range<usize>) -> f64 {
@@ -379,6 +419,8 @@ fn dynamics(input: &Audio, output: &Audio) -> Option<Dynamics> {
     let n = input.0.len().min(output.0.len());
     let (mut gains, mut residuals) = (Vec::new(), Vec::new());
     let (mut e_in, mut e_out, mut count) = (0.0, 0.0, 0usize);
+    // Peaks over the same gated frames as the RMS, so a click in a quiet frame cannot set the crest.
+    let (mut p_in, mut p_out) = (0.0f32, 0.0f32);
     for f in 0..n / FRAME {
         let i = f * FRAME..(f + 1) * FRAME;
         let ei = energy(input, i.clone());
@@ -406,6 +448,8 @@ fn dynamics(input: &Audio, output: &Audio) -> Option<Dynamics> {
             // |out - g in|^2 = |out|^2 - g cross for the least-squares g.
             residuals.push(db((eo - g * cross).max(0.0) / eo));
         }
+        p_in = p_in.max(peak(input, i.clone()));
+        p_out = p_out.max(peak(output, i));
         e_in += ei;
         e_out += eo;
         count += 2 * FRAME;
@@ -419,8 +463,8 @@ fn dynamics(input: &Audio, output: &Audio) -> Option<Dynamics> {
         gr_max: gr.iter().cloned().fold(0.0, f64::max),
         gr_mean: gr.iter().sum::<f64>() / gr.len() as f64,
         drive_db: percentile(&residuals, 0.5),
-        crest_in: peak_db(input) - db(e_in / count as f64),
-        crest_out: peak_db(output) - db(e_out / count as f64),
+        crest_in: 2.0 * db(p_in as f64) - db(e_in / count as f64),
+        crest_out: 2.0 * db(p_out as f64) - db(e_out / count as f64),
     })
 }
 
@@ -445,6 +489,8 @@ struct Row {
     slug: String,
     family: String,
     mix: String,
+    voice: String,
+    voice_gr: Option<f64>,
     chain: String,
     peak: Option<f64>,
     dynamics: Option<Dynamics>,
@@ -458,12 +504,30 @@ fn cell(v: Option<f64>) -> String {
 }
 
 impl Row {
+    fn new(slug: &str, family: &str) -> Row {
+        Row {
+            slug: slug.into(),
+            family: family.into(),
+            mix: String::new(),
+            voice: "none".into(),
+            voice_gr: None,
+            chain: "none".into(),
+            peak: None,
+            dynamics: None,
+            saturating: Vec::new(),
+            im: None,
+            verdict: String::new(),
+        }
+    }
+
     fn cells(&self) -> Vec<String> {
         let d = self.dynamics.as_ref();
         vec![
             self.slug.clone(),
             self.family.clone(),
             self.mix.clone(),
+            self.voice.clone(),
+            cell(self.voice_gr),
             self.chain.clone(),
             cell(self.peak),
             cell(d.map(|d| d.gr_max)),
@@ -489,10 +553,12 @@ impl Row {
     }
 }
 
-const HEAD: [&str; 14] = [
+const HEAD: [&str; 16] = [
     "preset",
     "family",
     "mix point",
+    "voice stages",
+    "voice GR max dB",
     "master",
     "pre-master peak dBFS",
     "GR max dB",
@@ -506,18 +572,70 @@ const HEAD: [&str; 14] = [
     "verdict",
 ];
 
-fn audit(slug: &str, state: &PatchState, input: &Input, window: Option<(f32, f32)>) -> Row {
-    let mut row = Row {
-        slug: slug.into(),
-        family: input.family.clone(),
-        mix: String::new(),
-        chain: "none".into(),
-        peak: None,
-        dynamics: None,
-        saturating: Vec::new(),
-        im: None,
-        verdict: String::new(),
+fn kinds(state: &PatchState, ids: &[ModuleId]) -> String {
+    if ids.is_empty() {
+        return "none".into();
+    }
+    ids.iter()
+        .map(|id| state.modules[id].kind.as_str())
+        .collect::<Vec<_>>()
+        .join(" > ")
+}
+
+/// The master checks a row breaks.
+fn fails(row: &Row, ambiguous: bool) -> Vec<&'static str> {
+    let mut fails = Vec::new();
+    if row.peak.is_some_and(|p| p > MAX_PEAK_DB) {
+        fails.push("peak");
+    }
+    if let Some(d) = &row.dynamics {
+        if d.gr_mean > MAX_GR_MEAN_DB {
+            fails.push("GR mean");
+        }
+        if d.gr_max > MAX_GR_MAX_DB {
+            fails.push("GR max");
+        }
+        if d.crest_in - d.crest_out > MAX_CREST_DROP_DB {
+            fails.push("crest");
+        }
+    }
+    if !row.saturating.is_empty() {
+        fails.push("drive");
+    }
+    if row.im.is_some_and(|v| v > MAX_IM_DB) {
+        fails.push("IM");
+    }
+    if ambiguous {
+        fails.push("mix point ambiguous");
+    }
+    fails
+}
+
+/// "ok", "FAIL: ..." or "check by ear: ...", tagged "(one part)" and "(no master)" where they
+/// apply. A voice compressor over `MAX_VOICE_GR_DB` is flagged whatever the master does.
+fn verdict(fails: &[&str], one_part: bool, no_master: bool, voice_gr: Option<f64>) -> String {
+    let tags: Vec<&str> = [(one_part, "one part"), (no_master, "no master")]
+        .into_iter()
+        .filter_map(|(on, t)| on.then_some(t))
+        .collect();
+    let tag = if tags.is_empty() {
+        String::new()
+    } else {
+        format!(" ({})", tags.join(", "))
     };
+    let ear = voice_gr
+        .filter(|&g| g > MAX_VOICE_GR_DB)
+        .map(|g| format!("check by ear: voice GR {g:.1} dB"));
+    match (fails.is_empty(), ear) {
+        (true, None) => format!("ok{tag}"),
+        (true, Some(e)) => format!("{e}{tag}"),
+        (false, None) => format!("FAIL{tag}: {}", fails.join(", ")),
+        (false, Some(e)) => format!("FAIL{tag}: {}; {e}", fails.join(", ")),
+    }
+}
+
+fn audit(slug: &str, state: &PatchState, input: &Input, window: Option<(f32, f32)>) -> Row {
+    let mut row = Row::new(slug, &input.family);
     let master = match find_master(state) {
         Ok(m) => m,
         Err(e) => {
@@ -531,14 +649,8 @@ fn audit(slug: &str, state: &PatchState, input: &Input, window: Option<(f32, f32
         Mix::Ambiguous(m) => (format!("ambiguous: {m}"), None),
     };
     row.mix = mix;
-    if !master.chain.is_empty() {
-        row.chain = master
-            .chain
-            .iter()
-            .map(|&id| state.modules[&id].kind.clone())
-            .collect::<Vec<_>>()
-            .join(" > ");
-    }
+    row.voice = kinds(state, &master.voice);
+    row.chain = kinds(state, &master.chain);
     row.saturating = master
         .chain
         .iter()
@@ -557,12 +669,27 @@ fn audit(slug: &str, state: &PatchState, input: &Input, window: Option<(f32, f32
     };
     let result = (|| -> Result<(), String> {
         let out = cut(render(state, input)?);
-        if master.chain.is_empty() {
-            row.peak = Some(peak_db(&out));
-            row.verdict = "ok (no master)".into();
-            return Ok(());
+        let pre = if master.chain.is_empty() {
+            None
+        } else {
+            Some(cut(render(&bypass(state, &master.chain)?, input)?))
+        };
+        let comps: Vec<ModuleId> = master
+            .voice
+            .iter()
+            .copied()
+            .filter(|id| state.modules[id].kind == "compressor")
+            .collect();
+        if !comps.is_empty() {
+            let mut ids = master.chain.clone();
+            ids.extend(&comps);
+            let voice_in = cut(render(&bypass(state, &ids)?, input)?);
+            row.voice_gr = dynamics(&voice_in, pre.as_ref().unwrap_or(&out)).map(|d| d.gr_max);
         }
-        let pre = cut(render(&bypass(state, &master.chain)?, input)?);
+        let Some(pre) = pre else {
+            row.peak = Some(peak_db(&out));
+            return Ok(());
+        };
         row.peak = Some(peak_db(&pre));
         let dynamic: Vec<ModuleId> = master
             .chain
@@ -602,37 +729,15 @@ fn audit(slug: &str, state: &PatchState, input: &Input, window: Option<(f32, f32
         row.verdict = format!("error: {e}");
         return row;
     }
-    if row.verdict.is_empty() {
-        let mut fails = Vec::new();
-        if row.peak.is_some_and(|p| p > MAX_PEAK_DB) {
-            fails.push("peak");
-        }
-        if let Some(d) = &row.dynamics {
-            if d.gr_mean > MAX_GR_MEAN_DB {
-                fails.push("GR mean");
-            }
-            if d.gr_max > MAX_GR_MAX_DB {
-                fails.push("GR max");
-            }
-            if d.crest_in - d.crest_out > MAX_CREST_DROP_DB {
-                fails.push("crest");
-            }
-        }
-        if !row.saturating.is_empty() {
-            fails.push("drive");
-        }
-        if row.im.is_some_and(|v| v > MAX_IM_DB) {
-            fails.push("IM");
-        }
-        if let Mix::Ambiguous(_) = master.mix {
-            fails.push("mix point ambiguous");
-        }
-        row.verdict = if fails.is_empty() {
-            "ok".into()
-        } else {
-            format!("FAIL: {}", fails.join(", "))
-        };
-    }
+    let no_master = master.chain.is_empty();
+    // With no master there is nothing to hold to the master thresholds.
+    let fails = if no_master {
+        Vec::new()
+    } else {
+        fails(&row, matches!(master.mix, Mix::Ambiguous(_)))
+    };
+    let one_part = matches!(master.mix, Mix::Single(_));
+    row.verdict = verdict(&fails, one_part, no_master, row.voice_gr);
     row
 }
 
@@ -707,13 +812,27 @@ fn markdown(rows: &[Row]) -> String {
     for r in rows {
         t += &format!("| {} |\n", r.cells().join(" | "));
     }
-    let fails = rows
+    let count = |p: &dyn Fn(&str) -> bool| rows.iter().filter(|r| p(&r.verdict)).count();
+    let ok = count(&|v| v.starts_with("ok"));
+    let fail = count(&|v| v.starts_with("FAIL"));
+    let error = count(&|v| v.starts_with("error"));
+    let ear: Vec<String> = rows
         .iter()
-        .filter(|r| r.verdict != "ok" && !r.verdict.starts_with("ok "))
-        .count();
+        .filter(|r| r.verdict.contains("check by ear"))
+        .map(|r| format!("{} {}", r.slug, cell(r.voice_gr)))
+        .collect();
+    let both = count(&|v| v.starts_with("FAIL") && v.contains("check by ear"));
     format!(
-        "{BEGIN}\n{} presets (every folder under `patches/presets/`), {fails} fail.\n\n{t}{END}\n",
-        rows.len()
+        "{BEGIN}\n{} presets (every folder under `patches/presets/`): {ok} ok, {fail} FAIL, \
+         {} check by ear ({both} of them also FAIL), {error} error.\n\n\
+         Check by ear (voice GR max dB): {}.\n\n{t}{END}\n",
+        rows.len(),
+        ear.len(),
+        if ear.is_empty() {
+            "none".into()
+        } else {
+            ear.join(", ")
+        }
     )
 }
 
@@ -763,15 +882,8 @@ fn main() {
         let row = match inputs.get(slug) {
             Some(input) => audit(slug, log.state(), input, window),
             None => Row {
-                slug: slug.clone(),
-                family: "?".into(),
-                mix: String::new(),
-                chain: String::new(),
-                peak: None,
-                dynamics: None,
-                saturating: Vec::new(),
-                im: None,
                 verdict: "error: no generator writes a phrase for it".into(),
+                ..Row::new(slug, "?")
             },
         };
         println!("{}", row.cells().join(" | "));
@@ -791,5 +903,72 @@ fn main() {
         };
         std::fs::write(&doc, new).expect("write MASTER-AUDIT.md");
         println!("wrote {}", doc.display());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn master_kinds(slug: &str) -> (String, String) {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../patches/presets");
+        let log = kabl_core::load(&root.join(slug)).expect("load patch");
+        let state = log.state();
+        let m = find_master(state).expect("master");
+        (kinds(state, &m.voice), kinds(state, &m.chain))
+    }
+
+    #[test]
+    fn one_part_dynamics_after_the_voice_are_voice() {
+        assert_eq!(
+            master_kinds("dry-cleaner"),
+            ("phaser > compressor".into(), "delay > reverb".into())
+        );
+        assert_eq!(
+            master_kinds("whiteout"),
+            ("compressor > bitcrusher".into(), "delay > reverb".into())
+        );
+        assert_eq!(
+            master_kinds("maw"),
+            ("bitcrusher > compressor".into(), "none".into())
+        );
+    }
+
+    #[test]
+    fn a_limiter_after_the_voice_stays_master() {
+        assert_eq!(voice_len(&["compressor", "limiter", "drive", "reverb"]), 1);
+        assert_eq!(voice_len(&["limiter", "compressor"]), 0);
+        assert_eq!(voice_len(&["chorus", "compressor", "delay", "limiter"]), 2);
+    }
+
+    #[test]
+    fn multi_part_master_is_unchanged() {
+        assert_eq!(master_kinds("gantry"), ("none".into(), "limiter".into()));
+    }
+
+    #[test]
+    fn voice_gr_over_6_db_is_check_by_ear() {
+        assert_eq!(verdict(&[], true, false, Some(6.0)), "ok (one part)");
+        assert_eq!(
+            verdict(&[], true, false, Some(6.1)),
+            "check by ear: voice GR 6.1 dB (one part)"
+        );
+        assert_eq!(
+            verdict(&["peak"], true, false, Some(9.4)),
+            "FAIL (one part): peak; check by ear: voice GR 9.4 dB"
+        );
+        assert_eq!(verdict(&[], false, true, None), "ok (no master)");
+        assert_eq!(verdict(&["IM"], false, false, None), "FAIL: IM");
+    }
+
+    #[test]
+    fn crest_peak_uses_the_gated_frames() {
+        // One frame at -40 dBFS, one under the gate holding a single click louder than it.
+        let mut l = vec![0.01f32; FRAME];
+        l.extend(vec![0.0; FRAME]);
+        l[FRAME + 10] = 0.04;
+        let a: Audio = (l.clone(), l);
+        let d = dynamics(&a, &a).expect("a gated frame");
+        assert!(d.crest_in.abs() < 0.01, "crest {}", d.crest_in);
     }
 }

@@ -97,6 +97,8 @@ The level rule is `docs/factory-levels/README.md`: no sample above -1 dBFS, loud
 
 The master chain is everything between the final mix point and the `out` module. Gantry's glue, drive and limiter (PR #323) rode the stab down on every bass note, added sum and difference tones in the undertone range and took 6 dB off the mix's crest. So:
 
+What a stage is for decides where it belongs. Processing that changes the voice or nature of a sound is part of that sound. Processing that makes parts fit together is mixing, done per part. Processing on the summed mix is master. In a one-part preset the compressor, drive or bitcrusher after the voice sum shapes the voice, so it is sound, not master; a limiter after it is still a master catch.
+
 - The master only catches occasional peaks. It is not where the loudness or the sound comes from.
 - No drive or saturation on the whole mix: no `drive`, `bitcrusher` or `filter.ladder` after the mix point. Distort a part, never the sum of parts.
 - Glue compression is gentle or none: about 1 dB of gain reduction on average and never more than 3 dB.
