@@ -1258,20 +1258,16 @@ fn gantry_acid() -> Option<f32> {
     Some(v)
 }
 
-/// `GANTRY_STABFIX=trim|limit`, two ways to bring the song's pre-master peak to -3 dBFS
-/// (`master_audit`), for choosing by ear: `trim` takes the whole stab down 6 dB; `limit` puts a
-/// limiter (ceiling -3.5 dB, release 50 ms) on the stab's own channel and leaves its level as it
-/// is. Each is the least that passes the audit. Only `clips` honours it: `write` refuses to run
-/// with it set.
-fn gantry_stabfix() -> Option<&'static str> {
+/// `GANTRY_STABFIX=none` leaves out the stab's own limiter, for hearing and measuring the stab
+/// without it. Only `clips` honours it: `write` refuses to run with it set.
+fn gantry_nolimit() -> bool {
     match std::env::var("GANTRY_STABFIX") {
-        Err(std::env::VarError::NotPresent) => None,
+        Err(std::env::VarError::NotPresent) => false,
         Err(e) => panic!("GANTRY_STABFIX: {e}"),
-        Ok(f) => match f.as_str() {
-            "trim" => Some("trim"),
-            "limit" => Some("limit"),
-            _ => panic!("GANTRY_STABFIX {f}: trim or limit"),
-        },
+        Ok(f) => {
+            assert!(f == "none", "GANTRY_STABFIX {f}: none");
+            true
+        }
     }
 }
 
@@ -2097,28 +2093,23 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             out
         }
     };
-    // The limiter is the last module added, so no other module's id moves.
-    match gantry_stabfix() {
-        None => {}
-        Some(fix) => {
-            let voice = gantry_stab();
-            assert!(voice != "ref", "GANTRY_STABFIX needs a stab voice, not ref");
-            if fix == "trim" {
-                r.e.set_param(stab, "gain_db", stab_of(voice).db - 6.0);
-            } else {
-                let st = r.e.state();
-                let cable = *st
-                    .cables
-                    .iter()
-                    .find(|(_, c)| c.from == jack(stab, "out"))
-                    .expect("the stab feeds the mix")
-                    .0;
-                r.e.disconnect(cable);
-                let lim = r.add("limiter", &[("ceiling_db", -3.5), ("release_ms", 50.0)]);
-                r.wire(stab, "out", lim, "in");
-                r.wire(lim, "out", h.after, "in2");
-            }
-        }
+    // The short voices hold the old pulse's loudness with notes a quarter as long, so their peaks
+    // stand high enough to take the song's pre-master peak over -3 dBFS (`master_audit`). A
+    // limiter on the stab's own channel catches them and leaves the level as it is; ceiling -3.5
+    // dB is the highest that passes the audit. It is the last module added, so no other module's
+    // id moves. `ref` is the old pulse as it was, without one.
+    if gantry_stab() != "ref" && !gantry_nolimit() {
+        let st = r.e.state();
+        let cable = *st
+            .cables
+            .iter()
+            .find(|(_, c)| c.from == jack(stab, "out"))
+            .expect("the stab feeds the mix")
+            .0;
+        r.e.disconnect(cable);
+        let lim = r.add("limiter", &[("ceiling_db", -3.5), ("release_ms", 50.0)]);
+        r.wire(stab, "out", lim, "in");
+        r.wire(lim, "out", h.after, "in2");
     }
     // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-separated for several) takes
     // those parts out, for stems: the mix minus the muted render is the part as it sounds in the

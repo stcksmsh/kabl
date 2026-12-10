@@ -1941,6 +1941,17 @@
       "params": {
         "gain_db": 8.3
       }
+    },
+    "94": {
+      "kind": "limiter",
+      "pos": {
+        "x": 4014.0,
+        "y": 1520.0
+      },
+      "params": {
+        "ceiling_db": -3.5,
+        "release_ms": 50.0
+      }
     }
   },
   "cables": {
@@ -4350,10 +4361,26 @@
       "params": {},
       "steps": []
     },
-    "159": {
+    "160": {
       "from": {
         "Module": {
           "id": 93,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 94,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "161": {
+      "from": {
+        "Module": {
+          "id": 94,
           "port": "out"
         }
       },

@@ -238,20 +238,24 @@ needs that test (or the one-CC-per-param mapping) to change.
 `GANTRY_ACID=<0..1>` (`clips` only, `write` refuses it) holds Acid there in every section and the
 stored sound, for hearing the stab from pluck to punch on one passage.
 
-The stored stab breaks the master rule: `master_audit -- gantry` measures a pre-master peak of
-+1.2 dBFS (`FAIL: peak, crest`). The short voices hold `ref`'s loudness with notes a quarter as
-long, so their peaks stand 4 to 8 dB higher. With the pluck alone stored, the peak is about
--1.5 dBFS, so the layers are not the cause. `GANTRY_STABFIX=trim|limit` (`clips` only, `write`
-refuses it) renders the two fixes for choosing by ear. Each is the least that passes the audit
-(-3.2 dBFS, ok):
+The stab has a limiter of its own. Without it the stab breaks the master rule:
+`master_audit -- gantry` measures a pre-master peak of +1.2 dBFS (`FAIL: peak, crest`). The
+short voices hold `ref`'s loudness with notes a quarter as long, so their peaks stand 4 to 8 dB
+higher. With the pluck alone, the peak is about -1.5 dBFS, so the layers are not the cause.
 
-- `trim`: the whole stab down 6 dB (5.5 measures -2.9).
-- `limit`: a limiter on the stab's own channel, ceiling -3.5 dB and release 50 ms (-3 measures
-  -3.0 and fails). Its level is otherwise as stored. On the stab alone over the song, its gain
-  reduction is 9.4 dB at most and 2.6 dB on average (master_audit's measure: 50 ms frames
-  against the stab without it). The stab alone in the Peak window falls from -23.3 to -26.0 LUFS.
+Two fixes were compared by ear, and the limiter won. Each was the least that passes the
+audit (-3.2 dBFS, ok):
 
-The full mix's Peak window measures -18.3 LUFS with either fix, against -17.8 LUFS without.
+- A trim: the whole stab down 6 dB (5.5 measures -2.9).
+- A limiter on the stab's own channel, ceiling -3.5 dB and release 50 ms (-3 measures -3.0 and
+  fails), with the stab's level otherwise unchanged.
+
+On the stab alone over the song, the limiter's gain reduction is 9.4 dB at most and 2.6 dB on
+average (master_audit's measure: 50 ms frames against the stab without it). The stab alone in
+the Peak window falls from -23.3 to -26.0 LUFS. The full mix's Peak window measures -18.3 LUFS
+with the limiter, against -17.8 LUFS without. `GANTRY_STABFIX=none` (`clips` only, `write`
+refuses it) leaves the limiter out, for hearing and measuring the stab without it. `ref` never
+has one.
 
 Other stab voices. The old stab (a 30 % pulse through a resonant filter, gated hard, no space of
 its own) reads as arcadey. `GANTRY_STAB=blend|ref|house|dub|brass|big|pluck|chord|punch` swaps
