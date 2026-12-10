@@ -30,6 +30,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-10 Kosta approved the CI workflow change (.github/workflows/) for the Store MSIX build. Gate file: list exact paths under ## Gate files in the Store brief; coordinator applies the workflow change via GitHub API.
 - 12-10 Microsoft Store is in 1.0.0: standalone-only MSIX; Store build shows a one-time first-run note + permanent "Install plugins..." menu item linking to Kosta's page (e.g. kostavukicevic.com/kabl/win-plugins) which points to the GitHub Windows installer (VST3/CLAP). Needs: Partner Center product identity (Package/Identity/Name, Publisher, PublisherDisplayName), final page URL, gate-file OK for the CI workflow change, Store policy check on external-download link.
 - 12-10 Kosta reserved the name `Kabl` in the Microsoft Store (for an MSIX or PWA app). Current Windows packaging is Inno Setup + zip (W9/W10); a Store submission needs a packaging slice (MSIX, or the Store's Win32 .exe/.msi listing). Not yet in 1.0 scope.
 - 12-10 Gantry stab: punch = pluck + grit; Kosta likes both. One voice: pluck core, punch layers (sub, tick, drive) faded in by the Acid macro (0 = pluck, 1 = punch); section cues set Acid; mod wheel (CC1) on Acid if the preset format allows, else own slice. Keep 4 macros. Becomes the stored stab; then video.
