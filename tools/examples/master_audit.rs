@@ -20,7 +20,7 @@
 //! A preset with one part has no mixer there; the walk stops at the voice sum, where it reaches a
 //! module the compiler instances per voice. In a one-part preset every stage up to the last
 //! compressor, drive or bitcrusher after the voice sum shapes the voice and is part of the sound,
-//! not master; a limiter after them is a master catch. `split`, `join` and one-input `mixer`s are
+//! not master; a limiter is a master catch, so the voice stops at the first one. `split`, `join` and one-input `mixer`s are
 //! wiring, not master.
 //!
 //! Each preset is rendered as stored (out), with the master's gain-riding and drive stages
@@ -256,15 +256,29 @@ fn find_master(state: &PatchState) -> Result<Master, String> {
     chain.reverse();
     let voice = match mix {
         Mix::Single(_) => {
-            let k = chain
+            let kinds: Vec<&str> = chain
                 .iter()
-                .rposition(|id| VOICE.contains(&state.modules[id].kind.as_str()))
-                .map_or(0, |k| k + 1);
+                .map(|id| state.modules[id].kind.as_str())
+                .collect();
+            let k = voice_len(&kinds);
             chain.drain(..k).collect()
         }
         _ => Vec::new(),
     };
     Ok(Master { mix, voice, chain })
+}
+
+/// How many of a one-part chain's stages (in signal order from the voice sum) are voice: up to
+/// the last `VOICE` kind, but never a limiter or anything after it, which stay master.
+fn voice_len(kinds: &[&str]) -> usize {
+    let stop = kinds
+        .iter()
+        .position(|&k| k == "limiter")
+        .unwrap_or(kinds.len());
+    kinds[..stop]
+        .iter()
+        .rposition(|k| VOICE.contains(k))
+        .map_or(0, |k| k + 1)
 }
 
 /// `state` with each of `ids` taken out of the signal path: whatever its audio output fed now
@@ -918,6 +932,13 @@ mod tests {
             master_kinds("maw"),
             ("bitcrusher > compressor".into(), "none".into())
         );
+    }
+
+    #[test]
+    fn a_limiter_after_the_voice_stays_master() {
+        assert_eq!(voice_len(&["compressor", "limiter", "drive", "reverb"]), 1);
+        assert_eq!(voice_len(&["limiter", "compressor"]), 0);
+        assert_eq!(voice_len(&["chorus", "compressor", "delay", "limiter"]), 2);
     }
 
     #[test]
