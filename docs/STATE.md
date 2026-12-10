@@ -1,4 +1,4 @@
-# State 2026-12-10 (29)
+# State 2026-12-10 (30)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -9,7 +9,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (builders die on clear: resume from pushed branch + worktree, never redispatch)
 - #323 Gantry @2679ff98: isolation round done. Master chain (glue+drive+limiter) is the main cause: stab ridden -3.5 dB per bass note, IMD 264/307/348 Hz at -24 dB, crest 14.5->8.2, mix hits master +0.8 dBFS. Clash (fifth = maj7 over bass) in house/dub 11/65 notes; beating not confirmed. Clips .claude/tmp/coord1207/gantry-isolate/ sent to Kosta.
-- #347 gantry-stab2 @ed359b13 pushed (shutdown 12-10): limit stab stored; write-twice clean, master_audit gantry ok -3.2 dBFS, golden_corpus/factory_bank/clippy/fmt pass. Left: kabl-ui presets/library + kabl-engine golden_renders tests (passed pre-merge on cacb46ca), set PR body from builder worktree agent-aa261bf78201d2065/.claude/tmp/body.md, clean its scratch. Clip .claude/tmp/coord1210/gantry16/7-song-final.mp3 (not yet sent to Kosta). Then verify/review/CI/merge -> video brief.
+- #347 gantry-stab2 @ed359b13 (parked overnight 12-10): PR body set; verify ok at ed359b13; CI green except `windows` (running then). Review round 1 MUST-FIX (recorded): (a) item 4 not delivered: CC 1 CAN drive Acid without crates/: route `midi.in` `wheel` -> macro `m3` (precedent crates/ui/tests/expressive.rs:43, dry-cleaner stores wheel routes; keep cc.m3 = 22); PIECE.md:~233, notes.txt, PR body claim otherwise. (b) minor: GANTRY_CLIP=human velocity chain (presets_piece.rs ~2061-2067) orphaned since non-ref voices drop pulse gain/tone (~2089). Fix brief .claude/tmp/coord1210/brief-gantry-stab2-fix1.md. Builder stopped by park: partial work is a LOCAL commit d62a6325 on branch gantry-stab2-fix1 in worktree .claude/worktrees/agent-ac1f80752932cb62f (unbuilt, untested, not pushed; do not remove). Resume: builder continues there, push `HEAD:claude/gantry-stab2`, run all tests (presets/library/golden_renders never ran at ed359b13), then verify + review (last reviewed ed359b13) + CI + merge -> video brief. Old worktree agent-aa261bf78201d2065 still holds .claude/tmp scratch (body.md etc.): delete after merge.
 - #351 win-plugins-page (base website) @c709304e: ready; Kosta merges (verify fails by design). Then check live page, `nonslop slice close claude/win-plugins-page merged`. #350 c127fecf; #349 99c2ec4f; #348 0b0efb14.
 - Record claude/gantry-song closed at shutdown (waiting on Kosta): re-register with the next Gantry brief. Pushing this state branch reopens record claude/state-1127d and eats a slot: `nonslop slice close claude/state-1127d closed` before `slice new`.
 - #323 Gantry @877f1090: B clips done (GANTRY_CLIP=ref|master|human|vary render-only switch; write refuses it). Clips sent to Kosta: .claude/tmp/coord1207/gantry12/{1-ref,2-master,3-human,4-vary}.mp3 + notes.txt. Coordinator check: all -16.0 LUFS, no click outliers. Ref has two onsets ~5 ms late after bar 91/97 lines (not in the others): possible "sloppy" source. Not verified/reviewed yet at 877f1090.
@@ -26,6 +26,8 @@ Queue (briefs in .claude/tmp/coord1210/, dispatch in this order as slots free; m
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A; shared-target build.rs factory repack race; CodeMeta::validate name cap; presets_piece.rs (4075 lines)/lib.rs size. v1.1 idea: performance timeline.
 
 ## Waiting on owner
+- Listen (12-10): Gantry full song with the limited stab, /secondary/Programming/Github/kabl/.claude/tmp/coord1210/gantry16/7-song-final.mp3 (pre-fix1; wheel at rest should not change it).
+- Overnight 12-10 parked by Kosta: next queue item store-app (brief .claude/tmp/coord1210/brief-store-app.md, heavy.sh rule added) not started; resume when Kosta un-parks.
 - Later decision: cubic-taper knobs (e.g. attenuverter amount) can't get extra mapping targets: Mapping Curve has only linear/exponential. Adding Curve::Cubic = schema change. Ask when mapping slices 2-3 are planned.
 - rc.3 / release: Kosta calls it; do not propose it.
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
