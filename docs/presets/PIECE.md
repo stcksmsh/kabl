@@ -102,16 +102,16 @@ first eight (Intro to Peak), the cues panel all of them:
 | Section | Bar (morph) | Banks rumble, pad low, pad high | Drums, Stab | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad, Vary, Kick, Fade |
 |---|---|---|---|---|---|---|
 | Intro | 0 (0) | A A A | Groove, Main | 0.5 0.35 0.15 0.55 (stored) | 1 0 0 0 0 1 0 |
-| Pads | 8 (16) | A A A | Full, Sparse | 0.45 0.8 0.3 0.8 | 1 0.3 0 0.45 0 1 0 |
-| Verse | 16 (8) | A A A | Full, Sparse | 0.55 0.8 0.3 0.8 | 1 0.3 1 0.35 0 1 0 |
-| Build | 24 (4) | A C C | Full, Drive | 0.3 0.6 0.55 0.6 | 0.8 0.5 0.7 0.7 0 1 0 |
-| Rise | 32 (16) | A C C | Lift, Drive | 1 0.4 0.85 0 | 1 1 0.6 0.9 0 1 0 |
-| Drop | 40 (0) | D D D | Full, Main | 0.9 1 0.6 1 | 0.9 0 1 0.9 0 1 0 |
-| Break | 56 (16) | C B B | Lift, Sparse | 0.45 0.95 0.45 0.25 | 0.35 0 0.7 0.7 1 1 0 |
-| Peak | 80 (0) | D D D | Rolling, Busy | 1 1 0.9 1 | 1 1 1 0.9 1 1 0 |
-| Outro | 96 (16) | A A A | Full, Sparse | 0.35 0.6 0.3 0.7 | 1 0.3 1 0.6 1 1 0 |
-| End | 104 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.2 |
-| Fade 2 | 108 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.4 |
+| Pads | 8 (16) | A A A | Full, Sparse | 0.45 0.8 0.1 0.8 | 1 0.3 0 0.45 0 1 0 |
+| Verse | 16 (8) | A A A | Full, Sparse | 0.55 0.8 0.1 0.8 | 1 0.3 1 0.35 0 1 0 |
+| Build | 24 (4) | A C C | Full, Drive | 0.3 0.6 0.4 0.6 | 0.8 0.5 0.7 0.7 0 1 0 |
+| Rise | 32 (16) | A C C | Lift, Drive | 1 0.4 0.7 0 | 1 1 0.6 0.9 0 1 0 |
+| Drop | 40 (0) | D D D | Full, Main | 0.9 1 0.9 1 | 0.9 0 1 0.9 0 1 0 |
+| Break | 56 (16) | C B B | Lift, Sparse | 0.45 0.95 0.3 0.25 | 0.35 0 0.7 0.7 1 1 0 |
+| Peak | 80 (0) | D D D | Rolling, Busy | 1 1 1 1 | 1 1 1 0.9 1 1 0 |
+| Outro | 96 (16) | A A A | Full, Sparse | 0.35 0.6 0.2 0.7 | 1 0.3 1 0.6 1 1 0 |
+| End | 104 (16) | A A A | Groove, Sparse | 0.25 0.5 0.1 0.5 | 0.3 0 0.6 0.8 1 0 0.2 |
+| Fade 2 | 108 (16) | A A A | Groove, Sparse | 0.25 0.5 0.1 0.5 | 0.3 0 0.6 0.8 1 0 0.4 |
 
 Morph is in beats and a launch morphs over at most 16 beats (4 bars, `MAX_MORPH_BEATS` in
 `crates/ui/src/cues.rs`), so no section stores more. The ending is two sections, End and Fade 2,
@@ -142,7 +142,7 @@ token per 16th): bars 40-41 (Drop, Vary 0) play the plain line, `- - - 9 - 12 - 
 |---|---|---|---|
 | Climb | 0.50 | muffled and dark, to open with a rising noise riser | master ladder cutoff 140 Hz to 7 kHz and its resonance, riser gain, hat/clap filter 6 to 18 kHz; level-compensated by 8 dB |
 | Rumble | 0.35 | the off-beat bass from out to full, and its notes lengthen | bass gain, gate length, its filter |
-| Acid | 0.15 | clipped stabs to squealing, ringing stabs | stab decay, resonance, gain |
+| Acid | 0.15 | a short, clean pluck to a driven punch over a sub, brighter and squealing | stab filter-envelope decay 60 to 140 ms and resonance 0.25 to 0.55; sub and tick levels, the crossfade from the dry voice to the driven, compressed one (see Stab voice) |
 | Pump | 0.55 | music barely ducks to the kick hard pumping, and the riser goes back down | ducker threshold and makeup, riser gain (down) |
 
 Flags: Pump and Rumble are level-type (pump, bass in).
@@ -203,11 +203,47 @@ written, so the noise and chance streams match `ref`.
   under the Drive stab, so from the Peak at bar 80 (2:26) the stab and the hats change every four bars. The
   intro and verse that play those banks change with them.
 
-Stab voices. The stab as written (a 30 % pulse through a resonant filter, gated hard, no space of
-its own) reads as arcadey. `GANTRY_STAB=ref|house|dub|brass|big|pluck|chord|punch` swaps its
-voice and keeps everything else: the same sequencer, notes, rhythm, accents, Acid and Vary moves.
-Like the clips above, only `clips` reads it and `write` refuses to run with it set; the pulse stays
-in the rack unheard, so the ids of every other module are as written. Every variant is saws through
+Stab voice. The stored stab is `blend`: the `pluck` below, with `punch`'s extra layers (a sine sub
+an octave under the line, a band-passed noise tick on each note's start, a soft drive of 6 dB and
+the compressor) fading in on Acid, so Acid 0 is the pluck and Acid 1 the punch on the pluck's
+filter (owner, December 2026: "something in between ... the 'punch level' being tied to some
+macro"). Acid moves the sub and tick levels in the mixer before the ladder from 0 to 0.5 and 0.4,
+and crossfades after the amplitude VCA from the dry voice (level 1 to 0) to the same signal
+through the drive and the compressor, 1.6 dB up (0 to 1: `punch`'s trim over `pluck`'s). It still
+lengthens the filter envelope (60 to 140 ms) and raises the resonance (0.25 to 0.55), as for the
+pluck. The sections set Acid near the pluck where the song is quiet and near the punch at the
+drop: Pads and Verse 0.1, Build 0.4, Rise 0.7, Drop 0.9, Break 0.3, Peak 1, Outro 0.2, End and
+Fade 2 0.1 (the Intro keeps the stored 0.15; the stab is silent there). Before, they were 0.3,
+0.3, 0.55, 0.85, 0.6, 0.45, 0.9, 0.3, 0.2 and 0.2; the stab is the only part Acid moves, so the
+filter envelope and the resonance moved with the layers: shorter and cleaner in the Verse, Break
+and Outro, longer and more resonant in the Drop and the Peak.
+
+Measured on the stab alone in the Peak window (bars 80 to 96.5, 154 notes) with Acid held by
+`GANTRY_ACID`:
+
+| Acid | Solo | -20 dB median / max | Attack median / max | Against `pluck` at that Acid |
+|---|---|---|---|---|
+| 0 | -22.8 LUFS | 74 / 84 ms | 2.0 / 3.5 ms | identical (difference exactly 0) |
+| 0.5 | -23.2 LUFS | 76 / 88 ms | 1.5 / 4.0 ms | |
+| 1 | -23.3 LUFS | 73 / 93 ms | 1.5 / 5.0 ms | layers and crossfade 4.6 dB under the pluck; `punch` at Acid 1: -23.2 LUFS |
+
+No note is still within 20 dB of its peak when the next one starts, at any Acid. The full mix of
+the window measures -17.8 LUFS at all three.
+
+Mod wheel. CC 1 does not drive Acid. A preset can carry a CC mapping on a macro (`cc.m3`), but
+one param holds one CC, and `every_preset_keeps_to_the_brief` (`crates/ui/tests/presets.rs`)
+requires a preset's named macros on CC 20 and up, so Acid stays on CC 22. Putting it on CC 1
+needs that test (or the one-CC-per-param mapping) to change.
+
+`GANTRY_ACID=<0..1>` (`clips` only, `write` refuses it) holds Acid there in every section and the
+stored sound, for hearing the stab from pluck to punch on one passage.
+
+Other stab voices. The old stab (a 30 % pulse through a resonant filter, gated hard, no space of
+its own) reads as arcadey. `GANTRY_STAB=blend|ref|house|dub|brass|big|pluck|chord|punch` swaps
+the voice (`ref` is the pulse) and keeps everything else: the same sequencer, notes, rhythm,
+accents, Acid and Vary moves. Like the clips above, only `clips` reads it and `write` refuses to
+run with it set. With any voice but `ref`, the pulse's sound modules are removed; removing a module
+leaves every other module's id as written. Every variant is saws through
 a ladder with its own envelope (opened further on accents, its decay and resonance on Acid), shaped
 attack and release, and each oscillator drifting slowly by about 9 cents at its own rate. The first
 four also send into a space of their own that joins the final mix after the duck; the send follows
@@ -231,12 +267,14 @@ and 10 ms). The three voices below are built against that: one saw a note (no un
 all, a 0.5 ms attack and a decay to sustain 0, so a note is gone before the next 16th whatever the
 gate does. Acid still opens their filter longer and raises its resonance, but no longer lengthens
 the note as it does `ref`'s. Each is trimmed to `ref`'s loudness alone (-23.0 LUFS in that window,
-within 0.2 LU), so the full mix measures the same -17.8 LUFS with any of them.
+within 0.2 LU), so the full mix measures the same -17.8 LUFS with any of them. The numbers below
+are at the Peak's Acid of 0.9 then.
 
 - `pluck`: one saw through a ladder snapped open over four octaves and shut again in 60 ms. A note
   falls 20 dB in 76 ms (median; at most 85 ms), attack 2.0 ms (at most 4.0).
-- `chord`: root, fourth and octave, one saw each (no fifth, which put a major seventh over the
-  rumble), a little brighter and longer: 85 ms (at most 99), attack 2.5 ms (at most 4.5).
+- `chord`: root, fourth and octave, one saw each: a stack of three notes, not a unison of one (no
+  fifth, which put a major seventh over the rumble), a little brighter and longer: 85 ms (at most
+  99), attack 2.5 ms (at most 4.5).
 - `punch`: one saw over a sine sub, a band-passed noise tick on the start, driven and compressed so
   every note lands the same: 70 ms (at most 88), attack 1.5 ms (at most 5.0).
 
@@ -244,10 +282,7 @@ Attack is from 30 dB under a note's peak to 3 dB under it, on a 5 ms RMS envelop
 -20 dB time is from that start, searched up to the next note.
 
 `GANTRY_MUTE` also takes `riser` and `keys`; `GANTRY_MUTE=bass,pad,drums,riser,keys` leaves the
-stab alone (the kick still drives the duck). On the old master and the 128-bar song, in the drop
-from bar 84, alone, `ref` measures -12.2 LUFS and its strongest harmonic stands 25 dB over its neighbours (4.8 kHz); the variants
-measure -10.8 (house), -9.4 (dub), -11.4 (brass) and -11.3 (big) LUFS, none with a harmonic over
-13.5 dB above 2 kHz or 15 dB above 1 kHz, and no click in the stab.
+stab alone (the kick still drives the duck).
 
 Undertone suspects. `GANTRY_FIX=master|clash|beat` (comma-separated, `clips` only, `write`
 refuses it) removes one suspect for the stab's undertones at a time: `master` sends the joined
