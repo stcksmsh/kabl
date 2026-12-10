@@ -51,6 +51,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 - Earlier: `git show 4d8abd65:docs/STATE.md` (Decisions 12-05 and before). Merge policy auto: coordinator merges when verify + review (current head) + CI green; gate-file PRs go to Kosta.
 
 ## Hard-won facts
+- Microsoft Store identity (Partner Center, 12-10): Package/Identity/Name stcksmsh.Kabl; Publisher CN=055D339A-E7FC-4D9E-A433-6DE91082B0F0; PublisherDisplayName stcksmsh; PFN stcksmsh.Kabl_7heyjfhdwbq50; Store ID 9NB5Q9PFD5SF (https://apps.microsoft.com/detail/9NB5Q9PFD5SF). Support email support.kabl@kostavukicevic.com (set up 12-10).
 - Builders working on an existing PR branch push from a local branch named claude/<x>-N: their done-check fails ("no PR"); accept the existing PR. Tell them `git push origin HEAD:<branch>`.
 - Shared target races: crates/ui/build.rs repacks factory sounds; browser.rs tests fail when another worktree builds kabl-ui at once. CI unaffected.
 - Builds: shared target `/secondary/Programming/Github/kabl-target`, cargo under `systemd-run --user --scope --slice=kabl.slice -p MemoryMax=10G -p MemorySwapMax=2G`, toolchain +1.100.0, `cargo +1.100.0 test -j 4 -p kabl-ui --test <name>` (`cargo kabl test` does not exist). `nonslop slice verify` = slop + scope + master merged; CI is the test gate.
