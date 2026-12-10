@@ -20,6 +20,8 @@ struct H {
     id: CompositeId,
     /// The cutoff control, placed on the face as a knob.
     key: u64,
+    /// Every text the last frame painted.
+    texts: Vec<String>,
 }
 
 fn param(id: u64, param: &str) -> PortRef {
@@ -72,6 +74,7 @@ impl H {
             events: Vec::new(),
             id,
             key,
+            texts: Vec::new(),
         };
         // The first frames bind the page view to this editor and would drop a page opened before.
         h.frames(3);
@@ -99,9 +102,67 @@ impl H {
                 egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
             );
             show(&mut self.editor, &mut self.ui, &mut root);
-            // Nothing is painted: the tests read the page state and hit rects.
-            let _ = self.ctx.end_pass();
+            // Nothing is painted: the tests read the page state, hit rects and the frame's texts.
+            let out = self.ctx.end_pass();
+            self.texts.clear();
+            let mut shapes: Vec<_> = out.shapes.into_iter().map(|c| c.shape).collect();
+            while let Some(s) = shapes.pop() {
+                match s {
+                    egui::Shape::Text(t) => self.texts.push(t.galley.text().to_string()),
+                    egui::Shape::Vec(v) => shapes.extend(v),
+                    _ => {}
+                }
+            }
         }
+    }
+
+    fn move_to(&mut self, p: Pos2) {
+        self.events.push(Event::PointerMoved(p));
+        self.frames(1);
+    }
+
+    /// Whether the last frame painted `text` exactly.
+    fn shows(&self, text: &str) -> bool {
+        self.texts.iter().any(|t| t == text)
+    }
+
+    /// Closes the page without applying; the rack's face draws the applied composite.
+    fn close(&mut self) {
+        self.ui.panels.page = None;
+        self.frames(2);
+    }
+
+    /// Reopens the page on the applied composite, the control selected.
+    fn reopen(&mut self) {
+        let c = self.editor.state().composites[&self.id].clone();
+        kabl_ui::panels::open(&mut self.ui, self.id, &c);
+        self.page_mut().selected = Some(self.key);
+        self.frames(2);
+    }
+
+    /// Double-clicks the control on the rack's face.
+    fn double_click_face(&mut self) {
+        // Long enough after the last click (Apply) that egui counts two clicks, not three.
+        self.frames(60);
+        let at = self
+            .hit(&format!("composite:{}:control:{}", self.id, self.key))
+            .center();
+        self.move_to(at);
+        for _ in 0..2 {
+            self.button(at, true);
+            self.button(at, false);
+        }
+        self.frames(2);
+    }
+
+    /// The cutoff knob's scale on the draft: its first target's range.
+    fn first_scale(&self) -> Scale {
+        self.draft().mapping.as_ref().unwrap().scales[0]
+    }
+
+    /// The cutoff knob's applied scale.
+    fn first_scale_applied(&self) -> Scale {
+        self.applied().mapping.as_ref().unwrap().scales[0]
     }
 
     fn button(&mut self, p: Pos2, pressed: bool) {
@@ -416,11 +477,212 @@ fn a_knob_whose_curve_no_mapping_reproduces_refuses_a_second_target() {
     let mut h = H::on(patch, ATT, "amount");
     let before = h.page().draft.clone();
     let err = h.add(param(ATT, "offset")).unwrap_err();
-    assert_eq!(err, "This knob's curve can't be mapped yet");
+    assert_eq!(
+        err,
+        "Knobs with this curve can't drive more than one parameter yet."
+    );
     assert_eq!(h.page().note.as_deref(), Some(err.as_str()));
     assert_eq!(h.page().draft, before);
     assert!(h.draft().mapping.is_none());
     h.click("design:apply");
     assert!(h.applied().mapping.is_none());
     assert_eq!(h.editor.state().modules[&ATT].params["amount"], -3.0);
+}
+
+#[test]
+fn an_unmapped_control_shows_no_display_fields_or_default_action() {
+    let mut h = H::new();
+    assert!(h.draft().mapping.is_none());
+    h.hit("design:map:add");
+    for key in [
+        "design:display:lo",
+        "design:display:hi",
+        "design:display:unit",
+        "design:default:value",
+        "design:default:set",
+    ] {
+        assert!(!h.ui.hits.contains_key(key), "{key} shown");
+    }
+    h.add(param(FILTER, "resonance")).unwrap();
+    h.hit("design:display:unit");
+    h.hit("design:default:set");
+}
+
+/// Cutoff (and resonance) mapped through a 0-100 % display, in the draft.
+fn percent() -> H {
+    let mut h = H::new();
+    h.add(param(FILTER, "resonance")).unwrap();
+    h.click("design:display:Linear");
+    h.type_into("design:display:lo", "0");
+    h.type_into("design:display:hi", "100");
+    h.type_into("design:display:unit", "%");
+    let m = h.draft().mapping.clone().unwrap();
+    assert_eq!(m.display, scale(0.0, 100.0, Curve::Linear));
+    assert_eq!(m.unit, "%");
+    h
+}
+
+#[test]
+fn after_apply_the_face_reads_out_in_the_display_range_and_unit() {
+    let mut h = percent();
+    h.click("design:apply");
+    h.close();
+    let e = h.applied().clone();
+    perform::move_mapped(&mut h.editor, &e, 25.0, true);
+    h.frames(2);
+    assert!(h.shows("25 %"), "{:?}", h.texts);
+    let cutoff = h.first_scale_applied().at(0.25);
+    assert!((h.value("cutoff_hz") - cutoff).abs() <= cutoff * 1e-5);
+}
+
+#[test]
+fn changing_the_display_range_moves_no_target() {
+    let mut h = H::new();
+    h.add(param(FILTER, "resonance")).unwrap();
+    h.click("design:apply");
+    let scales = h.applied().mapping.clone().unwrap().scales;
+    let before = h.editor.state().modules[&FILTER].params.clone();
+    let (state, key) = (h.editor.state().clone(), h.key);
+    h.page_mut()
+        .set_display(&state, key, scale(-12.0, 12.0, Curve::Linear))
+        .unwrap();
+    h.type_into("design:display:unit", "dB");
+    h.click("design:apply");
+    let m = h.applied().mapping.clone().unwrap();
+    assert_eq!(m.display, scale(-12.0, 12.0, Curve::Linear));
+    assert_eq!(m.unit, "dB");
+    assert_eq!(m.scales, scales);
+    assert_eq!(h.editor.state().modules[&FILTER].params, before);
+}
+
+#[test]
+fn set_default_to_current_is_where_a_double_click_returns_and_clear_undoes_it() {
+    let mut h = percent();
+    h.click("design:apply");
+    let at = h.first_scale().at(0.25);
+    h.editor.set_param(FILTER, "cutoff_hz", at);
+    h.frames(2);
+    h.click("design:default:set");
+    let d = h.draft().mapping.as_ref().unwrap().default.unwrap();
+    assert!((d - 0.25).abs() < 1e-5, "{d}");
+    assert!(h.shows("Default: 25 %"), "{:?}", h.texts);
+    h.click("design:apply");
+    h.close();
+    h.editor
+        .set_param(FILTER, "cutoff_hz", h.first_scale_applied().at(0.9));
+    h.frames(2);
+    h.double_click_face();
+    let now = h.value("cutoff_hz");
+    assert!((now - at).abs() <= at * 1e-4, "{now} want {at}");
+    // Cleared, a reset maps cutoff's own default back.
+    h.reopen();
+    h.click("design:default:clear");
+    assert_eq!(h.draft().mapping.as_ref().unwrap().default, None);
+    h.click("design:apply");
+    h.close();
+    h.editor
+        .set_param(FILTER, "cutoff_hz", h.first_scale_applied().at(0.9));
+    h.frames(2);
+    h.double_click_face();
+    let own = kabl_modules::registry::info_for("filter.svf")
+        .unwrap()
+        .params
+        .iter()
+        .find(|p| p.name == "cutoff_hz")
+        .unwrap()
+        .default;
+    let now = h.value("cutoff_hz");
+    assert!((now - own).abs() <= own * 1e-4, "{now} want {own}");
+}
+
+#[test]
+fn the_canvas_knob_draws_a_draft_only_mapping_and_follows_draft_edits() {
+    let mut h = H::new();
+    // Mapped in the draft only: the applied control has no mapping.
+    h.add(param(FILTER, "resonance")).unwrap();
+    assert!(h.applied().mapping.is_none());
+    let at = h.first_scale().at(0.25);
+    h.editor.set_param(FILTER, "cutoff_hz", at);
+    h.frames(2);
+    let m = h.draft().mapping.clone().unwrap();
+    // Cutoff's own range, in whole hertz.
+    let text = format!("{:.0} {}", m.display.at(0.25), m.unit);
+    assert!(h.shows(&text), "{text} in {:?}", h.texts);
+    // A display edit, before Apply.
+    h.click("design:display:Linear");
+    h.type_into("design:display:lo", "0");
+    h.type_into("design:display:hi", "100");
+    h.type_into("design:display:unit", "%");
+    assert!(h.shows("25 %"), "{:?}", h.texts);
+    // A range edit: cutoff now sits half way along the first target's range.
+    h.set_scale(0, scale(at / 2.0, at * 1.5, Curve::Linear))
+        .unwrap();
+    assert!(h.shows("50 %"), "{:?}", h.texts);
+    assert!(h.applied().mapping.is_none());
+}
+
+#[test]
+fn a_unit_over_eight_characters_is_refused_at_the_field_and_never_applied() {
+    let mut h = percent();
+    h.click("design:apply");
+    let before = h.editor.state().clone();
+    let draft = h.page().draft.clone();
+    h.type_into("design:display:unit", "123456789");
+    assert_eq!(h.page().draft, draft);
+    assert_eq!(h.draft().mapping.as_ref().unwrap().unit, "%");
+    let note = h.page().display_note.clone().unwrap();
+    assert_eq!(
+        note,
+        (h.key, "unit", "A unit is at most 8 characters".into())
+    );
+    h.hit("design:unit:why");
+    h.click("design:apply");
+    assert_eq!(h.editor.state(), &before);
+}
+
+#[test]
+fn equal_or_zero_crossing_display_ends_are_refused_at_the_field_and_never_applied() {
+    let mut h = percent();
+    h.click("design:apply");
+    let before = h.editor.state().clone();
+    let draft = h.page().draft.clone();
+    h.type_into("design:display:hi", "0");
+    assert_eq!(h.page().draft, draft);
+    let note = h.page().display_note.clone().unwrap();
+    assert_eq!(note, (h.key, "display", "The two ends must differ".into()));
+    h.hit("design:display:why");
+    // 0-100 exponential would start at zero.
+    h.click("design:display:Exponential");
+    assert_eq!(h.page().draft, draft);
+    let note = h.page().display_note.clone().unwrap();
+    assert_eq!(
+        note,
+        (
+            h.key,
+            "display",
+            "An exponential range cannot reach or cross zero".into()
+        )
+    );
+    h.click("design:apply");
+    assert_eq!(h.editor.state(), &before);
+}
+
+#[test]
+fn a_default_outside_the_range_is_refused_at_the_field_and_never_applied() {
+    let mut h = percent();
+    h.set_scale(0, scale(200.0, 2000.0, Curve::Linear)).unwrap();
+    h.click("design:apply");
+    let before = h.editor.state().composites.clone();
+    let draft = h.page().draft.clone();
+    // 5 kHz is past the cutoff range's top: the control sits outside 0..1.
+    h.editor.set_param(FILTER, "cutoff_hz", 5000.0);
+    h.frames(2);
+    h.click("design:default:set");
+    assert_eq!(h.page().draft, draft);
+    let (key, field, why) = h.page().display_note.clone().unwrap();
+    assert_eq!((key, field), (h.key, "default"));
+    assert!(why.contains("outside its range"), "{why}");
+    h.hit("design:default:why");
+    h.click("design:apply");
+    assert_eq!(h.editor.state().composites, before);
 }
