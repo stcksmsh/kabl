@@ -105,7 +105,7 @@ All within 1 dB. The remaining differences: the branch stores the `ref` stab (#3
 | fault-line | groove | mixer#37 + mixer#38 | none | -2.1 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | fire-escape | bass_lead | voice sum after gain#11 (one part) | chorus > compressor > delay > reverb | -8.1 | 6.6 | 3.2 | 11.1 | 12.5 | -1.4 | -21.3 | no | n/a | FAIL: GR mean, GR max |
 | fog-bank | pad | voice sum after gain#12 (one part) | chorus > delay > reverb | -4.6 | 0.0 | 0.0 | 14.0 | 14.0 | 0.0 | -140.7 | no | n/a | ok |
-| gantry | piece | mixer#58 + mixer#59 | limiter | -3.3 | 0.0 | 0.0 | 18.1 | 18.1 | 0.0 | -140.6 | no | < -120 | ok |
+| gantry | piece | mixer#58 + mixer#59 | limiter | -4.7 | 0.0 | 0.0 | 16.4 | 16.4 | 0.0 | -140.6 | no | < -120 | ok |
 | glacier | pad | voice sum after gain#12 (one part) | chorus > delay > reverb | -5.5 | 0.0 | 0.0 | 13.7 | 13.7 | 0.0 | -140.1 | no | n/a | ok |
 | glass-coast | groove | mixer#45 + mixer#46 | none | -3.6 | n/a | n/a | n/a | n/a | n/a | n/a | no | n/a | ok (no master) |
 | glass-elevator | pilot | voice sum after gain#6 (one part) | chorus > delay > reverb | -1.8 | 0.0 | 0.0 | 20.3 | 20.3 | 0.0 | -140.7 | no | n/a | FAIL: peak |

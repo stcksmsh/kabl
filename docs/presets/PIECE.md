@@ -37,7 +37,7 @@ that move the macros only while every sequencer keeps playing. The recipe for a 
   most 16 beats, so a longer fade is several sections, each taking the next step. No cue stops the
   transport: the player stops the clock after the ending.
 - **Clip.** The cue run (`clips`) is the whole song, its cues on musical bars, group cues on their own
-  where the song wants them (Gantry: 128 bars, 3 min 53 s).
+  where the song wants them (Gantry: 112 bars, 3 min 24 s, and a 2.5 s tail after the clock stops).
 
 All pieces have **4 macros** (the norm; Lichen has a fifth, Focus, on CC 24), no limiter (gain staging
 only), no hiss by default (texture is on a macro), peaks <= -1 dBFS at every macro position and in the
@@ -45,7 +45,7 @@ all-at-1 check. No piece is in `LOUD_EXCEPTIONS`.
 
 | Piece | Genre | BPM | Cues (bar, morph beats) | Drums | Signature |
 |---|---|---|---|---|---|
-| Gantry | techno, a whole club track | 132 | Intro 0, Pads 16 (16), Verse 24 (8), Build 32 (4), Rise 40 (16), Drop 48 (0), Break 64 (16), Rise 80, Peak 88 (0), Outro 104 (16), End 112 (16), Fade 2 116, Fade 3 120, Fade 4 124 (16); group cues Full 8, Busy 56, Drive 96 | yes | no |
+| Gantry | techno, a whole club track | 132 | Intro 0, Pads 8 (16), Verse 16 (8), Build 24 (4), Rise 32 (16), Drop 40 (0), Break 56 (16), Rise 72, Peak 80 (0), Outro 96 (16), End 104 (16), Fade 2 108 (16); group cues Full 4, Busy 48, Drive 88 | yes | no |
 | Dead Calm | cinematic swell | 66 | Hush 0, Swell 4 (16), Impact 8 (0), Aftermath 12 (16) | toms, impact | no |
 | Pawn Shop | boom bap | 88 | Verse 0, Hook 6 (4), Bridge 12 (4), Outro 18 (8) | yes | no |
 | Laundromat | filtered disco | 122 | Loop 0, Cut-up 4 (0), Break 12 (4), Full 16 (8) | yes | **yes** (dry: no echo, no room) |
@@ -80,8 +80,8 @@ patches and the tours.
 Idea: a four-on-the-floor techno track with the music ducking to the kick, built as a whole club track
 with a DJ-friendly arc: drums and bass to mix in, the pad and then the stab coming in, a build and a
 rise that take the kick out, a drop on the downbeat, a break that breathes, a peak above the drop, an
-outro that keeps the stab and the pad over drums and bass, and a 16-bar ending that fades the whole mix
-out on its phrase. Every change is on a 4-, 8- or 16-bar phrase, and no part plays unchanged for more
+outro that keeps the stab and the pad over drums and bass, and an 8-bar ending that fades the whole mix
+down on its phrase. Every change is on a 4-, 8- or 16-bar phrase, and no part plays unchanged for more
 than 16 bars. Bank A of every part is what loads; the stab's bank A is the original one-bar phrase with
 an answer bar that climbs to the high E. The other banks vary the same motif in A minor: stab B sparse E
 and G (on every break chord), C eighths of A pushing to sixteenths (the build), D the original filled in
@@ -92,38 +92,38 @@ ending), C has no kick and a tom roll that thickens to the bar line (rise, break
 
 Generator switch: `GANTRY_VARIANT=b presets_piece write|clips ...` builds a second, deeper and
 rolling arrangement (136 bars, 4 min 8 s: a 24-bar break on C G Am F with a melody in the stab, the
-rise after the break); the factory patch is the default, `a`, described here (128 bars, 3 min 53 s).
+rise after the break); the factory patch is the default, `a`, described here (112 bars, 3 min 24 s).
 
 Two part groups, one cue per bank (A to D): **Drums** owns the drum grid (Full, Groove, Lift, Rolling;
-bank B pads 1-4, top row, CC 53-56) and **Stab** owns the acid line, seq 11 (Main, Sparse, Drive, Busy;
-bank B pads 5-8, bottom row, CC 57-60). Thirteen sections, CC 40-52 in order; pad bank A plays the
+bank B pads 1-4, top row, CC 51-54) and **Stab** owns the acid line, seq 11 (Main, Sparse, Drive, Busy;
+bank B pads 5-8, bottom row, CC 55-58). Eleven sections, CC 40-50 in order; pad bank A plays the
 first eight (Intro to Peak), the cues panel all of them:
 
 | Section | Bar (morph) | Banks rumble, pad low, pad high | Drums, Stab | Climb, Rumble, Acid, Pump | Top, Toms, Stab, Pad, Vary, Kick, Fade |
 |---|---|---|---|---|---|---|
 | Intro | 0 (0) | A A A | Groove, Main | 0.5 0.35 0.15 0.55 (stored) | 1 0 0 0 0 1 0 |
-| Pads | 16 (16) | A A A | Full, Sparse | 0.45 0.8 0.3 0.8 | 1 0.3 0 0.45 0 1 0 |
-| Verse | 24 (8) | A A A | Full, Sparse | 0.55 0.8 0.3 0.8 | 1 0.3 1 0.35 0 1 0 |
-| Build | 32 (4) | A C C | Full, Drive | 0.3 0.6 0.55 0.6 | 0.8 0.5 0.7 0.7 0 1 0 |
-| Rise | 40 (16) | A C C | Lift, Drive | 1 0.4 0.85 0 | 1 1 0.6 0.9 0 1 0 |
-| Drop | 48 (0) | D D D | Full, Main | 0.9 1 0.6 1 | 0.9 0 1 0.9 0 1 0 |
-| Break | 64 (16) | C B B | Lift, Sparse | 0.45 0.95 0.45 0.25 | 0.35 0 0.7 0.7 1 1 0 |
-| Peak | 88 (0) | D D D | Rolling, Busy | 1 1 0.9 1 | 1 1 1 0.9 1 1 0 |
-| Outro | 104 (16) | A A A | Full, Sparse | 0.35 0.6 0.3 0.7 | 1 0.3 1 0.6 1 1 0 |
-| End | 112 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.25 |
-| Fade 2 | 116 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.5 |
-| Fade 3 | 120 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.75 |
-| Fade 4 | 124 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 1 |
+| Pads | 8 (16) | A A A | Full, Sparse | 0.45 0.8 0.3 0.8 | 1 0.3 0 0.45 0 1 0 |
+| Verse | 16 (8) | A A A | Full, Sparse | 0.55 0.8 0.3 0.8 | 1 0.3 1 0.35 0 1 0 |
+| Build | 24 (4) | A C C | Full, Drive | 0.3 0.6 0.55 0.6 | 0.8 0.5 0.7 0.7 0 1 0 |
+| Rise | 32 (16) | A C C | Lift, Drive | 1 0.4 0.85 0 | 1 1 0.6 0.9 0 1 0 |
+| Drop | 40 (0) | D D D | Full, Main | 0.9 1 0.6 1 | 0.9 0 1 0.9 0 1 0 |
+| Break | 56 (16) | C B B | Lift, Sparse | 0.45 0.95 0.45 0.25 | 0.35 0 0.7 0.7 1 1 0 |
+| Peak | 80 (0) | D D D | Rolling, Busy | 1 1 0.9 1 | 1 1 1 0.9 1 1 0 |
+| Outro | 96 (16) | A A A | Full, Sparse | 0.35 0.6 0.3 0.7 | 1 0.3 1 0.6 1 1 0 |
+| End | 104 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.2 |
+| Fade 2 | 108 (16) | A A A | Groove, Sparse | 0.25 0.5 0.2 0.5 | 0.3 0 0.6 0.8 1 0 0.4 |
 
 Morph is in beats and a launch morphs over at most 16 beats (4 bars, `MAX_MORPH_BEATS` in
-`crates/ui/src/cues.rs`), so no section stores more. The ending is four sections, End and Fade 2-4,
-each moving Fade by a quarter over its 4 bars: one 16-bar fade of 52 dB, 3.25 dB a bar, that is
-smooth because each quarter starts where the last one stopped. Launched live, any of them takes the
+`crates/ui/src/cues.rs`), so no section stores more. The ending is two sections, End and Fade 2,
+each moving Fade by 0.2 over its 4 bars: one 8-bar fade of 20.8 dB, 2.6 dB a bar, that is
+smooth because the second step starts where the first one stopped, and stops where the last bar is
+still heard (14.5 LU under the Outro); the player then stops the clock and the song ends on its
+releases and echo. Launched live, any of them takes the
 mix down from where it is to its own level over 4 bars; any other section brings it back up.
 
-The clip's run: Intro at bar 0 (kick and hats), Drums Full at 8, Pads 16, Verse 24 (the stab), Build 32,
-Rise 40, Drop 48, Stab Busy at 56, Break 64, Rise again at 80, Peak 88, Stab Drive at 96, Outro 104, End
-112, Fade 2 116, Fade 3 120, Fade 4 124, to the end at 128; the keys play the A minor chord on the Drop
+The clip's run: Intro at bar 0 (kick and hats), Drums Full at 4, Pads 8, Verse 16 (the stab), Build 24,
+Rise 32, Drop 40, Stab Busy at 48, Break 56, Rise again at 72, Peak 80, Stab Drive at 88, Outro 96, End
+104, Fade 2 108, to the end at 112, where the clip stops the clock; the keys play the A minor chord on the Drop
 and the Peak. Every section sets its three banks and all eleven macros and picks a cue in both groups.
 Parts (the second macro module) scale each part's level from 0 to its stored mix level: Top the hats
 and clap, Toms the toms, Stab the acid line after its filter, Pad both pads before the bus drive, Kick
@@ -136,7 +136,7 @@ follow the transport, so a section launched live with Vary up turns the line on 
 as the clip. The rumble stays off the parts module (see the recipe).
 
 Stab states, by bar (A, from the drums-, bass- and pad-muted render, notes in semitones over C, one
-token per 16th): bars 48-49 (Drop, Vary 0) play the plain line, `- - - 9 - 12 - - 9 - 16 - 12 - 7 -` then `9 - - 9 - 12 - - 9 - 16 - 19 - 16 -`; bars 88-91 (Peak, Vary 1) the forward state, `- - 9 - - 12 - 9 - - 16 - 19 - 12 -`, its 16 and 19 swapping every other bar; bars 92-95 the reversed state, `- - 16 - 19 - 21 - - 12 - 9 - - 9 -`. B at its Peak (bars 96-99 and 100-103) turns the same way: `- - 12 - 16 - 12 - - 9 - - 19 - 16 -`, then `- - 19 - 21 - - 9 - - 16 - 12 - 9 -`.
+token per 16th): bars 40-41 (Drop, Vary 0) play the plain line, `- - - 9 - 12 - - 9 - 16 - 12 - 7 -` then `9 - - 9 - 12 - - 9 - 16 - 19 - 16 -`; bars 80-83 (Peak, Vary 1) the forward state, `- - 9 - - 12 - 9 - - 16 - 19 - 12 -`, its 16 and 19 swapping every other bar; bars 84-87 the reversed state, `- - 16 - 19 - 21 - - 12 - 9 - - 9 -`. B at its Peak (bars 96-99 and 100-103) turns the same way: `- - 12 - 16 - 12 - - 9 - - 19 - 16 -`, then `- - 19 - 21 - - 9 - - 16 - 12 - 9 -`.
 
 | Macro | Stored | 0 to 1 | Moves |
 |---|---|---|---|
@@ -181,9 +181,9 @@ offline 48 kHz renders of both variants, bar by bar (round 2, December 2026; "be
   released a 45 dB duck at once. The duck goes at most 22 dB deep and the comp's makeup at most 5 dB,
   and the sections morph their part levels over the cue's morph.
 - **Intros lead in, outros keep the music, endings fade on the phrase.** An intro is drums and bass;
-  the pad comes in 16 bars in and the stab 8 bars later (B the same, with nothing else at bar 0). The
-  outro keeps the stab and the pad over drums and bass. The last 16 bars fade the mix 52 dB, the kick
-  going first: A ends on bar 128 (3:53.2), B on bar 136 (4:07.8); the fade's 4-bar sections step 13 dB each (mix -14.8, -26.8, -40.0, -52.9 LUFS in A) and the last 2 s fall from -58 to -64 dBFS RMS per 100 ms (before: the song stopped at full level, A -10 dBFS RMS in its last 100 ms).
+  the pad comes in 8 bars in and the stab 8 bars later (B 16 bars in, with nothing else at bar 0). The
+  outro keeps the stab and the pad over drums and bass. A's last 8 bars fade the mix
+  20.8 dB, the kick going first, and it ends on bar 112 (3:24.1) on a short tail once the clock stops: Outro -19.7, End -24.7, Fade 2 -34.2 LUFS, the tail -45.4 LUFS and under -60 dBFS 2.5 s after the stop (before: a 16-bar fade of 52 dB to bar 128, 3:53.2, whose last 4 bars at -63 LUFS could not be heard). B's last 16 bars fade the mix 52 dB and it ends on bar 136 (4:07.8).
 - **No shrill pad.** Outside the risers the mix's 2.5-6 kHz band stays at least 18 dB under the
   whole mix; the Climb ladder tops out at 7 kHz rather than 12 kHz.
 
