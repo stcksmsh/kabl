@@ -1223,8 +1223,8 @@ fn gantry_fix(name: &str) -> bool {
 }
 
 /// The stab voice `GANTRY_STAB` names, for choosing a new stab sound by ear against `ref` (the
-/// default, the song as written): `house`, `dub`, `brass` or `big` (see `stab_of`). Only `clips`
-/// honours it: `write` refuses to run with it set.
+/// default, the song as written): `house`, `dub`, `brass`, `big`, `pluck`, `chord` or `punch` (see
+/// `stab_of`). Only `clips` honours it: `write` refuses to run with it set.
 fn gantry_stab() -> &'static str {
     match std::env::var("GANTRY_STAB") {
         Err(std::env::VarError::NotPresent) => "ref",
@@ -1235,7 +1235,10 @@ fn gantry_stab() -> &'static str {
             "dub" => "dub",
             "brass" => "brass",
             "big" => "big",
-            _ => panic!("GANTRY_STAB {c}: ref, house, dub, brass or big"),
+            "pluck" => "pluck",
+            "chord" => "chord",
+            "punch" => "punch",
+            _ => panic!("GANTRY_STAB {c}: ref, house, dub, brass, big, pluck, chord or punch"),
         },
     }
 }
@@ -2071,7 +2074,8 @@ fn gantry() -> (Rack, Vec<CueDef>) {
 }
 
 /// A stab voice on the stab line's sequencer, in place of the bare pulse: saws through a ladder
-/// low-pass with its own envelope, a shaped amplitude envelope and a space of its own.
+/// low-pass with its own envelope, a shaped amplitude envelope and, with a send, a space of its
+/// own.
 struct StabVoice {
     /// Semitones over each note of the line and the level of the saw there. Fourths, fifths
     /// and octaves only: every note of the line takes them inside A minor.
@@ -2096,7 +2100,8 @@ struct StabVoice {
     drive: f32,
     comp: bool,
     db: f32,
-    /// Send level into the voice's own space, at the Stab part's full level.
+    /// Send level into the voice's own space, at the Stab part's full level (0: no space, the
+    /// voice is dry like the pulse).
     send: f32,
     /// A tempo-synced echo before the room: sync (1/16, 1/8, dotted 1/8, 1/4), feedback, tone.
     echo: Option<[f32; 3]>,
@@ -2200,13 +2205,86 @@ fn stab_of(name: &str) -> StabVoice {
             chorus: true,
             room: [1.2, 7000.0, 30.0],
         },
+        // The voices below are short and dry like the pulse they replace: one saw a note, no
+        // space, and a 0.5 ms attack into a decay to silence well inside a 16th (sustain 0, so
+        // the gate does not hold a note up). The four above smear because they sustain through
+        // the gate and send into rooms and echoes the pulse never had. Acid still opens their
+        // filter longer and raises its resonance, but no longer lengthens the note.
+        // A pluck: one saw, the ladder snapped open and shut, no sustain.
+        "pluck" => StabVoice {
+            notes: &[(0.0, 1.0)],
+            unison: 1.0,
+            detune: 0.0,
+            sub: 0.0,
+            tick: 0.0,
+            amp: [0.5, 50.0, 0.0, 20.0],
+            filter_env: [0.5, 60.0, 0.0, 40.0],
+            cutoff: 500.0,
+            res: 0.25,
+            lad_drive: 3.0,
+            octaves: 4.0,
+            acid: [140.0, 0.55],
+            drive: 0.0,
+            comp: false,
+            db: 8.3,
+            send: 0.0,
+            echo: None,
+            chorus: false,
+            room: [0.0, 0.0, 0.0],
+        },
+        // A short chord: root, fourth and octave (no fifth, which sat a major seventh over the
+        // rumble in 11 of 65 notes), one saw each, brighter and a touch longer than the pluck.
+        "chord" => StabVoice {
+            notes: &[(0.0, 1.0), (5.0, 0.6), (12.0, 0.45)],
+            unison: 1.0,
+            detune: 0.0,
+            sub: 0.0,
+            tick: 0.0,
+            amp: [0.5, 60.0, 0.0, 25.0],
+            filter_env: [0.5, 70.0, 0.0, 40.0],
+            cutoff: 800.0,
+            res: 0.15,
+            lad_drive: 2.0,
+            octaves: 3.0,
+            acid: [150.0, 0.45],
+            drive: 0.0,
+            comp: false,
+            db: 5.7,
+            send: 0.0,
+            echo: None,
+            chorus: false,
+            room: [0.0, 0.0, 0.0],
+        },
+        // A punchy stab: one saw over a sine sub, a noise tick on the start, driven and
+        // compressed so every note hits the same.
+        "punch" => StabVoice {
+            notes: &[(0.0, 1.0)],
+            unison: 1.0,
+            detune: 0.0,
+            sub: 0.5,
+            tick: 0.4,
+            amp: [0.5, 45.0, 0.0, 20.0],
+            filter_env: [0.5, 50.0, 0.0, 30.0],
+            cutoff: 700.0,
+            res: 0.2,
+            lad_drive: 6.0,
+            octaves: 3.0,
+            acid: [120.0, 0.45],
+            drive: 6.0,
+            comp: true,
+            db: 9.9,
+            send: 0.0,
+            echo: None,
+            chorus: false,
+            room: [0.0, 0.0, 0.0],
+        },
         _ => unreachable!("{name}"),
     }
 }
 
 /// Builds `v` on the stab line's sequencer and puts it in the pulse's place in the mix (Stab
-/// part level, trim, glue and duck as before); its space joins the final mix beside the drums,
-/// on the Stab part level too. Acid lengthens the filter envelope and raises the resonance,
+/// part level, trim, glue and duck as before); its space, if it has one, joins the final mix
+/// beside the drums, on the Stab part level too. Acid lengthens the filter envelope and raises the resonance,
 /// Vary moves the cutoff as it moved the pulse's. Returns the voice's last module.
 fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoice) -> ModuleId {
     let seq = h.lines[1].seq;
@@ -2339,6 +2417,9 @@ fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoi
     r.wire(last, "out", out, "in");
     // The pulse's place: input 2 of the mixer after the master filter (input 1 is the filter).
     r.wire(out, "out", h.after, "in2");
+    if v.send == 0.0 {
+        return out;
+    }
     let send = r.add("mixer", &[]);
     r.wire(out, "out", send, "in1");
     span(r, parts, 3, 1.0, send, "mixer", "level1", 0.0, v.send);

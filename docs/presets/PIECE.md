@@ -199,18 +199,19 @@ written, so the noise and chance streams match `ref`.
 - `human`: the clock swings 20 %, the hats play a velocity per step position (beats and the
   off-beat open hat loud, ghosts between) and the stab's sequencer velocities play through a VCA
   (by step position, accents at 100 %, 3 dB make-up), where before every stab step had one level.
-- `vary`: Groove and Sparse hold variants of Rolling and Busy, launched at bar 92, and Full at bar 96
-  under the Drive stab, so from the 2:41 drop the stab and the hats change every four bars. The
+- `vary`: Groove and Sparse hold variants of Rolling and Busy, launched at bar 84, and Full at bar 88
+  under the Drive stab, so from the Peak at bar 80 (2:26) the stab and the hats change every four bars. The
   intro and verse that play those banks change with them.
 
 Stab voices. The stab as written (a 30 % pulse through a resonant filter, gated hard, no space of
-its own) reads as arcadey. `GANTRY_STAB=ref|house|dub|brass|big` swaps its voice and keeps
-everything else: the same sequencer, notes, rhythm, accents, Acid and Vary moves. Like the clips
-above, only `clips` reads it and `write` refuses to run with it set; the pulse stays in the rack
-unheard, so the ids of every other module are as written. Every variant is saws through a ladder
-with its own envelope (opened further on accents, its decay and resonance on Acid), shaped attack
-and release, each oscillator drifting slowly by about 9 cents at its own rate, and a send into a
-space of its own that joins the final mix after the duck. The send follows the Stab part level.
+its own) reads as arcadey. `GANTRY_STAB=ref|house|dub|brass|big|pluck|chord|punch` swaps its
+voice and keeps everything else: the same sequencer, notes, rhythm, accents, Acid and Vary moves.
+Like the clips above, only `clips` reads it and `write` refuses to run with it set; the pulse stays
+in the rack unheard, so the ids of every other module are as written. Every variant is saws through
+a ladder with its own envelope (opened further on accents, its decay and resonance on Acid), shaped
+attack and release, and each oscillator drifting slowly by about 9 cents at its own rate. The first
+four also send into a space of their own that joins the final mix after the duck; the send follows
+the Stab part level.
 
 - `house`: root, fifth and octave, five detuned saws each, a fast filter snap, a small room.
 - `dub`: root, fourth and fifth, dark and softly attacked, into a dotted-eighth ping-pong echo and
@@ -220,9 +221,31 @@ space of its own that joins the final mix after the duck. The send follows the S
 - `big`: a wide seven-voice stack and its octave, a sub, a band-passed noise tick on each note,
   compressed, then a chorus and a short room.
 
+Those four smear (owner, December 2026: "all smeared and barely legible"). Measured in the Peak,
+bars 80 to 96.5, on the stab alone with and without its send: their space is 1.2 (brass) to 8.4 dB
+(dub) louder than the dry voice, where `ref` has none, and their amplitude envelopes hold a sustain
+of 0.3 to 0.45 through the gate, so 139 to 154 of the 156 notes are still within 20 dB of their
+peak when the next note starts, and with the space the level falls only 3.5 to 5.8 dB between
+notes (`ref`: 83 held, 18 dB). Dub and brass also attack slowly (median 6.5 and 5.5 ms, up to 21.5
+and 10 ms). The three voices below are built against that: one saw a note (no unison), no space at
+all, a 0.5 ms attack and a decay to sustain 0, so a note is gone before the next 16th whatever the
+gate does. Acid still opens their filter longer and raises its resonance, but no longer lengthens
+the note as it does `ref`'s. Each is trimmed to `ref`'s loudness alone (-23.0 LUFS in that window,
+within 0.2 LU), so the full mix measures the same -17.8 LUFS with any of them.
+
+- `pluck`: one saw through a ladder snapped open over four octaves and shut again in 60 ms. A note
+  falls 20 dB in 76 ms (median; at most 85 ms), attack 2.0 ms (at most 4.0).
+- `chord`: root, fourth and octave, one saw each (no fifth, which put a major seventh over the
+  rumble), a little brighter and longer: 85 ms (at most 99), attack 2.5 ms (at most 4.5).
+- `punch`: one saw over a sine sub, a band-passed noise tick on the start, driven and compressed so
+  every note lands the same: 70 ms (at most 88), attack 1.5 ms (at most 5.0).
+
+Attack is from 30 dB under a note's peak to 3 dB under it, on a 5 ms RMS envelope (0.5 ms hop); the
+-20 dB time is from that start, searched up to the next note.
+
 `GANTRY_MUTE` also takes `riser` and `keys`; `GANTRY_MUTE=bass,pad,drums,riser,keys` leaves the
-stab alone (the kick still drives the duck). In the drop from bar 84, alone, `ref` measures
--12.2 LUFS and its strongest harmonic stands 25 dB over its neighbours (4.8 kHz); the variants
+stab alone (the kick still drives the duck). On the old master and the 128-bar song, in the drop
+from bar 84, alone, `ref` measures -12.2 LUFS and its strongest harmonic stands 25 dB over its neighbours (4.8 kHz); the variants
 measure -10.8 (house), -9.4 (dub), -11.4 (brass) and -11.3 (big) LUFS, none with a harmonic over
 13.5 dB above 2 kHz or 15 dB above 1 kHz, and no click in the stab.
 
