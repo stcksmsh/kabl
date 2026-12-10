@@ -405,7 +405,7 @@ pub(crate) fn face_route_knob(
             ROUTE_AMOUNT.to_norm(route_amount(editor.state(), cable)),
         ));
     }
-    crate::routing::drag(editor, ui_state, ui, &resp, |g| g.is_route(cable));
+    crate::routing::drag(editor, ui_state, ui, &resp, None, |g| g.is_route(cable));
     let v = route_amount(editor.state(), cable);
     resp.widget_info(|| egui::WidgetInfo::slider(true, f64::from(v), "Route amount"));
     let on = resp.hovered() || resp.dragged();
@@ -450,7 +450,8 @@ pub(crate) fn face_route_knob(
     }
 }
 /// A composite face knob (`Some(center, r)`) or slider (`rect`, `None`) on mapped control
-/// `key` of composite `id`: it reads and writes through the mapping, so a drag moves every target, one undo step
+/// `key` of composite `id`, exposure `e` (the project's, or the design page's draft): it reads
+/// and writes through `e`'s mapping, so a drag moves every target, one undo step
 /// per gesture (the knob drags as a module knob does, and a double-click resets it to
 /// `perform::mapped_default`), and the readout is the mapped value with its unit. A stored value outside the
 /// mapping draws pinned at the end and is only written once the control moves.
@@ -459,15 +460,11 @@ pub(crate) fn face_mapped(
     ui_state: &mut UiState,
     ui: &mut egui::Ui,
     painter: &egui::Painter,
-    (id, key): (kabl_core::CompositeId, u64),
+    (id, key, e): (kabl_core::CompositeId, u64, &kabl_core::Exposure),
     (rect, knob): (egui::Rect, Option<(egui::Pos2, f32)>),
     look: crate::routing::Look,
 ) {
     let vertical = ui_state.vertical_sliders;
-    let Some(e) = crate::routing::mapped_exposure(editor.state(), id, key).cloned() else {
-        return;
-    };
-    let e = &e;
     let (Some(m), Some((shown, t))) = (&e.mapping, crate::perform::mapped_shown(editor.state(), e))
     else {
         return;
@@ -511,7 +508,9 @@ pub(crate) fn face_mapped(
             let held = Held::Mapped(id, key);
             ui_state.drag = Some(DragGrab::new(ui, held, Grab::Body, t.clamp(0.0, 1.0)));
         }
-        crate::routing::drag(editor, ui_state, ui, &resp, |g| g.is_mapped(id, key));
+        crate::routing::drag(editor, ui_state, ui, &resp, Some(e), |g| {
+            g.is_mapped(id, key)
+        });
     } else if resp.dragged() || resp.clicked() {
         if let Some(p) = resp.interact_pointer_pos() {
             let to = if vertical {
