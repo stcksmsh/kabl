@@ -1,4 +1,4 @@
-# State 2026-12-10 (28)
+# State 2026-12-10 (29)
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces, composites and lessons L5-L8; macOS 1.1.
@@ -9,28 +9,27 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 
 ## In flight (builders die on clear: resume from pushed branch + worktree, never redispatch)
 - #323 Gantry @2679ff98: isolation round done. Master chain (glue+drive+limiter) is the main cause: stab ridden -3.5 dB per bass note, IMD 264/307/348 Hz at -24 dB, crest 14.5->8.2, mix hits master +0.8 dBFS. Clash (fifth = maj7 over bass) in house/dub 11/65 notes; beating not confirmed. Clips .claude/tmp/coord1207/gantry-isolate/ sent to Kosta.
-- #323 Gantry round 3 @0999f6a5 (golden_corpus hash updated): minimal master (glue+drive removed, limiter 0 dB push, parts -4.6 dB); master_audit ok; verify ok, review clean; CI green (12 checks). Clips .claude/tmp/coord1210/gantry13/ (1/2 drop current vs fixed, 3 song fixed at -16.7 LUFS for <=-1 dBTP, 4-7 stabs on fixed master) sent to Kosta 12-10. Merge only after his by-ear OK. Song now -19.8 LUFS (was -10.2). #345 master-audit merged a126742b.
+- (none). #323 Gantry merged 12-10 dcaab79a (minimal master, parts -4.6 dB, default stab). #345 master-audit merged a126742b.
 - Record claude/gantry-song closed at shutdown (waiting on Kosta): re-register with the next Gantry brief. Pushing this state branch reopens record claude/state-1127d and eats a slot: `nonslop slice close claude/state-1127d closed` before `slice new`.
 - #323 Gantry @877f1090: B clips done (GANTRY_CLIP=ref|master|human|vary render-only switch; write refuses it). Clips sent to Kosta: .claude/tmp/coord1207/gantry12/{1-ref,2-master,3-human,4-vary}.mp3 + notes.txt. Coordinator check: all -16.0 LUFS, no click outliers. Ref has two onsets ~5 ms late after bar 91/97 lines (not in the others): possible "sloppy" source. Not verified/reviewed yet at 877f1090.
 - Round 2 (gantry11/): 13 sections; ending = End + Fade 2-4, 52 dB master fade over 16 bars, last 3-4 bars inaudible (risk: Kosta's "fade to nothing"; cheap fix: fade to ~-35 dB or reverb/delay tail); hats still 22-31 dB under mix (PIECE.md 32 dB floor fits data); sections 9-13 not on pads (bank A = 8); kick now on part-levels macro (factory_levels_hold_the_target must pass); click detector exempts drum onsets (weak). Stab unison 2 -> 1 fixed undertone; soft drive before limiter; I -10.2/-10.1 LUFS, LRA 5.4/5.2.
 - Housekeeping: worktree agent-ab1ae524b8330dedd (#337, merged) hook refuses removal (unpushed local branch); other merged-slice worktrees removable when clean. Records claude/state-1127d / claude/gantry-song-N reopen on pushes: `nonslop slice close <b> closed` before `slice new` (limit 2). #285 state branch never merged. #203 promo parked.
 
 ## Next (Kosta 12-02 "continue implementation until v1.0.0")
-0. Gantry master fix on #323 (brief to write: minimal master, gain staging, pass master_audit; full-mix A/B current vs fixed + 4 stabs on fixed master), then per-family fixes from docs/presets/MASTER-AUDIT.md per Kosta's A/B answer below.
-1. Gantry #323 -> Kosta by ear on round 2 -> pick/changes -> merge. Then README Perform image = Gantry capture.
+0. Gantry stab redesign (own slice): measure stab dry/wet + note length first; short, dry, legible stab; full-mix clips on the fixed master. Then README Perform image = Gantry capture. Then per-family master fixes from docs/presets/MASTER-AUDIT.md per Kosta's A/B answer.
 2. (done) Ids/wording #340.
 3. Other 8 piece presets as full pieces on the Gantry recipe (docs/presets/PIECE.md "Mix and transitions"), one per PR, after Kosta accepts Gantry.
 4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures).
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A; shared-target build.rs factory repack race; CodeMeta::validate name cap; presets_piece.rs (4075 lines)/lib.rs size. v1.1 idea: performance timeline.
 
 ## Waiting on owner
-- #323 round 3 clips: by-ear verdict on fixed master, stab pick (ref/house/dub/brass/big), then merge.
 - One-part presets: does the instrument's own compressor/bitcrusher count as master? A = yes (7 fix slices, ~40 presets re-voiced); B = no, re-run audit treating it as voice, fix only true mix-bus cases (Estuary, peak-only via preset_trims level_trim, Gantry). Recommended B. Asked 12-10.
 - Mapping editor for 1.0? No UI creates mappings (CI5 #294 built model only). Proposed 3 slices: add target + per-target range; display range/unit/curve + "set default to current"; factory composite defaults (package version bump). Answer: "yes 1.0" / "1.1" / "yes, but".
 - rc.3 / release: Kosta calls it; do not propose it.
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-10 Gantry round 3: fixed master + current stab = best; house/dub/brass/big variants "smeared, barely legible, like MASSIVE verb then turned down; don't sound like a stab". Merged #323 with current stab ("ok for now"); stab may still need changing -> own slice. Variants stay clip-only.
 - 12-08 isolation clips: "a clip I've never heard before, it doesn't sound good in none of these". Never send diagnostic/stripped clips again; decide from measurements (master chain = cause). Next Gantry round: rebuild master to the minimal rule (pass master_audit), then Kosta hears full-mix drop/song current vs fixed, with the 4 stabs on the fixed master. (memory feedback_no_diagnostic_listening)
 - 12-07 "the master chain is shit ... a master chain should be minimal" -> fix everywhere and remember: rule = master only catches peaks, no whole-mix drive, gentle/no glue, gain-stage before it; every preset passes master_audit before a listening round. (memory feedback_minimal_master_chain)
 - 12-07 stab variants: all 4 better than the old stab, none polished. In mix all have "the old mastering/level issues, this is recurrent". Still "dissonance/strange undertones/aftertones", maybe "reacting with the bassline". Next: isolation clips (master chain on/off, stab+bass note clashes, drift/unison off) before picking a variant.
