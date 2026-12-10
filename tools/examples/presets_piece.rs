@@ -1258,6 +1258,23 @@ fn gantry_acid() -> Option<f32> {
     Some(v)
 }
 
+/// `GANTRY_STABFIX=trim|limit`, two ways to bring the song's pre-master peak to -3 dBFS
+/// (`master_audit`), for choosing by ear: `trim` takes the whole stab down 6 dB; `limit` puts a
+/// limiter (ceiling -3.5 dB, release 50 ms) on the stab's own channel and leaves its level as it
+/// is. Each is the least that passes the audit. Only `clips` honours it: `write` refuses to run
+/// with it set.
+fn gantry_stabfix() -> Option<&'static str> {
+    match std::env::var("GANTRY_STABFIX") {
+        Err(std::env::VarError::NotPresent) => None,
+        Err(e) => panic!("GANTRY_STABFIX: {e}"),
+        Ok(f) => match f.as_str() {
+            "trim" => Some("trim"),
+            "limit" => Some("limit"),
+            _ => panic!("GANTRY_STABFIX {f}: trim or limit"),
+        },
+    }
+}
+
 // Notes are semitones over C (9 = A); the rumble sits two octaves down, the pads one.
 // Harmony: the pads' bank A is the original A A F G. Each variant gives the break and the peak
 // chords of their own and the rumble follows the roots.
@@ -2080,6 +2097,29 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             out
         }
     };
+    // The limiter is the last module added, so no other module's id moves.
+    match gantry_stabfix() {
+        None => {}
+        Some(fix) => {
+            let voice = gantry_stab();
+            assert!(voice != "ref", "GANTRY_STABFIX needs a stab voice, not ref");
+            if fix == "trim" {
+                r.e.set_param(stab, "gain_db", stab_of(voice).db - 6.0);
+            } else {
+                let st = r.e.state();
+                let cable = *st
+                    .cables
+                    .iter()
+                    .find(|(_, c)| c.from == jack(stab, "out"))
+                    .expect("the stab feeds the mix")
+                    .0;
+                r.e.disconnect(cable);
+                let lim = r.add("limiter", &[("ceiling_db", -3.5), ("release_ms", 50.0)]);
+                r.wire(stab, "out", lim, "in");
+                r.wire(lim, "out", h.after, "in2");
+            }
+        }
+    }
     // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-separated for several) takes
     // those parts out, for stems: the mix minus the muted render is the part as it sounds in the
     // mix (the loudness sheet in PIECE.md), and muting all but one part leaves that part alone
@@ -4546,6 +4586,10 @@ fn main() {
                 std::env::var_os("GANTRY_ACID").is_none(),
                 "GANTRY_ACID is for clips only: unset it to write patches"
             );
+            assert!(
+                std::env::var_os("GANTRY_STABFIX").is_none(),
+                "GANTRY_STABFIX is for clips only: unset it to write patches"
+            );
             args.get(3..)
                 .unwrap_or_default()
                 .iter()
@@ -4593,6 +4637,7 @@ fn main() {
                         "GANTRY_STAB",
                         "GANTRY_FIX",
                         "GANTRY_ACID",
+                        "GANTRY_STABFIX",
                     ]
                     .iter()
                     .any(|k| std::env::var_os(k).is_some())
