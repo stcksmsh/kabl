@@ -8,8 +8,12 @@
 //! ```
 //!
 //! Same recipe as `presets_pilot.rs` (helpers copied from it): every piece names its macros after
-//! what they do (CC 20-23), the first cue is the stored macro values, the cues move macros only
-//! and every sequencer keeps playing. No limiter: headroom comes from the patch gain.
+//! what they do (CC 20-23) and the first cue is the stored macro values. A full piece (Gantry)
+//! is a song: its sequencers and drum grid hold banks B-D, a second macro module sets the part
+//! levels, sections set the macros and the banks of the parts they own, and pick a cue in each
+//! part group for the rest (docs/presets/PIECE.md). The other
+//! pieces' cues still move macros only and every sequencer keeps playing. No limiter: headroom
+//! comes from the patch gain.
 //!
 //! A migrated piece (`migration`, docs/composites/MIGRATION.md) is the flat build with factory
 //! composite instances appended. `write` stamps every entry at t = 0 instead of the wall clock,
@@ -20,7 +24,7 @@ mod promo_v1;
 
 #[path = "composite_gen/piece.rs"]
 pub(crate) mod migration;
-use migration::{log_jsonl, migrated, preset};
+use migration::{flat, log_jsonl, migrated, preset};
 
 use kabl_modules::builtins::{cell_index, make_code, with_code};
 
@@ -504,22 +508,7 @@ fn add_line(r: &mut Rack, clock: ModuleId, l: &Line) -> LineH {
     let src = divided(r, clock, l.div);
     r.wire(src.0, src.1, seq, "clock");
     r.wire(clock, "reset", seq, "reset");
-    for (k, tok) in l.steps.split_whitespace().enumerate() {
-        let n = k + 1;
-        if tok == "-" {
-            r.e.set_param(seq, &format!("g{n}"), 0.0);
-            continue;
-        }
-        let accent = tok.ends_with('!');
-        let chance = tok.ends_with('?');
-        let p: f32 = tok.trim_end_matches(['!', '?']).parse().expect(tok);
-        r.e.set_param(seq, &format!("p{n}"), p);
-        r.e.set_param(seq, &format!("g{n}"), 1.0);
-        r.e.set_param(seq, &format!("v{n}"), if accent { 100.0 } else { 70.0 });
-        if chance {
-            r.e.set_param(seq, &format!("r{n}"), 50.0);
-        }
-    }
+    seq_steps(r, seq, "", l.steps);
     let osc = r.add(
         "osc.va",
         &[
@@ -573,6 +562,31 @@ fn add_line(r: &mut Rack, clock: ModuleId, l: &Line) -> LineH {
     }
 }
 
+/// Writes `steps` (the `Line::steps` notation) into the bank of `seq` whose params carry the
+/// prefix `pre` ("" for A, "b." to "d." for B to D).
+fn seq_steps(r: &mut Rack, seq: ModuleId, pre: &str, steps: &str) {
+    for (k, tok) in steps.split_whitespace().enumerate() {
+        let n = k + 1;
+        if tok == "-" {
+            r.e.set_param(seq, &format!("{pre}g{n}"), 0.0);
+            continue;
+        }
+        let accent = tok.ends_with('!');
+        let chance = tok.ends_with('?');
+        let p: f32 = tok.trim_end_matches(['!', '?']).parse().expect(tok);
+        r.e.set_param(seq, &format!("{pre}p{n}"), p);
+        r.e.set_param(seq, &format!("{pre}g{n}"), 1.0);
+        r.e.set_param(
+            seq,
+            &format!("{pre}v{n}"),
+            if accent { 100.0 } else { 70.0 },
+        );
+        if chance {
+            r.e.set_param(seq, &format!("{pre}r{n}"), 50.0);
+        }
+    }
+}
+
 /// Mixes any number of sources into one: chained four-input mixers, every level 1.
 fn sum(r: &mut Rack, srcs: &[(ModuleId, &str)]) -> ModuleId {
     let mut prev: Option<ModuleId> = None;
@@ -604,14 +618,17 @@ fn sum(r: &mut Rack, srcs: &[(ModuleId, &str)]) -> ModuleId {
     }
 }
 
-/// One 16-step row of the drum grid from a pattern text (see `GROOVE.md`).
-fn grid_row(r: &mut Rack, grid: ModuleId, row: usize, text: &str) {
+/// One 16-step row of pattern `pattern` (0..4, A to D) of the drum grid from a pattern text
+/// (see `GROOVE.md`).
+fn grid_row(r: &mut Rack, grid: ModuleId, pattern: usize, row: usize, text: &str) {
     let mut chunks = [0.0f32; 4];
     let text: Vec<char> = text.chars().filter(|c| *c != ' ').collect();
     assert_eq!(text.len(), 16, "a grid row has 16 steps: {text:?}");
     for (step, c) in text.into_iter().enumerate() {
         let (vel, chance) = match c {
             '.' => continue,
+            // The softest level, for Gantry's `human` clip.
+            ',' => (0, 0),
             'o' => (1, 0),
             'x' => (2, 0),
             'X' => (3, 0),
@@ -625,7 +642,7 @@ fn grid_row(r: &mut Rack, grid: ModuleId, row: usize, text: &str) {
         .unwrap()
         .params;
     for (c, v) in chunks.into_iter().enumerate() {
-        r.e.set_param(grid, params[cell_index(0, row, c)].name, v);
+        r.e.set_param(grid, params[cell_index(pattern, row, c)].name, v);
     }
 }
 
@@ -668,7 +685,7 @@ fn add_kit(r: &mut Rack, clock: ModuleId, k: &Kit, duck: Option<ModuleId>) -> Ki
     r.wire(clock, "reset", grid, "reset");
     for (row, text) in k.rows.iter().enumerate() {
         r.e.set_param(grid, &format!("len{}", row + 1), k.lens[row]);
-        grid_row(r, grid, row, text);
+        grid_row(r, grid, 0, row, text);
     }
     let kick = r.add(
         "drum.kick",
@@ -777,6 +794,9 @@ struct Spec {
     chorus: bool,
     /// More sources for the bus, built by the piece (a random melody, say).
     extra: Option<ExtraFn>,
+    /// The level dB of every part at the final mix, then a safety limiter's ceiling dBFS after
+    /// it (None: the parts at 0 dB and the mix straight to the output).
+    master: Option<[f32; 2]>,
 }
 
 struct H {
@@ -797,6 +817,8 @@ struct H {
     kit: Option<KitH>,
     play_gain: ModuleId,
     play_lad: ModuleId,
+    /// The mix in front of the bus drive: in1 the played voice, then the lines in order.
+    pre: ModuleId,
     after: ModuleId,
 }
 
@@ -953,14 +975,13 @@ fn assemble(s: &Spec) -> (Rack, H) {
         None => src,
     };
     let split = r.split(tail);
-    let l = r.add(
-        "mixer",
-        &[("level1", 1.0), ("level2", 1.0), ("level3", 1.0)],
-    );
-    let rr = r.add(
-        "mixer",
-        &[("level1", 1.0), ("level2", 1.0), ("level3", 1.0)],
-    );
+    // With a master, every part comes into the final mix this much lower, so the mix reaches the
+    // safety limiter with headroom and the limiter has nothing to do.
+    let g = s
+        .master
+        .map_or(1.0, |[mix_db, _]| 10f32.powf(mix_db / 20.0));
+    let l = r.add("mixer", &[("level1", g), ("level2", g), ("level3", g)]);
+    let rr = r.add("mixer", &[("level1", g), ("level2", g), ("level3", g)]);
     r.wire(split, "left", l, "in1");
     r.wire(split, "right", rr, "in1");
     if let Some(k) = &kit {
@@ -973,7 +994,28 @@ fn assemble(s: &Spec) -> (Rack, H) {
         r.wire(pm, "out", rr, "in3");
     }
     let (mix_l, mix_r) = (l, rr);
-    let master = r.join(mix_l, mix_r);
+    let mut master = r.join(mix_l, mix_r);
+    if let Some([_, ceiling]) = s.master {
+        // A safety catch only: no push, so the gain-staged mix passes untouched and the limiter
+        // acts on a peak no ordinary phrase reaches (a macro thrown past its stored value, say).
+        // No glue or drive on the whole mix: distorting or riding the sum makes the parts
+        // modulate each other. The glue compressor and drive that stood here leave their ids
+        // unused, so every later module keeps its id and the random streams seeded from it.
+        let glue_id = r.add("gain", &[]);
+        r.e.remove_module(glue_id);
+        let limit = r.add(
+            "limiter",
+            &[
+                ("gain_db", 0.0),
+                ("ceiling_db", ceiling),
+                ("release_ms", 120.0),
+            ],
+        );
+        let drive_id = r.add("gain", &[]);
+        r.e.remove_module(drive_id);
+        r.stereo(master, limit);
+        master = if gantry_fix("master") { master } else { limit };
+    }
     r.out_stereo(master);
     let h = H {
         knob,
@@ -992,6 +1034,7 @@ fn assemble(s: &Spec) -> (Rack, H) {
         kit,
         play_gain,
         play_lad,
+        pre,
         after,
     };
     (r, h)
@@ -1025,6 +1068,12 @@ struct CueDef {
 /// Adds the cues (macros only: every sequencer keeps playing) and pins everything to Perform.
 /// The first cue is the stored macro values.
 fn finish(r: &mut Rack, h: &H, cues_def: &[CueDef]) {
+    add_sections(r, h, cues_def);
+    perform(r, h.knob, Some(h.clock), Some((h.cue, cues_def.len())));
+}
+
+/// Adds the cues of `finish`, cue n = `cues_def[n - 1]`, without pinning anything.
+fn add_sections(r: &mut Rack, h: &H, cues_def: &[CueDef]) {
     for (n, c) in cues_def.iter().enumerate() {
         let id = cues::add(&mut r.e, h.cue, &|_| 0).expect("cue");
         cues::rename(&mut r.e, h.cue, id, c.name);
@@ -1043,7 +1092,6 @@ fn finish(r: &mut Rack, h: &H, cues_def: &[CueDef]) {
         }
         cues::set_morph(&mut r.e, h.cue, id, c.morph);
     }
-    perform(r, h.knob, Some(h.clock), Some((h.cue, cues_def.len())));
 }
 
 /// Takes the stage's level down by `db` over the whole travel of macro `m` (it adds level when
@@ -1089,12 +1137,560 @@ pub(crate) struct Preset {
 
 // ---- 1. Gantry: techno build and drop --------------------------------------------------------
 
+/// One Gantry section: name, sound macros (Climb, Rumble, Acid, Pump), morph beats, bar, banks
+/// (rumble, pad low, pad high; 0 = A), the parts macros (Top, Toms, Stab, Pad, Vary, Kick, Fade)
+/// and its picks (bank of the Drums cue, bank of the Stab cue).
+type Section = (
+    &'static str,
+    [f32; 4],
+    f32,
+    f32,
+    [usize; 3],
+    [f32; 7],
+    [usize; 2],
+);
+
+/// What a Gantry arrangement writes: the bank contents and the song. Bank A of each line and of
+/// the grid is what loads; every variant keeps the original phrase as the first bar of the stab.
+struct GantryV {
+    /// Stab banks A-D (A is the stab line itself).
+    acid: [&'static str; 4],
+    /// Rumble banks B-D (A is the original off-beat A).
+    rumble: [&'static str; 3],
+    /// Pad banks B-D, lower and upper voice (A is A A F G).
+    pad_lo: [&'static str; 3],
+    pad_hi: [&'static str; 3],
+    /// Grid patterns B-D (A is the original groove).
+    grid: [[&'static str; 6]; 3],
+    song: &'static [Section],
+    /// The clip's run: cue names on their bars.
+    script: &'static [(&'static str, f32)],
+    /// Chords the clip plays on the keys: bar, bars held, notes.
+    keys: &'static [(f32, f32, &'static [u8])],
+    bars: f32,
+}
+
+/// The arrangement `GANTRY_VARIANT` names: `a` (the default) a driving peak-time track, `b` a
+/// deeper rolling one with a longer break. Only the default is written to the factory.
+fn gantry_v() -> GantryV {
+    match std::env::var("GANTRY_VARIANT").as_deref() {
+        Ok("b") => gantry_b(),
+        Ok("a") | Err(_) => gantry_a(),
+        Ok(v) => panic!("GANTRY_VARIANT {v}: a or b"),
+    }
+}
+
+/// The one-change diagnostic clip `GANTRY_CLIP` names, each against `ref` (the default, the song
+/// as written): `human` swing and per-step velocities on the hats and the stab, `vary` the stab
+/// and hats changing every four bars after the 2:41 drop. Only `clips` honours it: `write`
+/// refuses to run with it set.
+fn gantry_clip() -> &'static str {
+    let c = match std::env::var("GANTRY_CLIP") {
+        Ok(c) => c,
+        // Unset is the song as written.
+        Err(std::env::VarError::NotPresent) => return "ref",
+        Err(e) => panic!("GANTRY_CLIP: {e}"),
+    };
+    match c.as_str() {
+        "ref" => "ref",
+        "human" => "human",
+        "vary" => "vary",
+        _ => panic!("GANTRY_CLIP {c}: ref, human or vary"),
+    }
+}
+
+/// Whether `GANTRY_FIX` (comma-separated) names this suspect for the stab's undertones, each
+/// removed for listening against the song as written: `master` bypasses the master's safety
+/// limiter, `clash` drops the chord's fifth (in house and dub the only tone that forms a
+/// major seventh over the rumble, wherever the stab sits a major third above it), `beat` takes the
+/// new stab voices' drift off and narrows their unison. Only `clips` honours it: `write` refuses
+/// to run with it set.
+fn gantry_fix(name: &str) -> bool {
+    let fix = match std::env::var("GANTRY_FIX") {
+        Err(std::env::VarError::NotPresent) => return false,
+        Err(e) => panic!("GANTRY_FIX: {e}"),
+        Ok(f) => f,
+    };
+    let mut on = false;
+    for f in fix.split(',') {
+        assert!(
+            ["master", "clash", "beat"].contains(&f),
+            "GANTRY_FIX {f}: master, clash or beat"
+        );
+        on |= f == name;
+    }
+    on
+}
+
+/// The stab voice `GANTRY_STAB` names, for choosing a new stab sound by ear against `ref` (the
+/// default, the song as written): `house`, `dub`, `brass` or `big` (see `stab_of`). Only `clips`
+/// honours it: `write` refuses to run with it set.
+fn gantry_stab() -> &'static str {
+    match std::env::var("GANTRY_STAB") {
+        Err(std::env::VarError::NotPresent) => "ref",
+        Err(e) => panic!("GANTRY_STAB: {e}"),
+        Ok(c) => match c.as_str() {
+            "ref" => "ref",
+            "house" => "house",
+            "dub" => "dub",
+            "brass" => "brass",
+            "big" => "big",
+            _ => panic!("GANTRY_STAB {c}: ref, house, dub, brass or big"),
+        },
+    }
+}
+
+// Notes are semitones over C (9 = A); the rumble sits two octaves down, the pads one.
+// Harmony: the pads' bank A is the original A A F G. Each variant gives the break and the peak
+// chords of their own and the rumble follows the roots.
+
+/// A: driving, peak-time. 128 bars: a 16-bar drums-and-bass intro, the pad, then the stab, a
+/// two-stage build (the filter closes, then everything rises with a tom roll into the drop), the
+/// drop on Am C G F, a break on F G Am Em, the rise again and the peak, an outro that keeps the
+/// stab and the pad over drums and bass, and a 16-bar ending that fades the whole mix out.
+fn gantry_a() -> GantryV {
+    GantryV {
+        acid: [
+            // The original bar, then an answer that climbs to the high E.
+            "9! - - 9 - 12 - - 9! - 16 - 12 - 7 - 9! - - 9 - 12 - - 9! - 16 - 19 - 16 12",
+            // Sparse: E and G, which sit on every break chord.
+            "16 - - - - - - - 19 - - - - - - - 16 - - - - - 14 - - - - - 19 - - -",
+            // Drive: eighths of A, then sixteenths that climb, for the build.
+            "9 - 9 - 9 - 9 - 9 - 9 - 21 - 9 - 9 9 9 9 9 9 9 9 12 12 12 12 16 16 21 21",
+            // Busy: the original filled in, its answer an octave up.
+            "9! - 9 9 - 12 - 9 9! - 16 - 19 - 12 7 9! - 9 9 - 12 - 9 21! - 19 - 16 - 12 14",
+        ],
+        rumble: [
+            // The drop: off-beat roots under A A F G.
+            "- -3 - -3 - -3 - -3 - -3 - -3 - -3 - 9 - -7 - -7 - -7 - -7 - -5 - -5 - -5 - 7",
+            // The break: one note a bar on its roots, F G Am Em.
+            "-7 - - - - - - - -5 - - - - - - - -3 - - - - - - - -8 - - - - - - -",
+            // The peak: off-beat roots of Am C G F with an octave pop.
+            "- -3 - 9 - -3 - -3 - 0 - 12 - 0 - 0 - -5 - 7 - -5 - -5 - -7 - 5 - -7 - -7",
+        ],
+        pad_lo: ["5 7 9 4", "5 5 7 7 5 5 7 7", "9 12 7 5"],
+        pad_hi: [
+            // Tenths over the break's F G Am Em: A, B, C, G.
+            "21 23 24 19",
+            // Over F and G, unresolved, a line that climbs A B C D into the drop.
+            "21 21 23 23 24 24 26 26",
+            // The peak: C C B A falling over Am C G F.
+            "24 24 23 21",
+        ],
+        grid: [
+            // Groove: kick and hats only, for the intro and the outro.
+            [
+                "X...X...X...X...",
+                "................",
+                "................",
+                "x.o.x.o.x.o.x.oo",
+                "..x...x...x...x.",
+                "................",
+            ],
+            // Lift: no kick, a tom roll that thickens toward the bar line (the Toms level
+            // brings it in), the clap and hats softer.
+            [
+                "................",
+                "................",
+                "....o.......o...",
+                "x?o?x?o?x?o?x?o?",
+                "..o...o...o...o.",
+                "o.o.o.o.x.x.xxXX",
+            ],
+            // Rolling: the peak, sixteenth hats and a clap pickup.
+            [
+                "X...X...X...X...",
+                "................",
+                "....X.......X..o",
+                "xoxoxoxoxoxoxoxo",
+                "..X...X...X...X.",
+                "...o...?...o..x?",
+            ],
+        ],
+        song: &[
+            (
+                "Intro",
+                [0.0; 4],
+                0.0,
+                0.0,
+                [0, 0, 0],
+                [1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0],
+                [1, 0],
+            ),
+            // The pad comes in alone and the stab eight bars later, on its sparse bank.
+            (
+                "Pads",
+                [0.45, 0.8, 0.3, 0.8],
+                16.0,
+                16.0,
+                [0, 0, 0],
+                [1.0, 0.3, 0.0, 0.45, 0.0, 1.0, 0.0],
+                [0, 1],
+            ),
+            (
+                "Verse",
+                [0.55, 0.8, 0.3, 0.8],
+                8.0,
+                24.0,
+                [0, 0, 0],
+                [1.0, 0.3, 1.0, 0.35, 0.0, 1.0, 0.0],
+                [0, 1],
+            ),
+            (
+                "Build",
+                [0.3, 0.6, 0.55, 0.6],
+                4.0,
+                32.0,
+                [0, 2, 2],
+                [0.8, 0.5, 0.7, 0.7, 0.0, 1.0, 0.0],
+                [0, 2],
+            ),
+            (
+                "Rise",
+                [1.0, 0.4, 0.85, 0.0],
+                16.0,
+                40.0,
+                [0, 2, 2],
+                [1.0, 1.0, 0.6, 0.9, 0.0, 1.0, 0.0],
+                [2, 2],
+            ),
+            // The drop lands on the peak's chords: the pad steps down from the rise's D to C.
+            (
+                "Drop",
+                [0.9, 1.0, 0.6, 1.0],
+                0.0,
+                48.0,
+                [3, 3, 3],
+                [0.9, 0.0, 1.0, 0.9, 0.0, 1.0, 0.0],
+                [0, 0],
+            ),
+            // From the break on, Vary turns the stab round every other four bars.
+            (
+                "Break",
+                [0.45, 0.95, 0.45, 0.25],
+                16.0,
+                64.0,
+                [2, 1, 1],
+                [0.35, 0.0, 0.7, 0.7, 1.0, 1.0, 0.0],
+                [2, 1],
+            ),
+            (
+                "Peak",
+                [1.0, 1.0, 0.9, 1.0],
+                0.0,
+                88.0,
+                [3, 3, 3],
+                [1.0, 1.0, 1.0, 0.9, 1.0, 1.0, 0.0],
+                [3, 3],
+            ),
+            (
+                "Outro",
+                [0.35, 0.6, 0.3, 0.7],
+                16.0,
+                104.0,
+                [0, 0, 0],
+                [1.0, 0.3, 1.0, 0.6, 1.0, 1.0, 0.0],
+                [0, 1],
+            ),
+            // The end: the kick goes, the hats and the stab thin out, and Fade takes the whole
+            // mix down 52 dB in four 4-bar cues (a morph is at most 16 beats), 13 dB each, so
+            // the song ends on its phrase without a cut.
+            (
+                "End",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                112.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.25],
+                [1, 1],
+            ),
+            (
+                "Fade 2",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                116.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.5],
+                [1, 1],
+            ),
+            (
+                "Fade 3",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                120.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.75],
+                [1, 1],
+            ),
+            (
+                "Fade 4",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                124.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 1.0],
+                [1, 1],
+            ),
+        ],
+        script: &[
+            ("Intro", 0.0),
+            ("Full", 8.0),
+            ("Pads", 16.0),
+            ("Verse", 24.0),
+            ("Build", 32.0),
+            ("Rise", 40.0),
+            ("Drop", 48.0),
+            ("Busy", 56.0),
+            ("Break", 64.0),
+            ("Rise", 80.0),
+            ("Peak", 88.0),
+            ("Drive", 96.0),
+            ("Outro", 104.0),
+            ("End", 112.0),
+            ("Fade 2", 116.0),
+            ("Fade 3", 120.0),
+            ("Fade 4", 124.0),
+        ],
+        keys: &[(48.0, 4.0, &[69, 72, 76]), (88.0, 4.0, &[69, 72, 76])],
+        bars: 128.0,
+    }
+}
+
+/// B: deeper and rolling, more of a song. 136 bars: a 16-bar drums-and-bass intro, the pad on
+/// a moving bass, then the stab, a build, the drop on Am F C G, a 24-bar break on C G Am F with a
+/// melody in the stab, the rise on Dm F G, the peak, an outro that keeps the stab and the pad
+/// over drums and bass, and a 16-bar ending that fades the whole mix out.
+fn gantry_b() -> GantryV {
+    GantryV {
+        acid: [
+            "9! - - 9 - 12 - - 9! - 16 - 12 - 7 -",
+            // A melody over the break's chords, two bars to a chord.
+            "16 - - 19 - - 24 - - - 21 - 19 - - - 16 - - 19 - - 21 - - - 19 - 16 - - -",
+            // Drive: A in threes against the four, rolling.
+            "9 9 21 9 9 21 9 9 21 9 9 21 9 21 19 16",
+            // Busy: the original opened out over the peak's chords.
+            "9! - 12 - 16 - 12 9 - 9 21 - 19 - 16 - 9! - 12 - 16 - 12 9 - 24 21 - 19 - 16 12",
+        ],
+        rumble: [
+            // The drop: off-beat roots under A A F G with octave pops.
+            "- -3 - -3 - 9 - -3 - -3 - -3 - -3 - 9 - -7 - -7 - 5 - -7 - -5 - -5 - 7 - -5",
+            // The verse: the off-beat A stepping to C and G every other bar.
+            "- -3 - -3 - -3 - 0 - -3 - -3 - -3 - -5",
+            // The peak: off-beat roots of Am F C G.
+            "- -3 - 9 - -3 - -3 - -7 - 5 - -7 - -7 - 0 - 12 - 0 - 0 - -5 - 7 - -5 - -5",
+        ],
+        pad_lo: ["12 12 7 7 9 9 5 5", "2 5 7 7", "9 5 12 7"],
+        pad_hi: [
+            // A line over C G Am F: E G, D G, C E, C A.
+            "16 19 14 19 12 16 12 9",
+            // F A B D, climbing over Dm F G G.
+            "17 21 23 26",
+            // C held over Am F C, B over G.
+            "24 24 24 23",
+        ],
+        grid: [
+            // Groove: kick, rolling hats and a tom in threes.
+            [
+                "X...X...X...X...",
+                "................",
+                "................",
+                "x?o?x?o?x?o?x?o?",
+                "..x...x...x...x.",
+                "..o..o..o..o..o.",
+            ],
+            // Lift: no kick, a tom roll toward the bar line.
+            [
+                "................",
+                "................",
+                "....o.......o...",
+                "x.o.x.o.x.o.x.o.",
+                "..o...o...o...o.",
+                "o.o.x.o.x.x.X.XX",
+            ],
+            // Rolling: sixteenth hats, the toms in threes, the clap with a pickup.
+            [
+                "X...X...X...X...",
+                "................",
+                "....x.......x..o",
+                "xoxoxoxoxoxoxoxo",
+                "..X...X...X...X.",
+                "..o..o..x..o..x.",
+            ],
+        ],
+        song: &[
+            (
+                "Intro",
+                [0.0; 4],
+                0.0,
+                0.0,
+                [0, 0, 0],
+                [1.0, 0.1, 0.0, 0.0, 0.0, 1.0, 0.0],
+                [1, 0],
+            ),
+            // The pad on the moving bass, eight bars before the stab.
+            (
+                "Pads",
+                [0.45, 0.75, 0.25, 0.75],
+                16.0,
+                16.0,
+                [2, 0, 0],
+                [1.0, 0.5, 0.0, 0.5, 0.0, 1.0, 0.0],
+                [0, 1],
+            ),
+            (
+                "Verse",
+                [0.5, 0.75, 0.25, 0.75],
+                8.0,
+                24.0,
+                [2, 0, 0],
+                [1.0, 0.5, 0.8, 0.5, 0.0, 1.0, 0.0],
+                [0, 0],
+            ),
+            (
+                "Build",
+                [1.0, 0.4, 0.8, 0.05],
+                16.0,
+                40.0,
+                [0, 2, 2],
+                [1.0, 1.0, 0.6, 0.9, 0.0, 1.0, 0.0],
+                [2, 2],
+            ),
+            // The drop lands on the peak's chords, the pad high and up.
+            (
+                "Drop",
+                [0.85, 1.0, 0.55, 1.0],
+                0.0,
+                48.0,
+                [3, 3, 3],
+                [0.85, 0.0, 1.0, 0.9, 0.0, 1.0, 0.0],
+                [0, 0],
+            ),
+            // From the break on, Vary turns the stab round every other four bars.
+            (
+                "Break",
+                [0.4, 0.6, 0.5, 0.25],
+                16.0,
+                64.0,
+                [0, 1, 1],
+                [0.25, 0.0, 0.55, 0.75, 1.0, 1.0, 0.0],
+                [2, 1],
+            ),
+            (
+                "Rise",
+                [1.0, 0.6, 0.9, 0.0],
+                16.0,
+                88.0,
+                [0, 2, 2],
+                [1.0, 1.0, 0.6, 1.0, 0.0, 1.0, 0.0],
+                [2, 2],
+            ),
+            (
+                "Peak",
+                [1.0, 1.0, 0.85, 1.0],
+                0.0,
+                96.0,
+                [3, 3, 3],
+                [1.0, 1.0, 1.0, 0.9, 1.0, 1.0, 0.0],
+                [3, 3],
+            ),
+            (
+                "Outro",
+                [0.4, 0.6, 0.3, 0.7],
+                16.0,
+                112.0,
+                [0, 0, 0],
+                [1.0, 0.3, 0.8, 0.6, 1.0, 1.0, 0.0],
+                [0, 1],
+            ),
+            // The end: the kick goes, the hats and the stab thin out, and Fade takes the whole
+            // mix down 52 dB in four 4-bar cues (a morph is at most 16 beats), 13 dB each, so
+            // the song ends on its phrase without a cut.
+            (
+                "End",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                120.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.25],
+                [1, 1],
+            ),
+            (
+                "Fade 2",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                124.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.5],
+                [1, 1],
+            ),
+            (
+                "Fade 3",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                128.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 0.75],
+                [1, 1],
+            ),
+            (
+                "Fade 4",
+                [0.25, 0.5, 0.2, 0.5],
+                16.0,
+                132.0,
+                [0, 0, 0],
+                [0.3, 0.0, 0.6, 0.8, 1.0, 0.0, 1.0],
+                [1, 1],
+            ),
+        ],
+        script: &[
+            ("Intro", 0.0),
+            ("Full", 8.0),
+            ("Pads", 16.0),
+            ("Verse", 24.0),
+            ("Sparse", 32.0),
+            ("Build", 40.0),
+            ("Drop", 48.0),
+            ("Rolling", 56.0),
+            ("Break", 64.0),
+            ("Drive", 80.0),
+            ("Rise", 88.0),
+            ("Peak", 96.0),
+            ("Main", 104.0),
+            ("Outro", 112.0),
+            ("End", 120.0),
+            ("Fade 2", 124.0),
+            ("Fade 3", 128.0),
+            ("Fade 4", 132.0),
+        ],
+        keys: &[(48.0, 4.0, &[69, 72, 76]), (96.0, 4.0, &[69, 72, 76])],
+        bars: 136.0,
+    }
+}
+
 fn gantry() -> (Rack, Vec<CueDef>) {
+    let clip = gantry_clip();
+    let mut v = gantry_v();
+    if clip == "vary" {
+        // Variants of Busy and Rolling in the banks the peak never plays (Sparse and Groove),
+        // for the script below to launch in the four bars after the drop's first four. Rolling's
+        // kick, clap and toms stay; only the hats change.
+        v.acid[1] =
+            "9! - - 12 - 9 16 - - 9! - 19 - 16 12 - 9! - - 12 - 9 16 - 21! - 19 16 - 14 12 -";
+        v.grid[0] = [
+            "X...X...X...X...",
+            "................",
+            "....X.......X..o",
+            "x.xox.xox.xoxxXx",
+            "..X...X...X.....",
+            "...o...?...o..x?",
+        ];
+    }
     let s = Spec {
         names: ["Climb", "Rumble", "Acid", "Pump"],
-        stored: [0.20, 0.35, 0.15, 0.55],
+        stored: [0.50, 0.35, 0.15, 0.55],
         bpm: 132.0,
-        swing: 0.0,
+        // A light sixteenth shuffle on the one clock, so the hats, stab and bass swing together.
+        swing: if clip == "human" { 20.0 } else { 0.0 },
         lines: vec![
             // The rumble: off-beat A1s, low-passed, between the kicks.
             Line {
@@ -1111,7 +1707,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             Line {
                 wave: 3.0,
                 pw: 30.0,
-                uni: 2.0,
+                uni: 1.0,
                 det: 12.0,
                 oct: -1.0,
                 gate: 40.0,
@@ -1119,7 +1715,7 @@ fn gantry() -> (Rack, Vec<CueDef>) {
                 db: -6.0,
                 lp: 900.0,
                 after: true,
-                ..Line::new("9! - - 9 - 12 - - 9! - 16 - 12 - 7 -")
+                ..Line::new(v.acid[0])
             },
             // The pad: a bar per step, A, A, F, G.
             Line {
@@ -1164,9 +1760,9 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             lens: [16.0; 6],
         }),
         play: [2.0, 2.0, 8.0, 0.0, 3500.0, -12.0],
-        drive: [10.0, -4.0],
+        drive: [6.0, -2.0],
         lad: [500.0, 0.5, 4.0],
-        trim_db: -3.0,
+        trim_db: -1.0,
         comp: [-18.0, 3.0, 120.0, 0.0],
         duck: Some(200.0),
         riser: true,
@@ -1175,10 +1771,12 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: Some([-4.6, -1.6]),
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
-    // Climb: the master filter opens and a pink-noise riser fades in over it.
+    // Climb: the master filter opens and a pink-noise riser fades in over it. Pump takes the
+    // riser back down, so a build (Climb up, Pump down) rises and a drop (Pump up) cuts it.
     rise(
         &mut r,
         k,
@@ -1187,24 +1785,29 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         "filter.ladder",
         "cutoff_hz",
         140.0,
-        12000.0,
+        7000.0,
     );
     rise(&mut r, k, 1, h.lad, "filter.ladder", "resonance", 0.62, 0.3);
     r.route(k, "m1", h.riser.unwrap(), "gain", 0.5);
+    r.route(k, "m4", h.riser.unwrap(), "gain", -0.5);
+    // The hats and the clap: the filter only darkens them, and they sit up in the kit.
+    let top = h.kit.as_ref().unwrap();
     rise(
         &mut r,
         k,
         1,
-        h.kit.as_ref().unwrap().top_lad,
+        top.top_lad,
         "filter.ladder",
         "cutoff_hz",
-        700.0,
+        6000.0,
         18000.0,
     );
+    r.e.set_param(top.top, "level1", 0.6);
+    r.e.set_param(top.top, "level2", 0.8);
     level_comp(&mut r, &h, 1, h.trim, 8.0);
     // Rumble: the bass part from out to full, and its notes lengthen.
     let rum = &h.lines[0];
-    rise(&mut r, k, 2, rum.gain, "gain", "gain_db", -34.0, -8.0);
+    rise(&mut r, k, 2, rum.gain, "gain", "gain_db", -24.0, -6.0);
     rise(&mut r, k, 2, rum.seq, "seq", "gate_len", 25.0, 90.0);
     rise(
         &mut r,
@@ -1213,12 +1816,12 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         rum.tone.unwrap(),
         "filter.svf",
         "cutoff_hz",
-        140.0,
-        450.0,
+        160.0,
+        700.0,
     );
     // Acid: the stab's filter opens and squeals.
     let acid = &h.lines[1];
-    r.e.set_param(acid.tone.unwrap(), "cutoff_hz", 1400.0);
+    r.e.set_param(acid.tone.unwrap(), "cutoff_hz", 2800.0);
     rise(&mut r, k, 3, acid.env, "env.adsr", "decay_ms", 40.0, 320.0);
     rise(
         &mut r,
@@ -1230,56 +1833,600 @@ fn gantry() -> (Rack, Vec<CueDef>) {
         0.15,
         0.78,
     );
-    rise(&mut r, k, 3, acid.gain, "gain", "gain_db", -18.0, -15.0);
+    rise(&mut r, k, 3, acid.gain, "gain", "gain_db", -8.0, -5.0);
     // Pump: the kick ducks the music harder.
     let duck = h.duck.unwrap();
-    rise(&mut r, k, 4, duck, "compressor", "threshold_db", 0.0, -45.0);
-    rise(&mut r, k, 4, h.comp, "compressor", "makeup_db", 0.0, 8.0);
-    let cues = vec![
-        CueDef {
-            name: "Intro",
-            targets: s.stored,
-            morph: 0.0,
-            bar: 0.0,
-        },
-        CueDef {
-            name: "Build",
-            targets: [0.92, 0.55, 0.45, 0.8],
-            morph: 16.0,
-            bar: 4.0,
-        },
-        CueDef {
-            name: "Drop",
-            targets: [0.75, 1.0, 0.6, 1.0],
-            morph: 0.0,
-            bar: 8.0,
-        },
-        CueDef {
-            name: "Break",
-            targets: [0.25, 0.1, 0.3, 0.3],
-            morph: 4.0,
-            bar: 16.0,
-        },
-        CueDef {
-            name: "Peak",
-            // Rumble a little under full and Acid at full, so the stabs stay legible over the
-            // rest of the Peak.
-            targets: [0.95, 0.85, 1.0, 0.9],
-            morph: 8.0,
-            bar: 20.0,
-        },
+    rise(&mut r, k, 4, duck, "compressor", "threshold_db", 0.0, -22.0);
+    rise(&mut r, k, 4, h.comp, "compressor", "makeup_db", 0.0, 5.0);
+    // The song: banks B-D of every sequencer and the drum grid, and a second macro module on
+    // the part levels, so the sections can bring parts in and out and change what they play.
+    // A bank keeps its own length; a launch starts it from its first step on the bar.
+    let banks: [[&str; 3]; 4] = [
+        v.rumble,
+        [v.acid[1], v.acid[2], v.acid[3]],
+        v.pad_lo,
+        v.pad_hi,
     ];
-    finish(&mut r, &h, &cues);
-    (r, cues)
+    for (l, (line, b)) in h.lines.iter().zip(s.lines.iter().zip(banks)) {
+        for (pre, steps) in ["b.", "c.", "d."].into_iter().zip(b) {
+            let len = steps.split_whitespace().count();
+            assert!((1..=32).contains(&len), "{steps}");
+            r.e.set_param(l.seq, &format!("{pre}length"), len as f32);
+            // The Rumble macro moves bank A's gate length only: the other banks hold a fixed one.
+            let gate = if line.post { 60.0 } else { line.gate };
+            r.e.set_param(l.seq, &format!("{pre}gate_len"), gate);
+            r.e.set_param(l.seq, &format!("{pre}gate_mode"), 1.0);
+            seq_steps(&mut r, l.seq, pre, steps);
+        }
+    }
+    let kit = h.kit.as_ref().unwrap();
+    for (pattern, rows) in v.grid.iter().enumerate() {
+        for (row, text) in rows.iter().enumerate() {
+            grid_row(&mut r, kit.grid, pattern + 1, row, text);
+        }
+    }
+    // Part levels: each from silent at 0 to its level in the mix at 1 (stored).
+    let ps = v.song[0].5;
+    let parts = macros(
+        &mut r,
+        ["Top", "Toms", "Stab", "Pad"],
+        [ps[0], ps[1], ps[2], ps[3]],
+    );
+    for (m, name) in [(5, "Vary"), (6, "Kick"), (7, "Fade")] {
+        r.e.set_label(parts, &format!("name.m{m}"), Some(name.into()));
+        r.e.set_param(parts, &format!("m{m}"), ps[m - 1]);
+    }
+    span(&mut r, parts, 1, 1.0, kit.out, "mixer", "level3", 0.0, 1.0);
+    span(&mut r, parts, 2, 1.0, kit.out, "mixer", "level2", 0.0, 0.3);
+    span(&mut r, parts, 3, 1.0, h.after, "mixer", "level2", 0.0, 1.0);
+    span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level2", 0.0, 1.0);
+    span(&mut r, parts, 4, 1.0, h.pre, "mixer", "level3", 0.0, 1.0);
+    // Kick: its level in the kit (the duck still hears it), so a set can thin the drums out.
+    // Fade: the output level, down 52 dB at 1, for the ending.
+    span(&mut r, parts, 6, 1.0, kit.beat, "mixer", "level1", 0.0, 0.7);
+    let out =
+        *r.e.state()
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "out")
+            .unwrap()
+            .0;
+    span(&mut r, parts, 7, 1.0, out, "out", "level_db", 0.0, -52.0);
+    // Vary: the stab develops by cables. A square LFO on the clock, eight bars a cycle, turns
+    // the stab's sequencer to Reverse for the second four bars of every eight-bar phrase, and a
+    // random value a bar (an eight-bar loop that slowly changes) moves its filter by up to half
+    // an octave. Both pass a VCA that Vary opens, so a section turns them on or off and any
+    // launch lands on the bar grid the clock keeps.
+    let acid = &h.lines[1];
+    let turn = r.add("lfo", &[("waveform", 3.0), ("sync", 8.0), ("phase", 180.0)]);
+    r.wire(h.clock, "gate", turn, "clock");
+    r.wire(h.clock, "reset", turn, "reset");
+    let shift = r.add(
+        "random",
+        &[
+            ("length", 8.0),
+            ("change", 0.2),
+            ("bipolar", 1.0),
+            ("range", 0.5),
+        ],
+    );
+    let per_bar = divided(&mut r, h.clock, 16.0);
+    r.wire(per_bar.0, per_bar.1, shift, "clock");
+    r.wire(per_bar.2, per_bar.3, shift, "reset");
+    let mut moved = None;
+    for (src, to) in [(turn, None), (shift, acid.tone)] {
+        let vca = r.add("vca", &[("gain", 0.0)]);
+        r.wire(src, "out", vca, "in");
+        r.wire(parts, "m5", vca, "cv");
+        match to {
+            Some(svf) => {
+                r.wire(vca, "out", svf, "cutoff_cv");
+                moved = Some(vca);
+            }
+            None => r.route(vca, "out", acid.seq, "direction", 0.5),
+        }
+    }
+    // Sections own the sound macros, the part levels, the rumble and the pads; two part groups
+    // own the rest, one cue per bank: Drums the grid, Stab the acid line. Every section picks a
+    // cue in both groups, so any section lands on its whole sound, and a group cue launched on
+    // its own changes that part only until the next section.
+    let groups = [
+        ("Drums", kit.grid, ["Full", "Groove", "Lift", "Rolling"]),
+        ("Stab", h.lines[1].seq, ["Main", "Sparse", "Drive", "Busy"]),
+    ];
+    let sections: Vec<CueDef> = v
+        .song
+        .iter()
+        .map(|&(name, targets, morph, bar, _, _, _)| CueDef {
+            name,
+            targets,
+            morph,
+            bar,
+        })
+        .collect();
+    add_sections(&mut r, &h, &sections);
+    let mut group_cues = Vec::new();
+    for (name, seq, banks) in groups {
+        let g = cues::add_group(&mut r.e, h.cue).expect("group");
+        cues::rename_group(&mut r.e, h.cue, g, name);
+        let mut ns = Vec::new();
+        for (bank, cue) in banks.into_iter().enumerate() {
+            let n = cues::add(&mut r.e, h.cue, &|_| 0).expect("cue");
+            cues::rename(&mut r.e, h.cue, n, cue);
+            for l in &h.lines {
+                cues::set_target(&mut r.e, h.cue, n, l.seq, None);
+            }
+            cues::set_target(&mut r.e, h.cue, n, seq, Some(bank));
+            cues::set_group(&mut r.e, h.cue, n, g);
+            ns.push(n);
+        }
+        group_cues.push((g, ns));
+    }
+    for (n, &(_, _, _, _, b, lv, picks)) in v.song.iter().enumerate() {
+        for (l, bank) in [0, 2, 3].into_iter().zip(b) {
+            cues::set_target(&mut r.e, h.cue, n + 1, h.lines[l].seq, Some(bank));
+        }
+        for (k, x) in lv.into_iter().enumerate() {
+            cues::set_macro(&mut r.e, h.cue, n + 1, parts, k as u8, Some(x));
+        }
+        for ((g, ns), bank) in group_cues.iter().zip(picks) {
+            cues::set_pick(&mut r.e, h.cue, n + 1, *g, Some(ns[bank]));
+        }
+    }
+    let total = sections.len() + group_cues.iter().map(|(_, ns)| ns.len()).sum::<usize>();
+    perform(&mut r, h.knob, Some(h.clock), Some((h.cue, total)));
+    // The clip's run, by cue name: the sections on their bars, and group cues on their own
+    // between them, so no part plays unchanged for more than 16 bars.
+    let mut script: Vec<CueDef> = v
+        .script
+        .iter()
+        .map(|&(name, bar)| CueDef {
+            name,
+            targets: [0.0; 4],
+            morph: 0.0,
+            bar,
+        })
+        .collect();
+    match clip {
+        "vary" => {
+            // Peak plays Rolling and Busy from bar 88; then the variants, then Full's hats
+            // under the Drive stab, a new stab and hat pattern every four bars.
+            for (name, bar) in [("Groove", 92.0), ("Sparse", 92.0), ("Full", 96.0)] {
+                script.push(CueDef {
+                    name,
+                    targets: [0.0; 4],
+                    morph: 0.0,
+                    bar,
+                });
+            }
+            script.sort_by(|a, b| a.bar.total_cmp(&b.bar));
+        }
+        "human" => {
+            // Velocity by position in the bar instead of one level a part: the hats lean on the
+            // beats and the off-beat open hat, with ghosts between (0 is the grid's softest
+            // level, 3 its loudest).
+            const HAT: [usize; 16] = [3, 0, 2, 1, 2, 0, 3, 0, 3, 1, 2, 0, 2, 0, 3, 1];
+            let rows = std::iter::once(&s.kit.as_ref().unwrap().rows).chain(&v.grid);
+            for (pattern, rows) in rows.enumerate() {
+                for row in [3, 4] {
+                    let text: String = rows[row]
+                        .chars()
+                        .enumerate()
+                        .map(|(i, c)| match c {
+                            'o' | 'x' | 'X' => [',', 'o', 'x', 'X'][HAT[i]],
+                            _ => c,
+                        })
+                        .collect();
+                    grid_row(&mut r, kit.grid, pattern, row, &text);
+                }
+            }
+            // The stab's steps get velocities (percent) by position, accents stay at 100, and
+            // its sequencer's velocity output now plays them through a VCA (slewed over 3 ms so
+            // a change under a release tail does not click). The make-up gain puts the average
+            // step back near the old level.
+            const STAB: [f32; 16] = [
+                100.0, 55.0, 75.0, 60.0, 85.0, 55.0, 70.0, 65.0, 95.0, 55.0, 75.0, 60.0, 85.0,
+                60.0, 70.0, 65.0,
+            ];
+            let acid = &h.lines[1];
+            for (pre, steps) in ["", "b.", "c.", "d."].into_iter().zip(v.acid) {
+                for (k, tok) in steps.split_whitespace().enumerate() {
+                    if tok != "-" {
+                        let vel = if tok.ends_with('!') {
+                            100.0
+                        } else {
+                            STAB[k % 16]
+                        };
+                        r.e.set_param(acid.seq, &format!("{pre}v{}", k + 1), vel);
+                    }
+                }
+            }
+            let slew = r.add("slew", &[("rise_ms", 3.0), ("fall_ms", 3.0)]);
+            r.wire(acid.seq, "velocity", slew, "in");
+            let vel = r.add("vca", &[("gain", 0.0)]);
+            r.wire(slew, "out", vel, "cv");
+            r.wire(acid.gain, "out", vel, "in");
+            let make_up = r.add("gain", &[("gain_db", 3.0)]);
+            r.wire(vel, "out", make_up, "in");
+            r.wire(make_up, "out", acid.tone.unwrap(), "in");
+        }
+        _ => {}
+    }
+    // A stab voice from `GANTRY_STAB` replaces the pulse on the stab's place in the mix; the
+    // pulse's modules stay in the rack unheard, so every other module keeps its id.
+    let stab = match gantry_stab() {
+        "ref" => h.lines[1].tone.unwrap(),
+        name => stab_voice(&mut r, &h, parts, moved.unwrap(), &stab_of(name)),
+    };
+    // `GANTRY_MUTE=stab|bass|pad|hat|clap|drums|riser|keys` (comma-separated for several) takes
+    // those parts out, for stems: the mix minus the muted render is the part as it sounds in the
+    // mix (the loudness sheet in PIECE.md), and muting all but one part leaves that part alone
+    // (`keys` is the played voice, which plays the phrase's chords). `drums` keeps the kick on
+    // the duck, so the music moves as in the mix. Only `clips` honours it: `write` refuses to
+    // run with it set.
+    let of_kind = |r: &Rack, kind: &str| {
+        let st = r.e.state();
+        *st.modules.iter().find(|(_, m)| m.kind == kind).unwrap().0
+    };
+    for m in std::env::var("GANTRY_MUTE")
+        .unwrap_or_default()
+        .split_terminator(',')
+    {
+        match m {
+            "stab" => r.e.remove_module(stab),
+            "bass" => r.e.remove_module(h.lines[0].tone.unwrap()),
+            "pad" => {
+                r.e.remove_module(h.lines[2].gain);
+                r.e.remove_module(h.lines[3].gain);
+            }
+            "hat" => r.e.remove_module(of_kind(&r, "drum.hat")),
+            "clap" => r.e.remove_module(of_kind(&r, "drum.clap")),
+            "drums" => r.e.remove_module(kit.out),
+            "riser" => r.e.remove_module(h.riser.unwrap()),
+            "keys" => r.e.remove_module(h.play_gain),
+            _ => panic!("GANTRY_MUTE {m}: stab, bass, pad, hat, clap, drums, riser or keys"),
+        }
+    }
+    (r, script)
+}
+
+/// A stab voice on the stab line's sequencer, in place of the bare pulse: saws through a ladder
+/// low-pass with its own envelope, a shaped amplitude envelope and a space of its own.
+struct StabVoice {
+    /// Semitones over each note of the line and the level of the saw there. Fourths, fifths
+    /// and octaves only: every note of the line takes them inside A minor.
+    notes: &'static [(f32, f32)],
+    unison: f32,
+    detune: f32,
+    /// A sine an octave under the line (level; 0 for none).
+    sub: f32,
+    /// A band-passed noise tick on each note's start (level; 0 for none).
+    tick: f32,
+    amp: [f32; 4],
+    filter_env: [f32; 4],
+    /// Ladder cutoff (Hz) and resonance with Acid at 0, the ladder's drive (dB), and how many
+    /// octaves the filter envelope opens it on an accent (a plain step opens it 70 % of that).
+    cutoff: f32,
+    res: f32,
+    lad_drive: f32,
+    octaves: f32,
+    /// The filter envelope's decay (ms) and the resonance with Acid at 1.
+    acid: [f32; 2],
+    /// A soft drive (dB in; 0 for none) and a compressor on the voice.
+    drive: f32,
+    comp: bool,
+    db: f32,
+    /// Send level into the voice's own space, at the Stab part's full level.
+    send: f32,
+    /// A tempo-synced echo before the room: sync (1/16, 1/8, dotted 1/8, 1/4), feedback, tone.
+    echo: Option<[f32; 3]>,
+    /// A chorus at full wet before the room: the copies spread left and right.
+    chorus: bool,
+    /// The room: decay (s), damping (Hz), wet mix (%).
+    room: [f32; 3],
+}
+
+fn stab_of(name: &str) -> StabVoice {
+    match name {
+        // A house chord stab: root, fifth and octave on detuned saws, a ladder snapped open by
+        // a fast filter envelope, a short decay and a small room.
+        "house" => StabVoice {
+            notes: &[(0.0, 1.0), (7.0, 0.7), (12.0, 0.4)],
+            unison: 5.0,
+            detune: 20.0,
+            sub: 0.0,
+            tick: 0.0,
+            amp: [2.0, 160.0, 0.3, 110.0],
+            filter_env: [0.5, 110.0, 0.0, 90.0],
+            cutoff: 450.0,
+            res: 0.2,
+            lad_drive: 3.0,
+            octaves: 3.5,
+            acid: [240.0, 0.35],
+            drive: 0.0,
+            comp: false,
+            db: -2.8,
+            send: 0.3,
+            echo: None,
+            chorus: false,
+            room: [0.8, 6000.0, 100.0],
+        },
+        // A dub-techno chord: root, fourth and fifth, dark and softly attacked, its tail in a
+        // dotted-eighth echo and a long, dark room.
+        "dub" => StabVoice {
+            notes: &[(0.0, 1.0), (5.0, 0.6), (7.0, 0.7)],
+            unison: 3.0,
+            detune: 8.0,
+            sub: 0.0,
+            tick: 0.0,
+            amp: [6.0, 260.0, 0.3, 220.0],
+            filter_env: [4.0, 260.0, 0.0, 200.0],
+            cutoff: 380.0,
+            res: 0.35,
+            lad_drive: 2.0,
+            octaves: 2.0,
+            acid: [420.0, 0.55],
+            drive: 0.0,
+            comp: false,
+            db: -4.8,
+            send: 0.6,
+            echo: Some([3.0, 55.0, 1800.0]),
+            chorus: false,
+            room: [3.0, 2500.0, 45.0],
+        },
+        // A warm analog brass stab: one note on five detuned saws over a sine sub, a 5 ms
+        // attack, a filter envelope that swells in over 12 ms, gentle drive and a little room.
+        "brass" => StabVoice {
+            notes: &[(0.0, 1.0)],
+            unison: 5.0,
+            detune: 18.0,
+            sub: 0.5,
+            tick: 0.0,
+            amp: [5.0, 220.0, 0.45, 120.0],
+            filter_env: [12.0, 220.0, 0.2, 120.0],
+            cutoff: 500.0,
+            res: 0.15,
+            lad_drive: 6.0,
+            octaves: 2.5,
+            acid: [360.0, 0.4],
+            drive: 6.0,
+            comp: false,
+            db: -0.6,
+            send: 0.2,
+            echo: None,
+            chorus: false,
+            room: [1.0, 5000.0, 100.0],
+        },
+        // A bigger, modern stab: a wide saw stack and its octave, a sub, a noise tick on each
+        // note's start, compressed, widened by a chorus and a short room either side.
+        "big" => StabVoice {
+            notes: &[(0.0, 1.0), (12.0, 0.45)],
+            unison: 7.0,
+            detune: 30.0,
+            sub: 0.35,
+            tick: 0.25,
+            amp: [3.0, 170.0, 0.3, 110.0],
+            filter_env: [0.5, 130.0, 0.0, 90.0],
+            cutoff: 700.0,
+            res: 0.2,
+            lad_drive: 6.0,
+            octaves: 2.5,
+            acid: [260.0, 0.4],
+            drive: 0.0,
+            comp: true,
+            db: -2.3,
+            send: 0.5,
+            echo: None,
+            chorus: true,
+            room: [1.2, 7000.0, 30.0],
+        },
+        _ => unreachable!("{name}"),
+    }
+}
+
+/// Builds `v` on the stab line's sequencer and puts it in the pulse's place in the mix (Stab
+/// part level, trim, glue and duck as before); its space joins the final mix beside the drums,
+/// on the Stab part level too. Acid lengthens the filter envelope and raises the resonance,
+/// Vary moves the cutoff as it moved the pulse's. Returns the voice's last module.
+fn stab_voice(r: &mut Rack, h: &H, parts: ModuleId, moved: ModuleId, v: &StabVoice) -> ModuleId {
+    let seq = h.lines[1].seq;
+    r.next_row();
+    let mut srcs: Vec<(ModuleId, f32)> = Vec::new();
+    // GANTRY_FIX=beat: no drift, and at most three voices 8 cents apart.
+    let beat = gantry_fix("beat");
+    // GANTRY_FIX=clash: the fifth is silent (its oscillator stays, so module ids do not move).
+    let clash = gantry_fix("clash");
+    let (unison, detune) = if beat {
+        (v.unison.min(3.0), v.detune.min(8.0))
+    } else {
+        (v.unison, v.detune)
+    };
+    // A slow drift of about 9 cents per oscillator, each at its own rate, keeps the high
+    // harmonics (and those the intervals share) from standing as steady lines: the "arcade"
+    // whistle.
+    for (i, &(st, level)) in v.notes.iter().enumerate() {
+        let drift = r.add(
+            "lfo",
+            &[("rate_hz", 0.31 + 0.07 * i as f32), ("waveform", 0.0)],
+        );
+        let osc = r.add(
+            "osc.va",
+            &[
+                ("base_hz", 130.81 * 2f32.powf(st / 12.0)),
+                ("waveform", 2.0),
+                ("unison", unison),
+                ("detune", detune),
+            ],
+        );
+        r.wire(seq, "pitch", osc, "pitch");
+        if !beat {
+            r.route(drift, "out", osc, "fine", 0.045);
+        }
+        srcs.push((osc, if clash && st == 7.0 { 0.0 } else { level }));
+    }
+    if v.sub > 0.0 {
+        let sub = r.add("osc.va", &[("base_hz", 65.41), ("waveform", 0.0)]);
+        r.wire(seq, "pitch", sub, "pitch");
+        srcs.push((sub, v.sub));
+    }
+    if v.tick > 0.0 {
+        let noise = r.add("noise", &[]);
+        let band = r.add("filter.svf", &[("cutoff_hz", 4000.0), ("resonance", 0.2)]);
+        let env = r.add("env.adsr", &adsr(1.0, 25.0, 0.0, 20.0));
+        let vca = r.add("vca", &[("gain", 0.0)]);
+        r.wire(noise, "out", band, "in");
+        r.wire(band, "bp", vca, "in");
+        r.wire(seq, "gate", env, "gate");
+        r.wire(env, "out", vca, "cv");
+        srcs.push((vca, v.tick));
+    }
+    assert!(srcs.len() <= 4, "a stab voice mixes four sources at most");
+    let mix = r.add("mixer", &[]);
+    for (i, &(src, level)) in srcs.iter().enumerate() {
+        r.wire(src, "out", mix, &format!("in{}", i + 1));
+        r.e.set_param(mix, &format!("level{}", i + 1), level);
+    }
+    for i in srcs.len() + 1..=4 {
+        r.e.set_param(mix, &format!("level{i}"), 0.0);
+    }
+    // The filter: its envelope, deeper on accents (the sequencer's velocity, slewed so a step
+    // change under a held note does not step the cutoff), plus Vary's moves; half key tracking.
+    let lad = r.add(
+        "filter.ladder",
+        &[
+            ("cutoff_hz", v.cutoff),
+            ("resonance", v.res),
+            ("drive_db", v.lad_drive),
+        ],
+    );
+    r.wire(mix, "out", lad, "in");
+    r.route(seq, "pitch", lad, "cutoff_hz", 0.25);
+    let [a, d, s, rel] = v.filter_env;
+    let fenv = r.add("env.adsr", &adsr(a, d, s, rel));
+    r.wire(seq, "gate", fenv, "gate");
+    let slew = r.add("slew", &[("rise_ms", 3.0), ("fall_ms", 3.0)]);
+    r.wire(seq, "velocity", slew, "in");
+    let accent = r.add("vca", &[("gain", 0.0)]);
+    r.wire(fenv, "out", accent, "in");
+    r.wire(slew, "out", accent, "cv");
+    let depth = r.add("gain", &[("gain_db", 20.0 * v.octaves.log10())]);
+    r.wire(accent, "out", depth, "in");
+    let cv = r.add("mixer", &[("level1", 1.0), ("level2", 1.0)]);
+    r.wire(depth, "out", cv, "in1");
+    r.wire(moved, "out", cv, "in2");
+    r.wire(cv, "out", lad, "cutoff_cv");
+    rise(r, h.knob, 3, fenv, "env.adsr", "decay_ms", d, v.acid[0]);
+    rise(
+        r,
+        h.knob,
+        3,
+        lad,
+        "filter.ladder",
+        "resonance",
+        v.res,
+        v.acid[1],
+    );
+    let [a, d, s, rel] = v.amp;
+    let aenv = r.add("env.adsr", &adsr(a, d, s, rel));
+    r.wire(seq, "gate", aenv, "gate");
+    let vca = r.add("vca", &[("gain", 0.0)]);
+    r.wire(lad, "out", vca, "in");
+    r.wire(aenv, "out", vca, "cv");
+    let mut last = vca;
+    if v.drive > 0.0 {
+        let d = r.add(
+            "drive",
+            &[("drive_db", v.drive), ("trim_db", -v.drive * 0.7)],
+        );
+        r.wire(last, "out", d, "in");
+        last = d;
+    }
+    if v.comp {
+        let c = r.add(
+            "compressor",
+            &[
+                ("threshold_db", -20.0),
+                ("ratio", 4.0),
+                ("attack_ms", 3.0),
+                ("release_ms", 80.0),
+                ("makeup_db", 6.0),
+            ],
+        );
+        r.wire(last, "out", c, "in");
+        last = c;
+    }
+    let out = r.add("gain", &[("gain_db", v.db)]);
+    r.wire(last, "out", out, "in");
+    // The pulse's place: input 2 of the mixer after the master filter (input 1 is the filter).
+    r.wire(out, "out", h.after, "in2");
+    let send = r.add("mixer", &[]);
+    r.wire(out, "out", send, "in1");
+    span(r, parts, 3, 1.0, send, "mixer", "level1", 0.0, v.send);
+    let mut fx = send;
+    if let Some([sync, feedback, tone]) = v.echo {
+        let e = r.add(
+            "delay",
+            &[
+                ("sync", sync),
+                ("feedback", feedback),
+                ("tone_hz", tone),
+                ("mix", 100.0),
+                ("mode", 1.0),
+            ],
+        );
+        r.wire(h.clock, "gate", e, "clock");
+        r.wire(fx, "out", e, "in");
+        fx = e;
+    }
+    if v.chorus {
+        let c = r.add(
+            "chorus",
+            &[
+                ("rate_hz", 0.6),
+                ("depth", 40.0),
+                ("mix", 100.0),
+                ("width", 100.0),
+            ],
+        );
+        r.wire(fx, "out", c, "in");
+        fx = c;
+    }
+    let [decay, damp, wet] = v.room;
+    let room = r.add(
+        "reverb",
+        &[
+            ("decay_s", decay),
+            ("damp_hz", damp),
+            ("mix", wet),
+            ("predelay_ms", 10.0),
+        ],
+    );
+    r.wire(fx, "out", room, "in");
+    // The final mix's left and right mixers take the space on their free fourth input.
+    let side = r.split(room);
+    let fed = |r: &Rack, from: PortRef| -> ModuleId {
+        let c = r.e.state().cables.values().find(|c| c.from == from);
+        match c.map(|c| &c.to) {
+            Some(PortRef::Module { id, .. }) => *id,
+            _ => panic!("nothing on {from:?}"),
+        }
+    };
+    let split = fed(r, jack(h.duck.unwrap(), "out"));
+    for p in ["left", "right"] {
+        let m = fed(r, jack(split, p));
+        r.wire(side, p, m, "in4");
+    }
+    out
 }
 
 fn gantry_phrase() -> Vec<Hit> {
-    // A held A minor chord over the first section, a lead line at the drop.
+    // Chords on the keys where the song lands: the drop and the peak.
     let bar = 240.0 / 132.0;
-    let mut v = chord(0.5, 3.0 * bar, &[57, 60, 64]);
-    v.extend(chord(0.5 + 8.0 * bar, 4.0 * bar, &[69, 72, 76]));
-    v.extend(chord(0.5 + 20.0 * bar, 4.0 * bar, &[69, 72, 76]));
-    v
+    gantry_v()
+        .keys
+        .iter()
+        .flat_map(|&(at, len, notes)| chord(0.5 + at * bar, len * bar, notes))
+        .collect()
 }
 
 // ---- 2. Dead Calm: cinematic swell ------------------------------------------------------------
@@ -1360,6 +2507,7 @@ fn dead_calm() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -1535,6 +2683,7 @@ fn pawn_shop() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -1673,6 +2822,7 @@ fn laundromat() -> (Rack, Vec<CueDef>) {
         crush: true,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -1846,6 +2996,7 @@ fn spillway() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2002,6 +3153,7 @@ fn balcony() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: true,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2192,6 +3344,7 @@ fn estuary() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: true,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2572,6 +3725,7 @@ fn lichen_with(extra: ExtraFn) -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: false,
         extra: Some(extra),
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2791,6 +3945,7 @@ fn roller_rink() -> (Rack, Vec<CueDef>) {
         crush: false,
         chorus: true,
         extra: None,
+        master: None,
     };
     let (mut r, h) = assemble(&s);
     let k = h.knob;
@@ -2887,13 +4042,13 @@ fn presets() -> Vec<Preset> {
         slug: "gantry",
         name: "Gantry",
         tags: &["sequenced", "cues", "drums", "drop", "techno", "132bpm"],
-        description: "A self-playing techno build and drop at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. Press Run, then launch the five cues with the pads or CC 40-44: Intro, Build, Drop, Break, Peak. Climb opens the master filter and brings in a noise riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music.",
-        listen: "The filter and riser rising through the Build, the Drop landing with the rumble in, the Break pulling back.",
+        description: "A self-playing techno track at 132 BPM: a four-on-the-floor kick with a clap, closed and open hats and a tom, a low-passed rumble between the kicks, an acid stab line and a slow pad, ducking to the kick. A whole club track in thirteen sections and two part groups: press Run, then launch the sections in order with CC 40-52 or the cues panel (Intro, Pads, Verse, Build, Rise, Drop, Break, Peak, Outro, End, Fade 2, Fade 3, Fade 4; pad bank A plays the first eight), on a phrase of 8 or 16 bars or whenever you like. The Intro is drums and bass to mix in from, Pads brings the pad in and the Verse the stab; the Build closes the filter, the Rise takes the kick out under a tom roll and a noise riser, the Drop lands on the next bar on Am C G F, the Break moves to F G Am Em without the kick, and the Peak plays the drop again with everything in. The Outro keeps the stab and the pad over the drums to mix out of; End and the three Fades take the kick out and the whole mix down over 16 bars. Each section brings parts in and out and picks what the Drums and the Stab play; between sections, pad bank B or CC 53-60 switch the Drums (top row: Full, Groove, Lift, Rolling) and the Stab (bottom row: Main, Sparse, Drive, Busy) on their own until the next section. Climb opens the master filter and the hats and brings in the riser, Rumble brings the off-beat bass up and lengthens it, Acid makes the stab line squeal and ring longer, Pump sets how hard the kick ducks the music and takes the riser back out. A second macro module sets the level of each part (Top, Toms, Stab, Pad, Kick), Vary (the stab runs backwards every other four bars and its filter moves on each bar) and Fade (the whole mix down 52 dB); the sections move it too.",
+        listen: "The whole track: the drums and bass alone, the Verse with the stab coming in, the Build, the Rise with its tom roll, the Drop, the Break on its own chords, the Rise again into the Peak, then the Outro with the stab and the pad over drums and bass.",
         build: gantry,
         phrase: gantry_phrase,
         tour_chord: &[57, 60, 64],
         bpm: 132.0,
-        bars: 36.0,
+        bars: gantry_v().bars,
         trim: 0.0,
     },
     Preset {
@@ -3020,8 +4175,20 @@ fn write_wav(path: &Path, left: &[f32], right: &[f32]) {
     w.finalize().unwrap();
 }
 
+/// The cue named `name` on cues module `id`; the name must be unique, since a clip's run names
+/// its cues and may launch one twice.
+fn cue_named(state: &kabl_core::PatchState, id: ModuleId, name: &str) -> usize {
+    let found: Vec<usize> = cues::cues(state, id)
+        .iter()
+        .filter(|c| c.name == name)
+        .map(|c| c.n)
+        .collect();
+    assert_eq!(found.len(), 1, "cue {name:?}: {found:?}");
+    found[0]
+}
+
 /// Plays `hits` through the engine for `secs` seconds. The clock runs at 0.5 s; with `cues` the
-/// piece launches its sections, each half a bar early so the cue lands on its bar line.
+/// piece launches the cues it names, each half a bar early so the cue lands on its bar line.
 fn render(
     state: &kabl_core::PatchState,
     hits: &[Hit],
@@ -3065,7 +4232,8 @@ fn render(
                 let at = 0.5 + c.bar * bar_s - bar_s * 0.5;
                 if t1 > at {
                     let mut cmds = Vec::new();
-                    cues::launch_stored(&mut cmds, state, id, next_cue + 1).expect("launch");
+                    cues::launch_stored(&mut cmds, state, id, cue_named(state, id, c.name))
+                        .expect("launch");
                     for mut cmd in cmds {
                         if let Command::Launch(la) = &mut cmd {
                             if next_cue == 0 {
@@ -3202,6 +4370,22 @@ fn main() {
         Some("write") => {
             // write <patches> [slug ...]
             // An unknown slug panics instead of writing nothing.
+            assert!(
+                std::env::var_os("GANTRY_MUTE").is_none(),
+                "GANTRY_MUTE is for clips only: unset it to write patches"
+            );
+            assert!(
+                std::env::var_os("GANTRY_CLIP").is_none(),
+                "GANTRY_CLIP is for clips only: unset it to write patches"
+            );
+            assert!(
+                std::env::var_os("GANTRY_STAB").is_none(),
+                "GANTRY_STAB is for clips only: unset it to write patches"
+            );
+            assert!(
+                std::env::var_os("GANTRY_FIX").is_none(),
+                "GANTRY_FIX is for clips only: unset it to write patches"
+            );
             args.get(3..)
                 .unwrap_or_default()
                 .iter()
@@ -3240,8 +4424,18 @@ fn main() {
                 if args.len() > 4 && !args[4..].iter().any(|a| a == p.slug) {
                     continue;
                 }
-                let log = kabl_core::load(&Path::new(&args[2]).join("presets").join(p.slug))
-                    .expect("load patch");
+                // A muted Gantry stem, a diagnostic clip or a stab voice is built here, since
+                // `write` refuses those switches.
+                let log = if p.slug == "gantry"
+                    && ["GANTRY_MUTE", "GANTRY_CLIP", "GANTRY_STAB", "GANTRY_FIX"]
+                        .iter()
+                        .any(|k| std::env::var_os(k).is_some())
+                {
+                    flat(p.slug)
+                } else {
+                    kabl_core::load(&Path::new(&args[2]).join("presets").join(p.slug))
+                        .expect("load patch")
+                };
                 let (_, defs) = (p.build)();
                 if std::env::var("PP_DEBUG").is_ok() {
                     let id = *log
@@ -3286,11 +4480,18 @@ fn main() {
                         .map(|h| format!("[{:.3},{},{}]", h.0, h.1, h.2.unwrap_or(0)))
                         .collect();
                     // For host.py: the cue pads (CC 40 up) launched half a bar before their bar.
-                    let (_, defs) = (p.build)();
+                    let (rack, defs) = (p.build)();
+                    let state = rack.e.state();
+                    let id = *state
+                        .modules
+                        .iter()
+                        .find(|(_, m)| m.kind == "cues")
+                        .expect("cues")
+                        .0;
                     let cues: Vec<String> = defs
                         .iter()
-                        .zip(40..)
-                        .map(|(c, cc)| {
+                        .map(|c| {
+                            let cc = 39 + cue_named(state, id, c.name);
                             format!(
                                 "[{cc},{:.3}]",
                                 (0.5 + (c.bar - 0.5).max(0.0) * bar).max(0.6)
