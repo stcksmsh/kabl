@@ -598,13 +598,15 @@ impl DragGrab {
 /// Runs this frame of the drag that `resp` carries, if `held` says the grab is this widget's:
 /// a body writes its parameter (a route knob's body, the route's amount), a ring or lane its
 /// route's amount, one undo step per gesture. Every knob drags through here so speed, Shift,
-/// the threshold and Escape agree.
+/// the threshold and Escape agree. A mapped control writes through `mapped`, the exposure its
+/// face drew (on the design page, the draft's).
 /// Returns the grab after this frame's step.
 pub(crate) fn drag(
     editor: &mut PatchEditor,
     ui_state: &mut UiState,
     ui: &egui::Ui,
     resp: &egui::Response,
+    mapped: Option<&kabl_core::Exposure>,
     held: impl Fn(&DragGrab) -> bool,
 ) -> Option<DragGrab> {
     let mut grab = ui_state.drag.filter(held);
@@ -637,9 +639,8 @@ pub(crate) fn drag(
                 }
                 // A mapped control: the whole knob travel is the mapping's range, and every
                 // target moves through its own scale.
-                (Grab::Body, Held::Mapped(id, key)) => {
-                    let e = mapped_exposure(editor.state(), id, key).cloned();
-                    if let Some((e, m)) = e.as_ref().and_then(|e| Some((e, e.mapping.as_ref()?))) {
+                (Grab::Body, Held::Mapped(..)) => {
+                    if let Some((e, m)) = mapped.and_then(|e| Some((e, e.mapping.as_ref()?))) {
                         if let Some((t, first)) = g.step(ui, resp, 0.0, 1.0) {
                             let wrote =
                                 crate::perform::move_mapped(editor, e, m.display.at(t), first);
@@ -972,7 +973,7 @@ pub(crate) fn param_knob_named(
         };
         ui_state.drag = grab.map(|(k, v)| DragGrab::new(ui, Held::Param(id, param), k, v));
     }
-    let grab = drag(editor, ui_state, ui, &resp, |g| g.is(id, param.name));
+    let grab = drag(editor, ui_state, ui, &resp, None, |g| g.is(id, param.name));
     // Re-read after this frame's edit so the drawing below shows the new value.
     let base = base_value(editor.state(), id, param);
     let base_n = param.to_norm(base);
@@ -1434,7 +1435,7 @@ fn source_lanes(
                 rt.amount,
             ));
         }
-        let grab = drag(editor, ui_state, ui, &resp, |g| {
+        let grab = drag(editor, ui_state, ui, &resp, None, |g| {
             g.is(id, param.name) && g.kind == Grab::Lane(rt.cable)
         });
         if resp.hovered() || resp.dragged() {

@@ -6530,7 +6530,7 @@ fn draw_authored_face(
                     view,
                     &mut local,
                     &painter,
-                    (id, key),
+                    (id, key, e),
                     (rect, knob),
                     look,
                 );

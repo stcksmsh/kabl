@@ -86,6 +86,9 @@ pub struct Page {
     pub note: Option<String>,
     /// A refused range edit: the control, the target's index and why, drawn at that target.
     pub range_note: Option<(u64, usize, String)>,
+    /// A refused display edit: the control, the field (`display`, `unit` or `default`) and why,
+    /// drawn at that field.
+    pub display_note: Option<(u64, &'static str, String)>,
     pub ask: Option<Ask>,
     /// The elements Apply would drop, with the names the page lists them by, while it asks.
     pub dropping: Vec<(u64, String)>,
@@ -334,6 +337,7 @@ impl Page {
             refused: None,
             note: None,
             range_note: None,
+            display_note: None,
             ask: None,
             dropping: Vec::new(),
             undo: Vec::new(),
@@ -417,6 +421,7 @@ impl Page {
         self.refused = None;
         self.note = None;
         self.range_note = None;
+        self.display_note = None;
         self.selected = self
             .selected
             .filter(|k| self.draft.panel.placements.contains_key(k));
@@ -433,6 +438,7 @@ impl Page {
         self.refused = None;
         self.note = None;
         self.range_note = None;
+        self.display_note = None;
     }
 
     pub fn undo(&mut self) -> bool {
@@ -1035,7 +1041,7 @@ impl Page {
             // An unmapped knob travels by its parameter's taper; the mapping must keep that
             // travel, or the knob would jump when it gains a target.
             if curve(p).is_none() {
-                return refuse(self, "This knob's curve can't be mapped yet");
+                return refuse(self, "A mapping can't follow this knob's curve; add its parameter to another control instead");
             }
             let first = identity(state, &e.target).expect("a parameter");
             e.mapping = Some(Mapping {
@@ -1116,16 +1122,7 @@ impl Page {
         if current == scale {
             return Ok(());
         }
-        let why = if !scale.lo.is_finite() || !scale.hi.is_finite() {
-            Some("Both ends must be numbers")
-        } else if scale.lo == scale.hi {
-            Some("The two ends must differ")
-        } else if scale.curve == Curve::Exponential && scale.lo * scale.hi <= 0.0 {
-            Some("An exponential range cannot reach or cross zero")
-        } else {
-            None
-        };
-        if let Some(why) = why {
+        if let Some(why) = refusal(scale) {
             self.range_note = Some((key, index, why.to_string()));
             return Err(why.to_string());
         }
@@ -1133,6 +1130,112 @@ impl Page {
         e.mapping.as_mut().expect("checked above").scales[index] = scale;
         let snapshots = self.draft.snapshots.clone();
         self.set_control(state, key, e, snapshots)
+    }
+
+    /// Edits mapped control `key`'s mapping with `edit` as one step, unless `edit` refuses with
+    /// why, which `display_note` keeps at `field`.
+    fn edit_mapping(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        field: &'static str,
+        edit: impl FnOnce(&mut Mapping) -> Result<(), String>,
+    ) -> Result<(), String> {
+        let Some(mut e) = self.draft.controls.get(&key).cloned() else {
+            return Err("Not a control".into());
+        };
+        let Some(m) = e.mapping.as_mut() else {
+            return Err("Not a mapped control".into());
+        };
+        let before = m.clone();
+        if let Err(why) = edit(m) {
+            self.display_note = Some((key, field, why.clone()));
+            return Err(why);
+        }
+        if *m == before {
+            return Ok(());
+        }
+        let snapshots = self.draft.snapshots.clone();
+        self.set_control(state, key, e, snapshots)
+    }
+
+    /// Sets the range mapped control `key` shows and turns through, as one step. The targets
+    /// keep their values: only the readout and the travel through their ranges change.
+    pub fn set_display(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        display: Scale,
+    ) -> Result<(), String> {
+        self.edit_mapping(state, key, "display", |m| match refusal(display) {
+            Some(why) => Err(why.into()),
+            None => {
+                m.display = display;
+                Ok(())
+            }
+        })
+    }
+
+    /// Sets the unit mapped control `key` shows after its value, as one step.
+    pub fn set_unit(&mut self, state: &PatchState, key: u64, unit: &str) -> Result<(), String> {
+        let unit = unit.trim();
+        self.edit_mapping(state, key, "unit", |m| {
+            if unit.chars().count() > MAX_UNIT {
+                Err(format!("A unit is at most {MAX_UNIT} characters"))
+            } else if unit.chars().any(char::is_control) {
+                Err("A unit is plain text".into())
+            } else {
+                m.unit = unit.to_string();
+                Ok(())
+            }
+        })
+    }
+
+    /// Sets the position (0..1 along the display) a reset returns mapped control `key` to, as
+    /// one step; `None` clears it, and a reset maps the first target's own default back.
+    pub fn set_default(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        default: Option<f32>,
+    ) -> Result<(), String> {
+        self.edit_mapping(state, key, "default", |m| {
+            if default.is_some_and(|t| !(0.0..=1.0).contains(&t)) {
+                return Err(
+                    "The control is outside its range: turn it inside to make that the default"
+                        .into(),
+                );
+            }
+            m.default = default;
+            Ok(())
+        })
+    }
+
+    /// Makes mapped control `key`'s current position, where its first target's value sits on
+    /// that target's range, its default, as one step.
+    pub fn set_default_to_current(&mut self, state: &PatchState, key: u64) -> Result<(), String> {
+        let t = self.draft.controls.get(&key).and_then(|e| {
+            let (_, v, _) = crate::snapshots::control(state, &e.target)?;
+            Some(e.mapping.as_ref()?.scales.first()?.position(v))
+        });
+        let Some(t) = t else {
+            return Err("Not a mapped control".into());
+        };
+        // A value the first range cannot reach (NaN) is outside it too.
+        self.set_default(state, key, Some(t))
+    }
+}
+
+/// Why the core would refuse range `scale`, if it would.
+fn refusal(scale: Scale) -> Option<&'static str> {
+    if !scale.lo.is_finite() || !scale.hi.is_finite() {
+        Some("Both ends must be numbers")
+    } else if scale.lo == scale.hi {
+        Some("The two ends must differ")
+    } else if scale.curve == Curve::Exponential && scale.lo * scale.hi <= 0.0 {
+        Some("An exponential range cannot reach or cross zero")
+    } else {
+        None
     }
 }
 
@@ -1707,6 +1810,9 @@ fn inspector(
             if let Some(e) = page.draft.controls.get(&key).cloned() {
                 if mappable && matches!(e.target, PortRef::Param { .. }) {
                     targets(editor, view, ui, st, page, key, &e);
+                    if let Some(m) = &e.mapping {
+                        display(editor, view, ui, st, page, key, m);
+                    }
                 }
             }
             let icons = page.icons(editor.state(), key);
@@ -1823,46 +1929,18 @@ fn targets(
                     crate::names::target_text(&names, t),
                 );
                 let s = e.mapping.as_ref().and_then(|m| m.scales.get(i)).copied();
+                let hit = format!("design:map:{i}");
                 if let Some(s) = s {
-                    ui.horizontal(|ui| {
-                        for end in ["lo", "hi"] {
-                            let v = if end == "lo" { s.lo } else { s.hi };
-                            kit::label(ui, st, Role::Caption, Tone::Text3, end);
-                            let (r, typed) = text_field(
-                                ui,
-                                st,
-                                &format!("{key}-{i}-{end}"),
-                                &format!("{v}"),
-                                72.0,
-                            );
-                            view.record(format!("design:map:{i}:{end}"), r.rect);
-                            if let Some(typed) = typed {
-                                // Not a number reaches `set_scale`, which says so.
-                                let x = typed.trim().parse::<f32>().unwrap_or(f32::NAN);
-                                let mut next = s;
-                                *if end == "lo" {
-                                    &mut next.lo
-                                } else {
-                                    &mut next.hi
-                                } = x;
-                                scale = Some((i, next));
-                            }
-                        }
-                    });
+                    let field = format!("{key}-{i}");
+                    if let Some(n) = scale_ends(ui, view, st, (&field, &hit), s) {
+                        scale = Some((i, n));
+                    }
                 }
                 ui.horizontal(|ui| {
                     if let Some(s) = s {
-                        kit::segmented(ui, st, |ui| {
-                            for (curve, text) in
-                                [(Curve::Linear, "Linear"), (Curve::Exponential, "Exp")]
-                            {
-                                let r = kit::seg(ui, st, text, s.curve == curve);
-                                view.record(format!("design:map:{i}:{curve:?}"), r.rect);
-                                if r.clicked() && s.curve != curve {
-                                    scale = Some((i, Scale { curve, ..s }));
-                                }
-                            }
-                        });
+                        if let Some(n) = scale_curve(ui, view, st, &hit, s) {
+                            scale = Some((i, n));
+                        }
                     }
                     if button(
                         ui,
@@ -1929,6 +2007,123 @@ fn targets(
     }
 }
 
+/// Mapped control `key`'s display: the range and unit the player sees, and the position a
+/// reset returns it to.
+fn display(
+    editor: &PatchEditor,
+    view: &mut UiState,
+    ui: &mut egui::Ui,
+    st: &Style,
+    page: &mut Page,
+    key: u64,
+    m: &Mapping,
+) {
+    kit::section(ui, st, "Display");
+    let state = editor.state();
+    let s = m.display;
+    let mut unit = None;
+    let note = |page: &Page, field: &str| {
+        page.display_note
+            .as_ref()
+            .filter(|(k, f, _)| (*k, *f) == (key, field))
+            .map(|(_, _, why)| why.clone())
+    };
+    let why = |ui: &mut egui::Ui, view: &mut UiState, field: &str, text: Option<String>| {
+        if let Some(text) = text {
+            let r = kit::label(ui, st, Role::Caption, Tone::Bad, text);
+            view.record(format!("design:{field}:why"), r.rect);
+        }
+    };
+    let field = format!("{key}-display");
+    let mut next = scale_ends(ui, view, st, (&field, "design:display"), s);
+    ui.horizontal(|ui| {
+        next = next.or(scale_curve(ui, view, st, "design:display", s));
+        kit::label(ui, st, Role::Caption, Tone::Text3, "unit");
+        let (r, typed) = text_field(ui, st, &format!("{key}-unit"), &m.unit, 72.0);
+        view.record("design:display:unit".into(), r.rect);
+        unit = typed;
+    });
+    why(ui, view, "display", note(page, "display"));
+    why(ui, view, "unit", note(page, "unit"));
+    let reset = match m.default {
+        Some(t) => crate::perform::fmt_mapped(m, s.at(t)),
+        None => "the first target's own".into(),
+    };
+    let r = kit::label(ui, st, Role::Body, Tone::Text2, format!("Default: {reset}"));
+    view.record("design:default".into(), r.rect);
+    let mut default = None;
+    ui.horizontal(|ui| {
+        if button(ui, view, st, "default:set", "Set default to current", true) {
+            default = Some(true);
+        }
+        if button(ui, view, st, "default:clear", "Clear", m.default.is_some()) {
+            default = Some(false);
+        }
+    });
+    why(ui, view, "default", note(page, "default"));
+    // Each refusal keeps the draft and shows its reason at its field, so the results are spent.
+    if let Some(n) = next {
+        let _ = page.set_display(state, key, n);
+    }
+    if let Some(u) = unit {
+        let _ = page.set_unit(state, key, &u);
+    }
+    let _ = match default {
+        Some(true) => page.set_default_to_current(state, key),
+        Some(false) => page.set_default(state, key, None),
+        None => Ok(()),
+    };
+}
+
+/// A scale's lo and hi fields, `field` naming their text state and `hit` their recorded rects;
+/// returns the scale with the typed end. Not a number comes back as NaN for the setter to refuse.
+fn scale_ends(
+    ui: &mut egui::Ui,
+    view: &mut UiState,
+    st: &Style,
+    (field, hit): (&str, &str),
+    s: Scale,
+) -> Option<Scale> {
+    let mut next = None;
+    ui.horizontal(|ui| {
+        for end in ["lo", "hi"] {
+            let v = if end == "lo" { s.lo } else { s.hi };
+            kit::label(ui, st, Role::Caption, Tone::Text3, end);
+            let (r, typed) = text_field(ui, st, &format!("{field}-{end}"), &format!("{v}"), 72.0);
+            view.record(format!("{hit}:{end}"), r.rect);
+            if let Some(typed) = typed {
+                let x = typed.trim().parse::<f32>().unwrap_or(f32::NAN);
+                let mut n = s;
+                *if end == "lo" { &mut n.lo } else { &mut n.hi } = x;
+                next = Some(n);
+            }
+        }
+    });
+    next
+}
+
+/// A scale's Linear and Exp segments, their rects recorded under `hit`; returns the scale with
+/// the clicked curve.
+fn scale_curve(
+    ui: &mut egui::Ui,
+    view: &mut UiState,
+    st: &Style,
+    hit: &str,
+    s: Scale,
+) -> Option<Scale> {
+    let mut next = None;
+    kit::segmented(ui, st, |ui| {
+        for (curve, text) in [(Curve::Linear, "Linear"), (Curve::Exponential, "Exp")] {
+            let r = kit::seg(ui, st, text, s.curve == curve);
+            view.record(format!("{hit}:{curve:?}"), r.rect);
+            if r.clicked() && s.curve != curve {
+                next = Some(Scale { curve, ..s });
+            }
+        }
+    });
+    next
+}
+
 /// The face drawn from the draft (with a drag in flight applied), the grid and bands, and the
 /// footprint handles that take all input in place of the face's own controls.
 fn face(
@@ -1978,6 +2173,8 @@ fn face(
         whole.compact_width = None;
         shown.panel = Some(Box::new(whole));
         shown.snapshots = page.draft.snapshots.clone();
+        // Mapped controls draw and drag through the draft's mappings, edits not yet applied.
+        shown.controls = page.draft.controls.clone();
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(rect));
         child.set_clip_rect(rect.intersect(ui.clip_rect()));
         // The face's own hit rects would point the rack's keys at the page.
