@@ -20,15 +20,16 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows th
 2. (done) Ids/wording #340.
 3. Other 8 piece presets as full pieces on the Gantry recipe (docs/presets/PIECE.md "Mix and transitions"), one per PR, after Kosta accepts Gantry.
 4. CP1 polish defects (#304 body); CM2 corpus migration (~7 PRs, needs Kosta to judge CP1 captures).
+4b. Mapping editor (1.0): 3 slices as in Decisions 12-10. Gantry length in flight (claude/gantry-length, brief .claude/tmp/coord1210/brief-gantry-length.md), then stab redesign.
 5. Minors: "IN" badge crowding; "No artwork" footer over cables; CI5 slider faint; #305 touch guard; WM_CLASS option A; shared-target build.rs factory repack race; CodeMeta::validate name cap; presets_piece.rs (4075 lines)/lib.rs size. v1.1 idea: performance timeline.
 
 ## Waiting on owner
 - One-part presets: does the instrument's own compressor/bitcrusher count as master? A = yes (7 fix slices, ~40 presets re-voiced); B = no, re-run audit treating it as voice, fix only true mix-bus cases (Estuary, peak-only via preset_trims level_trim, Gantry). Recommended B. Asked 12-10.
-- Mapping editor for 1.0? No UI creates mappings (CI5 #294 built model only). Proposed 3 slices: add target + per-target range; display range/unit/curve + "set default to current"; factory composite defaults (package version bump). Answer: "yes 1.0" / "1.1" / "yes, but".
 - rc.3 / release: Kosta calls it; do not propose it.
 - KeyLab checks (#288, #314, #335 E1-E8) from Mon 12-07 evening; icons after re-login; R4 acceptance; WA Windows pass.
 
 ## Decisions (Kosta)
+- 12-10 Mapping editor is in 1.0: 3 slices (add target + per-target range; display range/unit/curve + "set default to current"; factory composite defaults with package version bump).
 - 12-10 Gantry round 3: fixed master + current stab = best; house/dub/brass/big variants "smeared, barely legible, like MASSIVE verb then turned down; don't sound like a stab". Merged #323 with current stab ("ok for now"); stab may still need changing -> own slice. Variants stay clip-only.
 - 12-08 isolation clips: "a clip I've never heard before, it doesn't sound good in none of these". Never send diagnostic/stripped clips again; decide from measurements (master chain = cause). Next Gantry round: rebuild master to the minimal rule (pass master_audit), then Kosta hears full-mix drop/song current vs fixed, with the 4 stabs on the fixed master. (memory feedback_no_diagnostic_listening)
 - 12-07 "the master chain is shit ... a master chain should be minimal" -> fix everywhere and remember: rule = master only catches peaks, no whole-mix drive, gentle/no glue, gain-stage before it; every preset passes master_audit before a listening round. (memory feedback_minimal_master_chain)
