@@ -6,12 +6,12 @@ use crate::wheel::OwnedScroll;
 use crate::{composites, panels, PatchEditor, UiState};
 use egui::{pos2, vec2, Id, Pos2, Rect, Sense, Stroke};
 use kabl_core::{
-    composite::MAX_SNAPSHOTS,
+    composite::{Curve, Mapping, Scale, MAX_ALSO, MAX_SNAPSHOTS, MAX_UNIT},
     panel::{Artwork, Kind, Panel, Placement, Source, HEIGHT},
-    Composite, CompositeId, ModuleId, PatchState, PortRef, Snapshot,
+    Composite, CompositeId, Exposure, ModuleId, PatchState, PortRef, Snapshot,
 };
 use kabl_modules::Taper;
-use std::collections::btree_map;
+use std::collections::{btree_map, BTreeMap};
 use std::path::Path;
 
 /// Every move and resize lands on this grid, in rack points.
@@ -45,6 +45,8 @@ pub struct Draft {
     pub panel: Panel,
     pub snapshots: Vec<Snapshot>,
     pub next_interface: u64,
+    /// The exposed controls, whose targets and mappings the inspector edits.
+    pub controls: BTreeMap<u64, Exposure>,
 }
 
 /// A draft in the page history. Its artwork carries no bytes: `art` holds each image's index in
@@ -54,6 +56,7 @@ struct Entry {
     art: Vec<usize>,
     snapshots: Vec<Snapshot>,
     next_interface: u64,
+    controls: BTreeMap<u64, Exposure>,
 }
 
 /// The question the page is asking before it drops an unapplied draft.
@@ -81,6 +84,8 @@ pub struct Page {
     pub refused: Option<(u64, [f32; 4])>,
     /// Why the last edit was refused, or what Apply said.
     pub note: Option<String>,
+    /// A refused range edit: the control, the target's index and why, drawn at that target.
+    pub range_note: Option<(u64, usize, String)>,
     pub ask: Option<Ask>,
     /// The elements Apply would drop, with the names the page lists them by, while it asks.
     pub dropping: Vec<(u64, String)>,
@@ -323,10 +328,12 @@ impl Page {
                 panel: c.panel.as_deref().cloned().unwrap_or_default(),
                 snapshots: c.snapshots.clone(),
                 next_interface: c.next_interface,
+                controls: c.controls.clone(),
             },
             selected: None,
             refused: None,
             note: None,
+            range_note: None,
             ask: None,
             dropping: Vec::new(),
             undo: Vec::new(),
@@ -347,6 +354,18 @@ impl Page {
         panel
             || self.draft.snapshots != b.snapshots
             || self.draft.next_interface != b.next_interface
+            || self.draft.controls != b.controls
+    }
+
+    /// The composite as the draft would write it.
+    pub fn composite(&self) -> Composite {
+        let mut c = self.draft.base.clone();
+        c.panel =
+            (self.draft.panel != Panel::default()).then(|| Box::new(self.draft.panel.clone()));
+        c.snapshots = self.draft.snapshots.clone();
+        c.next_interface = self.draft.next_interface;
+        c.controls = self.draft.controls.clone();
+        c
     }
 
     pub fn can_undo(&self) -> bool {
@@ -381,6 +400,7 @@ impl Page {
             art,
             snapshots: self.draft.snapshots.clone(),
             next_interface: self.draft.next_interface,
+            controls: self.draft.controls.clone(),
         }
     }
 
@@ -391,10 +411,12 @@ impl Page {
         self.draft.panel = e.panel;
         self.draft.snapshots = e.snapshots;
         self.draft.next_interface = e.next_interface;
+        self.draft.controls = e.controls;
         // Staged icons belong to the draft they were imported on.
         self.staged = None;
         self.refused = None;
         self.note = None;
+        self.range_note = None;
         self.selected = self
             .selected
             .filter(|k| self.draft.panel.placements.contains_key(k));
@@ -410,6 +432,7 @@ impl Page {
         self.redo.clear();
         self.refused = None;
         self.note = None;
+        self.range_note = None;
     }
 
     pub fn undo(&mut self) -> bool {
@@ -436,9 +459,8 @@ impl Page {
     /// moved onto may cross it until they are moved (Apply refuses meanwhile). An element this
     /// edit places must fit the fold.
     fn admit(&self, state: &PatchState, panel: &Panel, next: u64) -> Result<(), String> {
-        let mut c = self.draft.base.clone();
+        let mut c = self.composite();
         c.next_interface = next;
-        c.snapshots = self.draft.snapshots.clone();
         let mut unfolded = panel.clone();
         unfolded.compact_width = None;
         panels::check(state, &c, &unfolded)?;
@@ -494,11 +516,11 @@ impl Page {
 
     /// Exposure `key` as a new element of its default kind and size, at the origin.
     fn fresh(&self, state: &PatchState, key: u64) -> Result<Placement, String> {
-        let kind = kind_for(state, &self.draft.base, key)?;
+        let kind = kind_for(state, &self.composite(), key)?;
         let (w, h) = match kind {
             Kind::Knob => (84.0, 110.0),
             Kind::Selector => {
-                let e = &self.draft.base.controls[&key];
+                let e = &self.draft.controls[&key];
                 let p = panels::param_info(state, &e.target)?;
                 (
                     180.0f32.max(((p.max - p.min + 1.0) * 18.0 / SNAP).ceil() * SNAP),
@@ -722,7 +744,7 @@ impl Page {
 
     /// The option count of stepped control `key`, None for any other exposure.
     pub fn options(&self, state: &PatchState, key: u64) -> Option<usize> {
-        let e = self.draft.base.controls.get(&key)?;
+        let e = self.draft.controls.get(&key)?;
         let p = panels::param_info(state, &e.target).ok()?;
         (p.taper == Taper::Stepped).then(|| (p.max - p.min).round() as usize + 1)
     }
@@ -843,7 +865,6 @@ impl Page {
     /// The document value of every exposed control, by exposure key (FACES.md section 3.1).
     fn values(&self, state: &PatchState) -> std::collections::BTreeMap<u64, f32> {
         self.draft
-            .base
             .controls
             .iter()
             .filter_map(|(&k, e)| Some((k, crate::snapshots::control(state, &e.target)?.1)))
@@ -939,10 +960,194 @@ impl Page {
             .selected
             .filter(|k| self.draft.panel.placements.contains_key(k));
     }
+
+    /// Replaces control `key` with `e`, and the snapshots with `snapshots`, as one step when the
+    /// result is a valid composite; otherwise keeps the draft and says why.
+    fn set_control(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        e: Exposure,
+        snapshots: Vec<Snapshot>,
+    ) -> Result<(), String> {
+        let mut c = self.composite();
+        c.controls.insert(key, e.clone());
+        c.snapshots = snapshots.clone();
+        let mut unfolded = self.draft.panel.clone();
+        unfolded.compact_width = None;
+        c.panel = Some(Box::new(unfolded.clone()));
+        let mut candidate = state.clone();
+        candidate.composites.insert(self.id, c.clone());
+        let checked = kabl_core::composite::validate(&candidate)
+            .and_then(|()| panels::check(state, &c, &unfolded));
+        if let Err(why) = checked {
+            self.note = Some(why.clone());
+            return Err(why);
+        }
+        self.push();
+        self.draft.controls.insert(key, e);
+        self.draft.snapshots = snapshots;
+        Ok(())
+    }
+
+    /// Makes control `key` also drive module parameter `target`, over the parameter's whole
+    /// range, as one step. A control without a mapping gets one that changes nothing for its
+    /// first target: the display and its scale are that target's own range.
+    pub fn add_target(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        target: PortRef,
+    ) -> Result<(), String> {
+        let refuse = |page: &mut Self, why: &str| {
+            page.note = Some(why.to_string());
+            Err(why.to_string())
+        };
+        let Some(mut e) = self.draft.controls.get(&key).cloned() else {
+            return refuse(self, "Not a control");
+        };
+        if !matches!(target, PortRef::Param { .. }) || !matches!(e.target, PortRef::Param { .. }) {
+            return refuse(
+                self,
+                "A control with several targets drives module parameters only",
+            );
+        }
+        if e.targets().any(|t| *t == target) {
+            return refuse(self, "Already a target of this control");
+        }
+        if e.also.len() >= MAX_ALSO {
+            return refuse(self, "This control has as many targets as it can");
+        }
+        let owned = kabl_core::composite::owner(state, &target)
+            .is_some_and(|m| kabl_core::composite::leaves(state, self.id).contains(&m));
+        if !owned {
+            return refuse(self, "Not a parameter inside this composite");
+        }
+        let scale = match identity(state, &target) {
+            Ok(s) => s,
+            Err(why) => return refuse(self, &why),
+        };
+        if e.mapping.is_none() {
+            let p = match panels::param_info(state, &e.target) {
+                Ok(p) => p,
+                Err(why) => return refuse(self, &why),
+            };
+            let first = identity(state, &e.target).expect("a parameter");
+            e.mapping = Some(Mapping {
+                display: first,
+                unit: if p.unit.chars().count() <= MAX_UNIT {
+                    p.unit.to_string()
+                } else {
+                    String::new()
+                },
+                scales: vec![first],
+                default: None,
+            });
+        }
+        e.also.push(target);
+        e.mapping.as_mut().expect("set above").scales.push(scale);
+        let snapshots = self.draft.snapshots.clone();
+        self.set_control(state, key, e, snapshots)
+    }
+
+    /// Stops control `key` driving its target `index` (0 is `target`), as one step. The last
+    /// target stays, and so does the mapping: the display range the player knows. Snapshots hold
+    /// the first target's value, so removing it moves them onto the next one's scale at the same
+    /// position, as removing its module does.
+    pub fn remove_target(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        index: usize,
+    ) -> Result<(), String> {
+        let Some(mut e) = self.draft.controls.get(&key).cloned() else {
+            return Err("Not a control".into());
+        };
+        let n = e.targets().count();
+        if index >= n {
+            return Err("No such target".into());
+        }
+        if n == 1 {
+            let why = "A control keeps at least one target".to_string();
+            self.note = Some(why.clone());
+            return Err(why);
+        }
+        let from = e.mapping.as_ref().and_then(|m| m.scales.first().copied());
+        let mut i = 0;
+        e.retain_targets(|_| {
+            i += 1;
+            i - 1 != index
+        });
+        let to = e.mapping.as_ref().and_then(|m| m.scales.first().copied());
+        let mut snapshots = self.draft.snapshots.clone();
+        if let (0, Some(from), Some(to)) = (index, from, to) {
+            for s in &mut snapshots {
+                if let Some(v) = s.values.get_mut(&key) {
+                    let t = from.position(*v);
+                    *v = to.at(if t.is_finite() { t } else { 0.0 });
+                }
+            }
+        }
+        self.set_control(state, key, e, snapshots)
+    }
+
+    /// Sets the range target `index` of mapped control `key` covers, as one step. A range the
+    /// core would refuse keeps the draft and leaves why in `range_note`.
+    pub fn set_scale(
+        &mut self,
+        state: &PatchState,
+        key: u64,
+        index: usize,
+        scale: Scale,
+    ) -> Result<(), String> {
+        let current = self
+            .draft
+            .controls
+            .get(&key)
+            .and_then(|e| e.mapping.as_ref()?.scales.get(index).copied());
+        let Some(current) = current else {
+            return Err("No such mapped target".into());
+        };
+        if current == scale {
+            return Ok(());
+        }
+        let why = if !scale.lo.is_finite() || !scale.hi.is_finite() {
+            Some("Both ends must be numbers")
+        } else if scale.lo == scale.hi {
+            Some("The two ends must differ")
+        } else if scale.curve == Curve::Exponential && scale.lo * scale.hi <= 0.0 {
+            Some("An exponential range cannot reach or cross zero")
+        } else {
+            None
+        };
+        if let Some(why) = why {
+            self.range_note = Some((key, index, why.to_string()));
+            return Err(why.to_string());
+        }
+        let mut e = self.draft.controls[&key].clone();
+        e.mapping.as_mut().expect("checked above").scales[index] = scale;
+        let snapshots = self.draft.snapshots.clone();
+        self.set_control(state, key, e, snapshots)
+    }
 }
 
-/// Writes the draft over the current composite as one project undo step: its panel, snapshots
-/// and `next_interface`, nothing else. Refused when the composite changed since the page took
+/// Module parameter `target`'s own range, exponential where its knob is.
+fn identity(state: &PatchState, target: &PortRef) -> Result<Scale, String> {
+    let p = panels::param_info(state, target)?;
+    let curve = if p.taper == Taper::Exponential && p.min * p.max > 0.0 {
+        Curve::Exponential
+    } else {
+        Curve::Linear
+    };
+    Ok(Scale {
+        lo: p.min,
+        hi: p.max,
+        curve,
+    })
+}
+
+/// Writes the draft over the current composite as one project undo step: its panel, snapshots,
+/// `next_interface` and controls, nothing else. Refused when the composite changed since the page took
 /// its draft. When nested composites lost what some elements press, it writes nothing, lists
 /// those elements in `page.dropping` and asks, unless `confirmed`, which writes the draft without
 /// them. Whether it wrote.
@@ -958,10 +1163,7 @@ fn apply(editor: &mut PatchEditor, page: &mut Page, confirmed: bool) -> Result<b
     if let Some((key, why)) = page.crossing().first() {
         return Err(format!("Element {key}: {why}. Move it before applying"));
     }
-    let mut c = current.clone();
-    c.panel = (page.draft.panel != Panel::default()).then(|| Box::new(page.draft.panel.clone()));
-    c.snapshots = page.draft.snapshots.clone();
-    c.next_interface = page.draft.next_interface;
+    let mut c = page.composite();
     let mut candidate = editor.state().clone();
     candidate.composites.insert(page.id, c.clone());
     // The document is pruned after every edit, so only the written composite can change.
@@ -1428,7 +1630,6 @@ fn inspector(
             kit::section(ui, st, "Element");
             let label = page
                 .draft
-                .base
                 .controls
                 .get(&key)
                 .or_else(|| page.draft.base.ports.get(&key))
@@ -1452,7 +1653,7 @@ fn inspector(
                 Tone::Text,
                 format!("{:?} · {label}", p.kind),
             );
-            let mut kinds = kinds_for(editor.state(), &page.draft.base, key).unwrap_or_default();
+            let mut kinds = kinds_for(editor.state(), &page.composite(), key).unwrap_or_default();
             // Icons of imported PNGs, on a parameter with no built-in glyphs.
             if p.kind == Kind::Icons && !kinds.contains(&Kind::Icons) {
                 kinds.push(Kind::Icons);
@@ -1493,11 +1694,17 @@ fn inspector(
                 // A refusal keeps the draft and shows its reason in `page.note`.
                 let _ = page.place(editor.state(), key, r);
             }
+            let mappable = matches!(p.kind, Kind::Knob | Kind::Slider);
+            if let Some(e) = page.draft.controls.get(&key).cloned() {
+                if mappable && matches!(e.target, PortRef::Param { .. }) {
+                    targets(editor, view, ui, st, page, key, &e);
+                }
+            }
             let icons = page.icons(editor.state(), key);
             if !icons.is_empty() {
                 kit::section(ui, st, "Icons");
                 path_field(ui, view, st);
-                let target = &page.draft.base.controls[&key].target;
+                let target = &page.draft.controls[&key].target;
                 let labels = match target {
                     PortRef::Param { id, param } => editor
                         .state()
@@ -1575,6 +1782,135 @@ fn inspector(
             page.clear_art();
         }
     });
+}
+
+/// Control `key`'s targets, each with the range it covers once the control is mapped, and a list
+/// of the composite's parameters to add one from.
+fn targets(
+    editor: &PatchEditor,
+    view: &mut UiState,
+    ui: &mut egui::Ui,
+    st: &Style,
+    page: &mut Page,
+    key: u64,
+    e: &Exposure,
+) {
+    kit::section(ui, st, "Targets");
+    let state = editor.state();
+    let names = crate::names::rack_names(state);
+    let n = e.targets().count();
+    let mut remove = None;
+    let mut scale = None;
+    egui::ScrollArea::vertical()
+        .id_salt("design-targets")
+        .max_height(400.0)
+        .show_owned(ui, |ui| {
+            for (i, t) in e.targets().enumerate() {
+                kit::label(
+                    ui,
+                    st,
+                    Role::Body,
+                    Tone::Text,
+                    crate::names::target_text(&names, t),
+                );
+                let s = e.mapping.as_ref().and_then(|m| m.scales.get(i)).copied();
+                if let Some(s) = s {
+                    ui.horizontal(|ui| {
+                        for end in ["lo", "hi"] {
+                            let v = if end == "lo" { s.lo } else { s.hi };
+                            kit::label(ui, st, Role::Caption, Tone::Text3, end);
+                            let (r, typed) = text_field(
+                                ui,
+                                st,
+                                &format!("{key}-{i}-{end}"),
+                                &format!("{v}"),
+                                72.0,
+                            );
+                            view.record(format!("design:map:{i}:{end}"), r.rect);
+                            if let Some(typed) = typed {
+                                // Not a number reaches `set_scale`, which says so.
+                                let x = typed.trim().parse::<f32>().unwrap_or(f32::NAN);
+                                let mut next = s;
+                                *if end == "lo" {
+                                    &mut next.lo
+                                } else {
+                                    &mut next.hi
+                                } = x;
+                                scale = Some((i, next));
+                            }
+                        }
+                    });
+                }
+                ui.horizontal(|ui| {
+                    if let Some(s) = s {
+                        kit::segmented(ui, st, |ui| {
+                            for (curve, text) in
+                                [(Curve::Linear, "Linear"), (Curve::Exponential, "Exp")]
+                            {
+                                let r = kit::seg(ui, st, text, s.curve == curve);
+                                view.record(format!("design:map:{i}:{curve:?}"), r.rect);
+                                if r.clicked() && s.curve != curve {
+                                    scale = Some((i, Scale { curve, ..s }));
+                                }
+                            }
+                        });
+                    }
+                    if button(ui, view, st, &format!("map:{i}:remove"), "Remove", n > 1) {
+                        remove = Some(i);
+                    }
+                });
+                let note = page.range_note.as_ref();
+                if let Some((_, _, why)) = note.filter(|(k, j, _)| (*k, *j) == (key, i)) {
+                    let r = kit::label(ui, st, Role::Caption, Tone::Bad, why);
+                    view.record(format!("design:map:{i}:why"), r.rect);
+                }
+            }
+        });
+    let mut add = None;
+    let r = kit::dropdown(
+        ui,
+        st,
+        ("design-add-target", key),
+        "Add target…",
+        256.0,
+        |ui| {
+            egui::ScrollArea::vertical()
+                .id_salt("design-add-target")
+                .max_height(320.0)
+                .show(ui, |ui| {
+                    for leaf in kabl_core::composite::leaves(state, page.id) {
+                        let Some(info) =
+                            kabl_modules::registry::info_for(&state.modules[&leaf].kind)
+                        else {
+                            continue;
+                        };
+                        for p in info.params {
+                            let t = PortRef::Param {
+                                id: leaf,
+                                param: p.name.into(),
+                            };
+                            let on = e.targets().any(|x| *x == t);
+                            let text = crate::names::target_text(&names, &t);
+                            if kit::menu_item(ui, st, &text, on).clicked() {
+                                add = Some(t);
+                                ui.close();
+                            }
+                        }
+                    }
+                });
+        },
+    );
+    view.record("design:map:add".into(), r.rect);
+    // Each refusal keeps the draft and shows its reason in `page.note` or `page.range_note`.
+    if let Some(t) = add {
+        let _ = page.add_target(state, key, t);
+    }
+    if let Some(i) = remove {
+        let _ = page.remove_target(state, key, i);
+    }
+    if let Some((i, s)) = scale {
+        let _ = page.set_scale(state, key, i, s);
+    }
 }
 
 /// The face drawn from the draft (with a drag in flight applied), the grid and bands, and the
