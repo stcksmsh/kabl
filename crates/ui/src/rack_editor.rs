@@ -340,14 +340,10 @@ pub(crate) fn boundary(editor: &mut PatchEditor, view: &mut UiState, ui: &mut eg
         for (&key, e) in &c.ports {
             let dir =
                 composites::direction(editor.state(), &e.target).unwrap_or(PortDirection::Input);
-            let r = ui.button(format!(
-                "{} {}",
-                if dir == PortDirection::Output {
-                    "OUT"
-                } else {
-                    "IN"
-                },
-                crate::names::exposure_label(editor.state(), e)
+            let r = ui.button(crate::port_text(
+                dir,
+                &crate::names::exposure_label(editor.state(), e),
+                " ",
             ));
             view.record(format!("boundary:{id}:{key}"), r.rect);
             if r.clicked() {

@@ -6015,11 +6015,7 @@ fn draw_default_face(
                         for (&key, e) in &c.ports {
                             let dir = composites::direction(snapshot, &e.target)
                                 .unwrap_or(PortDirection::Input);
-                            let label = if dir == PortDirection::Output {
-                                format!("OUT {}", names::exposure_label(snapshot, e))
-                            } else {
-                                format!("IN {}", names::exposure_label(snapshot, e))
-                            };
+                            let label = port_text(dir, &names::exposure_label(snapshot, e), " ");
                             let r = ui.button(label);
                             if !ui.clip_rect().intersects(r.rect) {
                                 continue;
@@ -6475,7 +6471,7 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_face_text(dir, &names::exposure_label_in(&rack, e)),
+                &port_text(dir, &names::exposure_label_in(&rack, e), " "),
                 z,
                 &th,
             );
@@ -6679,10 +6675,10 @@ fn draw_authored_face(
     }
 }
 
-/// A port's face text: the direction cue once. A label that already opens or ends with the
-/// direction word ("In", "Input", "out R", "Dry In") stands alone; a blank label leaves the bare
-/// cue.
-fn port_face_text(dir: PortDirection, label: &str) -> String {
+/// A port's text wherever it is listed or painted: the direction cue once, then `sep`, then the
+/// label. A label that already opens or ends with the direction word ("In", "Input", "out R",
+/// "Dry In") stands alone; a blank label leaves the bare cue.
+pub(crate) fn port_text(dir: PortDirection, label: &str, sep: &str) -> String {
     let (cue, words) = if dir == PortDirection::Output {
         ("OUT", ["out", "output"])
     } else {
@@ -6699,7 +6695,7 @@ fn port_face_text(dir: PortDirection, label: &str) -> String {
     {
         label.to_string()
     } else {
-        format!("{cue} {label}")
+        format!("{cue}{sep}{label}")
     }
 }
 
