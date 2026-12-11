@@ -55,3 +55,32 @@ notes = [
 [merge]
 # Coordinator merges once verify, review (current head) and CI are green (Kosta, 2026-11-24).
 coordinator = "auto"
+
+# Cloud sessions (Claude Duet threads, claude.ai/code): needs nonslop 0.2.29 (`[profile.<side>]`).
+# Overrides the tables above key by key when CLAUDE_CODE_REMOTE=true (or NONSLOP_SIDE=cloud).
+# Older nonslop ignores this table. Toolchain matches CI's pin; setup: nonslop tools/cloud/setup.sh.
+[profile.cloud.commands]
+fmt = "cargo +1.100.0 fmt --all"
+lint = "cargo +1.100.0 clippy --workspace --all-targets -- -D warnings"
+test = "cargo +1.100.0 test --workspace"
+
+[profile.cloud.done]
+# A cold `cargo test --workspace` peaked at 23 GB of target dir in a cloud container (2026-12-10).
+min_free_gb = 25
+
+[profile.cloud.env]
+audio_sink = ""
+
+[profile.cloud.merge]
+# Merges wait for the owner's "merge <n>" (nonslop prompt policy; the guard does not enforce it).
+coordinator = "ask"
+
+[profile.cloud.rules]
+notes = [
+  "Stay under 50% context; at 50% follow the checkpoint protocol in CLAUDE.md and report to the coordinator session.",
+  "Cloud session: no audio server and no display. Never launch kabl-ui except under `xvfb-run`. Listening and KeyLab checks are the laptop's: hand the PR over with the needs-device label.",
+  "Never work in a worktree or checkout another session is using.",
+  "One heavy cargo build at a time: worktrees share one target dir, and a cold workspace test build takes about 23 GB of it.",
+  "Every commit is signed off (`git commit -s`), per CONTRIBUTING.md.",
+  "`gh pr ...` fails in cloud sessions (GraphQL): use `gh api` REST, e.g. `gh api -X PATCH repos/stcksmsh/kabl/pulls/<n> -F body=@<file>`.",
+]
