@@ -6263,9 +6263,24 @@ fn draw_authored_face(
             );
         }
     }
-    // A quiet printed header/footer also provide guaranteed contrast over arbitrary art.
+    // A quiet printed header also provides guaranteed contrast over arbitrary art.
     let header = xf.r(Rect::from_min_size(face.min, vec2(face.width(), 60.0)));
     painter.rect_filled(header, 0.0, th.panel);
+    // Public controls and repair, one word at the title row's right end, clear of the jacks'
+    // cables. "Repair" means the artwork is missing; hover says the rest.
+    let (word, hint) = if missing {
+        ("Repair", "No artwork · Public controls / repair")
+    } else {
+        ("Help", "More controls / help")
+    };
+    let word = painter.layout_no_wrap(word.into(), egui::FontId::proportional(11.0 * z), th.ink);
+    let fallback = Rect::from_min_size(
+        pos2(
+            header.right() - (word.size().x + 22.0 * z),
+            header.top() + 6.0 * z,
+        ),
+        vec2(word.size().x + 12.0 * z, 22.0 * z),
+    );
     // The whole title when the card has room for it; cut with an ellipsis otherwise, the full
     // name on hover.
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -6273,7 +6288,8 @@ fn draw_authored_face(
         egui::FontId::proportional(15.0 * z),
         th.ink,
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(header.width() - 24.0 * z);
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width(fallback.left() - header.left() - 20.0 * z);
     let galley = painter.layout_job(job);
     let at = egui::Align2::LEFT_CENTER
         .anchor_size(header.left_top() + vec2(12.0, 17.0) * z, galley.size());
@@ -6320,6 +6336,14 @@ fn draw_authored_face(
     if r.clicked() {
         panels::open(view, id, c);
     }
+    let r = ui
+        .interact(fallback, Id::new(("face-fallback", id)), Sense::click())
+        .on_hover_text(hint);
+    view.record(format!("composite:{id}:fallback"), fallback);
+    painter.galley(fallback.center() - word.size() / 2.0, word, th.ink);
+    if r.clicked() {
+        view.panels.fallback = Some(id);
+    }
     // The rack shows the expand chip in its reserved rect when anything is past the fold.
     let more = panel
         .placements
@@ -6327,31 +6351,6 @@ fn draw_authored_face(
         .filter(|p| panel.folded(p))
         .count();
     let chip = panel.compact_width.filter(|_| more > 0);
-    let fallback = xf.r(Rect::from_min_size(
-        pos2(face.left() + 8.0, face.bottom() - 28.0),
-        vec2(chip.map_or(face.width() - 16.0, |w| w - 78.0), 22.0),
-    ));
-    painter.rect_filled(fallback, 3.0, th.panel);
-    let r = ui.interact(fallback, Id::new(("face-fallback", id)), Sense::click());
-    view.record(format!("composite:{id}:fallback"), fallback);
-    text(
-        &painter,
-        fallback.center(),
-        egui::Align2::CENTER_CENTER,
-        match (missing, chip.is_some()) {
-            (true, false) => "No artwork · Public controls / repair",
-            (false, false) => "More controls / help",
-            // Beside the chip, a compact face has room for one word.
-            (true, true) => "Repair",
-            (false, true) => "Help",
-        },
-        11.0 * z,
-        th.ink,
-        false,
-    );
-    if r.clicked() {
-        view.panels.fallback = Some(id);
-    }
     if let Some(w) = chip {
         let at = face.min + vec2(w - kabl_core::panel::CHIP_X, kabl_core::panel::CHIP_Y);
         let size = kabl_core::panel::CHIP;
@@ -6400,12 +6399,18 @@ fn draw_authored_face(
             }
         }
     }
+    // Cables to unplaced ports still dock where the fallback strip was: bottom centre, left of
+    // the chip.
+    let dock = xf.p(pos2(
+        face.left() + 8.0 + chip.map_or(face.width() - 16.0, |w| w - 78.0) / 2.0,
+        face.bottom() - 17.0,
+    ));
     for (&key, e) in &c.ports {
         if !panel.placements.contains_key(&key) {
             let dir =
                 composites::direction(editor.state(), &e.target).unwrap_or(PortDirection::Input);
             for t in e.targets() {
-                register_face_port(drawn, t, dir, fallback.center(), editor.state());
+                register_face_port(drawn, t, dir, dock, editor.state());
             }
         }
     }
