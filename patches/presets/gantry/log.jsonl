@@ -1564,3 +1564,5 @@
 {"seq":1563,"t_ms":0,"op":{"SetParam":{"target":{"Module":{"id":94,"param":"release_ms"}},"value":50.0}},"inverse":{"UnsetParam":{"target":{"Module":{"id":94,"param":"release_ms"}}}},"source":"User"}
 {"seq":1564,"t_ms":0,"op":{"Connect":{"id":160,"from":{"Module":{"id":93,"port":"out"}},"to":{"Module":{"id":94,"port":"in"}}}},"inverse":{"Disconnect":{"id":160}},"source":"User"}
 {"seq":1565,"t_ms":0,"op":{"Connect":{"id":161,"from":{"Module":{"id":94,"port":"out"}},"to":{"Module":{"id":43,"port":"in2"}}}},"inverse":{"Disconnect":{"id":161}},"source":"User"}
+{"seq":1566,"t_ms":0,"op":{"Connect":{"id":162,"from":{"Module":{"id":31,"port":"wheel"}},"to":{"Param":{"id":1,"param":"m3"}}}},"inverse":{"Disconnect":{"id":162}},"source":"User"}
+{"seq":1567,"t_ms":0,"op":{"SetParam":{"target":{"Cable":{"id":162,"param":"amount"}},"value":1.0}},"inverse":{"UnsetParam":{"target":{"Cable":{"id":162,"param":"amount"}}}},"source":"User"}

@@ -2096,14 +2096,13 @@ fn gantry() -> (Rack, Vec<CueDef>) {
             // `human`: the velocities play through the VCA in front of the voice's output gain,
             // so the dry path and any send both follow them.
             if let Some((vel, make_up)) = velocity {
-                let cable = *r
-                    .e
-                    .state()
-                    .cables
-                    .iter()
-                    .find(|(_, c)| c.to == jack(out, "in"))
-                    .expect("the voice feeds its output gain")
-                    .0;
+                let cable =
+                    *r.e.state()
+                        .cables
+                        .iter()
+                        .find(|(_, c)| c.to == jack(out, "in"))
+                        .expect("the voice feeds its output gain")
+                        .0;
                 let from = r.e.state().cables[&cable].from.clone();
                 r.e.disconnect(cable);
                 r.e.connect(from, jack(vel, "in"));
