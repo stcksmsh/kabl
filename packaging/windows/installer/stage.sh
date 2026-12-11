@@ -62,7 +62,9 @@ Run:        kabl-ui.exe                  (opens the sound browser)
             kabl-ui.exe --size 1280x800  (smaller window)
 Factory sounds: share\\kabl\\patches (read-only; Save As makes your own copy).
 Factory composites: share\\kabl\\factory-composites (read-only; inserting one embeds a copy in the patch).
-Your sounds:    %APPDATA%\\kabl\\sounds (favorites and recents: %APPDATA%\\kabl\\library.json).
+Your sounds:    Documents\\kabl\\sounds (favorites and recents: Documents\\kabl\\library.json;
+                settings: Documents\\kabl\\settings.toml). Copied once from %APPDATA%\\kabl,
+                which is kept.
 Logs:           %LOCALAPPDATA%\\kabl\\logs\\kabl.log (INFO and above; up to 4 MiB rotated).
                 KABL_LOG=debug (or --log-level debug) adds detail; KABL_LOG_DIR=<dir> puts
                 them elsewhere. The status bar's Log button copies the path.

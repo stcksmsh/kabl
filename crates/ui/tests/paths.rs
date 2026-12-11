@@ -6,7 +6,8 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use kabl_ui::library::paths::{
-    config_dir_in, factory_candidates_in, log_dir_in, or_temp, user_dir_in, Os, PathsError,
+    appdata_migration_in, config_dir_in, factory_candidates_in, log_dir_in, migrate, or_temp,
+    rebase, user_dir_in, Os, PathsError, MIGRATED,
 };
 
 fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
@@ -113,8 +114,20 @@ fn unix_directories_match_the_old_resolution() {
     ];
     for c in &table {
         let e = env(&c.env);
-        assert_eq!(user_dir_in(Os::Unix, &e), Ok(p(c.user)), "{:?}", c.env);
-        assert_eq!(config_dir_in(Os::Unix, &e), Ok(p(c.config)), "{:?}", c.env);
+        let docs = Some(Path::new("/docs"));
+        assert_eq!(
+            user_dir_in(Os::Unix, &e, docs),
+            Ok(p(c.user)),
+            "{:?}",
+            c.env
+        );
+        assert_eq!(
+            config_dir_in(Os::Unix, &e, docs),
+            Ok(p(c.config)),
+            "{:?}",
+            c.env
+        );
+        assert_eq!(appdata_migration_in(Os::Unix, &e, docs), None);
         assert_eq!(log_dir_in(Os::Unix, &e), Ok(p(c.log)), "{:?}", c.env);
     }
 }
@@ -150,7 +163,7 @@ fn unix_factory_candidates_match_the_old_search_order() {
 }
 
 #[test]
-fn windows_directories_use_appdata_and_localappdata() {
+fn windows_directories_use_documents_and_localappdata() {
     let e = env(&[
         ("APPDATA", r"C:\Users\Ana\AppData\Roaming"),
         ("LOCALAPPDATA", r"C:\Users\Ana\AppData\Local"),
@@ -159,14 +172,23 @@ fn windows_directories_use_appdata_and_localappdata() {
         ("XDG_DATA_HOME", "/d"),
         ("HOME", "/h"),
     ]);
-    let roaming = Path::new(r"C:\Users\Ana\AppData\Roaming").join("kabl");
-    assert_eq!(user_dir_in(Os::Windows, &e), Ok(roaming.clone()));
-    assert_eq!(config_dir_in(Os::Windows, &e), Ok(roaming));
+    // OneDrive's Known Folder Move: the API's answer, not USERPROFILE, wins.
+    let docs = Path::new(r"C:\Users\Ana\OneDrive\Documents");
+    let kabl = docs.join("kabl");
+    assert_eq!(user_dir_in(Os::Windows, &e, Some(docs)), Ok(kabl.clone()));
+    assert_eq!(config_dir_in(Os::Windows, &e, Some(docs)), Ok(kabl.clone()));
     assert_eq!(
         log_dir_in(Os::Windows, &e),
         Ok(Path::new(r"C:\Users\Ana\AppData\Local")
             .join("kabl")
             .join("logs"))
+    );
+    assert_eq!(
+        appdata_migration_in(Os::Windows, &e, Some(docs)),
+        Some((
+            Path::new(r"C:\Users\Ana\AppData\Roaming").join("kabl"),
+            kabl
+        ))
     );
     assert_eq!(
         factory_candidates_in(Os::Windows, &e, Some(Path::new(r"C:\Kabl")), "patches"),
@@ -180,39 +202,41 @@ fn windows_directories_use_appdata_and_localappdata() {
 #[test]
 fn windows_falls_back_to_userprofile_then_errors() {
     let e = env(&[("USERPROFILE", r"C:\Users\Ana"), ("APPDATA", "")]);
-    let base = Path::new(r"C:\Users\Ana").join("AppData");
-    assert_eq!(
-        user_dir_in(Os::Windows, &e),
-        Ok(base.join("Roaming").join("kabl"))
-    );
+    let home = Path::new(r"C:\Users\Ana");
+    let base = home.join("AppData");
+    let docs = home.join("Documents").join("kabl");
+    assert_eq!(user_dir_in(Os::Windows, &e, None), Ok(docs.clone()));
+    assert_eq!(config_dir_in(Os::Windows, &e, None), Ok(docs.clone()));
     assert_eq!(
         log_dir_in(Os::Windows, &e),
         Ok(base.join("Local").join("kabl").join("logs"))
     );
+    assert_eq!(
+        appdata_migration_in(Os::Windows, &e, None),
+        Some((base.join("Roaming").join("kabl"), docs.clone()))
+    );
     let none = env(&[]);
     assert_eq!(
-        user_dir_in(Os::Windows, &none),
-        Err(PathsError("%APPDATA%"))
+        user_dir_in(Os::Windows, &none, None),
+        Err(PathsError("Documents"))
     );
     assert_eq!(
-        config_dir_in(Os::Windows, &none),
-        Err(PathsError("%APPDATA%"))
+        config_dir_in(Os::Windows, &none, None),
+        Err(PathsError("Documents"))
     );
     assert_eq!(
         log_dir_in(Os::Windows, &none),
         Err(PathsError("%LOCALAPPDATA%"))
     );
-    assert!(PathsError("%APPDATA%").to_string().contains("%APPDATA%"));
+    assert_eq!(appdata_migration_in(Os::Windows, &none, None), None);
+    assert!(PathsError("Documents").to_string().contains("Documents"));
     // The plain functions use <tmp>/kabl, never the current directory.
     let tmp = Path::new("/t");
     assert_eq!(
-        or_temp(user_dir_in(Os::Windows, &none), tmp),
+        or_temp(user_dir_in(Os::Windows, &none, None), tmp),
         tmp.join("kabl")
     );
-    assert_eq!(
-        or_temp(user_dir_in(Os::Windows, &e), tmp),
-        base.join("Roaming").join("kabl")
-    );
+    assert_eq!(or_temp(user_dir_in(Os::Windows, &e, None), tmp), docs);
 }
 
 #[test]
@@ -222,9 +246,16 @@ fn overrides_win_on_windows_too() {
         ("KABL_CONFIG_DIR", r"D:\c"),
         ("KABL_LOG_DIR", r"D:\l"),
     ]);
-    assert_eq!(user_dir_in(Os::Windows, &e), Ok(p(r"D:\u")));
-    assert_eq!(config_dir_in(Os::Windows, &e), Ok(p(r"D:\c")));
+    let docs = Some(Path::new(r"C:\Docs"));
+    assert_eq!(user_dir_in(Os::Windows, &e, docs), Ok(p(r"D:\u")));
+    assert_eq!(config_dir_in(Os::Windows, &e, docs), Ok(p(r"D:\c")));
     assert_eq!(log_dir_in(Os::Windows, &e), Ok(p(r"D:\l")));
+    assert_eq!(appdata_migration_in(Os::Windows, &e, docs), None);
+    // Either override alone stops the copy.
+    for key in ["KABL_USER_DIR", "KABL_CONFIG_DIR"] {
+        let e = env(&[(key, r"D:\u"), ("APPDATA", r"C:\r")]);
+        assert_eq!(appdata_migration_in(Os::Windows, &e, docs), None, "{key}");
+    }
     // No APPDATA needed once an override is set.
     let e = env(&[("KABL_USER_DIR", r"D:\u")]);
     assert_eq!(
@@ -269,4 +300,153 @@ fn home_comes_from_userprofile_on_windows_and_home_on_unix() {
     let only_home = env(&[("HOME", "/home/x"), ("USERPROFILE", "")]);
     assert_eq!(home_dir_in(Os::Windows, &only_home), None);
     assert_eq!(home_dir_in(Os::Unix, &env(&[])), None);
+}
+
+/// Every file under `root` by relative path, with its bytes.
+fn tree(root: &Path) -> Vec<(PathBuf, Vec<u8>)> {
+    fn walk(root: &Path, dir: &Path, out: &mut Vec<(PathBuf, Vec<u8>)>) {
+        for e in std::fs::read_dir(dir).unwrap().map(Result::unwrap) {
+            let path = e.path();
+            if path.is_dir() {
+                walk(root, &path, out);
+            } else {
+                let rel = path.strip_prefix(root).unwrap().to_path_buf();
+                out.push((rel, std::fs::read(&path).unwrap()));
+            }
+        }
+    }
+    let mut out = Vec::new();
+    walk(root, root, &mut out);
+    out.sort();
+    out
+}
+
+fn write(path: &Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[test]
+fn migration_copies_once_and_never_overwrites() {
+    let d = tempfile::tempdir().unwrap();
+    let (old, new) = (
+        d.path().join("Roaming/kabl"),
+        d.path().join("Documents/kabl"),
+    );
+    write(&old.join("sounds/a.kabl"), "a");
+    write(&old.join("sounds/deep/b.kabl"), "b");
+    write(&old.join("themes/t.toml"), "old theme");
+    write(&old.join("modules/m/1.kablmod"), "m");
+    write(&new.join("themes/t.toml"), "new theme");
+    let before = tree(&old);
+
+    migrate(&old, &new).unwrap();
+    assert_eq!(tree(&old), before, "the old folder is never changed");
+    let copied = tree(&new);
+    let names: Vec<_> = copied.iter().map(|(p, _)| p.clone()).collect();
+    assert_eq!(
+        names,
+        [
+            p(MIGRATED),
+            p("modules/m/1.kablmod"),
+            p("sounds/a.kabl"),
+            p("sounds/deep/b.kabl"),
+            p("themes/t.toml"),
+        ]
+    );
+    assert_eq!(
+        std::fs::read_to_string(new.join("themes/t.toml")).unwrap(),
+        "new theme"
+    );
+    assert_eq!(
+        std::fs::read_to_string(new.join(MIGRATED)).unwrap(),
+        old.to_string_lossy()
+    );
+
+    // The marker makes it a no-op: a sound deleted later stays deleted.
+    std::fs::remove_file(new.join("sounds/a.kabl")).unwrap();
+    write(&old.join("sounds/c.kabl"), "c");
+    migrate(&old, &new).unwrap();
+    assert!(!new.join("sounds/a.kabl").exists());
+    assert!(!new.join("sounds/c.kabl").exists());
+}
+
+#[test]
+fn migration_without_an_old_folder_does_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    let new = d.path().join("Documents/kabl");
+    migrate(&d.path().join("missing"), &new).unwrap();
+    assert!(!new.exists());
+}
+
+#[test]
+fn a_failed_migration_writes_no_marker_and_copies_the_rest() {
+    let d = tempfile::tempdir().unwrap();
+    let (old, new) = (d.path().join("old"), d.path().join("new"));
+    write(&old.join("sounds/x.kabl"), "x");
+    write(&old.join("themes/t.toml"), "t");
+    // A file where the folder `sounds` should go: that part cannot be copied.
+    write(&new.join("sounds"), "in the way");
+    assert!(migrate(&old, &new).is_err());
+    assert!(!new.join(MIGRATED).exists());
+    assert_eq!(
+        std::fs::read_to_string(new.join("themes/t.toml")).unwrap(),
+        "t"
+    );
+    // Fixed, the next start finishes it.
+    std::fs::remove_file(new.join("sounds")).unwrap();
+    migrate(&old, &new).unwrap();
+    assert!(new.join("sounds/x.kabl").exists());
+    assert!(new.join(MIGRATED).exists());
+}
+
+#[test]
+fn migration_moves_stored_paths_to_the_new_folder() {
+    let d = tempfile::tempdir().unwrap();
+    let (old, new) = (d.path().join("old/kabl"), d.path().join("new/kabl"));
+    let (o, n) = (old.display(), new.display());
+    write(
+        &old.join("library.json"),
+        &format!(r#"{{"patch_recents":["{o}/sounds/a.kabl","{o}-x/b.kabl","/elsewhere/c.kabl"]}}"#),
+    );
+    write(
+        &old.join("settings.toml"),
+        &format!("[folders]\npatches = \"{o}\"\n"),
+    );
+    write(&old.join("sounds/library.json"), &format!("\"{o}/x\""));
+    migrate(&old, &new).unwrap();
+    assert_eq!(
+        std::fs::read_to_string(new.join("library.json")).unwrap(),
+        format!(r#"{{"patch_recents":["{n}/sounds/a.kabl","{o}-x/b.kabl","/elsewhere/c.kabl"]}}"#)
+    );
+    assert_eq!(
+        std::fs::read_to_string(new.join("settings.toml")).unwrap(),
+        format!("[folders]\npatches = \"{n}\"\n")
+    );
+    // Only the two preference files at the top.
+    assert_eq!(
+        std::fs::read_to_string(new.join("sounds/library.json")).unwrap(),
+        format!("\"{o}/x\"")
+    );
+}
+
+/// JSON and TOML basic strings double the backslashes; TOML literal strings keep them.
+#[test]
+fn rebase_handles_windows_spellings() {
+    let old = Path::new(r"C:\Users\Ana\AppData\Roaming\kabl");
+    let new = Path::new(r"C:\Users\Ana\OneDrive\Documents\kabl");
+    let json = r#"["C:\\Users\\Ana\\AppData\\Roaming\\kabl\\sounds\\a.kabl","C:\\Users\\Ana\\AppData\\Roaming\\kabl2\\b.kabl"]"#;
+    let toml_text = r#"patches = 'C:\Users\Ana\AppData\Roaming\kabl\sounds'
+art = "C:\\Users\\Ana\\AppData\\Roaming\\kabl"
+"#;
+    assert_eq!(
+        rebase(json, old, new),
+        r#"["C:\\Users\\Ana\\OneDrive\\Documents\\kabl\\sounds\\a.kabl","C:\\Users\\Ana\\AppData\\Roaming\\kabl2\\b.kabl"]"#
+    );
+    assert_eq!(
+        rebase(toml_text, old, new),
+        r#"patches = 'C:\Users\Ana\OneDrive\Documents\kabl\sounds'
+art = "C:\\Users\\Ana\\OneDrive\\Documents\\kabl"
+"#
+    );
 }

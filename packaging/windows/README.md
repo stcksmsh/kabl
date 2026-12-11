@@ -34,7 +34,8 @@ What the installer does (per machine, needs admin):
 It shows `LICENSE` (GPL-3.0-or-later) before installing. It changes no `PATH` and writes no
 registry keys beyond Inno Setup's uninstall entry. An upgrade replaces the factory content
 and the VST3 bundle whole. The uninstaller removes exactly what was installed; user data in
-`%APPDATA%\kabl` (sounds, library, config) and `%LOCALAPPDATA%\kabl` (logs) is never touched.
+`Documents\kabl` (sounds, library, config), the copy builds before it kept in `%APPDATA%\kabl`
+and `%LOCALAPPDATA%\kabl` (logs) is never touched (docs/windows/PATHS.md).
 The `AppId` in `kabl.iss` must never change: Windows matches upgrades by it.
 
 ## CI checks
@@ -47,7 +48,7 @@ The `AppId` in `kabl.iss` must never change: Windows matches upgrades by it.
   beside the exe for the run, then removed), and within 120 s its log shows `start kabl-ui`
   and `factory sounds:` at the installed `share\kabl\patches`; then it is stopped. A crash,
   a timeout or "not found" fails the step.
-- `upgrade`: marker files in `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl`, install again,
+- `upgrade`: marker files in `Documents\kabl`, `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl`, install again,
   uninstall; the installed files are gone and the markers remain.
 
 Not covered by CI (a VM pass): a user name with spaces or non-ASCII letters, hosts finding
