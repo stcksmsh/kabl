@@ -1,0 +1,395 @@
+{
+  "schema": 4,
+  "root": 1,
+  "patch": {
+    "composites": {
+      "1": {
+        "name": "Dual Osc",
+        "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+        "definition": {
+          "id": "kabl.dual-osc",
+          "version": 2
+        },
+        "parent": null,
+        "members": [
+          1,
+          2,
+          3
+        ],
+        "pos": {
+          "x": 24.0,
+          "y": 20.0
+        },
+        "ports": {
+          "1": {
+            "label": "Pitch",
+            "target": {
+              "Module": {
+                "id": 1,
+                "port": "pitch"
+              }
+            },
+            "also": [
+              {
+                "Module": {
+                  "id": 2,
+                  "port": "pitch"
+                }
+              }
+            ]
+          },
+          "2": {
+            "label": "Fine mod 1",
+            "target": {
+              "Param": {
+                "id": 1,
+                "param": "fine"
+              }
+            }
+          },
+          "3": {
+            "label": "Fine mod 2",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "fine"
+              }
+            }
+          },
+          "4": {
+            "label": "Extra In",
+            "target": {
+              "Module": {
+                "id": 3,
+                "port": "in3"
+              }
+            }
+          },
+          "5": {
+            "label": "Out",
+            "target": {
+              "Module": {
+                "id": 3,
+                "port": "out"
+              }
+            }
+          }
+        },
+        "controls": {
+          "6": {
+            "label": "Wave 1",
+            "target": {
+              "Param": {
+                "id": 1,
+                "param": "waveform"
+              }
+            }
+          },
+          "7": {
+            "label": "Wave 2",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "waveform"
+              }
+            }
+          },
+          "8": {
+            "label": "Unison",
+            "target": {
+              "Param": {
+                "id": 1,
+                "param": "unison"
+              }
+            },
+            "also": [
+              {
+                "Param": {
+                  "id": 2,
+                  "param": "unison"
+                }
+              }
+            ],
+            "mapping": {
+              "display": {
+                "lo": 1.0,
+                "hi": 8.0,
+                "curve": "linear"
+              },
+              "scales": [
+                {
+                  "lo": 1.0,
+                  "hi": 8.0,
+                  "curve": "linear"
+                },
+                {
+                  "lo": 1.0,
+                  "hi": 8.0,
+                  "curve": "linear"
+                }
+              ],
+              "default": 0.0
+            }
+          },
+          "9": {
+            "label": "Detune",
+            "target": {
+              "Param": {
+                "id": 1,
+                "param": "detune"
+              }
+            },
+            "also": [
+              {
+                "Param": {
+                  "id": 2,
+                  "param": "detune"
+                }
+              }
+            ],
+            "mapping": {
+              "display": {
+                "lo": 0.0,
+                "hi": 40.0,
+                "curve": "linear"
+              },
+              "unit": "ct",
+              "scales": [
+                {
+                  "lo": 0.0,
+                  "hi": 40.0,
+                  "curve": "linear"
+                },
+                {
+                  "lo": 0.0,
+                  "hi": 40.0,
+                  "curve": "linear"
+                }
+              ],
+              "default": 0.3
+            }
+          },
+          "10": {
+            "label": "Osc 2 tune",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "base_hz"
+              }
+            },
+            "mapping": {
+              "display": {
+                "lo": -36.0,
+                "hi": 12.0,
+                "curve": "linear"
+              },
+              "unit": "st",
+              "scales": [
+                {
+                  "lo": 32.70375,
+                  "hi": 523.26,
+                  "curve": "exponential"
+                }
+              ],
+              "default": 0.75
+            }
+          },
+          "11": {
+            "label": "Osc 2 fine",
+            "target": {
+              "Param": {
+                "id": 2,
+                "param": "fine"
+              }
+            }
+          },
+          "12": {
+            "label": "Level 1",
+            "target": {
+              "Param": {
+                "id": 3,
+                "param": "level1"
+              }
+            }
+          },
+          "13": {
+            "label": "Level 2",
+            "target": {
+              "Param": {
+                "id": 3,
+                "param": "level2"
+              }
+            }
+          }
+        },
+        "next_interface": 14,
+        "panel": {
+          "width": 480.0,
+          "placements": {
+            "1": {
+              "kind": "jack",
+              "x": 8.0,
+              "y": 248.0,
+              "width": 88.0,
+              "height": 58.0
+            },
+            "2": {
+              "kind": "jack",
+              "x": 100.0,
+              "y": 248.0,
+              "width": 88.0,
+              "height": 58.0
+            },
+            "3": {
+              "kind": "jack",
+              "x": 192.0,
+              "y": 248.0,
+              "width": 88.0,
+              "height": 58.0
+            },
+            "4": {
+              "kind": "jack",
+              "x": 284.0,
+              "y": 248.0,
+              "width": 88.0,
+              "height": 58.0
+            },
+            "5": {
+              "kind": "jack",
+              "x": 384.0,
+              "y": 248.0,
+              "width": 88.0,
+              "height": 58.0
+            },
+            "6": {
+              "kind": "icons",
+              "x": 8.0,
+              "y": 64.0,
+              "width": 72.0,
+              "height": 55.0
+            },
+            "7": {
+              "kind": "icons",
+              "x": 8.0,
+              "y": 121.0,
+              "width": 72.0,
+              "height": 55.0
+            },
+            "9": {
+              "kind": "knob",
+              "x": 86.0,
+              "y": 64.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "10": {
+              "kind": "knob",
+              "x": 160.0,
+              "y": 64.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "11": {
+              "kind": "knob",
+              "x": 234.0,
+              "y": 64.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "12": {
+              "kind": "knob",
+              "x": 308.0,
+              "y": 64.0,
+              "width": 70.0,
+              "height": 110.0
+            },
+            "13": {
+              "kind": "knob",
+              "x": 382.0,
+              "y": 64.0,
+              "width": 70.0,
+              "height": 110.0
+            }
+          },
+          "light": null,
+          "dark": null
+        }
+      }
+    },
+    "modules": {
+      "1": {
+        "kind": "osc.va",
+        "pos": {
+          "x": 24.0,
+          "y": 20.0
+        },
+        "params": {
+          "base_hz": 261.63,
+          "detune": 12.0,
+          "unison": 1.0,
+          "waveform": 2.0
+        }
+      },
+      "2": {
+        "kind": "osc.va",
+        "pos": {
+          "x": 24.0,
+          "y": 420.0
+        },
+        "params": {
+          "base_hz": 261.63,
+          "detune": 12.0,
+          "fine": 7.0,
+          "unison": 1.0,
+          "waveform": 2.0
+        }
+      },
+      "3": {
+        "kind": "mixer",
+        "pos": {
+          "x": 214.0,
+          "y": 20.0
+        },
+        "params": {
+          "level1": 0.6,
+          "level2": 0.4,
+          "level3": 1.0
+        }
+      }
+    },
+    "cables": {
+      "1": {
+        "from": {
+          "Module": {
+            "id": 1,
+            "port": "out"
+          }
+        },
+        "to": {
+          "Module": {
+            "id": 3,
+            "port": "in1"
+          }
+        },
+        "params": {},
+        "steps": []
+      },
+      "2": {
+        "from": {
+          "Module": {
+            "id": 2,
+            "port": "out"
+          }
+        },
+        "to": {
+          "Module": {
+            "id": 3,
+            "port": "in2"
+          }
+        },
+        "params": {},
+        "steps": []
+      }
+    }
+  }
+}
