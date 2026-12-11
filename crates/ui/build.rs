@@ -2,7 +2,7 @@
 //! (a source tarball) the commit is "unavailable".
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 fn main() {
     // Windows icon for kabl-ui.exe (Explorer, taskbar, Start menu); a no-op on other targets.
@@ -42,13 +42,15 @@ fn main() {
     let mut hash = std::hash::DefaultHasher::new();
     hash_tree(&tmp, &tmp, &mut hash);
     let factory = out_dir.join(format!("factory-{:016x}", hash.finish()));
-    if let Err(e) = std::fs::rename(&tmp, &factory) {
+    if let Err(e) = rename(&tmp, &factory) {
         // An earlier or a concurrent build published the same content.
         assert!(factory.is_dir(), "publish the factory sounds: {e}");
         std::fs::remove_dir_all(&tmp).unwrap();
-        // Fresh again for `prune`; not every platform opens a folder as a file.
-        let _ = std::fs::File::open(&factory).and_then(|f| f.set_modified(SystemTime::now()));
     }
+    // Marks the tree used now, for `prune`. A file beside it, as Windows opens no folder as one.
+    std::fs::File::create(stamp(&factory))
+        .and_then(|f| f.set_modified(SystemTime::now()))
+        .unwrap();
     prune(&out_dir, &factory);
     println!("cargo:rustc-env=KABL_FACTORY_BUILD={}", factory.display());
     println!("cargo:rerun-if-changed=../../patches");
@@ -74,7 +76,7 @@ fn main() {
     // Written beside and renamed over, so a build reading it never sees half a file.
     let tmp = out_dir.join(format!("lessons.rs.tmp-{}", unique()));
     std::fs::write(&tmp, format!("&[\n{list}]")).unwrap();
-    std::fs::rename(&tmp, out_dir.join("lessons.rs")).unwrap();
+    rename(&tmp, &out_dir.join("lessons.rs")).unwrap();
     println!("cargo:rerun-if-changed=../../lessons");
 }
 
@@ -82,6 +84,26 @@ fn main() {
 fn unique() -> String {
     let t = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH);
     format!("{}-{}", std::process::id(), t.unwrap().as_nanos())
+}
+
+/// Renames `from` to `to`, trying again a few times while Windows refuses it for a moment (a
+/// virus scanner or the indexer still holding a file just written). A folder already at `to`
+/// is a refusal that lasts, so it is returned at once.
+fn rename(from: &Path, to: &Path) -> std::io::Result<()> {
+    for _ in 0..5 {
+        match std::fs::rename(from, to) {
+            Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied && !to.is_dir() => {
+                std::thread::sleep(Duration::from_millis(100));
+            }
+            result => return result,
+        }
+    }
+    std::fs::rename(from, to)
+}
+
+/// The file whose modified time says when a build last used the factory tree at `tree`.
+fn stamp(tree: &Path) -> PathBuf {
+    tree.with_extension("used")
 }
 
 /// Hashes the files under `dir`, their paths from `base` and their bytes, in name order.
@@ -101,23 +123,31 @@ fn hash_tree(dir: &Path, base: &Path, h: &mut impl Hasher) {
 }
 
 /// Removes all but the few most recently used factory trees (a test built against an older one
-/// may still be reading it), and temporary folders a failed build left over an hour ago.
+/// may still be reading it) with their stamps, and temporary files a killed build left over an
+/// hour ago.
 fn prune(out_dir: &Path, current: &Path) {
     const KEEP: usize = 4;
     let now = SystemTime::now();
+    let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified());
     let mut trees = Vec::new();
     for e in std::fs::read_dir(out_dir).unwrap().flatten() {
         let (path, name) = (e.path(), e.file_name().to_string_lossy().into_owned());
-        let used = e.metadata().and_then(|m| m.modified()).unwrap_or(now);
-        let age = now.duration_since(used).unwrap_or_default();
+        let age = now
+            .duration_since(modified(&path).unwrap_or(now))
+            .unwrap_or_default();
         if name.starts_with("factory.tmp-") && age.as_secs() > 3600 {
             let _ = std::fs::remove_dir_all(&path);
-        } else if name.starts_with("factory-") && path != current {
-            trees.push((used, path));
+        } else if name.starts_with("lessons.rs.tmp-") && age.as_secs() > 3600 {
+            let _ = std::fs::remove_file(&path);
+        } else if name.starts_with("factory-") && !name.ends_with(".used") && path != current {
+            // A tree a concurrent build has just published may not have its stamp yet.
+            let used = modified(&stamp(&path)).or_else(|_| modified(&path));
+            trees.push((used.unwrap_or(now), path));
         }
     }
     trees.sort();
     for (_, path) in trees.iter().rev().skip(KEEP - 1) {
         let _ = std::fs::remove_dir_all(path);
+        let _ = std::fs::remove_file(stamp(path));
     }
 }
