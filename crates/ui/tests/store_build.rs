@@ -144,9 +144,13 @@ impl H {
 fn store_build_follows_the_feature_and_starts_off() {
     // False in the default build, which CI tests; true only with `--features store`.
     #[cfg(not(feature = "store"))]
-    assert!(!store::STORE_BUILD);
+    const {
+        assert!(!store::STORE_BUILD)
+    };
     #[cfg(feature = "store")]
-    assert!(store::STORE_BUILD);
+    const {
+        assert!(store::STORE_BUILD)
+    };
     assert!(!UiState::default().store);
     assert_eq!(PLUGINS_URL, "https://kostavukicevic.com/kabl/win-plugins/");
 }
