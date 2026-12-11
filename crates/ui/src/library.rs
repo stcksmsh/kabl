@@ -156,6 +156,8 @@ pub struct Prefs {
     pub code_trust: std::collections::BTreeMap<String, bool>,
     /// The first-run tour was finished or skipped: it is not shown again.
     pub first_run_done: bool,
+    /// A Microsoft Store build's plugins note was dismissed: it is not shown again (`store`).
+    pub store_note_seen: bool,
     /// Lesson progress by lesson id. Missing in files written before lessons: no progress.
     pub lessons: std::collections::BTreeMap<String, crate::lessons::Progress>,
 }

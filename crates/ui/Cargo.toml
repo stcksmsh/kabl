@@ -47,6 +47,9 @@ strict = []
 # ASIO outputs in the standalone (Windows only; elsewhere it does nothing). Building it needs
 # the Steinberg ASIO SDK (CPAL_ASIO_DIR) and LLVM; a binary built with it is GPL-3.0-only.
 asio = ["cpal/asio"]
+# Microsoft Store build of the standalone app: a one-time note and an "Install plugins..." menu
+# item point to the kabl website for the VST3/CLAP plugins (src/store.rs).
+store = []
 
 [dev-dependencies]
 tempfile = "3.27.0"
