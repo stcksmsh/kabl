@@ -98,6 +98,8 @@ fn cell_h(r: f32) -> f32 {
 /// it, absent = the module's default. Presentation metadata in the patch; the compiler only reads
 /// declared param names, so it never sees these.
 pub const FACE_PREFIX: &str = "face.";
+/// Stored-param prefix for a control's rank in the user's face order: `face.order.<param>`.
+pub const FACE_ORDER_PREFIX: &str = "face.order.";
 
 /// Stored params that are presentation or control metadata, never audio: faces, performance
 /// pins (`pin.*`), MIDI CC mappings (`cc.*`) and a sequencer's launch settings (`launch.*`).
@@ -981,7 +983,7 @@ pub fn control_order(m: &ModuleState, info: &ModuleInfo) -> Vec<usize> {
         let rank = |i: usize| {
             m.params
                 .get(&format!(
-                    "face.order.{}",
+                    "{FACE_ORDER_PREFIX}{}",
                     face_name(info, info.params[i].name)
                 ))
                 .copied()

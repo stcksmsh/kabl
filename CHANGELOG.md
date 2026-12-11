@@ -56,6 +56,9 @@ standalone `kabl-ui` app.
 
 ### Packaging
 - Linux tarball with installer script (`install.sh`), desktop entry and icons, third-party notices.
+- Microsoft Store build of the standalone app (feature `store`): a one-time note on first launch and
+  an "Install plugins..." item in the settings menu link to the kabl website for the VST3 and CLAP
+  plugins.
 
 ### Notes
 - The saved-sound format is schema 8 only; older schemas are no longer migrated.

@@ -85,7 +85,7 @@ Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch
 - [ ] Leave a lesson by opening another sound: the panel says "Another sound was opened" and offers "Open the lesson patch again".
 
 ## 10. Composites and faces
-- [ ] Sounds, Composites filter: lists the factory composites (Space, Drum Kit, Sequenced Part, Sequenced Part Sub, Glue Bus, Analog Voice, Tone Stage, Amp Env, Dual Osc, Stereo Sum). Select one: the detail shows "Insert v1", Rename and Delete.
+- [ ] Sounds, Composites filter: lists the factory composites (Space, Drum Kit, Sequenced Part, Sequenced Part Sub, Glue Bus, Analog Voice, Tone Stage, Amp Env, Dual Osc, Stereo Sum). Select one: the detail shows "Insert" with its newest version (v2 for Dual Osc and Stereo Sum, v1 for the others), Rename and Delete.
 - [ ] Press "Insert v1" on Tone Stage: the rack opens with an instance on it and a message "Inserted ... as instance #N". Its face shows its controls (for example Drive, Tone, Trim); turn one while a source plays: the sound changes.
 - [ ] Open Lichen, Laundromat, Balcony, Corner Store and Willow (factory presets migrated to composites). Each rack is made of a few composite blocks, and each plays as before.
 - [ ] Analog Voice: the face knob for the filter envelope depth is "Env Depth" (renamed from "Env Amt"); an upward drag raises the envelope's effect on the filter, audibly.

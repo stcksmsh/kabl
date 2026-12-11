@@ -464,3 +464,25 @@ fn too_many_inputs_are_refused_at_registration() {
 fn four_inputs_and_eight_outputs_are_accepted() {
     assert!(register(with_ports("t.max_ports", 4, 8)).is_ok());
 }
+
+fn with_param(kind: &str, len: usize) -> kabl_modules::code::CodeMeta {
+    let mut m = fake_meta(kind);
+    m.params[0].name = "p".repeat(len);
+    m
+}
+
+#[test]
+fn a_param_name_over_the_save_cap_is_refused_at_registration() {
+    use kabl_modules::code::MAX_PARAM_NAME;
+    let err = register(with_param("t.long", MAX_PARAM_NAME + 1))
+        .err()
+        .unwrap();
+    assert!(
+        err.to_string().contains(&format!(
+            "param `{}` is 118 bytes long; kabl supports at most 117",
+            "p".repeat(118)
+        )),
+        "{err}"
+    );
+    assert!(register(with_param("t.at_cap", MAX_PARAM_NAME)).is_ok());
+}

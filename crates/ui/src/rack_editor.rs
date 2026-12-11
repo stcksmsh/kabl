@@ -905,7 +905,7 @@ fn apply_face(
             if name == info.params[index].name && rank != index {
                 module
                     .params
-                    .insert(format!("face.order.{name}"), rank as f32);
+                    .insert(format!("{}{name}", rack::FACE_ORDER_PREFIX), rank as f32);
             }
         }
     }

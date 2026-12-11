@@ -1,14 +1,21 @@
-//! The factory composite `kabl.stereo-sum` v1 (docs/composites/STEREO-SUM.md): it is what its
-//! generator writes, has the interface BREADTH.md lists, is in the composite library, Return
-//! level and Dry level each move both mixers equally and both output channels, Dry In reaches
-//! both sides, with nothing on In it is Dry In alone and with nothing on Dry In the return
-//! alone, a mono source on In comes out on both sides, and two in one rack are independent.
+//! The factory composite `kabl.stereo-sum` (docs/composites/STEREO-SUM.md): each version is
+//! what its generator writes, v2 is v1 with reset defaults that a fresh card already sits at, a
+//! double-click on Dry level resets it to 0.6, and v1 still loads unchanged. The newest card
+//! has the interface BREADTH.md lists, is in the composite library, Return level and Dry level
+//! each move both mixers equally and both output channels, Dry In reaches both sides, with
+//! nothing on In it is Dry In alone and with nothing on Dry In the return alone, a mono source
+//! on In comes out on both sides, and two in one rack are independent.
 use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
 use kabl_ui::{composites, perform, PatchEditor};
+use reset_defaults::{stored, without_defaults};
 use std::path::Path;
 
+#[path = "support/face_reset.rs"]
+mod face_reset;
 #[path = "../../../tools/examples/stereo_sum_composite.rs"]
 mod generator;
+#[path = "support/reset_defaults.rs"]
+mod reset_defaults;
 
 const SR: f32 = 48000.0;
 
@@ -30,12 +37,18 @@ fn bank() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../composites")
 }
 
-fn package() -> composites::Package {
+/// `kabl.stereo-sum` at `version`, as the bank reads it.
+fn released(version: u32) -> composites::Package {
     let entry = composites::factory_entries(&bank())
         .into_iter()
-        .find(|e| e.definition.id == "kabl.stereo-sum" && e.definition.version == 1)
-        .expect("kabl.stereo-sum v1 is in the bank");
+        .find(|e| e.definition.id == "kabl.stereo-sum" && e.definition.version == version)
+        .unwrap_or_else(|| panic!("kabl.stereo-sum v{version} is in the bank"));
     composites::read_factory(&entry).unwrap()
+}
+
+/// The newest version, the card the library offers.
+fn package() -> composites::Package {
+    released(generator::NEWEST)
 }
 
 fn port(e: &PatchEditor, id: CompositeId, label: &str) -> PortRef {
@@ -66,13 +79,6 @@ fn leaves(e: &PatchEditor, id: CompositeId) -> [ModuleId; 4] {
         .collect::<Vec<_>>()[..]
         .try_into()
         .unwrap()
-}
-
-fn stored(e: &PatchEditor, id: ModuleId, name: &str) -> f32 {
-    let m = &e.state().modules[&id];
-    let info = kabl_modules::registry::info_for(&m.kind).unwrap();
-    let q = info.params.iter().find(|q| q.name == name).unwrap();
-    m.params.get(name).copied().unwrap_or(q.default)
 }
 
 /// Writes mapped control `label` to display value `v` as the face does.
@@ -174,14 +180,77 @@ fn off(a: &[f32], b: &[f32], k: f32) -> f32 {
         .fold(0.0f32, |m, (x, y)| m.max((x - k * y).abs()))
 }
 
-/// The committed definition is what the generator writes, so the two cannot drift apart.
+/// Each committed version is what the generator writes for it, so they cannot drift apart.
 #[test]
 fn the_committed_stereo_sum_is_what_the_generator_writes() {
-    let committed = std::fs::read(bank().join("stereo-sum/v1.json")).unwrap();
-    assert!(
-        generator::bytes() == committed,
-        "composites/stereo-sum/v1.json differs from `stereo_sum_composite write composites`"
+    assert_eq!(generator::NEWEST, 2);
+    for v in 1..=generator::NEWEST {
+        let committed = std::fs::read(bank().join(format!("stereo-sum/v{v}.json"))).unwrap();
+        assert!(
+            generator::bytes(v) == committed,
+            "composites/stereo-sum/v{v}.json differs from the generator's version {v}"
+        );
+    }
+}
+
+/// v2 is v1 but for its version and the levels' reset defaults.
+#[test]
+fn v2_differs_from_v1_only_in_its_version_and_reset_defaults() {
+    let (v1, v2) = (released(1), released(2));
+    assert_eq!(v1.patch.composites[&v1.root].definition.version, 1);
+    assert_eq!(v2.patch.composites[&v2.root].definition.version, 2);
+    assert_eq!(v1.schema, v2.schema, "no schema change");
+    assert_eq!(serde_json::to_value(&v1).unwrap(), without_defaults(v1));
+    assert_eq!(without_defaults(released(1)), without_defaults(v2));
+}
+
+/// A fresh v2 card sits at its reset defaults: each level's default maps both mixers to the
+/// value they are stored at. Return level 1 and Dry level 0.6.
+#[test]
+fn a_fresh_card_sits_at_its_reset_defaults() {
+    let defaults = reset_defaults::fresh_defaults(&package(), 1e-6);
+    let want = [("Return level", 1.0), ("Dry level", 0.6)];
+    let want: Vec<_> = want.iter().map(|(l, t)| (l.to_string(), *t)).collect();
+    assert_eq!(defaults, want);
+}
+
+/// Dry level turned away and double-clicked on the face, on the card at `version`. Returns
+/// both mixers' dry level after the reset.
+fn dry_after_reset(version: u32) -> (f32, f32) {
+    let mut e = PatchEditor::seed_from(&PatchState::default());
+    let id = composites::insert(&mut e, &released(version)).unwrap();
+    turn(&mut e, id, "Dry level", 0.2);
+    let [_, l, r, _] = leaves(&e, id);
+    assert_eq!(
+        (stored(&e, l, "level2"), stored(&e, r, "level2")),
+        (0.2, 0.2)
     );
+    face_reset::double_click(&mut e, id, "Dry level");
+    (stored(&e, l, "level2"), stored(&e, r, "level2"))
+}
+
+/// A double-click on Dry level returns both mixers to the 0.6 the card is built at, not to the
+/// mixer's own default.
+#[test]
+fn a_double_click_resets_dry_level_to_point_six() {
+    let (l, r) = dry_after_reset(2);
+    assert!((l - 0.6).abs() < 1e-6 && (r - 0.6).abs() < 1e-6, "{l}, {r}");
+}
+
+/// v1 still decodes and inserts with no reset defaults, so its Dry level resets to the mixer's
+/// own default as before, and a patch that embeds v1 keeps v1 through a save and a load.
+#[test]
+fn v1_still_loads_without_reset_defaults_and_stays_v1() {
+    let (e, id) = reset_defaults::insert_v1(&bank(), "stereo-sum", &released(1));
+    assert!(e.state().composites[&id]
+        .controls
+        .values()
+        .all(|x| x.mapping.is_some()));
+    reset_defaults::stays_v1_through_save_and_load(&e, id);
+    let own = reset_defaults::own_default("mixer", "level2");
+    assert_ne!(own, 0.6, "v2's default is a change");
+    let (l, r) = dry_after_reset(1);
+    assert!((l - own).abs() < 1e-6 && (r - own).abs() < 1e-6, "{l}, {r}");
 }
 
 /// Inserted into an empty rack: the split, two mixers and the join, the four cables between

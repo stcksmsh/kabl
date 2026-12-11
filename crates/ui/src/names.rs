@@ -12,12 +12,22 @@ use kabl_modules::registry;
 pub type Names = BTreeMap<ModuleId, String>;
 
 pub fn names_of(state: &PatchState, ids: impl IntoIterator<Item = ModuleId>) -> Names {
+    names_by(state, ids, |kind| rack_name(kind).to_string())
+}
+
+/// [`names_of`] with another name per module kind (the Routing list's short "Seq", "SVF"),
+/// numbered by the same rule where several modules in the list share it.
+pub fn names_by(
+    state: &PatchState,
+    ids: impl IntoIterator<Item = ModuleId>,
+    name: impl Fn(&str) -> String,
+) -> Names {
     let ids: BTreeSet<ModuleId> = ids.into_iter().collect();
     tie_names(ids.into_iter().map(|id| {
         let m = state.modules.get(&id);
         (
             id,
-            rack_name(m.map_or("", |m| m.kind.as_str())).to_string(),
+            name(m.map_or("", |m| m.kind.as_str())),
             m.map_or(Default::default(), |m| m.pos),
         )
     }))

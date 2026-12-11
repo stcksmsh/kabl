@@ -61,6 +61,7 @@ pub mod routing;
 mod seq_editor;
 pub mod snapshots;
 pub mod sound_preview;
+pub mod store;
 pub mod style;
 pub mod tables;
 pub mod theme;
@@ -264,6 +265,11 @@ pub struct UiState {
     pub cable_fn: Option<CableId>,
     /// The About box.
     pub about: about::About,
+    /// A Microsoft Store build (`store::STORE_BUILD`): set only by the standalone start-up. Shows
+    /// the plugins note once and the "Install plugins..." menu item.
+    pub store: bool,
+    /// The plugins note was dismissed in this session (`store::note`).
+    pub store_note_seen: bool,
     /// Output jack being dragged toward a knob or input.
     port_drag: Option<PortRef>,
     /// Jack cable whose plug is being pulled out of its input (moved or removed on release).
@@ -589,6 +595,8 @@ impl Default for UiState {
             selected_route: None,
             cable_fn: None,
             about: about::About::default(),
+            store: false,
+            store_note_seen: false,
             port_drag: None,
             unplug: None,
             drag: None,
@@ -1575,6 +1583,8 @@ pub fn show_with(
     browser::dialogs(editor, ui_state, ui.ctx());
     lessons::card(editor, ui_state, ui.ctx(), &st, page, now);
     lessons::mark(ui_state, ui.ctx(), &st, now);
+    // After the Start card, so the note shows over it.
+    store::note(ui.ctx(), ui_state);
     show_toasts(ui_state, ui, &st, page);
     ui_state.explain.typing =
         routing::wants_text_input(ui.ctx()) || egui::Popup::is_any_open(ui.ctx());
@@ -2408,6 +2418,15 @@ fn rail(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, st:
                 });
                 kit::gap(ui, st, 1);
                 kit::rule(ui, st);
+                if ui_state.store {
+                    let r =
+                        kit::menu_item(ui, st, store::MENU_LABEL, false).tip(st, store::MENU_TIP);
+                    ui_state.record("menu:install-plugins".into(), r.rect);
+                    if r.clicked() {
+                        store::open_page(ui.ctx());
+                        ui.close();
+                    }
+                }
                 let r = kit::menu_item(ui, st, "About kabl...", false);
                 ui_state.record("menu:about".into(), r.rect);
                 if r.clicked() {

@@ -1,16 +1,23 @@
-//! The factory composite `kabl.dual-osc` v1 (docs/composites/DUAL-OSC.md): it is what its
-//! generator writes, has the interface BREADTH.md lists, is in the composite library, each
-//! control reaches its inner param or params, Pitch reaches both oscillators and each Fine mod
-//! only its own, it is the flat oscillators and mixer sample for sample with nothing on Pitch
-//! and at Unison 1 with Detune up, Level 2 at 0 leaves osc 1 alone, Extra In sums at full level,
-//! and two in one rack are independent.
+//! The factory composite `kabl.dual-osc` (docs/composites/DUAL-OSC.md): each version is what
+//! its generator writes, v2 is v1 with reset defaults that a fresh card already sits at, a
+//! double-click on Detune resets it to 12 ct, and v1 still loads unchanged. The newest card has
+//! the interface BREADTH.md lists, is in the composite library, each control reaches its inner
+//! param or params, Pitch reaches both oscillators and each Fine mod only its own, it is the
+//! flat oscillators and mixer sample for sample with nothing on Pitch and at Unison 1 with
+//! Detune up, Level 2 at 0 leaves osc 1 alone, Extra In sums at full level, and two in one rack
+//! are independent.
 use kabl_core::composite::Curve;
 use kabl_core::{CompositeId, Exposure, ModuleId, ParamTarget, PatchState, PortRef, Vec2};
 use kabl_ui::{composites, perform, PatchEditor};
+use reset_defaults::{stored, without_defaults};
 use std::path::Path;
 
+#[path = "support/face_reset.rs"]
+mod face_reset;
 #[path = "../../../tools/examples/dual_osc_composite.rs"]
 mod generator;
+#[path = "support/reset_defaults.rs"]
+mod reset_defaults;
 
 const SR: f32 = 48000.0;
 
@@ -32,12 +39,18 @@ fn bank() -> std::path::PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../composites")
 }
 
-fn package() -> composites::Package {
+/// `kabl.dual-osc` at `version`, as the bank reads it.
+fn released(version: u32) -> composites::Package {
     let entry = composites::factory_entries(&bank())
         .into_iter()
-        .find(|e| e.definition.id == "kabl.dual-osc" && e.definition.version == 1)
-        .expect("kabl.dual-osc v1 is in the bank");
+        .find(|e| e.definition.id == "kabl.dual-osc" && e.definition.version == version)
+        .unwrap_or_else(|| panic!("kabl.dual-osc v{version} is in the bank"));
     composites::read_factory(&entry).unwrap()
+}
+
+/// The newest version, the card the library offers.
+fn package() -> composites::Package {
+    released(generator::NEWEST)
 }
 
 fn port(e: &PatchEditor, id: CompositeId, label: &str) -> PortRef {
@@ -68,13 +81,6 @@ fn leaves(e: &PatchEditor, id: CompositeId) -> [ModuleId; 3] {
         .collect::<Vec<_>>()[..]
         .try_into()
         .unwrap()
-}
-
-fn stored(e: &PatchEditor, id: ModuleId, name: &str) -> f32 {
-    let m = &e.state().modules[&id];
-    let info = kabl_modules::registry::info_for(&m.kind).unwrap();
-    let q = info.params.iter().find(|q| q.name == name).unwrap();
-    m.params.get(name).copied().unwrap_or(q.default)
 }
 
 /// Dual Osc inserted into an empty rack, its Out into the output. Returns the output and the
@@ -147,14 +153,83 @@ fn flat(e: &PatchEditor, id: CompositeId, oscs: &[usize]) -> Vec<f32> {
     render(f.state())
 }
 
-/// The committed definition is what the generator writes, so the two cannot drift apart.
+/// Each committed version is what the generator writes for it, so they cannot drift apart.
 #[test]
 fn the_committed_dual_osc_is_what_the_generator_writes() {
-    let committed = std::fs::read(bank().join("dual-osc/v1.json")).unwrap();
-    assert!(
-        generator::bytes() == committed,
-        "composites/dual-osc/v1.json differs from `dual_osc_composite write composites`"
+    assert_eq!(generator::NEWEST, 2);
+    for v in 1..=generator::NEWEST {
+        let committed = std::fs::read(bank().join(format!("dual-osc/v{v}.json"))).unwrap();
+        assert!(
+            generator::bytes(v) == committed,
+            "composites/dual-osc/v{v}.json differs from the generator's version {v}"
+        );
+    }
+}
+
+/// v2 is v1 but for its version and the mapped controls' reset defaults.
+#[test]
+fn v2_differs_from_v1_only_in_its_version_and_reset_defaults() {
+    let (v1, v2) = (released(1), released(2));
+    assert_eq!(v1.patch.composites[&v1.root].definition.version, 1);
+    assert_eq!(v2.patch.composites[&v2.root].definition.version, 2);
+    assert_eq!(v1.schema, v2.schema, "no schema change");
+    assert_eq!(serde_json::to_value(&v1).unwrap(), without_defaults(v1));
+    assert_eq!(without_defaults(released(1)), without_defaults(v2));
+}
+
+/// A fresh v2 card sits at its reset defaults: each mapped control's default maps every target
+/// to the value it is stored at. Unison 1, Detune 12 ct and Osc 2 tune 0 st.
+#[test]
+fn a_fresh_card_sits_at_its_reset_defaults() {
+    let defaults = reset_defaults::fresh_defaults(&package(), 1e-4);
+    let want = [("Unison", 0.0), ("Detune", 0.3), ("Osc 2 tune", 0.75)];
+    let want: Vec<_> = want.iter().map(|(l, t)| (l.to_string(), *t)).collect();
+    assert_eq!(defaults, want);
+}
+
+/// Detune turned away and double-clicked on the face, on the card at `version`. Returns both
+/// oscillators' detune after the reset.
+fn detune_after_reset(version: u32) -> (f32, f32) {
+    let mut e = PatchEditor::seed_from(&PatchState::default());
+    let id = composites::insert(&mut e, &released(version)).unwrap();
+    turn(&mut e, id, "Detune", 30.0);
+    let [o1, o2, _] = leaves(&e, id);
+    assert_eq!(
+        (stored(&e, o1, "detune"), stored(&e, o2, "detune")),
+        (30.0, 30.0)
     );
+    face_reset::double_click(&mut e, id, "Detune");
+    (stored(&e, o1, "detune"), stored(&e, o2, "detune"))
+}
+
+/// A double-click on Detune returns both oscillators to the 12 ct the card is built at, not
+/// to the oscillator's own default.
+#[test]
+fn a_double_click_resets_detune_to_twelve_cents() {
+    let (a, b) = detune_after_reset(2);
+    assert!(
+        (a - 12.0).abs() < 1e-3 && (b - 12.0).abs() < 1e-3,
+        "{a}, {b}"
+    );
+}
+
+/// v1 still decodes and inserts with no reset defaults, so its Detune resets to the
+/// oscillator's own default as before, and a patch that embeds v1 keeps v1 through a save and
+/// a load.
+#[test]
+fn v1_still_loads_without_reset_defaults_and_stays_v1() {
+    let (e, id) = reset_defaults::insert_v1(&bank(), "dual-osc", &released(1));
+    let mapped = e.state().composites[&id]
+        .controls
+        .values()
+        .filter(|x| x.mapping.is_some())
+        .count();
+    assert_eq!(mapped, 3);
+    reset_defaults::stays_v1_through_save_and_load(&e, id);
+    let own = reset_defaults::own_default("osc.va", "detune");
+    assert_ne!(own, 12.0, "v2's default is a change");
+    let (a, b) = detune_after_reset(1);
+    assert!((a - own).abs() < 1e-3 && (b - own).abs() < 1e-3, "{a}, {b}");
 }
 
 /// Inserted into an empty rack: two oscillators and the mixer, the two cables into the mixer
