@@ -1786,10 +1786,65 @@ mod tests {
         .collect();
         assert_eq!(keys, want);
         let fallback = v.hits[&format!("{prefix}fallback")];
+        let body = v.hits[&format!("{prefix}body")];
         assert!(
-            (fallback.width() / v.zoom - 464.0).abs() < 0.5,
+            fallback.bottom() <= body.top() + 60.0 * v.zoom,
             "{fallback:?}"
         );
+    }
+    /// "Repair" sits in the header's title row: above the jacks, so no cable crosses it, and
+    /// clear of the title (cut short instead) and the header's buttons, on the whole face and
+    /// on the narrowest compact one beside its chip, at every rack zoom.
+    #[test]
+    fn the_fallback_is_in_the_header_clear_of_the_jacks_title_and_buttons() {
+        for compact in [None, Some(180.0)] {
+            for zoom in [0.5, 0.58, 0.75, 1.0, 1.5] {
+                let (mut e, mut v, _, id) = fixture();
+                fold(&mut e, id, compact);
+                let mut c = e.state().composites[&id].clone();
+                c.name = "Long name for a narrow face".into();
+                composites::set(&mut e, id, c).unwrap();
+                let ctx = egui::Context::default();
+                settle(&ctx, &mut e, &mut v);
+                v.zoom = zoom;
+                v.pan = vec2(10., 10.);
+                let out = settle(&ctx, &mut e, &mut v);
+                let hit = |k: &str| v.hits[&format!("composite:{id}:{k}")];
+                let (body, fallback) = (hit("body"), hit("fallback"));
+                let case = format!("compact {compact:?} zoom {zoom}: {fallback:?} in {body:?}");
+                assert!(
+                    (body.width() - compact.unwrap_or(480.0) * zoom).abs() < 0.5,
+                    "{case}"
+                );
+                assert!(texts(&out).iter().any(|t| t == "Repair"), "{case}");
+                assert!(body.contains_rect(fallback), "{case}");
+                assert!(fallback.bottom() <= body.top() + 60.0 * zoom, "{case}");
+                let mut others = vec![hit("open"), hit("design")];
+                others.extend(
+                    v.hits
+                        .iter()
+                        .filter(|(k, _)| {
+                            k.starts_with(&format!("composite:{id}:port:"))
+                                || **k == format!("composite:{id}:more")
+                        })
+                        .map(|(_, r)| *r),
+                );
+                assert_eq!(others.len(), 3 + usize::from(compact.is_some()), "{case}");
+                for r in others {
+                    assert!(!r.intersects(fallback), "{case} meets {r:?}");
+                }
+                let mut title = None;
+                for s in &out.shapes {
+                    if let egui::Shape::Text(t) = &s.shape {
+                        if t.galley.text() == "LONG NAME FOR A NARROW FACE" {
+                            title = Some(t.galley.rect.translate(t.pos.to_vec2()));
+                        }
+                    }
+                }
+                let title = title.expect("title painted");
+                assert!(title.right() < fallback.left(), "{case}: title {title:?}");
+            }
+        }
     }
     #[test]
     fn an_expanded_face_closes_when_its_fold_or_composite_goes() {
