@@ -81,17 +81,21 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
             let reference = if key == crate::banks::LAUNCH_CLOCK
                 || (m.kind == "cues" && key.starts_with("cue") && key.ends_with(".clock"))
             {
-                Some((*value as u64, "clock"))
+                Some((*value as u64, &["clock"][..]))
             } else if m.kind == "cues" {
+                // A cue picks the bank of a sequencer or a drum grid (`cues::Target::Seq`).
                 key.split_once(".seq.")
                     .and_then(|(_, s)| s.parse::<u64>().ok())
-                    .map(|id| (id, "seq"))
+                    .map(|id| (id, &["seq", "drum.grid"][..]))
             } else {
                 None
             };
-            if let Some((target, kind)) = reference {
-                if p.modules.get(&target).is_none_or(|m| m.kind != kind) {
-                    return Err(format!("{}: unresolved dependency {key} → a {} that is not included; include referenced module before export/import", crate::names::rack_title(p, id), crate::names::rack_name(kind)));
+            if let Some((target, kinds)) = reference {
+                if p.modules
+                    .get(&target)
+                    .is_none_or(|m| !kinds.contains(&m.kind.as_str()))
+                {
+                    return Err(format!("{}: unresolved dependency {key} → a {} that is not included; include referenced module before export/import", crate::names::rack_title(p, id), crate::names::rack_name(kinds[0])));
                 }
             }
         }
