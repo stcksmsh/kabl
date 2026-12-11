@@ -164,6 +164,125 @@ pub(crate) fn wrap(log: &mut PatchLog, name: &str, leaves: &[ModuleId]) -> Compo
     id
 }
 
+/// Packs the top level of `log`'s rack left, appended as one `Group` of `MoveModule` and
+/// `SetComposite` entries; members inside a composite keep their stored positions. A wrapped
+/// group's card takes its first member's slot, and the rest of the group's slots stay empty, so
+/// the rack draws gaps there. Each row's items (modules outside every composite and top-level
+/// composite cards, in the order the rack draws them) are put edge to edge from the rack's left
+/// edge, at the widths the rack draws. `lift` moves the items stored at a height onto the end of
+/// another rack row: `(y, row)`, in the lifted items' drawn order. Positions never reach the
+/// engine, so the sound is unchanged.
+pub(crate) fn repack(log: &mut PatchLog, lift: &[(f32, usize)]) {
+    use kabl_core::{Op, Vec2};
+    use kabl_ui::rack;
+    /// A top-level item: a module (`card` false) or a composite card.
+    struct Slot {
+        row: usize,
+        lifted: bool,
+        /// Where the rack draws it, before the repack.
+        x: f32,
+        card: bool,
+        id: u64,
+        pos: Vec2,
+        width: f32,
+    }
+    let p = log.state();
+    let inside: BTreeSet<ModuleId> = p
+        .composites
+        .values()
+        .flat_map(|c| c.members.iter().copied())
+        .collect();
+    let mut visible = PatchState {
+        modules: p.modules.clone(),
+        ..Default::default()
+    };
+    visible.modules.retain(|id, _| !inside.contains(id));
+    // The widths `show` draws: the default view, skins on.
+    let view = rack::View {
+        expanded: None,
+        float: true,
+        skins: true,
+        choose: None,
+        moving: None,
+        edit_banks: None,
+        edit_pages: None,
+    };
+    let mut slots: Vec<Slot> = rack::layout(&visible, &view)
+        .mods
+        .iter()
+        .map(|m| (m.id, visible.modules[&m.id].pos, m.face.width(), false))
+        .chain(
+            p.composites
+                .iter()
+                .filter(|(_, c)| c.parent.is_none())
+                .map(|(&id, c)| {
+                    let w = c.panel.as_ref().map_or(240., |f| f.shown_width(false));
+                    (id, c.pos, w, true)
+                }),
+        )
+        .map(|(id, pos, width, card)| Slot {
+            row: rack::row_of(pos.y),
+            lifted: false,
+            x: pos.x,
+            card,
+            id,
+            pos,
+            width,
+        })
+        .collect();
+    // The rack's draw order: by row, stored x, modules before cards, id; each item pushed right
+    // of the one before it.
+    slots.sort_by(|a, b| {
+        (a.row, a.x, a.card, a.id)
+            .partial_cmp(&(b.row, b.x, b.card, b.id))
+            .unwrap()
+    });
+    let mut right = BTreeMap::<usize, f32>::new();
+    for s in &mut slots {
+        s.x = s.x.max(*right.get(&s.row).unwrap_or(&rack::RACK_X));
+        right.insert(s.row, s.x + s.width);
+    }
+    // A lifted item goes after the row's own items and takes the height of its first item.
+    let mut heights = BTreeMap::<usize, f32>::new();
+    for s in &slots {
+        heights.entry(s.row).or_insert(s.pos.y);
+    }
+    for s in &mut slots {
+        if let Some(&(_, row)) = lift.iter().find(|(y, _)| *y == s.pos.y) {
+            (s.row, s.lifted) = (row, true);
+        }
+    }
+    slots.sort_by(|a, b| {
+        (a.row, a.lifted, a.x)
+            .partial_cmp(&(b.row, b.lifted, b.x))
+            .unwrap()
+    });
+    let mut ops = Vec::new();
+    let mut next = BTreeMap::<usize, f32>::new();
+    for s in slots {
+        let x = next.get(&s.row).copied().unwrap_or(rack::RACK_X);
+        next.insert(s.row, x + s.width);
+        let y = if s.lifted { heights[&s.row] } else { s.pos.y };
+        let to = Vec2 { x, y };
+        if to == s.pos {
+            continue;
+        }
+        if s.card {
+            let mut value = p.composites[&s.id].clone();
+            value.pos = to;
+            ops.push(Op::SetComposite {
+                id: s.id,
+                value: Some(value),
+            });
+        } else {
+            ops.push(Op::MoveModule { id: s.id, pos: to });
+        }
+    }
+    let mut e = PatchEditor::from_log(log.clone());
+    e.edit(ops);
+    *log = e.log().clone();
+}
+
 /// `log.jsonl` for `log`, every entry stamped at t = 0: the editor stamps the wall clock, which
 /// would make each run's bytes differ. Only undo coalescing reads the time.
 pub(crate) fn log_jsonl(log: &kabl_core::PatchLog) -> String {

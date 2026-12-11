@@ -22,10 +22,24 @@ fn committed() -> PatchState {
         .clone()
 }
 
+/// `state` with the stored position of each module outside `now`'s composites cleared.
+fn unplaced(now: &PatchState, mut state: PatchState) -> PatchState {
+    for (id, m) in &mut state.modules {
+        if !now.composites.values().any(|c| c.members.contains(id)) {
+            m.pos = Default::default();
+        }
+    }
+    state
+}
+
 #[test]
 fn replays_the_flat_build_with_only_composites_added() {
     let (flat, now) = (flat("balcony").state().clone(), committed());
     assert!(flat.composites.is_empty());
+    // The repack (`migrate::repack`) moves only the top level: modules outside every composite
+    // and the cards. Their stored positions are left out of the comparison; the members keep
+    // theirs.
+    let (flat, now) = (unplaced(&now, flat), unplaced(&now, now.clone()));
     assert_eq!(now.modules, flat.modules);
     assert_eq!(now.cables, flat.cables);
     assert_eq!(now.labels, flat.labels);
@@ -49,7 +63,8 @@ fn replays_the_flat_build_with_only_composites_added() {
             "kabl.stereo-sum",
         ]
     );
-    // Nothing but `composites` differs: the whole state with them removed is the flat build.
+    // Nothing but `composites` and the top level's positions differs: the whole state with them
+    // removed is the flat build.
     let mut bare = now;
     bare.composites.clear();
     assert_eq!(bare, flat);

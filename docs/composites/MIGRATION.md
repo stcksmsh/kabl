@@ -3,7 +3,8 @@
 ROADMAP CM1. A migrated factory patch is its generator's flat build with instances of factory
 composites (`composites/<name>/v1.json`) appended to the log. Nothing the generator built
 changes: the same modules, cables, labels, tables, ids and id order, so the compiled graph and
-the sound are the same sample for sample. Only `composites` is new. Lichen is the first
+the sound are the same sample for sample. Only `composites` is new, and in the repacked patches
+(step 4) the top level's stored positions. Lichen is the first
 (validation case); laundromat, balcony, corner-store and willow follow, then CM2.
 
 ## Method
@@ -19,12 +20,24 @@ the sound are the same sample for sample. Only `composites` is new. Lichen is th
    face), then `composites::set` with the definition's full record (multi-target controls,
    mappings, the whole face) when that differs. Stored values are never touched, so a value
    outside a control's display range is not clamped.
-4. `write` saves the log and rewrites `log.jsonl` with every entry stamped at `t_ms` 0. The
+4. Laundromat, Balcony and Corner Store: `migrate::repack(log, lift)` packs the top level
+   left. A card takes its first member's slot and the rest of the group's slots stay empty, so
+   the rack drew gaps there (issue #304: Laundromat's and Balcony's row 3 after Drum Kit,
+   Balcony's row 1 after the divider). Each row's items (modules outside every composite and
+   top-level cards, in the order the rack draws them) are put edge to edge from the rack's left
+   edge at the widths the rack draws, as one `Group` of `MoveModule` and `SetComposite`
+   entries. Members keep their stored positions. `lift` moves the items stored at a height onto
+   the end of another rack row: Corner Store's keys' row stopped after Amp Env, and its keys'
+   gain sat on the next generator row (y 620), which the rack draws merged with the bus row
+   (y 920); that row (the keys' gain, the clock and both Sequenced Part + Sub cards) is lifted
+   onto the keys' row, so Corner Store draws three rows. Positions do not reach the engine.
+   Lichen and Willow are not repacked and stay byte-identical.
+5. `write` saves the log and rewrites `log.jsonl` with every entry stamped at `t_ms` 0. The
    `PatchEditor` stamps the wall clock, which only undo coalescing reads; without this two runs
    would differ.
 
 The code: `tools/examples/composite_gen/migrate.rs` (the generic wrap, `log_jsonl`, and
-`piece_composites`, which finds the groups), `tools/examples/composite_gen/piece.rs` (the
+`piece_composites`, which finds the groups, and `repack`), `tools/examples/composite_gen/piece.rs` (the
 pieces' `flat`, `migrated`, `clip`, and each piece's group list) and
 `tools/examples/composite_gen/groove.rs` (the same for `presets_groove` and
 `presets_keys_pluck`, whose presets have the grooves' shape). `presets_piece write`,
@@ -41,7 +54,7 @@ Each one is run on the patch at `origin/master` (before) and on the branch (afte
 
 | proof | how | Lichen |
 |---|---|---|
-| Structural identity | `crates/ui/tests/migration_lichen.rs` `replays_the_flat_build_with_only_composites_added`: the committed patch replayed has the flat build's `modules`, `cables`, `labels`, `tables`, and equals it once `composites` is cleared; the instance list is pinned | pass |
+| Structural identity | `crates/ui/tests/migration_lichen.rs` `replays_the_flat_build_with_only_composites_added`: the committed patch replayed has the flat build's `modules`, `cables`, `labels`, `tables`, and equals it once `composites` is cleared; the instance list is pinned. In a repacked patch the top-level modules' stored positions are left out of the comparison | pass |
 | The file is the generator's | same test file, `the_committed_log_is_what_the_generator_writes`: committed `log.jsonl` equals `log_jsonl(&migrated(..))` byte for byte | pass |
 | Generator is stable | `presets_piece -- write A lichen`, then `write B lichen`; `diff -r A B` and `diff -r A patches/presets/lichen` | both empty |
 | Golden hashes | `cargo test -p kabl-engine --test golden_renders` and `-p kabl-ui --test golden_corpus`, no hash file edited | pass |
@@ -115,6 +128,11 @@ committed dir, `diff -r` empty; `render_hash -- 20` `e189ad8056f23205` before an
 
 Unlike Lichen's, Laundromat's Drum Kit has no Focus macro, so it matches.
 
+Repacked (Method, step 4): rows packed left, no lift. `crates/ui/tests/migrated_rack.rs`
+`the_repacked_patches_pack_each_row_left` checks that each row's items touch from the rack's
+left edge and that every row between the first and the last reaches the view's right edge at
+1440x900.
+
 Left flat:
 
 - **Glue Bus / Tone Stage on the bus** (29-37). Mixer → drive → bitcrusher → mixer → ladder →
@@ -149,6 +167,8 @@ committed dirs.
 The bass is the first piece line with a sub oscillator (its sequencer's pitch feeds two
 oscillators), so `piece_composites` wraps such a line as Sequenced Part + Sub; lines with one
 oscillator are wrapped as before.
+
+Repacked as Laundromat (rows packed left, no lift).
 
 Left flat:
 
@@ -187,6 +207,9 @@ are PCM-equal between the flat build and the migrated patch after a JSON round-t
 `piece_composites` now skips an envelope that feeds no cable: the keys' filter envelope (7)
 only routes into the ladder's cutoff, and there is no definition for a lone envelope. The
 pieces have none, so Lichen, Laundromat and Balcony are unchanged.
+
+Repacked with a lift (Method, step 4): rows 0 and 2 packed left; the keys' gain (10), the clock
+(11) and both Sequenced Part + Sub cards follow Amp Env on row 1.
 
 Left flat:
 

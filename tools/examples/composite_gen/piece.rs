@@ -23,7 +23,9 @@ pub(crate) fn flat(slug: &str) -> kabl_core::PatchLog {
     rack.e.log().clone()
 }
 
-/// The piece as written: the flat build with the piece's composite instances appended.
+/// The piece as written: the flat build with the piece's composite instances appended, and for
+/// Laundromat and Balcony the top level packed left (`repack`), which closes the gaps the
+/// wrapped groups leave.
 pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
     let mut log = flat(slug);
     // Each piece's groups beyond its lines and amp envelopes, in the order they are wrapped.
@@ -36,8 +38,14 @@ pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
     // compressors), the keys' drive-less ladder and gain, and the chorus.
     match slug {
         "lichen" => piece_composites(&mut log, &["space"]),
-        "laundromat" => piece_composites(&mut log, &["drum-kit", "stereo-sum"]),
-        "balcony" => piece_composites(&mut log, &["drum-kit", "space"]),
+        "laundromat" => {
+            piece_composites(&mut log, &["drum-kit", "stereo-sum"]);
+            migrate::repack(&mut log, &[]);
+        }
+        "balcony" => {
+            piece_composites(&mut log, &["drum-kit", "space"]);
+            migrate::repack(&mut log, &[]);
+        }
         _ => {}
     }
     log
