@@ -34,11 +34,11 @@ pub fn open_page(ctx: &egui::Context) {
     ctx.open_url(egui::OpenUrl::new_tab(PLUGINS_URL));
 }
 
-/// Marks the note seen for this session and in `library.json`. A failed write is logged, never
-/// fatal: the note stays dismissed for this session.
-fn dismiss(ui: &mut UiState) {
+/// Marks the note seen for this session and, when `remember`, in `library.json`. A failed write
+/// is logged, never fatal: the note stays dismissed for this session.
+fn dismiss(ui: &mut UiState, remember: bool) {
     ui.store_note_seen = true;
-    if let Some(lib) = ui.library.as_mut() {
+    if let Some(lib) = ui.library.as_mut().filter(|_| remember) {
         lib.prefs.store_note_seen = true;
         if let Some(e) = lib.save_prefs() {
             log::warn!(target: "app", "plugins note: {e}");
@@ -47,7 +47,8 @@ fn dismiss(ui: &mut UiState) {
 }
 
 /// The one-time note, over everything else (lesson 00's Start card included). Open the page and
-/// OK both dismiss it for good; so do Esc, the close button and the backdrop.
+/// OK dismiss it for good. Esc, the close button and a click on the backdrop (which may be a
+/// click meant for the Start card behind it) only hide it for this session.
 pub fn note(ctx: &egui::Context, ui_state: &mut UiState) {
     if !note_due(ui_state) {
         return;
@@ -80,7 +81,7 @@ pub fn note(ctx: &egui::Context, ui_state: &mut UiState) {
         open_page(ctx);
     }
     if open || ok || closed {
-        dismiss(ui_state);
+        dismiss(ui_state, open || ok);
     }
     for (k, r) in hits {
         ui_state.record(k.into(), r);

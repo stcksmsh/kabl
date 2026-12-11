@@ -141,7 +141,7 @@ impl H {
 }
 
 #[test]
-fn store_build_is_off_in_the_default_build() {
+fn store_build_follows_the_feature_and_starts_off() {
     // False in the default build, which CI tests; true only with `--features store`.
     assert_eq!(store::STORE_BUILD, cfg!(feature = "store"));
     assert!(!UiState::default().store);
@@ -160,7 +160,7 @@ fn default_build_shows_no_note_no_menu_item_and_writes_no_flag() {
     assert!(!h.seen_on_disk());
     let text = std::fs::read_to_string(h.dir.path().join(kabl_ui::library::PREFS_FILE))
         .expect("lesson 00 wrote library.json");
-    assert!(!text.contains("\"store_note_seen\": true"), "{text}");
+    assert!(!text.contains("store_note_seen"), "{text}");
     // A later launch is no different.
     let h = h.relaunch();
     assert!(!h.note_up());
@@ -202,15 +202,20 @@ fn closing_the_app_with_the_note_up_shows_it_again() {
 }
 
 #[test]
-fn esc_dismisses_the_note_and_leaves_the_lesson() {
+fn esc_hides_the_note_for_the_session_and_leaves_the_lesson() {
     let mut h = H::fresh(true);
     let step = h.lesson_step();
     assert!(step.is_some(), "lesson 00 runs on a fresh profile");
     h.esc();
     h.frames(2);
     assert!(!h.note_up());
-    assert!(h.seen_on_disk());
+    assert!(
+        !h.seen_on_disk(),
+        "only the two buttons dismiss it for good"
+    );
     assert_eq!(h.lesson_step(), step, "Esc closed the note, not the lesson");
+    let h = h.relaunch();
+    assert!(h.note_up(), "shown again on the next launch");
 }
 
 #[test]
@@ -250,13 +255,15 @@ fn start_card_takes_no_click_while_the_note_is_up() {
     let mut h = H::fresh(true);
     let step = h.lesson_step();
     assert!(h.note_up() && h.has("start-next"));
-    // A press outside the note lands on its backdrop: the note closes (for good, as the
-    // modal kit's backdrop does), the card's Next is not pressed.
+    // A press outside the note lands on its backdrop: the note hides for this session only
+    // (the press may have been meant for the card), the card's Next is not pressed.
     h.click("start-next");
     assert_eq!(h.lesson_step(), step);
     assert!(!h.note_up());
-    assert!(h.seen_on_disk());
+    assert!(!h.seen_on_disk());
     assert!(h.has("start-card"));
+    let h = h.relaunch();
+    assert!(h.note_up(), "shown again on the next launch");
 }
 
 #[test]
@@ -284,4 +291,5 @@ fn unwritable_profile_keeps_the_note_dismissed_for_the_session() {
     assert!(!h.note_up());
     h.frames(3);
     assert!(!h.note_up(), "still dismissed for this session");
+    assert!(!blocker.join("profile").exists(), "the write really failed");
 }
