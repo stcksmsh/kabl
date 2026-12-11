@@ -47,13 +47,14 @@ use basedrop::Collector;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect};
 use kabl_core::{ModuleId, PatchState, PortRef};
+use kabl_engine::facetap::{FaceTarget, FaceTargets, MAX_FACE_TAPS};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::{Command, PatchEngine, Timing};
 use kabl_engine::runtime::RuntimeTarget;
 use kabl_modules::builtins::Transport;
 use kabl_ui::cable_life::{CableLife, Intensity};
-use kabl_ui::{cues, show, PatchEditor, UiState};
+use kabl_ui::{cues, show, CableView, PatchEditor, UiState};
 use serde::Deserialize;
 
 const SR: f32 = 48000.0;
@@ -204,6 +205,9 @@ struct Group {
     /// With `macro`: frame the knob's module too (default), or only where its cables land.
     #[serde(default = "yes")]
     knob: bool,
+    /// With `macro`: frame where its cables land too (default), or only the knob's module.
+    #[serde(default = "yes")]
+    reach: bool,
 }
 
 fn yes() -> bool {
@@ -242,6 +246,13 @@ struct Shot {
     pull: Option<Move>,
     /// Darken toward this opacity over the shot.
     dim: Option<f32>,
+    /// A group of one module the rack selects, with the Focus cable view: the cables touching
+    /// it at full strength, the rest faint.
+    #[serde(default)]
+    select: Option<String>,
+    /// A macro by name: a ring marks its knob on the rack.
+    #[serde(default)]
+    mark: Option<String>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -299,24 +310,31 @@ fn resolve(group: &Group, state: &PatchState) -> Result<Vec<ModuleId>, String> {
         out.push(*id);
     }
     if let Some(name) = &group.knob_name {
-        let (knob, port) = state
-            .modules
-            .iter()
-            .filter(|(_, m)| m.kind == "macro")
-            .find_map(|(&id, _)| {
-                (1..=8)
-                    .find(|k| state.label(id, &format!("name.m{k}")) == Some(name.as_str()))
-                    .map(|k| (id, format!("m{k}")))
-            })
-            .ok_or(format!("no macro named {name}"))?;
+        let (knob, port) = macro_knob(state, name)?;
         if group.knob {
             out.push(knob);
         }
-        out.extend(destinations(state, knob, &port));
+        if group.reach {
+            out.extend(destinations(state, knob, &port));
+        }
     }
     out.sort_unstable();
     out.dedup();
     Ok(out)
+}
+
+/// The macro module holding the knob named `name`, and the knob's param (also its output).
+fn macro_knob(state: &PatchState, name: &str) -> Result<(ModuleId, String), String> {
+    state
+        .modules
+        .iter()
+        .filter(|(_, m)| m.kind == "macro")
+        .find_map(|(&id, _)| {
+            (1..=8)
+                .find(|k| state.label(id, &format!("name.m{k}")) == Some(name))
+                .map(|k| (id, format!("m{k}")))
+        })
+        .ok_or(format!("no macro named {name}"))
 }
 
 /// The modules the cables from output `port` of `id` reach, one entry per cable.
@@ -606,10 +624,21 @@ struct Pass {
     morphs: Vec<(RuntimeTarget, f32, f32, f32)>,
     /// The UI draw a screenshot was asked of: its rect, rack or Perform, and its time.
     last: Option<(Rect, bool, f64)>,
+    /// The face taps the UI asked for last, in its own order.
+    asked: Option<FaceTargets>,
+    /// The taps last given to the engine, and their token.
+    sent: Option<Vec<FaceTarget>>,
+    token: u64,
+    /// The macro outputs the current shot shows: tapped first (`merged_taps`).
+    force: Vec<(ModuleId, String)>,
+    /// The marked knob in the UI shot, screen px.
+    mark: Option<Rect>,
 }
 
 struct Video {
     list_groups: BTreeMap<String, Vec<ModuleId>>,
+    /// The macro a group is built on, by group name.
+    group_macros: BTreeMap<String, String>,
     state: PatchState,
     score: Score,
     grid: Grid,
@@ -710,7 +739,7 @@ impl Video {
             self.start,
             driver.samples() as f32 / SR
         );
-        Pass {
+        let mut pass = Pass {
             kind,
             editor: PatchEditor::seed_from(&self.state),
             ui,
@@ -726,7 +755,14 @@ impl Video {
             focus: Pos2::new(W as f32 / 2.0, H as f32 / 2.0),
             morphs,
             last: None,
-        }
+            asked: None,
+            sent: None,
+            token: 0,
+            force: Vec::new(),
+            mark: None,
+        };
+        pass.mirror_macros();
+        pass
     }
 
     fn shot_at(&self, frame: usize) -> usize {
@@ -738,7 +774,7 @@ impl Video {
 
     /// The finished frame: the UI shot (scaled for a push or pull), then dims, title card, end
     /// card and captions, all on frame numbers so both passes draw them alike.
-    fn compose(&self, ctx: &egui::Context, frame: usize, focus: Pos2) {
+    fn compose(&self, ctx: &egui::Context, frame: usize, focus: Pos2, mark: Option<Rect>) {
         let painter = ctx.layer_painter(egui::LayerId::new(
             egui::Order::Foreground,
             egui::Id::new("gantry frame"),
@@ -776,6 +812,17 @@ impl Video {
             shade(d * ease(x), Color32::BLACK);
         }
         let beat = self.grid.beat_frames() as f32;
+        // The marked knob: a ring, in over a beat from the cut, scaled with the picture.
+        if let (Some(r), Some(_)) = (mark, &shot.shot.mark) {
+            let a = ease((frame - shot.start) as f32 / beat);
+            let at = focus + (r.center() - focus) * z;
+            let radius = (r.width().max(r.height()) / 2.0 + 10.0) * z;
+            painter.circle_stroke(
+                at,
+                radius,
+                egui::Stroke::new(3.0, Color32::WHITE.gamma_multiply(0.9 * a)),
+            );
+        }
         // Captions: one line on a dark plate in the lower third, in and out over half a beat.
         let fade = beat / 2.0;
         for (s, e, text) in &self.captions {
@@ -871,6 +918,68 @@ fn driver_reports(d: &Driver, ui: &mut UiState, morphs: &mut Vec<(RuntimeTarget,
     e.param_morphs(|t, v, to, p| morphs.push((t, v, to, p)));
 }
 
+/// Morphs as the engine reports them: (target, value, to, progress).
+type Morphs = [(RuntimeTarget, f32, f32, f32)];
+
+/// The macro knob (module, param name) a morph drives, if it drives one.
+fn morph_macro(t: RuntimeTarget) -> Option<(ModuleId, &'static str)> {
+    match t {
+        RuntimeTarget::Param {
+            id,
+            kind: "macro",
+            index,
+        } => {
+            let info = kabl_modules::registry::info_for("macro")?;
+            Some((id, info.params.get(usize::from(index))?.name))
+        }
+        _ => None,
+    }
+}
+
+/// The face taps the engine is given. The engine reads one output per module instance, the
+/// first target naming it, and at most `MAX_FACE_TAPS`; the rack asks for its cables' sources in
+/// its own order, so of a macro module's outputs it often reads the first. Put first, in this
+/// order: the macros the shot shows (`force`), then any a cue is moving now, then the UI's own
+/// targets. A macro's output carries its knob's value, so its cables glow with it.
+fn merged_taps(
+    state: &PatchState,
+    force: &[(ModuleId, String)],
+    morphs: &Morphs,
+    asked: Option<&FaceTargets>,
+) -> Vec<FaceTarget> {
+    let moving = morphs
+        .iter()
+        .filter(|m| m.3 < 1.0)
+        .filter_map(|m| morph_macro(m.0))
+        .map(|(id, p)| (id, p.to_string()));
+    let first = force
+        .iter()
+        .cloned()
+        .chain(moving)
+        .filter_map(|(id, port)| {
+            let (index, _, kind) = kabl_ui::displays::output_of(state, id, &port)?;
+            Some(FaceTarget {
+                module: id,
+                port: index,
+                kind,
+                view: false,
+            })
+        });
+    let ui = asked.map_or(&[][..], |a| &a.t[..usize::from(a.n)]);
+    let mut out: Vec<FaceTarget> = Vec::new();
+    for t in first.chain(ui.iter().copied()) {
+        match out
+            .iter()
+            .position(|o| o.module == t.module && o.port == t.port)
+        {
+            Some(i) => out[i].view |= t.view,
+            None if out.len() < MAX_FACE_TAPS => out.push(t),
+            None => {}
+        }
+    }
+    out
+}
+
 /// Gives the UI this frame's morphs as just reported, and only those.
 fn fresh_morphs(ui: &mut UiState, morphs: &[(RuntimeTarget, f32, f32, f32)]) {
     ui.macro_live.clear();
@@ -919,14 +1028,79 @@ impl Pass {
             }
         }
         driver_reports(&self.driver, &mut self.ui, &mut self.morphs);
+        self.mirror_macros();
     }
 
-    /// Commands the UI asked for: only the view ones (face taps, the probe) reach the engine.
+    /// The rack draws a knob from the document, which keeps the hand's value while a cue
+    /// morphs the macro (Perform's rings read the morph). Copies the engine's current value of
+    /// every macro a morph drives or holds into the document the rack draws from, and into the
+    /// document's saved state, since a cue's value is not an unsaved edit. The engine never
+    /// sees this document.
+    fn mirror_macros(&mut self) {
+        for &(t, v, _, _) in &self.morphs {
+            let Some((id, param)) = morph_macro(t) else {
+                continue;
+            };
+            let now = self
+                .editor
+                .state()
+                .modules
+                .get(&id)
+                .and_then(|m| m.params.get(param));
+            if now != Some(&v) {
+                self.editor.set_param(id, param, v);
+            }
+            if let Some(m) = self
+                .ui
+                .doc
+                .as_mut()
+                .and_then(|d| d.saved.modules.get_mut(&id))
+            {
+                m.params.insert(param.to_string(), v);
+            }
+        }
+    }
+
+    /// The macro outputs the engine reports at `now` (fresh reports only), with their values:
+    /// "Acid 0.63, Top 1.00".
+    fn macro_taps(&self, now: f64) -> String {
+        let state = &self.driver.state;
+        let mut out: Vec<String> = Vec::new();
+        for &(id, port) in self.ui.live.taps.keys() {
+            let Some(tap) = self.ui.live.tap(id, port, now) else {
+                continue;
+            };
+            if state.modules.get(&id).is_some_and(|m| m.kind == "macro") {
+                let p = format!("m{}", port + 1);
+                let name = state.label(id, &format!("name.{p}")).unwrap_or(&p);
+                out.push(format!("{name} {:.2}", tap.last));
+            }
+        }
+        out.sort();
+        out.join(", ")
+    }
+
+    /// Commands the UI asked for: only the view ones (face taps, the probe) reach the engine,
+    /// the face taps with the shot's macros put first (`merged_taps`).
     fn forward(&mut self) {
         for c in std::mem::take(&mut self.ui.launches) {
-            if matches!(c, Command::Faces(_) | Command::Inspect(_)) {
-                self.driver.engine.command(&c);
+            match c {
+                Command::Faces(t) => self.asked = t,
+                Command::Inspect(_) => self.driver.engine.command(&c),
+                _ => {}
             }
+        }
+        let want = merged_taps(
+            &self.driver.state,
+            &self.force,
+            &self.morphs,
+            self.asked.as_ref(),
+        );
+        if self.sent.as_ref() != Some(&want) {
+            self.token += 1;
+            let t = (!want.is_empty()).then(|| FaceTargets::new(self.token, &want));
+            self.driver.engine.command(&Command::Faces(t));
+            self.sent = Some(want);
         }
     }
 
@@ -1050,8 +1224,8 @@ impl eframe::App for Video {
                     p.draw(&ctx, rect, rack, now, 0.0);
                 }
                 Wait::Frame => {
-                    let (frame, focus) = (p.frame, p.focus);
-                    self.compose(&ctx, frame, focus);
+                    let (frame, focus, mark) = (p.frame, p.focus, p.mark);
+                    self.compose(&ctx, frame, focus, mark);
                 }
             }
             return;
@@ -1077,8 +1251,8 @@ impl eframe::App for Video {
         if self.compose {
             self.compose = false;
             let p = self.pass.as_ref().unwrap();
-            let (frame, focus) = (p.frame, p.focus);
-            self.compose(&ctx, frame, focus);
+            let (frame, focus, mark) = (p.frame, p.focus, p.mark);
+            self.compose(&ctx, frame, focus, mark);
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             self.wait = Some(Wait::Frame);
             return;
@@ -1126,11 +1300,42 @@ impl eframe::App for Video {
         if !probing && p.shot != Some(si) {
             p.shot = Some(si);
             p.warm = WARM;
+            p.mark = None;
+            let one = |g: &str| match self.list_groups[g].as_slice() {
+                &[id] => id,
+                ids => panic!("select {g}: one module, not {ids:?}"),
+            };
+            p.ui.selected_module = shot.select.as_deref().map(one);
+            p.ui.cable_view = if p.ui.selected_module.is_some() {
+                CableView::Focus
+            } else {
+                CableView::All
+            };
+            // The macros the shot shows: in its frame, push, selection or mark.
+            let named = [&shot.frame, &shot.select]
+                .into_iter()
+                .chain(shot.push.iter().chain(&shot.pull).map(|m| &m.toward))
+                .flatten()
+                .filter_map(|g| self.group_macros.get(g))
+                .chain(&shot.mark);
+            p.force = named
+                .map(|n| macro_knob(&self.state, n).unwrap_or_else(|e| panic!("{e}")))
+                .collect();
+            p.force.dedup();
         }
         let warming = probing || p.warm > 0;
         let now = now_of(p.frame);
         if !warming {
             p.advance(now);
+            let (s, e) = (shots[si].start, shots[si].end);
+            if p.frame == (s + e) / 2 && rack {
+                println!(
+                    "  shot {} frame {}: macro outputs read: {}",
+                    si + 1,
+                    p.frame,
+                    p.macro_taps(now)
+                );
+            }
         }
         let dt = if warming { 0.0 } else { 1.0 / FPS as f32 };
         p.draw(&ctx, rect, rack, now, dt);
@@ -1154,6 +1359,16 @@ impl eframe::App for Video {
                     Some(g) => p.to_screen(p.group_rect(&self.list_groups[g]).center()),
                     None => full.center(),
                 };
+                if let Some(name) = &shot.mark {
+                    // The knob as the last draw placed it (at this shot's camera from the
+                    // second warm draw on).
+                    let (id, port) = macro_knob(&self.state, name).unwrap();
+                    p.mark = p.ui.hits.get(&format!("knob:{id}.{port}")).copied();
+                    assert!(
+                        p.warm > 1 || p.mark.is_some(),
+                        "the {name} knob is not drawn in this shot"
+                    );
+                }
             } else {
                 p.focus = full.center();
             }
@@ -1309,6 +1524,12 @@ fn video(a: &[String]) {
     }
     let app = Video {
         list_groups: groups(&a.list, &a.state),
+        group_macros: a
+            .list
+            .groups
+            .iter()
+            .filter_map(|(k, g)| Some((k.clone(), g.knob_name.clone()?)))
+            .collect(),
         state: a.state.clone(),
         score: a.score.clone(),
         grid: a.grid,
@@ -1530,6 +1751,20 @@ fn list(a: &[String]) {
     for (k, ids) in groups(&a.list, &a.state) {
         println!("group {k}: {ids:?}");
     }
+    // Each macro output and the modules its cables reach.
+    for (&id, m) in &a.state.modules {
+        if m.kind != "macro" {
+            continue;
+        }
+        for k in 1..=8 {
+            let port = format!("m{k}");
+            let name = a.state.label(id, &format!("name.{port}")).unwrap_or("-");
+            let n = destinations(&a.state, id, &port);
+            if !n.is_empty() {
+                println!("macro {id} {port} {name}: {} cables to {n:?}", n.len());
+            }
+        }
+    }
     let (shots, captions, title, end_card) = layout(&a, start, end);
     for s in &shots {
         println!(
@@ -1658,7 +1893,7 @@ mod tests {
         // Shots before the window are dropped, and the first shot in it reaches back to its start.
         let mid = place(full, g, g.frame(33.0), g.frame(41.0));
         assert_eq!(mid[0].start, g.frame(33.0));
-        assert_eq!(mid[0].shot.frame.as_deref(), Some("acid"));
+        assert_eq!(mid[0].shot.frame.as_deref(), Some("acid_knob"));
         assert_eq!(mid.last().unwrap().shot.view, View::Split);
         // Push and pull ease from and to 1.
         let push = &full.shots[1];
@@ -1677,17 +1912,34 @@ mod tests {
         assert_eq!(bpm_of(&state), 132.0);
         let groups = groups(&list, &state);
         // "One knob, six destinations": Acid's cables, counted from the patch.
-        let knob = groups["acid"]
-            .iter()
-            .copied()
-            .find(|id| state.modules[id].kind == "macro")
-            .unwrap();
-        let port = (1..=8)
-            .map(|k| format!("m{k}"))
-            .find(|p| state.label(knob, &format!("name.{p}")) == Some("Acid"))
-            .unwrap();
+        let (knob, port) = macro_knob(&state, "Acid").unwrap();
+        assert_eq!(state.modules[&knob].kind, "macro");
         assert_eq!(destinations(&state, knob, &port).len(), 6);
-        assert!(!groups["acid_close"].contains(&knob));
+        assert!(macro_knob(&state, "Nope").is_err());
+        // `"reach": false`: the knob's module alone.
+        assert_eq!(groups["acid_knob"], vec![knob]);
+        // A macro group with its reach holds the knob and where its cables land.
+        let climb = macro_knob(&state, "Climb").unwrap();
+        assert!(groups["climb"].contains(&climb.0));
+        assert!(destinations(&state, climb.0, &climb.1)
+            .iter()
+            .all(|d| groups["climb"].contains(d)));
+        // Every split shot frames a group (the whole patch is unreadable in a 960 px half), and
+        // a selection is one module.
+        for cut in list.cuts.values() {
+            for s in &cut.shots {
+                if s.view == View::Split {
+                    let f = s.frame.as_deref().unwrap_or("whole");
+                    assert!(groups.contains_key(f), "split frame {f}");
+                }
+                if let Some(g) = &s.select {
+                    assert_eq!(groups[g].len(), 1, "select {g}");
+                }
+                if let Some(m) = &s.mark {
+                    assert!(macro_knob(&state, m).is_ok(), "mark {m}");
+                }
+            }
+        }
         assert_eq!(
             caption_text("{modules} modules, {cables} cables", &state),
             format!(
@@ -1696,6 +1948,63 @@ mod tests {
                 state.cables.len()
             )
         );
+    }
+
+    #[test]
+    fn the_shown_macro_is_tapped_first() {
+        let list: ShotList = serde_json::from_str(SHOTS).unwrap();
+        let state = load_patch(&list);
+        let (id, acid) = macro_knob(&state, "Acid").unwrap();
+        let (_, climb) = macro_knob(&state, "Climb").unwrap();
+        let target = |port: &str| {
+            let (index, _, kind) = kabl_ui::displays::output_of(&state, id, port).unwrap();
+            FaceTarget {
+                module: id,
+                port: index,
+                kind,
+                view: false,
+            }
+        };
+        // The rack's own order: Climb's output first, then 15 others. The engine reads the
+        // first target naming a module, so Acid's output would never be read.
+        let mut ui = vec![target(&climb), target(&acid)];
+        for k in 0..14u64 {
+            ui.push(FaceTarget {
+                module: 1000 + k,
+                port: 0,
+                kind: "vca",
+                view: k == 3,
+            });
+        }
+        let asked = FaceTargets::new(7, &ui);
+        let untouched = merged_taps(&state, &[], &[], Some(&asked));
+        assert_eq!(untouched, ui);
+        let forced = merged_taps(&state, &[(id, acid.clone())], &[], Some(&asked));
+        assert_eq!(forced[0], target(&acid));
+        assert_eq!(forced[1], target(&climb));
+        assert_eq!(forced.len(), MAX_FACE_TAPS);
+        assert_eq!(forced.iter().filter(|t| **t == target(&acid)).count(), 1);
+        // A macro a cue is moving comes next; one it only holds does not.
+        let info = kabl_modules::registry::info_for("macro").unwrap();
+        let index = info.params.iter().position(|p| p.name == climb).unwrap() as u16;
+        let morph = |progress| {
+            (
+                RuntimeTarget::Param {
+                    id,
+                    kind: "macro",
+                    index,
+                },
+                0.5,
+                0.9,
+                progress,
+            )
+        };
+        assert_eq!(morph_macro(morph(0.5).0), Some((id, climb.as_str())));
+        let moving = merged_taps(&state, &[], &[morph(0.5)], Some(&asked));
+        assert_eq!(moving[0], target(&climb));
+        let held = merged_taps(&state, &[(id, acid.clone())], &[morph(1.0)], None);
+        assert_eq!(held, vec![target(&acid)]);
+        assert_eq!(merged_taps(&state, &[], &[], None), vec![]);
     }
 
     #[test]

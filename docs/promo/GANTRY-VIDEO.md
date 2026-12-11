@@ -24,8 +24,8 @@ The shot list is data: `docs/promo/gantry-video.json`. The tool is
 | 8-16 | Pads | Rack framed on the pads and the bus (`pads`); cut at 12 to the master filter and Climb's cables (`climb`) | - |
 | 16-24 | Verse (stab enters) | Perform: the Verse pad lights on the cut | 17-21: "Eleven sections, launched as cues on the bar" |
 | 24-32 | Build | Perform, macro rings moving; cut at 28 to the Rack on the stab's filter (`stab_filter`) | - |
-| 32-40 | Rise | Rack framed on the Acid knob and its six cables (`acid`); cut at 36 to where they land (`acid_close`) | 33-36: "One knob, six destinations"; 37-39: "Acid: the stab from pluck to punch" |
-| 40-56 | Drop (Stab Busy at 48) | Split screen: Rack (whole patch) on the left, Perform (Drop pad lit) on the right | - |
+| 32-40 | Rise | Rack at 100 % on the MACROS module (`acid_knob`), selected with the Focus cable view; a ring marks the Acid knob, which turns as the cue moves it, and its six cables glow; slow push toward it (to 1.2). Cut at 36 to where the cables land (`acid_close`), MACROS still selected | 33-36: "One knob, six destinations"; 37-39: "Acid: the stab from pluck to punch" |
+| 40-56 | Drop (Stab Busy at 48) | Split screen: Rack on the left, Perform (Drop pad lit) on the right. The left half frames the stab's mixer, filter, envelope and slew under the drums (`drop`); cut at 48 to the drum grid and kick (`drum_grid`) | - |
 | 56-72 | Break | Perform (Break pad); cut at 64 to the Rack on the stab (`stab`) | 57-61: "Part groups switch the drums and the stab on their own" |
 | 72-80 | Rise again | Rack on Climb's cables and the master (`climb_master`), push toward the master (to 1.2) | - |
 | 80-96 | Peak (Stab Drive at 88) | Perform, every ring full; cut at 88 to the Rack, whole patch | - |
@@ -38,8 +38,9 @@ The shot list is data: `docs/promo/gantry-video.json`. The tool is
 The `rough` cut in the shot list, to judge the look before the full render.
 
 - 31-32: the title card over the end of the Build, dissolving over the last beat.
-- 32-40: Rise, Rack on Acid and its six cables, both Acid captions; cut at 36 to the tighter frame.
-- 40-47: Drop, split screen Rack | Perform.
+- 32-40: Rise, Rack on MACROS with the Acid knob marked, both Acid captions; cut at 36 to where
+  Acid's cables land.
+- 40-47: Drop, split screen Rack (`drop`) | Perform.
 - 47-48: end card over the drop; picture and sound fade out.
 
 ## The shot list
@@ -47,12 +48,16 @@ The `rough` cut in the shot list, to judge the look before the full render.
 `gantry-video.json` holds the patch, the song length and tail, named module groups, and the cuts
 (`full`, `rough`). A group is a list of module ids, or a macro knob by name (`"macro": "Acid"`):
 the macro module and every module its cables reach, read from the patch (`"knob": false` leaves
-the knob's module out). A cut has its bars, its shots, captions, title card and end card.
+the knob's module out, `"reach": false` the modules its cables reach). A cut has its bars, its
+shots, captions, title card and end card.
 
 A shot starts on its `bar` and runs to the next shot. `view` is `rack`, `perform` or `split`
-(Rack left, Perform right, 960x1080 each). `frame` is a group or `whole`. `push` scales the
-picture from 1 to `to` over the shot toward a group; `pull` from `from` back to 1; `dim` darkens
-to that opacity. The rack is always drawn at the zoom its frame chose: a push scales the finished
+(Rack left, Perform right, 960x1080 each). `frame` is a group or `whole`; a split shot frames a group, because the whole patch is
+unreadable in a 960 px half. `push` scales the picture from 1 to `to` over the shot toward a
+group; `pull` from `from` back to 1; `dim` darkens to that opacity. `select` names a group of one
+module that the rack selects with the Focus cable view (its cables at full strength, the rest
+faint). `mark` names a macro whose knob gets a ring, faded in over the shot's first beat and
+scaled with the picture. The rack is always drawn at the zoom its frame chose: a push scales the finished
 picture, because the rack switches label detail at fixed zooms and a zoom that crossed one would
 make text pop mid-move (as in promo v2).
 
@@ -79,6 +84,17 @@ in.
   tool compares the two runs' samples and prints the largest difference.
 - The rack's camera is placed by the tool: a probe draw of the whole rack finds where every
   module sits, and each shot fits its group into the view (at most 100 %), kept on the patch.
+- Face taps (what makes a cable glow): the engine reads at most 16 outputs, and only one output
+  of each module, the first target naming it. The rack asks for its cables' sources in its own
+  order, so of the MACROS module it usually read Climb's output and never Acid's. The tool puts
+  first the outputs of the macros the shot shows (a macro group in its frame, push, selection or
+  mark), then of any macro a cue is moving, then the rack's own list, and gives that to the engine.
+  A macro's output carries its knob's value, so its cables glow as the cue raises it.
+- The rack draws a knob from the document, which keeps the stored value while a cue morphs a
+  macro. Every frame the tool copies the engine's current value of each macro a morph drives or
+  holds into the document the rack draws (and into its saved state, so no unsaved mark appears),
+  so the MACROS knobs turn with the cues, as Perform's rings do. The engine never sees that
+  document.
 
 ## Sound
 
@@ -119,11 +135,13 @@ is played on an audio device.
 
 ## Seen in the rough cut
 
-- The engine moves Acid from 0.40 to 0.70 over bars 32-36 (the Rise cue's 16-beat morph), and
-  Perform's rings follow the cues. On the rack, the MACROS module's knobs keep their stored
-  positions while a cue moves them, and Acid's six cables do not glow: the rack asks for at most
-  16 face taps (`MAX_FACE_TAPS`) and, in the Acid frames, macro 1's taps cover Climb's output
-  only, so Climb's cables glow and Acid's stay plain. Changing that is UI work, outside this tool.
-- In the split shot the whole patch is 14 % wide in its 960 px half: the cables read as a glowing
-  mass, the module names do not. A group (for example `stab`) in the split shot's `frame` would
-  read closer.
+- Round 1: the split's left half framed the whole patch at 14 %, unreadable; the Acid shots
+  framed the knob with all six destinations, so the whole rack and no knob in particular; the
+  MACROS knobs kept their stored values while the cues moved them; and Acid's cables did not
+  glow, because the engine read Climb's output of the MACROS module and no other.
+- Round 2: the split shots frame groups (`drop`, `drum_grid`) at about 94 %; the Rise frames the
+  MACROS module at 100 %, selected, with Acid ringed and turning (0.40 to 0.70 over bars 32-36;
+  Climb, Rumble and Pump move too, the Rise cue moves all four), and the tool's log shows the
+  engine reading Acid's output in both Rise shots. Under the Focus selection every MACROS cable
+  is drawn at full strength, so Acid's glow is there but does not single its six cables out of
+  the seventeen; the ring on the knob does that.

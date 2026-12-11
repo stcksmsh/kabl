@@ -10,8 +10,10 @@
     "climb": { "macro": "Climb", "note": "the Climb knob and its cables: the master filter, the hats filter, the riser and the bus gain" },
     "master": { "ids": [57, 58, 59, 60, 61, 63, 65], "note": "split, bus mixers, join, limiter, out" },
     "climb_master": { "macro": "Climb", "ids": [57, 58, 59, 60, 61, 63, 65] },
-    "acid": { "macro": "Acid", "note": "the Acid knob and its six cables" },
-    "acid_close": { "macro": "Acid", "knob": false, "note": "where Acid's six cables land: the stab's layer mixer, envelope, filter and output mixer" },
+    "acid_knob": { "macro": "Acid", "reach": false, "note": "the MACROS module that holds the Acid knob, its cables leaving it" },
+    "acid_close": { "ids": [80, 81, 82], "note": "where four of Acid's six cables land: the stab's layer mixer, filter and envelope (the other two run on to its output mixer, 92)" },
+    "drop": { "ids": [80, 81, 82, 83], "note": "the stab's layer mixer, filter, envelope and slew; the drums' snare, clap and hats sit above them" },
+    "drum_grid": { "ids": [47, 48], "note": "the drum grid and the kick" },
     "stab_filter": { "ids": [79, 80, 81, 82, 83, 84, 85, 86, 88], "note": "the stab's filter and what drives it" },
     "stab": { "ids": [73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 89, 90, 91, 92, 93, 94], "note": "the whole stab voice" }
   },
@@ -35,9 +37,10 @@
         { "bar": 16, "view": "perform", "note": "Verse: the Verse pad lights on the cut" },
         { "bar": 24, "view": "perform", "note": "Build, macro rings moving" },
         { "bar": 28, "view": "rack", "frame": "stab_filter", "note": "the stab's filter" },
-        { "bar": 32, "view": "rack", "frame": "acid", "note": "Rise: the Acid knob and its six cables" },
-        { "bar": 36, "view": "rack", "frame": "acid_close", "note": "Rise, tighter" },
-        { "bar": 40, "view": "split", "frame": "whole", "note": "Drop (Stab Busy at 48): Rack | Perform" },
+        { "bar": 32, "view": "rack", "frame": "acid_knob", "select": "acid_knob", "mark": "Acid", "push": { "to": 1.2, "toward": "acid_knob" }, "note": "Rise: the MACROS module selected, the Acid knob ringed and turning, its six cables glowing" },
+        { "bar": 36, "view": "rack", "frame": "acid_close", "select": "acid_knob", "note": "Rise, where Acid's cables land; MACROS still selected, the other cables faint" },
+        { "bar": 40, "view": "split", "frame": "drop", "note": "Drop: Rack on the stab under the drums | Perform" },
+        { "bar": 48, "view": "split", "frame": "drum_grid", "note": "Stab Busy: Rack on the drum grid and kick | Perform" },
         { "bar": 56, "view": "perform", "note": "Break pad" },
         { "bar": 64, "view": "rack", "frame": "stab", "note": "the stab" },
         { "bar": 72, "view": "rack", "frame": "climb_master", "push": { "to": 1.2, "toward": "master" }, "note": "Rise again: push toward the master, Climb's cables" },
@@ -57,9 +60,9 @@
       ],
       "shots": [
         { "bar": 31, "view": "rack", "frame": "stab_filter", "note": "under the title card, end of the Build" },
-        { "bar": 32, "view": "rack", "frame": "acid", "note": "Rise: the Acid knob and its six cables" },
-        { "bar": 36, "view": "rack", "frame": "acid_close", "note": "tighter frame" },
-        { "bar": 40, "view": "split", "frame": "whole", "note": "Drop: Rack | Perform; the end card from 47" }
+        { "bar": 32, "view": "rack", "frame": "acid_knob", "select": "acid_knob", "mark": "Acid", "push": { "to": 1.2, "toward": "acid_knob" }, "note": "Rise: the MACROS module selected, the Acid knob ringed and turning, its six cables glowing" },
+        { "bar": 36, "view": "rack", "frame": "acid_close", "select": "acid_knob", "note": "where Acid's cables land" },
+        { "bar": 40, "view": "split", "frame": "drop", "note": "Drop: Rack on the stab under the drums | Perform; the end card from 47" }
       ]
     }
   }
