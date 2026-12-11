@@ -300,12 +300,12 @@ fn a_code_module_with_a_param_named_over_the_cap_is_a_stand_in_and_the_state_sti
 }
 
 #[test]
-fn a_code_param_named_at_the_cap_saves_with_its_face_pin_and_cc_keys() {
+fn a_code_param_named_at_the_cap_saves_with_its_face_order_pin_and_cc_keys() {
     let p = tests::instrument();
     let param = "p".repeat(kabl_modules::code::MAX_PARAM_NAME);
     let mut state = state_with(module_with(KIND, 1, 0.25, &param), 1);
     let params = &mut state.patch.modules.get_mut(&3).unwrap().params;
-    for prefix in ["face.", "pin.", "cc."] {
+    for prefix in ["face.", kabl_ui::rack::FACE_ORDER_PREFIX, "pin.", "cc."] {
         params.insert(format!("{prefix}{param}"), 1.0);
     }
     p.shared.load(state).unwrap();

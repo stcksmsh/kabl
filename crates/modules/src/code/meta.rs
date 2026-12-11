@@ -15,9 +15,10 @@ pub const MAX_INPUTS: usize = 4;
 /// outputs; bump it together with a new match arm in the engine.
 pub const MAX_OUTPUTS: usize = 8;
 /// Longest param name, in bytes. A saved patch holds module param keys of at most 128 bytes,
-/// and the longest key built on a param name is its face choice `face.<param>`, so a longer
-/// name would make the sound fail to save. A code module over it is refused at registration.
-pub const MAX_PARAM_NAME: usize = 128 - "face.".len();
+/// and the longest key built on a param name is its face order rank `face.order.<param>`, so a
+/// longer name would make the sound fail to save. A code module over it is refused at
+/// registration.
+pub const MAX_PARAM_NAME: usize = 128 - "face.order.".len();
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodePort {

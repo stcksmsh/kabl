@@ -18,9 +18,9 @@ const MAX_TARGET_KIND: usize = 64;
 pub(crate) const MAX_TARGET_PARAM: usize = 128;
 // A control's custom DAW name is held to the same cap as the param name a slot may carry.
 const _: () = assert!(kabl_ui::daw_name::MAX == MAX_TARGET_PARAM);
-// A code module param's longest stored key, its face choice, fits the same cap.
+// A code module param's longest stored key, its face order rank, fits the same cap.
 const _: () = assert!(
-    kabl_modules::code::MAX_PARAM_NAME + kabl_ui::rack::FACE_PREFIX.len() <= MAX_TARGET_PARAM
+    kabl_modules::code::MAX_PARAM_NAME + kabl_ui::rack::FACE_ORDER_PREFIX.len() <= MAX_TARGET_PARAM
 );
 pub const MAX_STATE_BYTES: usize = 2 * 1024 * 1024 + ENVELOPE_BYTES + 2 * MAX_CODE_BYTES;
 const MAX_PATCH_BYTES: usize = 2 * 1024 * 1024 - 1024;

@@ -479,8 +479,8 @@ fn a_param_name_over_the_save_cap_is_refused_at_registration() {
         .unwrap();
     assert!(
         err.to_string().contains(&format!(
-            "param `{}` is 124 bytes long; kabl supports at most 123",
-            "p".repeat(124)
+            "param `{}` is 118 bytes long; kabl supports at most 117",
+            "p".repeat(118)
         )),
         "{err}"
     );

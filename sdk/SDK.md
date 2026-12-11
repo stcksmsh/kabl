@@ -277,7 +277,7 @@ author, is refused).
 | Memory | 4 MiB per instance, fixed after `init`; `memory.grow` while running is a fault |
 | Time | each place of a module in the patch may use 25 % of the block period, all modules together 50 %, measured at the rate your code actually runs; a block that runs out is muted, and eight in a row make that voice sit out about 0.7 s before it tries again (never a crash) |
 | Block | `io.n` is at most 2048; do not assume a size, do not assume it is constant |
-| Ports / params | at most 4 input slots and 8 output slots (a width-2 port is 2 slots; the same limits as the kabl engine, so a bigger module would not load), 32 params with names of at most 123 bytes (so every key kabl saves for a param fits), port width 1 or 2 |
+| Ports / params | at most 4 input slots and 8 output slots (a width-2 port is 2 slots; the same limits as the kabl engine, so a bigger module would not load), 32 params with names of at most 117 bytes (so every key kabl saves for a param fits), port width 1 or 2 |
 | Metadata text | 2048 bytes (long `explain` text counts) |
 | Saved settings | `STATE_CAP` at most 64 KiB, written whole (never chunked) |
 | Imports | none at all; WASI included |
