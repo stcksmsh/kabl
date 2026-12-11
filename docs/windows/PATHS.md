@@ -28,8 +28,8 @@ The Store app (MSIX) uses the same folders as the installed app and the plugins:
 excludes `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` from MSIX file virtualization, so new files
 there are not moved to the package's private copy (`packaging/windows/README.md`, "Microsoft Store
 (MSIX)"). Its factory content is in the package folder, `<exe dir>\share\kabl\...`, as in the
-table. `crates/ui/tests/store_msix.rs` fails if this table's Windows folders change without the
-manifest.
+table. `crates/ui/tests/store_msix.rs` fails if the Windows folders that `paths.rs` resolves change
+without the manifest.
 
 ## Empty overrides
 

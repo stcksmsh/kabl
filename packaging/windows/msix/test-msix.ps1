@@ -39,7 +39,8 @@ $patches = "$Folder\share\kabl\patches;"
 
 function Stop-Kabl {
     Get-Process -Name kabl-ui -ErrorAction SilentlyContinue | ForEach-Object {
-        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue; $_.WaitForExit()
+        Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue
+        if (-not $_.WaitForExit(30000)) { Write-Host "kabl-ui $($_.Id) did not exit" }
     }
 }
 
@@ -56,7 +57,7 @@ foreach ($d in $roaming, $local) {
 
 $dlls = @(Get-ChildItem -LiteralPath $Mesa -Filter *.dll)
 $dlls | Copy-Item -Destination $Folder
-$start = $null; $factory = $null; $running = $false; $found = @(); $privateLog = $null
+$start = $null; $factory = $null; $running = $false; $found = @(); $listing = @(); $privateLog = $null
 try {
     Add-AppxPackage -Register $manifest
     Pass "registered $manifest"
@@ -79,6 +80,7 @@ try {
     # Read once the app has stopped and before the package is removed, which deletes its
     # private folders.
     $found = @($private | Where-Object { Test-Path -LiteralPath $_ })
+    $listing = @(foreach ($d in $found) { "--- $d"; Get-ChildItem -LiteralPath $d -Recurse -Name })
     $p = Join-Path $cache 'Local\kabl\logs\kabl.log'
     if (Test-Path -LiteralPath $p) { $privateLog = Get-Content -LiteralPath $p -Tail 40 }
 } finally {
@@ -89,7 +91,7 @@ try {
 }
 if (Test-Path -LiteralPath $log) { Write-Host "--- $log"; Get-Content -LiteralPath $log -Tail 40 }
 if ($privateLog) { Write-Host "--- private copy of the log"; $privateLog }
-foreach ($d in $found) { Write-Host "--- $d"; Get-ChildItem -LiteralPath $d -Recurse -Name }
+$listing
 if ($found) { Fail "virtualized writes in $($found -join ', '): the app does not share AppData with the plugins" }
 Pass "no private copy in $cache"
 if (-not $start) { Fail "no 'start kabl-ui' line in $log within 120 s" }
