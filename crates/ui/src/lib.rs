@@ -481,6 +481,12 @@ pub struct UiState {
     pub(crate) deferred: Vec<egui::Shape>,
     /// Screen rects of this frame's face text; cables dim where they cross (label_dim).
     pub(crate) text_rects: Vec<Rect>,
+    /// Screen rects of this frame's module faces and composite cards; a cable dims over the
+    /// cards it crosses, not over the ones it plugs into (label_dim).
+    pub(crate) body_rects: Vec<Rect>,
+    /// Each cable's shapes on the rack layer this frame (a range per paint pass) and its two
+    /// ends, so the dim pass can leave the cable's own cards out.
+    pub(crate) cable_spans: Vec<(std::ops::Range<usize>, [Pos2; 2])>,
     /// Face displays animate until this UI time (a signal was seen within the quiet time).
     pub(crate) faces_live_until: f64,
     /// The performance panel (bottom) is open.
@@ -701,6 +707,8 @@ impl Default for UiState {
             lanes_shown: None,
             deferred: Vec::new(),
             text_rects: Vec::new(),
+            body_rects: Vec::new(),
+            cable_spans: Vec::new(),
             faces_live_until: 0.0,
             perform_open: false,
             learn: None,
@@ -2893,6 +2901,8 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     let mut drawn = Drawn::default();
     ui_state.deferred.clear();
     ui_state.text_rects.clear();
+    ui_state.body_rects.clear();
+    ui_state.cable_spans.clear();
     ui_state.face_audit.clear();
     let open = ui_state.expanded_composites.clone();
     draw_composites(editor, ui_state, ui, xf, &mut drawn, &open, false);
@@ -2950,16 +2960,8 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     };
     let cables_start = next_idx(ui);
     let plugs = draw_cables(editor, ui_state, ui, &painter, th, xf, &lay, &drawn, None);
-    if !ui_state.text_rects.is_empty() {
-        let (end, rects) = (next_idx(ui), &ui_state.text_rects);
-        ui.ctx().graphics_mut(|g| {
-            let list = g.entry(painter.layer_id());
-            for i in cables_start..end {
-                list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
-                    label_dim::dim(std::slice::from_mut(&mut cs.shape), rects);
-                });
-            }
-        });
+    if !ui_state.text_rects.is_empty() || !ui_state.body_rects.is_empty() {
+        dim_cables(ui_state, ui, painter.layer_id(), cables_start..next_idx(ui));
     }
     if let Some((world, max_zoom)) = ui_state.pending_fit.take() {
         // The cables are known now: fit them too; the next frame draws the result.
@@ -3237,7 +3239,51 @@ fn draw_module(
     draw_module_shapes(editor, ui_state, ui, painter, th, xf, m, now, drawn);
     // A lifted module (Foreground layer) paints above the cables, which never cross its text.
     let dim = m.skin.is_none() && ui.layer_id().order != egui::Order::Foreground;
-    note_face(ui_state, ui, layer, format!("module:{}", m.id), start, dim);
+    let body = dim.then(|| xf.r(m.face));
+    note_face(ui_state, ui, layer, format!("module:{}", m.id), start, body);
+}
+
+/// Dims the cable shapes painted in `range` on `layer` (label_dim): each cable over face text and
+/// over the cards it crosses; over a card it plugs into, only over the text, so its ends stay
+/// whole. Shapes that belong to no cable dim over text only.
+fn dim_cables(
+    ui_state: &UiState,
+    ui: &egui::Ui,
+    layer: egui::LayerId,
+    range: std::ops::Range<usize>,
+) {
+    let texts = &ui_state.text_rects;
+    let mut done = vec![false; range.len()];
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        let mut rects = Vec::new();
+        for (span, ends) in &ui_state.cable_spans {
+            rects.clear();
+            rects.extend(texts.iter().copied());
+            rects.extend(
+                ui_state
+                    .body_rects
+                    .iter()
+                    .filter(|r| !ends.iter().any(|e| r.contains(*e))),
+            );
+            for i in span.clone() {
+                let Some(k) = i.checked_sub(range.start).filter(|k| *k < done.len()) else {
+                    continue;
+                };
+                done[k] = true;
+                list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
+                    label_dim::dim(std::slice::from_mut(&mut cs.shape), &rects);
+                });
+            }
+        }
+        for (k, i) in range.clone().enumerate() {
+            if !done[k] {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
+                    label_dim::dim(std::slice::from_mut(&mut cs.shape), texts);
+                });
+            }
+        }
+    });
 }
 
 /// The rack layer's index of the next shape painted on `layer`.
@@ -3247,20 +3293,22 @@ fn shape_idx(ui: &egui::Ui, layer: egui::LayerId) -> usize {
 }
 
 /// Records the shapes a module or card face painted from `start` on (`face_audit`) and, with
-/// `dim`, where its text sits so cables dim over it (label_dim).
+/// `body` (the face's screen rect), where the face and its text sit so cables dim over them
+/// (label_dim).
 fn note_face(
     ui_state: &mut UiState,
     ui: &egui::Ui,
     layer: egui::LayerId,
     key: String,
     start: usize,
-    dim: bool,
+    body: Option<Rect>,
 ) {
     let end = shape_idx(ui, layer);
     ui_state.face_audit.push((key, start..end));
-    if !dim {
+    let Some(body) = body else {
         return;
-    }
+    };
+    ui_state.body_rects.push(body);
     let rects = ui.ctx().graphics(|g| {
         let Some(list) = g.get(layer) else {
             return Vec::new();
@@ -5643,11 +5691,21 @@ fn draw_cables(
         let casing = (rest_casing * (alpha / slots.rest_alpha).min(1.0) * (1.0 + 0.8 * t)).min(1.0);
         (t, alpha, w, col, casing)
     };
+    // Where each cable's shapes go on the rack layer, for the dim pass (label_dim).
+    let layer = painter.layer_id();
+    let mut spans: Vec<(std::ops::Range<usize>, [Pos2; 2])> = Vec::new();
+    let mut span = |ui: &egui::Ui, start: usize, pts: &[Pos2]| {
+        if let (Some(&a), Some(&b)) = (pts.first(), pts.last()) {
+            spans.push((start..shape_idx(ui, layer), [a, b]));
+        }
+    };
     // Themed: all glows first, then all cores.
     if slots.style == style::CableStyle::Themed {
         for &i in &order {
             let (t, alpha, _, col, _) = look(i);
+            let start = shape_idx(ui, layer);
             cable_look::glow(painter, &st, &runs[i].pts, col, alpha, t, z);
+            span(ui, start, &runs[i].pts);
         }
     }
     // The signal's own glow, under every core.
@@ -5661,6 +5719,7 @@ fn draw_cables(
     for &i in &order {
         if live_lit[i] >= cable_life::QUIET {
             let (_, _, w, _, _) = look(i);
+            let start = shape_idx(ui, layer);
             cable_life::paint_glow(
                 painter,
                 &runs[i].pts,
@@ -5669,6 +5728,7 @@ fn draw_cables(
                 (live_lit[i] * intensity.glow_alpha() * calm(i)).min(1.0),
                 cable_life::GLOW_PROFILE,
             );
+            span(ui, start, &runs[i].pts);
         }
     }
     let themed = slots.style == style::CableStyle::Themed;
@@ -5677,6 +5737,7 @@ fn draw_cables(
         let (t, alpha, w, col, casing) = look(i);
         let stereo = !r.route && port_width(editor, &r.c.from) == 2;
         let bypass = r.route && r.c.params.get("bypass").is_some_and(|&b| b >= 0.5);
+        let start = shape_idx(ui, layer);
         cable_look::paint(
             painter, &mut top, &st, &r.pts, col, w, alpha, casing, bypass, t, z, stereo,
         );
@@ -5691,6 +5752,7 @@ fn draw_cables(
                 ),
             ));
         }
+        span(ui, start, &r.pts);
         let mid = r.pts[r.pts.len() / 2];
         let steps = kabl_cables::Settings::from_params(&r.c.params);
         let len = kabl_cables::slot_value(&r.c.params, 0) as usize;
@@ -5738,6 +5800,9 @@ fn draw_cables(
         kit::context_menu(&resp, &st, |ui| {
             cable_menu(editor, ui_state, ui, cable_id, col, &from, &to)
         });
+    }
+    if only.is_none() {
+        ui_state.cable_spans = spans;
     }
     top
 }
@@ -5967,8 +6032,8 @@ fn draw_composites(
             draw_default_face(editor, view, ui, drawn, id, c, &snapshot, rect);
         }
         // Card titles and face labels read through the cables, as on module faces.
-        let dim = layer.order != egui::Order::Foreground;
-        note_face(view, ui, layer, format!("composite:{id}:body"), start, dim);
+        let body = (layer.order != egui::Order::Foreground).then_some(rect);
+        note_face(view, ui, layer, format!("composite:{id}:body"), start, body);
     }
 }
 

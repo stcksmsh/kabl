@@ -90,14 +90,17 @@ fn dim_shape(s: &mut Shape, rects: &[Rect]) {
     }
 }
 
-/// Cuts `pts` into runs of one quantised opacity. Segments that come near a rect are resampled to
-/// about 1.5 px so the feather is smooth; the rest are left whole.
+/// Cuts `pts` into runs of one quantised opacity. Segments that cross a rect's edge or feather are
+/// resampled to about 1.5 px so the feather is smooth; the rest (wholly inside a rect, or clear of
+/// every feather) are left whole.
 fn split(pts: &[Pos2], near: &[Rect]) -> Vec<(Vec<Pos2>, f32)> {
     let mut out: Vec<(Vec<Pos2>, f32)> = Vec::new();
     for w in pts.windows(2) {
         let (a, b) = (w[0], w[1]);
-        let seg = Rect::from_two_pos(a, b).expand(FEATHER);
-        let n = if near.iter().any(|r| r.intersects(seg)) {
+        let bounds = Rect::from_two_pos(a, b);
+        let seg = bounds.expand(FEATHER);
+        let inside = near.iter().any(|r| r.contains_rect(bounds));
+        let n = if !inside && near.iter().any(|r| r.intersects(seg)) {
             ((b - a).length() / 1.5).ceil().max(1.0) as usize
         } else {
             1
@@ -173,6 +176,35 @@ mod tests {
         assert!(ends.windows(2).all(|w| w[0].1 == w[1].0));
         assert_eq!(ends[0].0, pos2(0.0, 5.0));
         assert_eq!(ends.last().unwrap().1, pos2(100.0, 5.0));
+    }
+
+    #[test]
+    fn a_line_across_a_card_is_one_dim_run_inside_and_cut_only_at_its_edges() {
+        let card = Rect::from_min_size(pos2(100.0, 0.0), vec2(400.0, 300.0));
+        let pts: Vec<Pos2> = (0..=12).map(|k| pos2(k as f32 * 50.0, 150.0)).collect();
+        let line = Shape::line(pts, Stroke::new(3.0, Color32::WHITE));
+        let mut v = vec![line];
+        dim(&mut v, &[card]);
+        let Shape::Vec(pieces) = &v[0] else {
+            panic!("not split")
+        };
+        let runs: Vec<(f32, f32, u8)> = pieces
+            .iter()
+            .filter_map(|s| match s {
+                Shape::Path(p) => match p.stroke.color {
+                    ColorMode::Solid(c) => Some((p.points[0].x, p.points.last().unwrap().x, c.a())),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect();
+        // Full, a feathered step or few, one dim run over the card, steps, full.
+        let dim_runs: Vec<_> = runs.iter().filter(|r| r.2 < 70).collect();
+        assert_eq!(dim_runs.len(), 1, "{runs:?}");
+        assert!(dim_runs[0].0 <= 100.0 && dim_runs[0].1 >= 500.0, "{runs:?}");
+        assert!(runs.len() <= 2 + 2 * (STEPS as usize + 1), "{runs:?}");
+        assert_eq!(runs[0].2, 255);
+        assert_eq!(runs.last().unwrap().2, 255);
     }
 
     #[test]
