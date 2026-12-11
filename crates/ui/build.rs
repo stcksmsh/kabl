@@ -146,7 +146,7 @@ fn prune(out_dir: &Path, current: &Path) {
                 let _ = std::fs::remove_file(&path);
             }
         } else if name.starts_with("factory-") && path != current {
-            // A tree a concurrent build has just published may not have its stamp yet.
+            // A tree whose stamp is missing counts as used when it was last written.
             let used = modified(&stamp(&path)).or_else(|_| modified(&path));
             trees.push((used.unwrap_or(now), path));
         }
