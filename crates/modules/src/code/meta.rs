@@ -14,6 +14,10 @@ pub const MAX_INPUTS: usize = 4;
 /// Most output slots a module may have. The engine's audio-thread match handles 0 to this many
 /// outputs; bump it together with a new match arm in the engine.
 pub const MAX_OUTPUTS: usize = 8;
+/// Longest param name, in bytes. A saved patch holds module param keys of at most 128 bytes,
+/// and the longest key built on a param name is its face choice `face.<param>`, so a longer
+/// name would make the sound fail to save. A code module over it is refused at registration.
+pub const MAX_PARAM_NAME: usize = 128 - "face.".len();
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CodePort {
@@ -91,6 +95,13 @@ impl CodeMeta {
             }
         }
         for (i, p) in self.params.iter().enumerate() {
+            if p.name.len() > MAX_PARAM_NAME {
+                return Err(format!(
+                    "param `{}` is {} bytes long; kabl supports at most {MAX_PARAM_NAME}",
+                    p.name,
+                    p.name.len()
+                ));
+            }
             if !(p.min.is_finite() && p.max.is_finite() && p.default.is_finite()) || p.min >= p.max
             {
                 return Err(format!("param `{}` has an invalid range", p.name));

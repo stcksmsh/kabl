@@ -280,27 +280,37 @@ fn long_param() -> String {
 }
 
 #[test]
-fn a_code_param_named_over_the_cap_gets_no_slot_and_the_state_still_saves() {
-    let p = tests::instrument();
+fn a_code_module_with_a_param_named_over_the_cap_is_a_stand_in_and_the_state_still_saves() {
+    let mut p = tests::instrument();
     let mut state = state_with(module_with(KIND, 1, 0.25, &long_param()), 1);
     state.patch.modules.get_mut(&3).unwrap().params.clear();
     p.shared.load(state).unwrap();
+    let l = level(&mut p);
+    assert!(l.abs() < 0.05, "the module is a stand-in ({l})");
     let mut c = p.shared.control.lock().unwrap();
     c.fill_with(|_| true);
-    let long = |t: &crate::automation::Target| t.module == 3 && t.param == long_param();
+    let long = |t: &crate::automation::Target| t.param == long_param();
     assert!(c.lanes.iter().all(|l| !l.target.as_ref().is_some_and(long)));
-    assert!(c.unexposed().iter().any(long));
-    // Freeing hidden slots would not help it: "Exposed to DAW" does not count it.
-    assert!(c.unexposed().iter().all(long));
-    assert_eq!(
-        crate::automation::freeable(&c.patch, &c.lanes, &c.expose),
-        0
-    );
+    assert!(!c.unexposed().iter().any(long));
     drop(c);
     // The checks `save` makes before it writes.
     let (saved, scope) = p.shared.snapshot_for_save();
     assert!(saved.validate_in(&scope).is_ok());
     assert!(serde_json::to_vec(&saved).unwrap().len() <= sound_state::MAX_STATE_BYTES);
+}
+
+#[test]
+fn a_code_param_named_at_the_cap_saves_with_its_face_pin_and_cc_keys() {
+    let p = tests::instrument();
+    let param = "p".repeat(kabl_modules::code::MAX_PARAM_NAME);
+    let mut state = state_with(module_with(KIND, 1, 0.25, &param), 1);
+    let params = &mut state.patch.modules.get_mut(&3).unwrap().params;
+    for prefix in ["face.", "pin.", "cc."] {
+        params.insert(format!("{prefix}{param}"), 1.0);
+    }
+    p.shared.load(state).unwrap();
+    let (saved, scope) = p.shared.snapshot_for_save();
+    assert!(saved.validate_in(&scope).is_ok());
 }
 
 #[test]
