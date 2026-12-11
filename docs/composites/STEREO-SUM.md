@@ -8,7 +8,7 @@ after Space's reverb, so Space Return (the first pass's C6) is Space and Stereo 
 
 **Status: prototype.** Built so it can be judged on captures and renders. A definition is
 immutable once it ships (D09), so names, defaults and the face may still change before this
-version is released. No factory patch uses it yet: migrating the instances is a later slice.
+version is released. The Laundromat, Corner Store, Balcony and Lichen presets embed v1.
 
 v2 is v1 with a reset default on each level, at the value the card is built at: a double-click
 returns Return level to 1 and Dry level to 0.6. v1 reset Dry level to the mixer's own 1. v1
