@@ -200,6 +200,24 @@ fn open_the_page_requests_the_url_and_dismisses_for_good() {
 }
 
 #[test]
+fn close_button_dismisses_the_note_for_good_and_leaves_the_lesson() {
+    let mut h = H::fresh(true);
+    let step = h.lesson_step();
+    assert!(step.is_some(), "lesson 00 runs on a fresh profile");
+    assert!(h.note_up() && h.has("store-note:close"));
+    h.click("store-note:close");
+    assert!(!h.note_up());
+    assert!(!h.has("store-note:close"));
+    assert!(h.ui.store_note_seen);
+    assert!(h.seen_on_disk());
+    assert!(h.opened.is_empty(), "the close button opens nothing");
+    assert_eq!(h.lesson_step(), step, "X closed the note, not the lesson");
+    assert!(h.has("start-card"), "the Start card is still up");
+    let h = h.relaunch();
+    assert!(!h.note_up(), "never again on this profile");
+}
+
+#[test]
 fn closing_the_app_with_the_note_up_shows_it_again() {
     let h = H::fresh(true);
     assert!(h.note_up());
@@ -219,7 +237,7 @@ fn esc_hides_the_note_for_the_session_and_leaves_the_lesson() {
     assert!(!h.note_up());
     assert!(
         !h.seen_on_disk(),
-        "only the two buttons dismiss it for good"
+        "only the buttons and the close button dismiss it for good"
     );
     assert_eq!(h.lesson_step(), step, "Esc closed the note, not the lesson");
     let h = h.relaunch();

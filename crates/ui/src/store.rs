@@ -46,9 +46,9 @@ fn dismiss(ui: &mut UiState, remember: bool) {
     }
 }
 
-/// The one-time note, over everything else (lesson 00's Start card included). Open the page and
-/// OK dismiss it for good. Esc, the close button and a click on the backdrop (which may be a
-/// click meant for the Start card behind it) only hide it for this session.
+/// The one-time note, over everything else (lesson 00's Start card included). Open the page, OK
+/// and the title bar's close button dismiss it for good. Esc and a click on the backdrop (which
+/// may be a click meant for the Start card behind it) only hide it for this session.
 pub fn note(ctx: &egui::Context, ui_state: &mut UiState) {
     if !note_due(ui_state) {
         return;
@@ -57,7 +57,7 @@ pub fn note(ctx: &egui::Context, ui_state: &mut UiState) {
     let st = &*st;
     let mut hits: Vec<(&str, egui::Rect)> = Vec::new();
     let (mut open, mut ok) = (false, false);
-    let closed = g4::modal_framed(
+    let closed = g4::modal_framed_close(
         ctx,
         st,
         "dlg-store-note",
@@ -80,8 +80,12 @@ pub fn note(ctx: &egui::Context, ui_state: &mut UiState) {
     if open {
         open_page(ctx);
     }
-    if open || ok || closed {
-        dismiss(ui_state, open || ok);
+    if let Some(r) = closed.x_rect {
+        hits.push(("store-note:close", r));
+    }
+    let remember = open || ok || closed.x;
+    if remember || closed.dismissed {
+        dismiss(ui_state, remember);
     }
     for (k, r) in hits {
         ui_state.record(k.into(), r);
