@@ -22,10 +22,24 @@ fn committed() -> PatchState {
         .clone()
 }
 
+/// `state` with the stored position of each module outside `now`'s composites cleared.
+fn unplaced(now: &PatchState, mut state: PatchState) -> PatchState {
+    for (id, m) in &mut state.modules {
+        if !now.composites.values().any(|c| c.members.contains(id)) {
+            m.pos = Default::default();
+        }
+    }
+    state
+}
+
 #[test]
 fn replays_the_flat_build_with_only_composites_added() {
     let (flat, now) = (flat("laundromat").state().clone(), committed());
     assert!(flat.composites.is_empty());
+    // The repack (`migrate::repack`) moves only the top level: modules outside every composite
+    // and the cards. Their stored positions are left out of the comparison; the members keep
+    // theirs.
+    let (flat, now) = (unplaced(&now, flat), unplaced(&now, now.clone()));
     assert_eq!(now.modules, flat.modules);
     assert_eq!(now.cables, flat.cables);
     assert_eq!(now.labels, flat.labels);
@@ -46,10 +60,88 @@ fn replays_the_flat_build_with_only_composites_added() {
             "kabl.stereo-sum",
         ]
     );
-    // Nothing but `composites` differs: the whole state with them removed is the flat build.
+    // Nothing but `composites` and the top level's positions differs: the whole state with them
+    // removed is the flat build.
     let mut bare = now;
     bare.composites.clear();
     assert_eq!(bare, flat);
+}
+
+/// Every row of the rack, as `show` draws it at the captures' size and in a wide window, runs
+/// edge to edge from the rack's left edge: a wrapped group's card leaves no empty slot where the
+/// group's other modules sat (issue #304).
+#[test]
+fn each_rack_row_is_packed_left() {
+    use egui::{Pos2, RawInput, Rect};
+    let state = committed();
+    let members: Vec<_> = state
+        .composites
+        .values()
+        .flat_map(|c| c.members.iter().copied())
+        .collect();
+    let keys: Vec<String> = state
+        .modules
+        .keys()
+        .filter(|id| !members.contains(id))
+        .map(|id| format!("module:{id}"))
+        .chain(
+            state
+                .composites
+                .iter()
+                .filter(|(_, c)| c.parent.is_none())
+                .map(|(id, _)| format!("composite:{id}:body")),
+        )
+        .collect();
+    let mut bad = Vec::new();
+    for size in [egui::vec2(1440.0, 900.0), egui::vec2(4000.0, 2400.0)] {
+        let mut editor = kabl_ui::PatchEditor::from_log(kabl_core::load(&dir()).expect("load"));
+        let mut ui = kabl_ui::UiState::default();
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        for i in 0..4 {
+            ctx.begin_pass(RawInput {
+                screen_rect: Some(screen),
+                time: Some(f64::from(i) / 60.0),
+                ..Default::default()
+            });
+            let mut root = egui::Ui::new(
+                ctx.clone(),
+                egui::Id::new("root"),
+                egui::UiBuilder::new().max_rect(screen),
+            );
+            kabl_ui::show(&mut editor, &mut ui, &mut root);
+            // Nothing is painted: the test reads the hit rects.
+            drop(ctx.end_pass());
+        }
+        let mut items: Vec<(&String, Rect)> = keys
+            .iter()
+            .map(|k| (k, *ui.hits.get(k).unwrap_or_else(|| panic!("no {k}"))))
+            .collect();
+        let left = items
+            .iter()
+            .map(|(_, r)| r.left())
+            .fold(f32::INFINITY, f32::min);
+        items.sort_by(|a, b| {
+            (a.1.top(), a.1.left())
+                .partial_cmp(&(b.1.top(), b.1.left()))
+                .unwrap()
+        });
+        let mut edge = (f32::NAN, left);
+        for (k, r) in items {
+            if (r.top() - edge.0).abs() >= 1.0 || edge.0.is_nan() {
+                edge = (r.top(), left);
+            }
+            if r.left() - edge.1 > 1.0 {
+                bad.push(format!(
+                    "at {size:?}: {:.0} px empty before {k} (row at y {:.0})",
+                    r.left() - edge.1,
+                    r.top()
+                ));
+            }
+            edge.1 = r.right();
+        }
+    }
+    assert!(bad.is_empty(), "{}", bad.join("\n"));
 }
 
 #[test]
