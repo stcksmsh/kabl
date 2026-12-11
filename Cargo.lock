@@ -2275,6 +2275,7 @@ dependencies = [
  "kabl-standalone",
  "log",
  "midir",
+ "quick-xml",
  "rtrb",
  "serde",
  "serde_json",
