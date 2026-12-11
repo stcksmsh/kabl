@@ -143,7 +143,10 @@ impl H {
 #[test]
 fn store_build_follows_the_feature_and_starts_off() {
     // False in the default build, which CI tests; true only with `--features store`.
-    assert_eq!(store::STORE_BUILD, cfg!(feature = "store"));
+    #[cfg(not(feature = "store"))]
+    assert!(!store::STORE_BUILD);
+    #[cfg(feature = "store")]
+    assert!(store::STORE_BUILD);
     assert!(!UiState::default().store);
     assert_eq!(PLUGINS_URL, "https://kostavukicevic.com/kabl/win-plugins/");
 }
@@ -206,6 +209,7 @@ fn esc_hides_the_note_for_the_session_and_leaves_the_lesson() {
     let mut h = H::fresh(true);
     let step = h.lesson_step();
     assert!(step.is_some(), "lesson 00 runs on a fresh profile");
+    assert!(h.note_up());
     h.esc();
     h.frames(2);
     assert!(!h.note_up());
@@ -291,5 +295,10 @@ fn unwritable_profile_keeps_the_note_dismissed_for_the_session() {
     assert!(!h.note_up());
     h.frames(3);
     assert!(!h.note_up(), "still dismissed for this session");
-    assert!(!blocker.join("profile").exists(), "the write really failed");
+    let lib = h.ui.library.as_ref().unwrap();
+    assert!(lib.prefs.store_note_seen, "dismissed in memory");
+    assert!(
+        lib.save_prefs().is_some(),
+        "the profile really can't be written"
+    );
 }
