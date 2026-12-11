@@ -2,6 +2,7 @@
 //! and modulation lists, and the card that says what the selected module does. The selected
 //! control's own editor stays in `routing`.
 use crate::kit::{self, Tip, Tone};
+use crate::names::Names;
 use crate::style::{Role, Style};
 use crate::theme::Theme;
 use crate::{explain, port_color, routing, PatchEditor, UiState};
@@ -235,10 +236,23 @@ fn port_words(port: &str) -> String {
     words.join(" ")
 }
 
+/// The list names of the modules the cable and modulation lists name: "Seq", or "Seq (1)",
+/// "Seq (2)" in rack order when several share one, so their rows read apart.
+fn list_names(state: &PatchState, cables: &[CableId]) -> Names {
+    let ids = cables.iter().flat_map(|c| {
+        let c = &state.cables[c];
+        [c.from.module_id(), c.to.module_id()]
+    });
+    crate::names::names_by(state, ids.flatten(), list_name)
+}
+
+fn module_name(names: &Names, id: ModuleId) -> &str {
+    names.get(&id).map_or("?", String::as_str)
+}
+
 /// "Seq Pitch": the module's list name and the port.
-fn end_label(state: &PatchState, id: ModuleId, port: &str) -> String {
-    let kind = state.modules.get(&id).map_or("?", |m| m.kind.as_str());
-    format!("{} {}", list_name(kind), port_words(port))
+fn end_label(names: &Names, id: ModuleId, port: &str) -> String {
+    format!("{} {}", module_name(names, id), port_words(port))
 }
 
 /// The list's medium-weight sans, for names the eye scans (cables and targets).
@@ -256,6 +270,7 @@ fn cable_row(
     st: &Style,
     th: &Theme,
     editor: &PatchEditor,
+    names: &Names,
     id: CableId,
     selected: bool,
 ) -> egui::Response {
@@ -308,13 +323,13 @@ fn cable_row(
     let src = kit::fit_text(
         ui,
         st,
-        &end_label(state, *fi, fp),
+        &end_label(names, *fi, fp),
         arrow_x - st.sp(2) - src_x,
     );
     let dst = kit::fit_text(
         ui,
         st,
-        &end_label(state, *ti, tp),
+        &end_label(names, *ti, tp),
         card.right() - st.sp(1) - dst_x,
     );
     let p = ui.painter();
@@ -371,10 +386,12 @@ pub(crate) fn lists(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui:
         );
         return;
     }
+    let names = list_names(state, &[&cables[..], &routes[..]].concat());
     kit::section(ui, st, format!("Cables {}", cables.len()));
     ui.spacing_mut().item_spacing.y = 0.0;
     for id in cables {
-        let r = cable_row(ui, st, &th, editor, id, ui_state.selected_route == Some(id));
+        let selected = ui_state.selected_route == Some(id);
+        let r = cable_row(ui, st, &th, editor, &names, id, selected);
         ui_state.record(format!("cable-row:{id}"), r.rect);
         if r.clicked() {
             ui_state.selected_route = Some(id);
@@ -399,16 +416,13 @@ pub(crate) fn lists(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui:
             .unwrap_or(kabl_engine::compile::DEFAULT_ROUTE_AMOUNT);
         let target = explain::param_of(state, *ti, param).map_or_else(
             || param.clone(),
-            |p| {
-                let kind = state.modules.get(ti).map_or("?", |m| m.kind.as_str());
-                format!("{} {}", list_name(kind), routing::target_label(p))
-            },
+            |p| format!("{} {}", module_name(&names, *ti), routing::target_label(p)),
         );
         let source = crate::macro_name(state, *fi, fp).unwrap_or_else(|| {
             if fp == "out" {
-                list_name(state.modules.get(fi).map_or("?", |m| m.kind.as_str()))
+                module_name(&names, *fi).to_string()
             } else {
-                end_label(state, *fi, fp)
+                end_label(&names, *fi, fp)
             }
         });
         let (rect, _) = ui.allocate_exact_size(
