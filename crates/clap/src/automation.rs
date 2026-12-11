@@ -475,12 +475,25 @@ impl Default for SlotNames {
     }
 }
 impl SlotNames {
-    /// Publishes the lanes' names (module names as `patch`'s rack shows them) and hidden slots
-    /// when they changed. True when the host must be asked for a main-thread callback to
-    /// rescan parameter info (a name and the hidden flag both change under
-    /// `CLAP_PARAM_RESCAN_INFO`).
+    /// [`publish`](Self::publish) with the given custom names and hidden slots, for tests.
+    #[cfg(test)]
     pub fn sync(
         &self,
+        patch: &PatchState,
+        lanes: &Lanes,
+        custom: &PerSlot<Option<String>>,
+        hidden: Mask,
+    ) -> bool {
+        let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
+        self.publish(&mut named, patch, lanes, custom, hidden)
+    }
+    /// Publishes the lanes' names (module names as `patch`'s rack shows them) and hidden slots
+    /// into the locked `named` when they changed. True when the host must be asked for a
+    /// main-thread callback to rescan parameter info (a name and the hidden flag both change
+    /// under `CLAP_PARAM_RESCAN_INFO`).
+    fn publish(
+        &self,
+        named: &mut Published,
         patch: &PatchState,
         lanes: &Lanes,
         custom: &PerSlot<Option<String>>,
@@ -489,7 +502,6 @@ impl SlotNames {
         let rack = kabl_ui::names::rack_names(patch);
         let names =
             per_slot(|i| host_name_in(&rack, i, lanes[i].target.as_ref(), custom[i].as_deref()));
-        let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
         named.targets = per_slot(|i| lanes[i].target.clone());
         named.custom = per_slot(|i| raw_custom(patch, lanes, hidden, i).map(str::to_string));
         named.rack = (patch.modules.iter())
@@ -511,17 +523,22 @@ impl SlotNames {
         names.changed.store(false, Ordering::Relaxed);
         names
     }
-    /// [`sync`](Self::sync) with the custom names and hidden slots of `lanes` under `expose`.
-    /// Builds nothing when the targets, custom names, hidden slots and modules are as last
-    /// published: the control worker calls it every pass.
+    /// Publishes the names with the custom names and hidden slots of `lanes` under `expose`,
+    /// checking and publishing under one lock. Builds nothing when the targets, custom names,
+    /// hidden slots and modules are as last published: the control worker calls it every pass.
     pub fn sync_all(&self, patch: &PatchState, lanes: &Lanes, expose: &Expose) -> bool {
         let hidden = hidden(patch, lanes, expose);
-        let current =
-            (self.targets.lock().unwrap_or_else(|e| e.into_inner())).current(patch, lanes, hidden);
-        if current {
+        let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
+        if named.current(patch, lanes, hidden) {
             return false;
         }
-        self.sync(patch, lanes, &custom_names(patch, lanes, hidden), hidden)
+        self.publish(
+            &mut named,
+            patch,
+            lanes,
+            &custom_names(patch, lanes, hidden),
+            hidden,
+        )
     }
     pub fn name(&self, slot: usize) -> String {
         self.targets.lock().unwrap_or_else(|e| e.into_inner()).names[slot].clone()
