@@ -432,3 +432,31 @@ fn a_cue_deleted_in_the_drawer_and_recreated_in_its_group_is_not_playing() {
     cues::set_group(&mut r.editor, r.id, D, 1);
     assert!(r.playing().is_empty(), "{:?}", r.pads());
 }
+
+#[test]
+fn a_playing_cue_deleted_in_the_drawer_and_recreated_is_not_given_back() {
+    let (mut r, seqs) = rig();
+    let ctx = egui::Context::default();
+    cues::clock_report(&mut r.ui, r.clock, true, 5.3);
+    r.launch(D);
+    cues::clock_report(&mut r.ui, r.clock, true, 16.5);
+    assert_eq!(r.playing(), vec![D]);
+    r.launch(E);
+    r.ui.drawer_open = true;
+    r.ui.selected_module = Some(r.id);
+    frames(&ctx, &mut r, &mut Vec::new(), 4);
+    let id = r.id;
+    click(&ctx, &mut r, &format!("cue-card:{id}.{D}"));
+    click(&ctx, &mut r, &format!("cue-delete:{id}.{D}"));
+    assert_eq!(cues::add(&mut r.editor, r.id, &|_| 0), Some(D));
+    for s in seqs {
+        cues::set_target(&mut r.editor, r.id, D, s, None);
+    }
+    cues::set_group(&mut r.editor, r.id, D, 1);
+    // Cancelling E leaves group 1 with nothing: the new D never played.
+    let all = cues::cues(r.editor.state(), r.id);
+    let e = all.iter().find(|c| c.n == E).unwrap();
+    cues::cancel(&mut r.ui, r.id, &[e]);
+    assert_eq!(r.active(1), None);
+    assert!(r.playing().is_empty(), "{:?}", r.pads());
+}

@@ -1246,7 +1246,9 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         Some(Edit::Delete(n)) => {
             cues::delete(editor, id, n);
             // A cue added later under the same number must not inherit the deleted one's state.
-            ui_state.cue_active.retain(|&(m, _), a| m != id || a.n != n);
+            for map in [&mut ui_state.cue_active, &mut ui_state.cue_back] {
+                map.retain(|&(m, _), a| m != id || a.n != n);
+            }
         }
         Some(Edit::Move(from, to)) => {
             // The open card and the last launched cue follow their cue.
@@ -1255,8 +1257,10 @@ fn cues_body(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
             if let Some(l) = ui_state.last_cue.get_mut(&id) {
                 *l = follow(*l);
             }
-            for (_, a) in ui_state.cue_active.iter_mut().filter(|(k, _)| k.0 == id) {
-                a.n = follow(a.n);
+            for map in [&mut ui_state.cue_active, &mut ui_state.cue_back] {
+                for (_, a) in map.iter_mut().filter(|(k, _)| k.0 == id) {
+                    a.n = follow(a.n);
+                }
             }
             let open: Option<usize> = ui.data(|d| d.get_temp(open_id)).flatten();
             ui.data_mut(|d| d.insert_temp(open_id, open.map(follow)));
