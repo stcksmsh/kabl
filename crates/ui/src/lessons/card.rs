@@ -47,10 +47,12 @@ pub fn card(
         ui_state.lessons.active = None;
         return;
     }
-    // Esc skips, unless Esc belongs to something else (a dialog, a menu, a text field).
+    // Esc skips, unless Esc belongs to something else (a dialog, a menu, a text field, the
+    // Store build's plugins note).
     let free = ui_state.browser.dialog.is_none()
         && !ctx.egui_wants_keyboard_input()
-        && !egui::Popup::is_any_open(ctx);
+        && !egui::Popup::is_any_open(ctx)
+        && !crate::store::note_due(ui_state);
     if free && ctx.input_mut(|i| i.consume_key(egui::Modifiers::NONE, egui::Key::Escape)) {
         ui_state.lessons.active = None;
         return;

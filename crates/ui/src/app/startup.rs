@@ -28,6 +28,7 @@ pub(crate) fn run() -> eframe::Result<()> {
         log::warn!(target: "app", "unknown log level {w:?}: using info");
     }
     let mut ui_state = UiState::default();
+    ui_state.store = kabl_ui::store::STORE_BUILD;
     ui_state.use_user_prefs();
     let remembered = kabl_ui::first_run::devices::take_over(&mut ui_state);
     // D6: the computer keyboard plays notes in the standalone; the key strip waits to be opened.
