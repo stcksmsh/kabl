@@ -1,0 +1,129 @@
+# Gantry video
+
+A promo video of the factory piece Gantry (`patches/presets/gantry`), the whole song, drawn with
+the real kabl UI. The song plays from its own cue score through the engine, offline, and the same
+run gives the picture and the sound: every pad that lights, knob that turns and cable that glows
+is the song at that moment.
+
+- Look B, dark; 1920x1080; 60 frames a second of virtual time (a slow software renderer gives the
+  same clip); H.264 yuv420p and AAC 320k; 48 kHz.
+- 132 BPM: one bar is 1.818 s. Bar 0 is the clock's Run at 0.5 s. The song is 112 bars, the
+  clock stops at 204.136 s, then 2.5 s of tail: 206.6 s in all.
+- Every cut is on a bar line. Captions: one line, lower third, on a dark plate, in and out over
+  half a beat on their bar lines.
+
+The shot list is data: `docs/promo/gantry-video.json`. The tool is
+`tools/examples/gantry_video.rs`.
+
+## Storyboard
+
+| Bars | Song (cue) | Shot | Caption |
+|---|---|---|---|
+| 0-2 | Intro: kick, hats | Black, title card "kabl", under it "Gantry: a whole techno track in one patch"; dissolves to the Rack over bar 2 | - |
+| 2-8 | Intro, Drums Full at 4 | Rack, whole patch fitted, slow push toward the drums (to 1.25) | 3-7: "One patch: N modules, M cables" (counted from the patch: 87 / 150) |
+| 8-16 | Pads | Rack framed on the pads and the bus (`pads`); cut at 12 to the master filter and Climb's cables (`climb`) | - |
+| 16-24 | Verse (stab enters) | Perform: the Verse pad lights on the cut | 17-21: "Eleven sections, launched as cues on the bar" |
+| 24-32 | Build | Perform, macro rings moving; cut at 28 to the Rack on the stab's filter (`stab_filter`) | - |
+| 32-40 | Rise | Rack framed on the Acid knob and its six cables (`acid`); cut at 36 to where they land (`acid_close`) | 33-36: "One knob, six destinations"; 37-39: "Acid: the stab from pluck to punch" |
+| 40-56 | Drop (Stab Busy at 48) | Split screen: Rack (whole patch) on the left, Perform (Drop pad lit) on the right | - |
+| 56-72 | Break | Perform (Break pad); cut at 64 to the Rack on the stab (`stab`) | 57-61: "Part groups switch the drums and the stab on their own" |
+| 72-80 | Rise again | Rack on Climb's cables and the master (`climb_master`), push toward the master (to 1.2) | - |
+| 80-96 | Peak (Stab Drive at 88) | Perform, every ring full; cut at 88 to the Rack, whole patch | - |
+| 96-104 | Outro | Rack, slow pull back out to the whole patch (1.3 to 1) | - |
+| 104-112 | End, Fade 2 | Rack, the picture dims with the fade (to 60 %) | - |
+| 112-end | tail | End card: "kabl 1.0", "Microsoft Store and GitHub", "github.com/stcksmsh/kabl"; picture and sound fade out | - |
+
+### Rough cut (31 s): bars 31-48
+
+The `rough` cut in the shot list, to judge the look before the full render.
+
+- 31-32: the title card over the end of the Build, dissolving over the last beat.
+- 32-40: Rise, Rack on Acid and its six cables, both Acid captions; cut at 36 to the tighter frame.
+- 40-47: Drop, split screen Rack | Perform.
+- 47-48: end card over the drop; picture and sound fade out.
+
+## The shot list
+
+`gantry-video.json` holds the patch, the song length and tail, named module groups, and the cuts
+(`full`, `rough`). A group is a list of module ids, or a macro knob by name (`"macro": "Acid"`):
+the macro module and every module its cables reach, read from the patch (`"knob": false` leaves
+the knob's module out). A cut has its bars, its shots, captions, title card and end card.
+
+A shot starts on its `bar` and runs to the next shot. `view` is `rack`, `perform` or `split`
+(Rack left, Perform right, 960x1080 each). `frame` is a group or `whole`. `push` scales the
+picture from 1 to `to` over the shot toward a group; `pull` from `from` back to 1; `dim` darkens
+to that opacity. The rack is always drawn at the zoom its frame chose: a push scales the finished
+picture, because the rack switches label detail at fixed zooms and a zoom that crossed one would
+make text pop mid-move (as in promo v2).
+
+Captions are text with `{modules}` and `{cables}`, counted from the loaded patch, never written
+in.
+
+## How it works
+
+- The cue score is what `presets_piece phrases` writes with `PP_RUN=1`, played the way the
+  factory clip (`render_until`) plays it: clocks stopped, the first cue at once, Run at 0.5 s,
+  each later cue launched half a bar early with its stored timing so it lands on its bar, the
+  keys' chords as hits, Stop at the song end, then the tail.
+- A bar window starts the engine at bar 0 and runs it undrawn to the window, so a frame of the
+  rough cut is the same as that frame of the full song. The pads, clocks and macro rings are told
+  every cue on the way.
+- Each frame renders the engine through the end of the frame, gives the UI what the app's audio
+  thread would (face taps, sequencer steps and banks, clocks, morphs, LFO and delay states),
+  draws the UI, then draws the finished frame (scale, dims, cards, captions) over a shot of it.
+  Only the UI's view commands (face taps, the probe) reach the engine, so drawing cannot change
+  the sound.
+- Split shots are two deterministic passes: the main pass draws the Rack in the left half, a
+  second engine run from bar 0 draws Perform in the right half at the same frames, and ffmpeg
+  overlays its right half during the split shots. Both draw the same captions and cards. The
+  tool compares the two runs' samples and prints the largest difference.
+- The rack's camera is placed by the tool: a probe draw of the whole rack finds where every
+  module sits, and each shot fits its group into the view (at most 100 %), kept on the patch.
+
+## Sound
+
+The song's own mix, unchanged except one gain for the whole song: the one that brings its
+integrated loudness to -14 LUFS, unless the true peak would pass -1 dBTP (less 0.05 dB for
+loudnorm's two-decimal print), measured with ffmpeg's loudnorm over the whole song and tail. No
+limiter or compressor is added. The fade-out is only under the end card. A window (the rough cut)
+uses the whole song's gain: it renders the song undrawn first to measure it (or takes `--gain`).
+
+Gantry as stored measures -19.95 LUFS with a -4.34 dBTP true peak, so gain alone cannot reach
+-14 LUFS: the peak stops it at +3.29 dB, -16.66 LUFS and -1.05 dBTP.
+
+## Rendering
+
+From the repository root:
+
+```sh
+cargo build --release -p kabl-tools --example presets_piece --example gantry_video
+PP_RUN=1 target/release/examples/presets_piece phrases /tmp/score.json
+
+# the rough cut (bars 31-48): 25 minutes on four cores with a software renderer
+xvfb-run -a -s "-screen 0 1920x1080x24" target/release/examples/gantry_video video \
+  docs/promo/gantry-video.json /tmp/score.json rough-cut.mp4 --cut rough --stills stills/
+
+# the whole song (not rendered yet; by the rough cut's rate, roughly 1.5 hours)
+xvfb-run -a -s "-screen 0 1920x1080x24" target/release/examples/gantry_video video \
+  docs/promo/gantry-video.json /tmp/score.json gantry.mp4
+
+# any bars of the full cut, e.g. the drop: --bars 40-56 (96- runs to the end with the tail)
+```
+
+It writes `OUT.mp4`, `OUT.wav` (the window's mix with the gain and fade, 32-bit float) and stills
+of the finished video just after each cut, in the middle of long shots and captions, of the title
+and of the end card (`OUT-stills/`, or `--stills DIR`). `gantry_video audio SHOTS SCORE OUT.wav`
+writes the whole song's mix and prints its loudness before and after the gain; `gantry_video list
+SHOTS SCORE [--cut C]` prints the groups, the shots, captions and cards on their frames. Nothing
+is played on an audio device.
+
+## Seen in the rough cut
+
+- The engine moves Acid from 0.40 to 0.70 over bars 32-36 (the Rise cue's 16-beat morph), and
+  Perform's rings follow the cues. On the rack, the MACROS module's knobs keep their stored
+  positions while a cue moves them, and Acid's six cables do not glow: the rack asks for at most
+  16 face taps (`MAX_FACE_TAPS`) and, in the Acid frames, macro 1's taps cover Climb's output
+  only, so Climb's cables glow and Acid's stay plain. Changing that is UI work, outside this tool.
+- In the split shot the whole patch is 14 % wide in its 960 px half: the cables read as a glowing
+  mass, the module names do not. A group (for example `stab`) in the split shot's `frame` would
+  read closer.

@@ -1,0 +1,1709 @@
+//! The Gantry promo video (docs/promo/GANTRY-VIDEO.md): the factory piece Gantry played by its
+//! own cue score through the engine, offline, and drawn with the real kabl UI (look B, dark,
+//! 1920x1080, 60 frames a second of virtual time, so a slow software renderer gives the same
+//! clip). The audio is the same engine run, rendered into a buffer: nothing is played.
+//!
+//! ```sh
+//! PP_RUN=1 target/release/examples/presets_piece phrases SCORE.json
+//! xvfb-run -a -s "-screen 0 1920x1080x24" target/release/examples/gantry_video \
+//!   video docs/promo/gantry-video.json SCORE.json OUT.mp4 [--cut full|rough] [--bars A-B] \
+//!   [--gain DB] [--stills DIR]
+//! target/release/examples/gantry_video audio docs/promo/gantry-video.json SCORE.json OUT.wav
+//! target/release/examples/gantry_video list docs/promo/gantry-video.json SCORE.json [--cut C]
+//! ```
+//!
+//! `SCORE.json` is the cue score `presets_piece phrases` writes with `PP_RUN=1`: for the shot
+//! list's slug, `secs` (the song end, where the clock stops), `hits` (`[t, note, velocity|0]`)
+//! and `cues` (`[cc, t]`, cue n = cc - 39). It is played the way `render_until` plays the factory
+//! clip: clocks stopped, the first cue at once, Run at 0.5 s, each later cue at its time with its
+//! stored timing (so it lands on its bar), Stop at `secs`, then the tail.
+//!
+//! `video` draws the cut's shots for a bar window (default: the cut's own bars; `full` is the
+//! whole song plus the tail). The engine always starts at bar 0 and runs undrawn up to the
+//! window, so every frame is the state of the full song. It writes `OUT.mp4` (H.264 yuv420p,
+//! AAC), `OUT.wav` (the window's audio, 48 kHz float, with the gain and the end-card fade) and
+//! stills of the finished video just after each cut and in the middle of each caption.
+//!
+//! The audio is the song's own mix with one gain: the one that brings the whole song (`secs`
+//! plus the tail, no fade) to -14 LUFS integrated, or less if the true peak would pass -1 dBTP
+//! (measured with ffmpeg's loudnorm). A window measures the whole song in a separate undrawn
+//! run first, unless `--gain` gives it, and reports whether that run's samples match the drawn
+//! run's. Sound fades out only under the end card.
+//!
+//! Split shots (Rack | Perform, 960x1080 each) are two deterministic passes: the main pass
+//! draws the Rack into the left half, a second engine run from bar 0 draws Perform into the
+//! right half at the same frames, and ffmpeg overlays its right half on the main video during
+//! the split shots. Both passes draw the same overlays (captions, cards), so they meet cleanly.
+//!
+//! `audio` writes the whole song with its gain and prints the loudness before and after.
+//! `list` prints the window, the shots and captions with their frames, and the patch counts.
+
+use std::collections::BTreeMap;
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command as Proc, Stdio};
+
+use basedrop::Collector;
+use eframe::egui;
+use egui::{Align2, Color32, FontId, Pos2, Rect};
+use kabl_core::{ModuleId, PatchState, PortRef};
+use kabl_engine::graph::BLOCK;
+use kabl_engine::keyboard::KeyEvent;
+use kabl_engine::patch_engine::{Command, PatchEngine, Timing};
+use kabl_engine::runtime::RuntimeTarget;
+use kabl_modules::builtins::Transport;
+use kabl_ui::cable_life::{CableLife, Intensity};
+use kabl_ui::{cues, show, PatchEditor, UiState};
+use serde::Deserialize;
+
+const SR: f32 = 48000.0;
+const FPS: usize = 60;
+/// Samples per video frame.
+const STEP: usize = SR as usize / FPS;
+const W: u32 = 1920;
+const H: u32 = 1080;
+/// The clock's Run, seconds: bar 0 of the song.
+const RUN_AT: f64 = 0.5;
+const TARGET_LUFS: f64 = -14.0;
+/// -1 dBTP, less a margin for loudnorm printing two decimals.
+const CEILING_DBTP: f64 = -1.05;
+/// Draws at a shot's first moment before it is recorded: the view's canvas settles, the camera
+/// is placed on it, and the cables of a drawn frame are known.
+const WARM: usize = 3;
+/// Draws of the whole rack before a pass, to find where every module sits.
+const PROBE: usize = 4;
+
+// ---- the cue score ----------------------------------------------------------------------------
+
+#[derive(Debug, Clone, PartialEq)]
+struct Score {
+    /// The song end: the clock stops here.
+    secs: f32,
+    /// (seconds, note, velocity; 0 = off).
+    hits: Vec<(f32, u8, u8)>,
+    /// (seconds, cue n), in launch order.
+    cues: Vec<(f32, usize)>,
+}
+
+fn parse_score(text: &str, slug: &str) -> Result<Score, String> {
+    let all: serde_json::Value = serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let p = all.get(slug).ok_or(format!("no {slug} in the score"))?;
+    let num = |v: &serde_json::Value| v.as_f64().ok_or(format!("not a number: {v}"));
+    let list = |k: &str| {
+        p.get(k)
+            .and_then(|v| v.as_array())
+            .cloned()
+            .ok_or(format!("{slug}: no {k}"))
+    };
+    let secs = num(p.get("secs").ok_or("no secs")?)? as f32;
+    let mut hits = Vec::new();
+    for h in list("hits")? {
+        let note = num(&h[1])?;
+        let vel = num(&h[2])?;
+        if !(0.0..=127.0).contains(&note) || !(0.0..=127.0).contains(&vel) {
+            return Err(format!("hit out of range: {h}"));
+        }
+        hits.push((num(&h[0])? as f32, note as u8, vel as u8));
+    }
+    let mut cues = Vec::new();
+    for c in list("cues")? {
+        let cc = num(&c[0])? as usize;
+        let n = cc
+            .checked_sub(39)
+            .filter(|&n| n >= 1)
+            .ok_or(format!("cue cc {cc}"))?;
+        cues.push((num(&c[1])? as f32, n));
+    }
+    if cues.windows(2).any(|w| w[1].0 < w[0].0) {
+        return Err("cues out of order".into());
+    }
+    Ok(Score { secs, hits, cues })
+}
+
+// ---- bars, seconds, frames ------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Grid {
+    bar_secs: f64,
+}
+
+impl Grid {
+    fn from_bpm(bpm: f64) -> Grid {
+        Grid {
+            bar_secs: 240.0 / bpm,
+        }
+    }
+    /// Seconds from the start of the render to bar `bar`.
+    fn time(self, bar: f64) -> f64 {
+        RUN_AT + bar * self.bar_secs
+    }
+    /// The video frame a bar line falls on.
+    fn frame(self, bar: f64) -> usize {
+        frame_of(self.time(bar))
+    }
+    fn beat_frames(self) -> f64 {
+        self.bar_secs / 4.0 * FPS as f64
+    }
+}
+
+fn frame_of(t: f64) -> usize {
+    (t * FPS as f64).round().max(0.0) as usize
+}
+
+/// Frames `start..end` of the render a window of bars covers: from bar `a` (bar 0 starts at the
+/// first sample, with the half second before the Run), to bar `b`, or to the end of the tail.
+fn window(
+    grid: Grid,
+    song_end: f64,
+    tail: f64,
+    a: f64,
+    b: Option<f64>,
+    bars: f64,
+) -> (usize, usize) {
+    let start = if a <= 0.0 { 0 } else { grid.frame(a) };
+    let end = match b {
+        Some(b) if b < bars => grid.frame(b),
+        _ => frame_of(song_end + tail),
+    };
+    (start, end)
+}
+
+fn parse_bars(s: &str) -> Option<(f64, Option<f64>)> {
+    let (a, b) = s.split_once('-')?;
+    let a = a.trim().parse().ok()?;
+    let b = b.trim();
+    Some((
+        a,
+        if b.is_empty() {
+            None
+        } else {
+            Some(b.parse().ok()?)
+        },
+    ))
+}
+
+// ---- the shot list ----------------------------------------------------------------------------
+
+#[derive(Debug, Deserialize)]
+struct ShotList {
+    patch: String,
+    slug: String,
+    song_bars: f64,
+    tail_secs: f64,
+    groups: BTreeMap<String, Group>,
+    cuts: BTreeMap<String, Cut>,
+}
+
+#[derive(Debug, Deserialize)]
+struct Group {
+    #[serde(default)]
+    ids: Vec<ModuleId>,
+    /// A macro knob by name: the macro module and every module its cables reach.
+    #[serde(default, rename = "macro")]
+    knob_name: Option<String>,
+    /// With `macro`: frame the knob's module too (default), or only where its cables land.
+    #[serde(default = "yes")]
+    knob: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+#[derive(Debug, Deserialize)]
+struct Cut {
+    bars: (f64, Option<f64>),
+    shots: Vec<Shot>,
+    #[serde(default)]
+    captions: Vec<Caption>,
+    title: Option<Title>,
+    end: Option<EndCard>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum View {
+    Rack,
+    Perform,
+    /// Rack on the left, Perform on the right, 960x1080 each.
+    Split,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Shot {
+    bar: f64,
+    view: View,
+    /// A group's name, or "whole" (the default) for the whole patch.
+    #[serde(default)]
+    frame: Option<String>,
+    /// Push in: the picture scales from 1 to `to` over the shot, toward a group.
+    push: Option<Move>,
+    /// Pull out: from `from` back to 1 over the shot.
+    pull: Option<Move>,
+    /// Darken toward this opacity over the shot.
+    dim: Option<f32>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Move {
+    #[serde(default)]
+    from: Option<f32>,
+    #[serde(default)]
+    to: Option<f32>,
+    #[serde(default)]
+    toward: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Caption {
+    bars: (f64, f64),
+    text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct Title {
+    bars: (f64, f64),
+    dissolve_beats: f64,
+    text: String,
+    sub: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+struct EndCard {
+    bar: f64,
+    lines: Vec<String>,
+}
+
+impl Shot {
+    /// The picture's scale `x` (0..1) of the way through the shot, and the group it heads for.
+    fn scale(&self, x: f32) -> (f32, Option<&str>) {
+        if let Some(m) = &self.push {
+            let to = m.to.unwrap_or(1.2);
+            (1.0 + (to - 1.0) * ease(x), m.toward.as_deref())
+        } else if let Some(m) = &self.pull {
+            let from = m.from.unwrap_or(1.2);
+            (from + (1.0 - from) * ease(x), m.toward.as_deref())
+        } else {
+            (1.0, None)
+        }
+    }
+}
+
+/// The modules a group names in `state`. Errors on an id or a macro name the patch lacks.
+fn resolve(group: &Group, state: &PatchState) -> Result<Vec<ModuleId>, String> {
+    let mut out = Vec::new();
+    for id in &group.ids {
+        if !state.modules.contains_key(id) {
+            return Err(format!("no module {id}"));
+        }
+        out.push(*id);
+    }
+    if let Some(name) = &group.knob_name {
+        let (knob, port) = state
+            .modules
+            .iter()
+            .filter(|(_, m)| m.kind == "macro")
+            .find_map(|(&id, _)| {
+                (1..=8)
+                    .find(|k| state.label(id, &format!("name.m{k}")) == Some(name.as_str()))
+                    .map(|k| (id, format!("m{k}")))
+            })
+            .ok_or(format!("no macro named {name}"))?;
+        if group.knob {
+            out.push(knob);
+        }
+        out.extend(destinations(state, knob, &port));
+    }
+    out.sort_unstable();
+    out.dedup();
+    Ok(out)
+}
+
+/// The modules the cables from output `port` of `id` reach, one entry per cable.
+fn destinations(state: &PatchState, id: ModuleId, port: &str) -> Vec<ModuleId> {
+    state
+        .cables
+        .values()
+        .filter(|c| matches!(&c.from, PortRef::Module { id: f, port: p } if *f == id && p == port))
+        .filter_map(|c| c.to.module_id())
+        .collect()
+}
+
+/// A caption's text with `{modules}` and `{cables}` counted from the patch.
+fn caption_text(text: &str, state: &PatchState) -> String {
+    text.replace("{modules}", &state.modules.len().to_string())
+        .replace("{cables}", &state.cables.len().to_string())
+}
+
+/// A shot placed on the frames of the render.
+#[derive(Debug, Clone)]
+struct Placed {
+    shot: Shot,
+    start: usize,
+    end: usize,
+}
+
+/// The cut's shots on frames, clipped to `start..end`; the first shot reaches back to `start`.
+fn place(cut: &Cut, grid: Grid, start: usize, end: usize) -> Vec<Placed> {
+    let mut out: Vec<Placed> = Vec::new();
+    for (i, s) in cut.shots.iter().enumerate() {
+        let a = grid.frame(s.bar).max(start);
+        let b = cut
+            .shots
+            .get(i + 1)
+            .map_or(end, |n| grid.frame(n.bar))
+            .min(end);
+        if a >= b {
+            continue;
+        }
+        out.push(Placed {
+            shot: s.clone(),
+            start: a,
+            end: b,
+        });
+    }
+    if let Some(first) = out.first_mut() {
+        first.start = start;
+    }
+    out
+}
+
+/// Raised-cosine 0..1 over x in 0..1.
+fn ease(x: f32) -> f32 {
+    0.5 - 0.5 * (x.clamp(0.0, 1.0) * std::f32::consts::PI).cos()
+}
+
+// ---- the engine, driven by the score ----------------------------------------------------------
+
+fn load_patch(list: &ShotList) -> PatchState {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    kabl_core::load(&root.join(&list.patch))
+        .unwrap_or_else(|e| panic!("load {}: {e:?}", list.patch))
+        .state()
+        .clone()
+}
+
+fn bpm_of(state: &PatchState) -> f64 {
+    let bpm: Vec<f32> = state
+        .modules
+        .values()
+        .filter(|m| m.kind == "clock")
+        .map(|m| m.params.get("bpm").copied().unwrap_or(120.0))
+        .collect();
+    assert!(
+        !bpm.is_empty() && bpm.iter().all(|&b| b == bpm[0]),
+        "one tempo: {bpm:?}"
+    );
+    f64::from(bpm[0])
+}
+
+/// The song playing through the engine block by block, as `render_until` plays the factory clip.
+struct Driver {
+    state: PatchState,
+    engine: PatchEngine,
+    _collector: Collector,
+    clocks: Vec<ModuleId>,
+    cue_id: ModuleId,
+    score: Score,
+    /// Blocks rendered.
+    b: usize,
+    next_cue: usize,
+    /// Every sample rendered, interleaved stereo, from the first.
+    audio: Vec<f32>,
+}
+
+impl Driver {
+    fn new(state: &PatchState, score: &Score) -> Driver {
+        let collector = Collector::new();
+        let engine = PatchEngine::new(&collector.handle(), state, SR, 8).expect("compiles");
+        let clocks = state
+            .modules
+            .iter()
+            .filter(|(_, m)| m.kind == "clock")
+            .map(|(&id, _)| id)
+            .collect();
+        let cue_id = state
+            .modules
+            .iter()
+            .find(|(_, m)| m.kind == "cues")
+            .map(|(&id, _)| id)
+            .expect("a cues module");
+        Driver {
+            state: state.clone(),
+            engine,
+            _collector: collector,
+            clocks,
+            cue_id,
+            score: score.clone(),
+            b: 0,
+            next_cue: 0,
+            audio: Vec::new(),
+        }
+    }
+
+    fn samples(&self) -> usize {
+        self.b * BLOCK
+    }
+
+    /// One block; returns the cue it launched.
+    fn block(&mut self) -> Option<usize> {
+        let t0 = (self.b * BLOCK) as f32 / SR;
+        let t1 = t0 + BLOCK as f32 / SR;
+        if self.b == 0 {
+            for &c in &self.clocks {
+                self.engine.transport(c, Transport::Stop);
+            }
+        }
+        let run = RUN_AT as f32;
+        if t0 <= run && run < t1 {
+            for &c in &self.clocks {
+                self.engine.transport(c, Transport::Run);
+            }
+        }
+        let stop = self.score.secs;
+        if t0 <= stop && stop < t1 {
+            for &c in &self.clocks {
+                self.engine.transport(c, Transport::Stop);
+            }
+        }
+        let mut launched = None;
+        if let Some(&(at, n)) = self.score.cues.get(self.next_cue) {
+            // The first cue sets the song up before the Run, at once, as render_until does.
+            let first = self.next_cue == 0;
+            if first || t1 > at {
+                let mut cmds = Vec::new();
+                cues::launch_stored(&mut cmds, &self.state, self.cue_id, n).expect("launch");
+                for mut cmd in cmds {
+                    if let (Command::Launch(la), true) = (&mut cmd, first) {
+                        la.timing = Timing::Now;
+                    }
+                    self.engine.command(&cmd);
+                }
+                self.next_cue += 1;
+                launched = Some(n);
+            }
+        }
+        for &(at, note, velocity) in &self.score.hits {
+            if at >= t0 && at < t1 {
+                self.engine.key(if velocity > 0 {
+                    KeyEvent::On { note, velocity }
+                } else {
+                    KeyEvent::Off { note }
+                });
+            }
+        }
+        let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+        self.engine.process_block(&mut l, &mut r);
+        for (a, c) in l.iter().zip(&r) {
+            self.audio.extend_from_slice(&[*a, *c]);
+        }
+        self.b += 1;
+        launched
+    }
+}
+
+/// The whole song and its tail, undrawn.
+fn render_song(state: &PatchState, score: &Score, tail: f64) -> Vec<f32> {
+    let mut d = Driver::new(state, score);
+    let n = frame_of(f64::from(score.secs) + tail) * STEP;
+    while d.samples() < n {
+        d.block();
+    }
+    d.audio.truncate(n * 2);
+    d.audio
+}
+
+fn write_wav(path: &Path, interleaved: &[f32]) {
+    let spec = hound::WavSpec {
+        channels: 2,
+        sample_rate: SR as u32,
+        bits_per_sample: 32,
+        sample_format: hound::SampleFormat::Float,
+    };
+    let mut w = hound::WavWriter::create(path, spec).unwrap();
+    for s in interleaved {
+        w.write_sample(*s).unwrap();
+    }
+    w.finalize().unwrap();
+}
+
+/// Integrated loudness (LUFS) and true peak (dBTP) of a file, by ffmpeg's loudnorm.
+fn loudness(path: &Path) -> (f64, f64) {
+    let out = Proc::new("ffmpeg")
+        .args(["-hide_banner", "-nostats", "-i"])
+        .arg(path)
+        .args([
+            "-af",
+            "loudnorm=I=-14:TP=-1:print_format=json",
+            "-f",
+            "null",
+            "-",
+        ])
+        .output()
+        .expect("ffmpeg");
+    let text = String::from_utf8_lossy(&out.stderr);
+    let field = |k: &str| -> f64 {
+        let at = text.find(&format!("\"{k}\"")).expect("loudnorm field");
+        let rest = &text[at..];
+        let v = rest.split('"').nth(3).expect("value");
+        v.trim().parse().unwrap_or(f64::NEG_INFINITY)
+    };
+    (field("input_i"), field("input_tp"))
+}
+
+/// The one gain for the whole song: to -14 LUFS, or to a -1 dBTP true peak if that is lower.
+fn song_gain(lufs: f64, tp: f64) -> f64 {
+    (TARGET_LUFS - lufs).min(CEILING_DBTP - tp)
+}
+
+/// Measures the whole song (`audio`, unfaded) in a scratch file; returns (LUFS, dBTP, gain dB).
+fn measure_song(audio: &[f32], scratch: &Path) -> (f64, f64, f64) {
+    let p = scratch.join("song-raw.wav");
+    write_wav(&p, audio);
+    let (i, tp) = loudness(&p);
+    (i, tp, song_gain(i, tp))
+}
+
+// ---- the video --------------------------------------------------------------------------------
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum PassKind {
+    /// Every shot; the Rack in the left half for split shots. Its audio is the mix.
+    Main,
+    /// Perform in the right half of the split shots only.
+    Right,
+}
+
+/// The screenshot the app waits for.
+#[derive(Clone, Copy, PartialEq)]
+enum Wait {
+    Ui,
+    Frame,
+}
+
+/// Where a module sits on the rack (world units), from a probe draw.
+type Rects = BTreeMap<ModuleId, Rect>;
+
+struct Pass {
+    kind: PassKind,
+    driver: Driver,
+    editor: PatchEditor,
+    ui: UiState,
+    ffmpeg: Child,
+    /// The frame being made (from the start of the render); frames before it are written.
+    frame: usize,
+    end: usize,
+    shot: Option<usize>,
+    warm: usize,
+    probe: usize,
+    rects: Rects,
+    /// The patch's whole extent with its cables, world units.
+    whole: Rect,
+    /// Where the current shot's push heads, screen px.
+    focus: Pos2,
+    /// The engine's morph reports of the frame, given to the UI again before every draw (its
+    /// macro rings read them against the wall clock).
+    morphs: Vec<(RuntimeTarget, f32, f32, f32)>,
+    /// The UI draw a screenshot was asked of: its rect, rack or Perform, and its time.
+    last: Option<(Rect, bool, f64)>,
+}
+
+struct Video {
+    list_groups: BTreeMap<String, Vec<ModuleId>>,
+    state: PatchState,
+    score: Score,
+    grid: Grid,
+    shots: Vec<Placed>,
+    captions: Vec<(usize, usize, String)>,
+    title: Option<(usize, usize, usize, Title)>,
+    end_card: Option<(usize, Vec<String>)>,
+    start: usize,
+    end: usize,
+    passes: Vec<PassKind>,
+    pass: Option<Pass>,
+    wait: Option<Wait>,
+    compose: bool,
+    shot_tex: Option<egui::TextureHandle>,
+    idle: usize,
+    scratch: PathBuf,
+    user: tempfile::TempDir,
+    /// The window's audio from the main pass and from the right pass (for the sameness check).
+    main_audio: Option<Vec<f32>>,
+    right_audio: Option<Vec<f32>>,
+    /// Both audios, handed out when the window closes.
+    result: Done,
+}
+
+type Done = std::rc::Rc<std::cell::RefCell<Option<(Vec<f32>, Option<Vec<f32>>)>>>;
+
+fn video_file(scratch: &Path, kind: PassKind) -> PathBuf {
+    scratch.join(match kind {
+        PassKind::Main => "main.mkv",
+        PassKind::Right => "right.mkv",
+    })
+}
+
+fn frame_sink(path: &Path) -> Child {
+    Proc::new("ffmpeg")
+        .args([
+            "-y",
+            "-loglevel",
+            "error",
+            "-f",
+            "rawvideo",
+            "-pix_fmt",
+            "rgba",
+        ])
+        .args(["-s", &format!("{W}x{H}"), "-r", &FPS.to_string(), "-i", "-"])
+        .args([
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-pix_fmt", "yuv444p",
+        ])
+        .arg(path)
+        .stdin(Stdio::piped())
+        .spawn()
+        .expect("ffmpeg")
+}
+
+impl Video {
+    fn open(&self, kind: PassKind) -> Pass {
+        let mut driver = Driver::new(&self.state, &self.score);
+        let mut ui = UiState::default();
+        ui.library = Some(kabl_ui::library::Library::open(
+            Some(kabl_ui::library::built_factory_dir()),
+            self.user.path().to_path_buf(),
+        ));
+        ui.theme = "kabl.look_b".into();
+        ui.dark = true;
+        ui.drawer_open = false;
+        ui.browser_open = false;
+        ui.inspect.audio = true;
+        ui.cable_life = CableLife::GlowPulses;
+        ui.cable_intensity = Intensity::High;
+        ui.status_bpm = Some(bpm_of(&self.state) as f32);
+        ui.doc = Some(kabl_ui::browser::Doc::new(
+            "Gantry",
+            kabl_ui::browser::DocOrigin::Library("factory:presets/gantry".into()),
+            &self.state,
+        ));
+        // Up to the window undrawn; the pads and clocks learn what happened on the way.
+        let to = self.start * STEP;
+        while driver.samples() < to {
+            if let Some(n) = driver.block() {
+                driver_reports(&driver, &mut ui, &mut Vec::new());
+                cues::launched(&mut ui, &self.state, driver.cue_id, n);
+            }
+        }
+        let mut morphs = Vec::new();
+        driver_reports(&driver, &mut ui, &mut morphs);
+        let end = match kind {
+            PassKind::Main => self.end,
+            PassKind::Right => self
+                .shots
+                .iter()
+                .filter(|s| s.shot.view == View::Split)
+                .map(|s| s.end)
+                .max()
+                .unwrap_or(self.start),
+        };
+        println!(
+            "{kind:?} pass: frames {}..{end}, engine at {:.2} s",
+            self.start,
+            driver.samples() as f32 / SR
+        );
+        Pass {
+            kind,
+            editor: PatchEditor::seed_from(&self.state),
+            ui,
+            driver,
+            ffmpeg: frame_sink(&video_file(&self.scratch, kind)),
+            frame: self.start,
+            end,
+            shot: None,
+            warm: 0,
+            probe: PROBE,
+            rects: Rects::new(),
+            whole: Rect::NOTHING,
+            focus: Pos2::new(W as f32 / 2.0, H as f32 / 2.0),
+            morphs,
+            last: None,
+        }
+    }
+
+    fn shot_at(&self, frame: usize) -> usize {
+        self.shots
+            .iter()
+            .position(|s| (s.start..s.end).contains(&frame))
+            .unwrap_or(self.shots.len() - 1)
+    }
+
+    /// The finished frame: the UI shot (scaled for a push or pull), then dims, title card, end
+    /// card and captions, all on frame numbers so both passes draw them alike.
+    fn compose(&self, ctx: &egui::Context, frame: usize, focus: Pos2) {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("gantry frame"),
+        ));
+        let (w, h) = (W as f32, H as f32);
+        let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(w, h));
+        painter.rect_filled(screen, 0.0, Color32::BLACK);
+        let shot = &self.shots[self.shot_at(frame)];
+        let x = (frame - shot.start) as f32 / (shot.end - shot.start).max(1) as f32;
+        let (z, _) = if shot.shot.view == View::Split {
+            (1.0, None)
+        } else {
+            shot.shot.scale(x)
+        };
+        // Output pixel p shows source pixel focus + (p - focus) / z.
+        let uv = Rect::from_min_max(
+            Pos2::new((focus.x - focus.x / z) / w, (focus.y - focus.y / z) / h),
+            Pos2::new(
+                (focus.x + (w - focus.x) / z) / w,
+                (focus.y + (h - focus.y) / z) / h,
+            ),
+        );
+        painter.image(
+            self.shot_tex.as_ref().expect("the UI shot").id(),
+            screen,
+            uv,
+            Color32::WHITE,
+        );
+        let shade = |a: f32, c: Color32| {
+            if a > 0.0 {
+                painter.rect_filled(screen, 0.0, c.gamma_multiply(a.min(1.0)));
+            }
+        };
+        if let Some(d) = shot.shot.dim {
+            shade(d * ease(x), Color32::BLACK);
+        }
+        let beat = self.grid.beat_frames() as f32;
+        // Captions: one line on a dark plate in the lower third, in and out over half a beat.
+        let fade = beat / 2.0;
+        for (s, e, text) in &self.captions {
+            if !(*s..*e).contains(&frame) {
+                continue;
+            }
+            let a = ease((frame - s) as f32 / fade).min(ease((e - frame) as f32 / fade));
+            let galley = painter.layout_no_wrap(
+                text.clone(),
+                FontId::proportional(44.0),
+                Color32::WHITE.gamma_multiply(a),
+            );
+            let at = Pos2::new(w / 2.0, h - 120.0);
+            let plate = Rect::from_center_size(at, galley.size() + egui::vec2(56.0, 28.0));
+            painter.rect_filled(
+                plate,
+                12.0,
+                Color32::from_black_alpha(170).gamma_multiply(a),
+            );
+            painter.galley(at - galley.size() / 2.0, galley, Color32::WHITE);
+        }
+        let c = Pos2::new(w / 2.0, h / 2.0);
+        let card = |a: f32, lines: &[(&str, f32, u8)], top: f32| {
+            let mut y = top;
+            for &(text, size, grey) in lines {
+                painter.text(
+                    Pos2::new(c.x, y),
+                    Align2::CENTER_CENTER,
+                    text,
+                    FontId::proportional(size),
+                    Color32::from_gray(grey).gamma_multiply(a),
+                );
+                y += size * 0.75 + 40.0;
+            }
+        };
+        if let Some((s, e, dissolve, t)) = &self.title {
+            if (*s..*e).contains(&frame) {
+                // Black with the title, dissolving to the picture over its last beats.
+                let a = 1.0 - ease((frame as f32 - (*e - *dissolve) as f32) / *dissolve as f32);
+                shade(a, Color32::BLACK);
+                card(a, &[(&t.text, 160.0, 255), (&t.sub, 48.0, 175)], c.y - 50.0);
+            }
+        }
+        if let Some((s, lines)) = &self.end_card {
+            if frame >= *s {
+                let span = (self.end - s).max(1) as f32;
+                let into = (frame - s) as f32;
+                let a = ease(into / fade);
+                shade(0.88 * a, Color32::from_rgb(12, 13, 16));
+                let sizes = [150.0, 48.0, 40.0];
+                let greys = [255, 200, 150];
+                let l: Vec<(&str, f32, u8)> = lines
+                    .iter()
+                    .enumerate()
+                    .map(|(i, t)| (t.as_str(), sizes[i.min(2)], greys[i.min(2)]))
+                    .collect();
+                card(a, &l, c.y - 110.0);
+                // Out to black over the card's last 40 %.
+                shade(ease((into - 0.6 * span) / (0.4 * span)), Color32::BLACK);
+            }
+        }
+    }
+
+    /// Finishes the pass: closes its video, keeps its audio.
+    fn finish(&mut self, mut p: Pass) {
+        drop(p.ffmpeg.stdin.take());
+        assert!(p.ffmpeg.wait().unwrap().success(), "ffmpeg failed");
+        let (a, b) = (self.start * STEP * 2, p.end * STEP * 2);
+        let audio = p.driver.audio[a..b.min(p.driver.audio.len())].to_vec();
+        match p.kind {
+            PassKind::Main => self.main_audio = Some(audio),
+            PassKind::Right => self.right_audio = Some(audio),
+        }
+        println!("{:?} pass done", p.kind);
+    }
+}
+
+/// What the engine reports after a frame, given to the UI as the app's audio thread does.
+fn driver_reports(d: &Driver, ui: &mut UiState, morphs: &mut Vec<(RuntimeTarget, f32, f32, f32)>) {
+    let e = &d.engine;
+    e.seqs(|id, step, bank, queued| {
+        ui.seq_steps.insert(id, step);
+        ui.seq_banks.insert(id, (bank, queued));
+    });
+    e.clocks(|id, running, pos| cues::clock_report(ui, id, running, pos));
+    e.lfos(|id, sync| {
+        ui.lfo_status.insert(id, sync);
+    });
+    e.delays(|id, lock, ms| {
+        ui.delay_status.insert(id, (lock, ms));
+    });
+    morphs.clear();
+    e.param_morphs(|t, v, to, p| morphs.push((t, v, to, p)));
+}
+
+/// Gives the UI this frame's morphs as just reported, and only those.
+fn fresh_morphs(ui: &mut UiState, morphs: &[(RuntimeTarget, f32, f32, f32)]) {
+    ui.macro_live.clear();
+    ui.param_live.clear();
+    let now = std::time::Instant::now();
+    for &(t, v, to, p) in morphs {
+        ui.accept_morph(t, v, to, p, now);
+    }
+}
+
+impl Pass {
+    /// Draws the real UI into `rect` at time `now`: the rack, or Perform.
+    fn draw(&mut self, ctx: &egui::Context, rect: Rect, rack: bool, now: f64, dt: f32) {
+        fresh_morphs(&mut self.ui, &self.morphs);
+        self.ui.perform_open = !rack;
+        self.ui.perform_tall = !rack;
+        ctx.input_mut(|i| {
+            i.time = now;
+            i.stable_dt = dt;
+            i.unstable_dt = dt;
+        });
+        let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(W as f32, H as f32));
+        ctx.layer_painter(egui::LayerId::background())
+            .rect_filled(full, 0.0, Color32::BLACK);
+        let mut ui = egui::Ui::new(
+            ctx.clone(),
+            egui::Id::new("root"),
+            egui::UiBuilder::new().max_rect(rect),
+        );
+        show(&mut self.editor, &mut self.ui, &mut ui);
+        self.forward();
+    }
+
+    /// The engine through the end of `self.frame`, the reports given to the UI at `now`.
+    fn advance(&mut self, now: f64) {
+        let to = (self.frame + 1) * STEP;
+        while self.driver.samples() < to {
+            let launched = self.driver.block();
+            if let Some(rep) = self.driver.engine.take_face_report() {
+                self.ui.live.accept(&rep, now);
+            }
+            if let Some(n) = launched {
+                driver_reports(&self.driver, &mut self.ui, &mut self.morphs);
+                let (state, id) = (self.driver.state.clone(), self.driver.cue_id);
+                cues::launched(&mut self.ui, &state, id, n);
+            }
+        }
+        driver_reports(&self.driver, &mut self.ui, &mut self.morphs);
+    }
+
+    /// Commands the UI asked for: only the view ones (face taps, the probe) reach the engine.
+    fn forward(&mut self) {
+        for c in std::mem::take(&mut self.ui.launches) {
+            if matches!(c, Command::Faces(_) | Command::Inspect(_)) {
+                self.driver.engine.command(&c);
+            }
+        }
+    }
+
+    /// Places the rack camera on `world` inside the rack canvas of the last draw.
+    fn frame_on(&mut self, world: Rect) {
+        let canvas = self.ui.rack_canvas();
+        if !canvas.is_positive() || !world.is_positive() {
+            return;
+        }
+        let c = canvas.shrink(16.0);
+        let zoom = (c.width() / world.width())
+            .min(c.height() / world.height())
+            .min(1.0);
+        // Centred on what it frames, but kept on the patch where the view is larger than that.
+        let half = c.size() / zoom / 2.0;
+        let keep = |centre: f32, h: f32, lo: f32, hi: f32| {
+            if 2.0 * h >= hi - lo {
+                (lo + hi) / 2.0
+            } else {
+                centre.clamp(lo + h, hi - h)
+            }
+        };
+        let whole = self.whole.union(world);
+        let centre = Pos2::new(
+            keep(world.center().x, half.x, whole.min.x, whole.max.x),
+            keep(world.center().y, half.y, whole.min.y, whole.max.y),
+        );
+        self.ui.zoom = zoom;
+        self.ui.pan = c.center() - canvas.min - centre.to_vec2() * zoom;
+        self.ui.auto_fit = false;
+    }
+
+    fn to_screen(&self, world: Pos2) -> Pos2 {
+        self.ui.rack_canvas().min + self.ui.pan + world.to_vec2() * self.ui.zoom
+    }
+
+    /// Reads where every module sits from the last draw (the whole rack, fitted).
+    fn read_rects(&mut self) {
+        let origin = self.ui.rack_canvas().min + self.ui.pan;
+        let z = self.ui.zoom;
+        let to_world = |r: Rect| {
+            Rect::from_min_max(
+                ((r.min - origin) / z).to_pos2(),
+                ((r.max - origin) / z).to_pos2(),
+            )
+        };
+        self.rects.clear();
+        let mut whole = Rect::NOTHING;
+        for (k, r) in &self.ui.hits {
+            if let Some(id) = k.strip_prefix("module:").and_then(|s| s.parse().ok()) {
+                let wr = to_world(*r);
+                self.rects.insert(id, wr);
+                whole = whole.union(wr);
+            }
+        }
+        if let Some(cb) = self.ui.cable_bounds() {
+            whole = whole.union(to_world(cb));
+        }
+        self.whole = whole.expand(8.0);
+    }
+
+    fn group_rect(&self, ids: &[ModuleId]) -> Rect {
+        let mut r = Rect::NOTHING;
+        for id in ids {
+            match self.rects.get(id) {
+                Some(m) => r = r.union(*m),
+                None => panic!("module {id} was not drawn on the rack"),
+            }
+        }
+        r.expand(36.0)
+    }
+}
+
+impl eframe::App for Video {
+    fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
+        let ctx = root.ctx().clone();
+        ctx.request_repaint();
+        for e in ctx.input(|i| i.raw.events.clone()) {
+            let egui::Event::Screenshot { image, .. } = e else {
+                continue;
+            };
+            match self.wait.take() {
+                Some(Wait::Ui) => {
+                    let img = (*image).clone();
+                    match &mut self.shot_tex {
+                        Some(t) => t.set(img, egui::TextureOptions::LINEAR),
+                        None => {
+                            self.shot_tex =
+                                Some(ctx.load_texture("ui", img, egui::TextureOptions::LINEAR));
+                        }
+                    }
+                    self.compose = true;
+                }
+                Some(Wait::Frame) => {
+                    let p = self.pass.as_mut().expect("a pass");
+                    let raw: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+                    p.ffmpeg.stdin.as_mut().unwrap().write_all(&raw).unwrap();
+                    p.frame += 1;
+                    if (p.frame - self.start).is_multiple_of(FPS) {
+                        println!(
+                            "  {:?} {:.1} s of {:.1}",
+                            p.kind,
+                            (p.frame - self.start) as f32 / FPS as f32,
+                            (p.end - self.start) as f32 / FPS as f32
+                        );
+                    }
+                }
+                None => {}
+            }
+            self.idle = 0;
+        }
+        if let Some(wait) = self.wait {
+            // A shot may come from a pass after the one that asked for it: every pass until it
+            // arrives draws the same picture.
+            self.idle += 1;
+            assert!(self.idle < 600, "screenshots stopped");
+            let p = self.pass.as_mut().expect("a pass");
+            match wait {
+                Wait::Ui => {
+                    let (rect, rack, now) = p.last.expect("the drawn UI");
+                    p.draw(&ctx, rect, rack, now, 0.0);
+                }
+                Wait::Frame => {
+                    let (frame, focus) = (p.frame, p.focus);
+                    self.compose(&ctx, frame, focus);
+                }
+            }
+            return;
+        }
+        if self.pass.is_none() {
+            if self.passes.is_empty() {
+                if let Some(m) = self.main_audio.take() {
+                    *self.result.borrow_mut() = Some((m, self.right_audio.take()));
+                }
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                return;
+            }
+            let kind = self.passes.remove(0);
+            self.pass = Some(self.open(kind));
+        }
+        if self.pass.as_ref().is_some_and(|p| p.frame >= p.end) {
+            let p = self.pass.take().unwrap();
+            self.finish(p);
+            return;
+        }
+        let (w, h) = (W as f32, H as f32);
+        let now_of = |frame: usize| frame as f64 / FPS as f64;
+        if self.compose {
+            self.compose = false;
+            let p = self.pass.as_ref().unwrap();
+            let (frame, focus) = (p.frame, p.focus);
+            self.compose(&ctx, frame, focus);
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+            self.wait = Some(Wait::Frame);
+            return;
+        }
+        // The right pass writes black outside the split shots and draws nothing there.
+        let shots = self.shots.clone();
+        let si_of = |frame: usize| {
+            shots
+                .iter()
+                .position(|s| (s.start..s.end).contains(&frame))
+                .unwrap_or(shots.len() - 1)
+        };
+        let p = self.pass.as_mut().unwrap();
+        if p.kind == PassKind::Right {
+            let black: Vec<u8> = [0u8, 0, 0, 255].repeat((W * H) as usize);
+            let mut n = 0;
+            while p.frame < p.end && shots[si_of(p.frame)].shot.view != View::Split && n < 600 {
+                p.advance(now_of(p.frame));
+                p.forward();
+                p.ffmpeg.stdin.as_mut().unwrap().write_all(&black).unwrap();
+                p.frame += 1;
+                n += 1;
+            }
+            if p.frame >= p.end || n > 0 {
+                return;
+            }
+        }
+        let si = si_of(p.frame);
+        let shot = shots[si].shot.clone();
+        let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(w, h));
+        let left = Rect::from_min_size(Pos2::ZERO, egui::vec2(w / 2.0, h));
+        let right = Rect::from_min_max(Pos2::new(w / 2.0, 0.0), Pos2::new(w, h));
+        // Probe: the whole rack, fitted by the UI, to learn where the modules sit.
+        let probing = p.probe > 0;
+        let (rect, rack) = if probing {
+            (full, true)
+        } else {
+            match (shot.view, p.kind) {
+                (View::Rack, _) => (full, true),
+                (View::Perform, _) => (full, false),
+                (View::Split, PassKind::Main) => (left, true),
+                (View::Split, PassKind::Right) => (right, false),
+            }
+        };
+        if !probing && p.shot != Some(si) {
+            p.shot = Some(si);
+            p.warm = WARM;
+        }
+        let warming = probing || p.warm > 0;
+        let now = now_of(p.frame);
+        if !warming {
+            p.advance(now);
+        }
+        let dt = if warming { 0.0 } else { 1.0 / FPS as f32 };
+        p.draw(&ctx, rect, rack, now, dt);
+        if probing {
+            p.probe -= 1;
+            if p.probe == 0 {
+                p.read_rects();
+            }
+            return;
+        }
+        if p.warm > 0 {
+            // Place the camera on what the shot frames, in this view's canvas.
+            if rack {
+                let world = match shot.frame.as_deref() {
+                    None | Some("whole") => p.whole,
+                    Some(g) => p.group_rect(&self.list_groups[g]),
+                };
+                p.frame_on(world);
+                let (_, toward) = shot.scale(0.0);
+                p.focus = match toward {
+                    Some(g) => p.to_screen(p.group_rect(&self.list_groups[g]).center()),
+                    None => full.center(),
+                };
+            } else {
+                p.focus = full.center();
+            }
+            p.warm -= 1;
+            return;
+        }
+        p.last = Some((rect, rack, now));
+        ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        self.wait = Some(Wait::Ui);
+    }
+}
+
+// ---- the command line -------------------------------------------------------------------------
+
+struct Args {
+    list: ShotList,
+    state: PatchState,
+    score: Score,
+    grid: Grid,
+    cut: String,
+    bars: (f64, Option<f64>),
+    gain: Option<f64>,
+    stills: Option<PathBuf>,
+}
+
+fn args(a: &[String]) -> Args {
+    let list: ShotList =
+        serde_json::from_str(&std::fs::read_to_string(&a[0]).expect("shot list")).expect("json");
+    let state = load_patch(&list);
+    let score =
+        parse_score(&std::fs::read_to_string(&a[1]).expect("score"), &list.slug).expect("score");
+    let grid = Grid::from_bpm(bpm_of(&state));
+    let song_end = grid.time(list.song_bars);
+    assert!(
+        (song_end - f64::from(score.secs)).abs() < 2e-3,
+        "the score ends at {} s, the shot list's {} bars at {song_end} s",
+        score.secs,
+        list.song_bars
+    );
+    let flag = |name: &str| {
+        a.iter()
+            .position(|x| x == name)
+            .and_then(|i| a.get(i + 1).cloned())
+    };
+    let cut = flag("--cut").unwrap_or_else(|| "full".into());
+    let bars = flag("--bars")
+        .map(|b| parse_bars(&b).expect("--bars A-B"))
+        .unwrap_or_else(|| list.cuts.get(&cut).expect("no such cut").bars);
+    Args {
+        gain: flag("--gain").map(|g| g.parse().expect("--gain dB")),
+        stills: flag("--stills").map(PathBuf::from),
+        list,
+        state,
+        score,
+        grid,
+        cut,
+        bars,
+    }
+}
+
+fn groups(list: &ShotList, state: &PatchState) -> BTreeMap<String, Vec<ModuleId>> {
+    list.groups
+        .iter()
+        .map(|(k, g)| {
+            let ids = resolve(g, state).unwrap_or_else(|e| panic!("group {k}: {e}"));
+            (k.clone(), ids)
+        })
+        .collect()
+}
+
+/// Shots, captions, title and end card of `cut` on the frames `start..end`.
+#[allow(clippy::type_complexity)]
+fn layout(
+    a: &Args,
+    start: usize,
+    end: usize,
+) -> (
+    Vec<Placed>,
+    Vec<(usize, usize, String)>,
+    Option<(usize, usize, usize, Title)>,
+    Option<(usize, Vec<String>)>,
+) {
+    let cut = &a.list.cuts[&a.cut];
+    let g = a.grid;
+    let shots = place(cut, g, start, end);
+    assert!(!shots.is_empty(), "no shot in the window");
+    let captions = cut
+        .captions
+        .iter()
+        .map(|c| {
+            (
+                g.frame(c.bars.0),
+                g.frame(c.bars.1),
+                caption_text(&c.text, &a.state),
+            )
+        })
+        .filter(|c| c.0 < end && c.1 > start)
+        .collect();
+    let title = cut.title.clone().map(|t| {
+        let s = if t.bars.0 <= 0.0 {
+            0
+        } else {
+            g.frame(t.bars.0)
+        };
+        let d = (t.dissolve_beats * g.beat_frames()).round() as usize;
+        (s, g.frame(t.bars.1), d.max(1), t)
+    });
+    let end_card = cut
+        .end
+        .clone()
+        .map(|e| (g.frame(e.bar), e.lines))
+        .filter(|e| e.0 < end);
+    (shots, captions, title, end_card)
+}
+
+fn video(a: &[String]) {
+    let out = PathBuf::from(&a[2]);
+    let a = args(a);
+    let song_end = a.grid.time(a.list.song_bars);
+    let (start, end) = window(
+        a.grid,
+        song_end,
+        a.list.tail_secs,
+        a.bars.0,
+        a.bars.1,
+        a.list.song_bars,
+    );
+    let full = start == 0 && end == frame_of(song_end + a.list.tail_secs);
+    let (shots, captions, title, end_card) = layout(&a, start, end);
+    let scratch = tempfile::tempdir().expect("scratch").keep();
+    println!(
+        "cut {} bars {:?}: frames {start}..{end} ({:.2} s), scratch {}",
+        a.cut,
+        a.bars,
+        (end - start) as f32 / FPS as f32,
+        scratch.display()
+    );
+    // The gain is the whole song's: measured on an undrawn run unless the window is the song.
+    let mut song: Option<Vec<f32>> = None;
+    let mut gain = a.gain;
+    if gain.is_none() && !full {
+        let s = render_song(&a.state, &a.score, a.list.tail_secs);
+        let (i, tp, g) = measure_song(&s, &scratch);
+        println!("whole song: {i:.2} LUFS, {tp:.2} dBTP; gain {g:+.2} dB");
+        gain = Some(g);
+        song = Some(s);
+    }
+    let title_frames = title.as_ref().map(|(s, e, d, _)| (*s, *e, *d));
+    let split = shots.iter().any(|s| s.shot.view == View::Split);
+    let mut passes = vec![PassKind::Main];
+    if split {
+        passes.push(PassKind::Right);
+    }
+    let app = Video {
+        list_groups: groups(&a.list, &a.state),
+        state: a.state.clone(),
+        score: a.score.clone(),
+        grid: a.grid,
+        shots: shots.clone(),
+        captions: captions.clone(),
+        title,
+        end_card: end_card.clone(),
+        start,
+        end,
+        passes,
+        pass: None,
+        wait: None,
+        compose: false,
+        shot_tex: None,
+        idle: 0,
+        scratch: scratch.clone(),
+        user: tempfile::tempdir().expect("a user folder"),
+        main_audio: None,
+        right_audio: None,
+        result: Default::default(),
+    };
+    let result = app.result.clone();
+    let opts = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_inner_size([W as f32, H as f32])
+            .with_resizable(false),
+        ..Default::default()
+    };
+    eframe::run_native(
+        "gantry video",
+        opts,
+        Box::new(move |cc| {
+            cc.egui_ctx.set_pixels_per_point(1.0);
+            Ok(Box::new(app))
+        }),
+    )
+    .unwrap();
+    let (main_audio, right_audio) = result.borrow_mut().take().expect("the render finished");
+    // The same engine run, drawn or not: the samples must agree.
+    let check = |name: &str, got: &[f32], want: &[f32]| {
+        let n = got.len().min(want.len());
+        let diff = got[..n]
+            .iter()
+            .zip(&want[..n])
+            .fold(0.0f32, |m, (x, y)| m.max((x - y).abs()));
+        println!(
+            "{name}: {n} samples compared, largest difference {diff:e}{}",
+            if diff == 0.0 { " (identical)" } else { "" }
+        );
+    };
+    if let Some(s) = &song {
+        check(
+            "drawn run vs undrawn whole-song run",
+            &main_audio,
+            &s[start * STEP * 2..],
+        );
+    }
+    if let Some(r) = &right_audio {
+        check("right pass vs main pass", r, &main_audio);
+    }
+    let gain = gain.unwrap_or_else(|| {
+        let (i, tp, g) = measure_song(&main_audio, &scratch);
+        println!("whole song: {i:.2} LUFS, {tp:.2} dBTP; gain {g:+.2} dB");
+        g
+    });
+    // The mix: one gain, and the fade under the end card only.
+    let lin = 10f32.powf(gain as f32 / 20.0);
+    let fade = end_card.as_ref().map(|e| (e.0.max(start) - start) * STEP);
+    let n = main_audio.len() / 2;
+    let mut mix = main_audio;
+    for (i, s) in mix.iter_mut().enumerate() {
+        let k = i / 2;
+        let f = fade.map_or(1.0, |f0| {
+            if k < f0 {
+                1.0
+            } else {
+                1.0 - ease((k - f0) as f32 / (n - f0).max(1) as f32)
+            }
+        });
+        *s *= lin * f;
+    }
+    let wav = out.with_extension("wav");
+    write_wav(&wav, &mix);
+    let (i, tp) = loudness(&wav);
+    println!(
+        "{}: gain {gain:+.2} dB, {i:.2} LUFS, {tp:.2} dBTP",
+        wav.display()
+    );
+    // Mux: the right pass's right half over the split shots.
+    let mut cmd = Proc::new("ffmpeg");
+    cmd.args(["-y", "-loglevel", "error", "-i"])
+        .arg(video_file(&scratch, PassKind::Main));
+    if split {
+        cmd.arg("-i").arg(video_file(&scratch, PassKind::Right));
+    }
+    cmd.arg("-i").arg(&wav);
+    let on: Vec<String> = shots
+        .iter()
+        .filter(|s| s.shot.view == View::Split)
+        .map(|s| format!("between(n,{},{})", s.start - start, s.end - start - 1))
+        .collect();
+    let graph = if split {
+        format!(
+            "[1:v]crop=960:1080:960:0[r];[0:v][r]overlay=960:0:enable='{}',format=yuv420p[v]",
+            on.join("+")
+        )
+    } else {
+        "[0:v]format=yuv420p[v]".into()
+    };
+    let audio_in = if split { 2 } else { 1 };
+    cmd.args(["-filter_complex", &graph, "-map", "[v]"])
+        .args(["-map", &format!("{audio_in}:a")]);
+    cmd.args([
+        "-c:v",
+        "libx264",
+        "-preset",
+        "medium",
+        "-crf",
+        "18",
+        "-pix_fmt",
+        "yuv420p",
+        "-c:a",
+        "aac",
+        "-b:a",
+        "320k",
+        "-ar",
+        "48000",
+        "-movflags",
+        "+faststart",
+        "-shortest",
+    ])
+    .arg(&out);
+    assert!(cmd.status().expect("ffmpeg").success(), "mux failed");
+    println!("wrote {}", out.display());
+    // Stills of the finished video: just after each cut, mid-shot for long ones, mid-caption,
+    // the title and the end card.
+    let stills = a.stills.unwrap_or_else(|| {
+        out.with_file_name(format!(
+            "{}-stills",
+            out.file_stem().unwrap().to_string_lossy()
+        ))
+    });
+    std::fs::create_dir_all(&stills).unwrap();
+    let mut keep: Vec<(usize, String)> = Vec::new();
+    for (i, s) in shots.iter().enumerate() {
+        let view = format!("{:?}", s.shot.view).to_lowercase();
+        let what = s.shot.frame.clone().unwrap_or_else(|| "whole".into());
+        let k = (s.start + 12).min(s.end - 1);
+        keep.push((k, format!("shot{:02}-cut-{view}-{what}", i + 1)));
+        if s.end - s.start > 4 * FPS {
+            keep.push((
+                (s.start + s.end) / 2,
+                format!("shot{:02}-mid-{view}-{what}", i + 1),
+            ));
+        }
+    }
+    for (i, (s, e, _)) in captions.iter().enumerate() {
+        keep.push(((s + e) / 2, format!("caption{:02}", i + 1)));
+    }
+    if let Some((s, e, d)) = title_frames {
+        keep.push(((s.max(start) + e.saturating_sub(d)) / 2, "title".into()));
+    }
+    if let Some((s, _)) = &end_card {
+        keep.push((s + (end - s) * 2 / 5, "end-card".into()));
+    }
+    keep.retain(|(k, _)| (start..end).contains(k));
+    for (k, name) in keep {
+        let t = (k - start) as f64 / FPS as f64 + 0.5 / FPS as f64;
+        let file = stills.join(format!("{:05}-{name}.png", k));
+        let ok = Proc::new("ffmpeg")
+            .args(["-y", "-loglevel", "error", "-ss", &format!("{t:.4}"), "-i"])
+            .arg(&out)
+            .args(["-frames:v", "1"])
+            .arg(&file)
+            .status()
+            .expect("ffmpeg")
+            .success();
+        assert!(ok, "still {name}");
+    }
+    println!("stills in {}", stills.display());
+}
+
+fn audio(a: &[String]) {
+    let out = PathBuf::from(&a[2]);
+    let a = args(a);
+    let scratch = tempfile::tempdir().expect("scratch");
+    let song = render_song(&a.state, &a.score, a.list.tail_secs);
+    let (i, tp, g) = measure_song(&song, scratch.path());
+    let lin = 10f32.powf(g as f32 / 20.0);
+    let mix: Vec<f32> = song.iter().map(|s| s * lin).collect();
+    write_wav(&out, &mix);
+    let (i2, tp2) = loudness(&out);
+    println!(
+        "whole song {:.2} s: {i:.2} LUFS, {tp:.2} dBTP; gain {g:+.2} dB -> {i2:.2} LUFS, {tp2:.2} dBTP ({})",
+        song.len() as f32 / 2.0 / SR,
+        out.display()
+    );
+}
+
+fn list(a: &[String]) {
+    let a = args(a);
+    let song_end = a.grid.time(a.list.song_bars);
+    let (start, end) = window(
+        a.grid,
+        song_end,
+        a.list.tail_secs,
+        a.bars.0,
+        a.bars.1,
+        a.list.song_bars,
+    );
+    println!(
+        "{}: {} modules, {} cables; bar {:.4} s; song end {song_end:.3} s; cut {} frames {start}..{end}",
+        a.list.slug,
+        a.state.modules.len(),
+        a.state.cables.len(),
+        a.grid.bar_secs,
+        a.cut
+    );
+    for (k, ids) in groups(&a.list, &a.state) {
+        println!("group {k}: {ids:?}");
+    }
+    let (shots, captions, title, end_card) = layout(&a, start, end);
+    for s in &shots {
+        println!(
+            "shot frames {}..{} bar {} {:?} {:?}",
+            s.start, s.end, s.shot.bar, s.shot.view, s.shot.frame
+        );
+    }
+    for c in &captions {
+        println!("caption frames {}..{}: {}", c.0, c.1, c.2);
+    }
+    if let Some((s, e, d, t)) = title {
+        println!(
+            "title frames {s}..{e} (dissolve {d}): {} / {}",
+            t.text, t.sub
+        );
+    }
+    if let Some((s, l)) = end_card {
+        println!("end card from frame {s}: {l:?}");
+    }
+}
+
+fn main() {
+    let a: Vec<String> = std::env::args().skip(1).collect();
+    match a.first().map(String::as_str) {
+        Some("video") if a.len() >= 4 => video(&a[1..]),
+        Some("audio") if a.len() >= 4 => audio(&a[1..]),
+        Some("list") if a.len() >= 3 => list(&a[1..]),
+        _ => eprintln!(
+            "usage: gantry_video video SHOTS.json SCORE.json OUT.mp4 [--cut C] [--bars A-B] \
+             [--gain DB] [--stills DIR] | audio SHOTS.json SCORE.json OUT.wav \
+             | list SHOTS.json SCORE.json [--cut C] [--bars A-B]"
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SHOTS: &str = include_str!("../../docs/promo/gantry-video.json");
+
+    fn grid() -> Grid {
+        Grid::from_bpm(132.0)
+    }
+
+    #[test]
+    fn bars_to_seconds_and_frames() {
+        let g = grid();
+        assert!((g.bar_secs - 1.818_181_8).abs() < 1e-6);
+        assert_eq!(g.time(0.0), 0.5);
+        // Bar 112, the song end: 0.5 + 112 * 240 / 132 s.
+        assert!((g.time(112.0) - 204.136_363_6).abs() < 1e-6);
+        assert_eq!(g.frame(0.0), 30);
+        // Bar 31 at 56.8636 s is frame 3411.8 -> 3412; bar 48 at 87.7727 s -> 5266.
+        assert_eq!(g.frame(31.0), 3412);
+        assert_eq!(g.frame(48.0), 5266);
+        assert!((g.beat_frames() - 27.272_727).abs() < 1e-5);
+        assert_eq!(frame_of(-0.1), 0);
+    }
+
+    #[test]
+    fn windows() {
+        let g = grid();
+        let end = g.time(112.0);
+        // The whole song: from the first sample to the end of the 2.5 s tail.
+        assert_eq!(window(g, end, 2.5, 0.0, None, 112.0), (0, 12398));
+        assert_eq!(window(g, end, 2.5, 31.0, Some(48.0), 112.0), (3412, 5266));
+        // A window reaching the song end takes the tail too.
+        assert_eq!(window(g, end, 2.5, 100.0, Some(112.0), 112.0).1, 12398);
+        assert_eq!(parse_bars("31-48"), Some((31.0, Some(48.0))));
+        assert_eq!(parse_bars("96-"), Some((96.0, None)));
+        assert_eq!(parse_bars("x"), None);
+    }
+
+    #[test]
+    fn score_parsing() {
+        let text = r#"{"other":{"secs":9,"hits":[],"cues":[]},
+            "gantry":{"secs":204.13637,"hits":[[73.227,69,100],[80.5,69,0]],
+            "cues":[[40,0.6],[51,6.864],[41,14.136]]}}"#;
+        let s = parse_score(text, "gantry").unwrap();
+        assert_eq!(s.secs, 204.13637);
+        assert_eq!(s.hits, vec![(73.227, 69, 100), (80.5, 69, 0)]);
+        // Cue n = cc - 39.
+        assert_eq!(s.cues, vec![(0.6, 1), (6.864, 12), (14.136, 2)]);
+        assert!(parse_score(text, "missing").is_err());
+        assert!(parse_score(r#"{"g":{"secs":1,"hits":[],"cues":[[39,0.5]]}}"#, "g").is_err());
+        assert!(parse_score(r#"{"g":{"secs":1,"hits":[],"cues":[[40,2],[41,1]]}}"#, "g").is_err());
+    }
+
+    #[test]
+    fn shot_list_parses_and_covers_the_song() {
+        let list: ShotList = serde_json::from_str(SHOTS).unwrap();
+        assert_eq!(list.slug, "gantry");
+        assert_eq!(list.song_bars, 112.0);
+        let full = &list.cuts["full"];
+        assert_eq!(full.bars, (0.0, None));
+        assert_eq!(full.shots[0].bar, 0.0);
+        // Every shot starts on a bar line, in order, inside the song.
+        for w in full.shots.windows(2) {
+            assert!(w[0].bar < w[1].bar);
+        }
+        for s in &full.shots {
+            assert_eq!(s.bar.fract(), 0.0);
+            assert!(s.bar < list.song_bars);
+            if let Some(f) = &s.frame {
+                assert!(f == "whole" || list.groups.contains_key(f), "{f}");
+            }
+        }
+        for v in [View::Rack, View::Perform, View::Split] {
+            assert!(full.shots.iter().any(|s| s.view == v), "{v:?}");
+        }
+        assert!(full.shots.iter().any(|s| s.push.is_some()));
+        assert!(full.shots.iter().any(|s| s.pull.is_some()));
+        assert!(full.shots.iter().any(|s| s.dim.is_some()));
+        assert_eq!(full.end.as_ref().unwrap().bar, 112.0);
+        assert_eq!(full.title.as_ref().unwrap().text, "kabl");
+        let rough = &list.cuts["rough"];
+        assert_eq!(rough.bars, (31.0, Some(48.0)));
+        let g = grid();
+        let placed = place(rough, g, g.frame(31.0), g.frame(48.0));
+        assert_eq!(placed.len(), 4);
+        assert_eq!(placed[0].start, 3412);
+        assert_eq!(placed[1].start, g.frame(32.0));
+        assert_eq!(placed[3].shot.view, View::Split);
+        assert_eq!(placed[3].end, 5266);
+        // Shots before the window are dropped, and the first shot in it reaches back to its start.
+        let mid = place(full, g, g.frame(33.0), g.frame(41.0));
+        assert_eq!(mid[0].start, g.frame(33.0));
+        assert_eq!(mid[0].shot.frame.as_deref(), Some("acid"));
+        assert_eq!(mid.last().unwrap().shot.view, View::Split);
+        // Push and pull ease from and to 1.
+        let push = &full.shots[1];
+        assert_eq!(push.scale(0.0).0, 1.0);
+        assert!((push.scale(1.0).0 - 1.25).abs() < 1e-6);
+        assert_eq!(push.scale(0.5).1, Some("drums"));
+        let pull = full.shots.iter().find(|s| s.pull.is_some()).unwrap();
+        assert!((pull.scale(0.0).0 - 1.3).abs() < 1e-6);
+        assert!((pull.scale(1.0).0 - 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn groups_and_counts_come_from_the_patch() {
+        let list: ShotList = serde_json::from_str(SHOTS).unwrap();
+        let state = load_patch(&list);
+        assert_eq!(bpm_of(&state), 132.0);
+        let groups = groups(&list, &state);
+        // "One knob, six destinations": Acid's cables, counted from the patch.
+        let knob = groups["acid"]
+            .iter()
+            .copied()
+            .find(|id| state.modules[id].kind == "macro")
+            .unwrap();
+        let port = (1..=8)
+            .map(|k| format!("m{k}"))
+            .find(|p| state.label(knob, &format!("name.{p}")) == Some("Acid"))
+            .unwrap();
+        assert_eq!(destinations(&state, knob, &port).len(), 6);
+        assert!(!groups["acid_close"].contains(&knob));
+        assert_eq!(
+            caption_text("{modules} modules, {cables} cables", &state),
+            format!(
+                "{} modules, {} cables",
+                state.modules.len(),
+                state.cables.len()
+            )
+        );
+    }
+
+    #[test]
+    fn gain_meets_the_loudness_or_the_peak() {
+        // Loud enough with headroom: the gain reaches -14 LUFS.
+        assert!((song_gain(-18.0, -6.0) - 4.0).abs() < 1e-9);
+        // A peak in the way: the gain stops at -1 dBTP.
+        assert!((song_gain(-18.0, -2.0) - 0.95).abs() < 1e-9);
+        assert!((song_gain(-10.0, 0.5) - (-4.0)).abs() < 1e-9);
+    }
+}
