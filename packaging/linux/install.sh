@@ -28,10 +28,15 @@ done
 refresh_caches() {
   local icons=$prefix/share/icons/hicolor
   if [ -d "$icons" ]; then
-    touch "$icons" # the icon theme spec's signal that the directory changed
+    # The icon theme spec's signal that the directory changed.
+    touch "$icons" || echo "note: touching $icons failed" >&2
     # -t: ~/.local's hicolor usually has no index.theme of its own (the system one applies).
     if command -v gtk-update-icon-cache >/dev/null 2>&1; then
-      gtk-update-icon-cache -q -f -t "$icons" || echo "note: gtk-update-icon-cache failed" >&2
+      if ! gtk-update-icon-cache -q -f -t "$icons"; then
+        # A failed run can leave its temporary cache behind; the real icon-theme.cache is kept.
+        rm -f "$icons/.icon-theme.cache" || true
+        echo "note: gtk-update-icon-cache failed" >&2
+      fi
     fi
   fi
   if command -v update-desktop-database >/dev/null 2>&1; then

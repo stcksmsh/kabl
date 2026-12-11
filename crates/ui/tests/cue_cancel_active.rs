@@ -2,7 +2,7 @@
 //! cancelled on its own or with Cancel all.
 
 use kabl_core::{ModuleId, Vec2};
-use kabl_ui::{cues, PatchEditor, UiState};
+use kabl_ui::{browser, cues, PatchEditor, UiState};
 
 /// Macro-only cues 1 (A), 2 (B) and 3 (C) in group 1; their pads light from the group's
 /// active cue alone.
@@ -174,4 +174,17 @@ fn a_restart_lands_the_queued_cue_for_good() {
     r.launch(C);
     r.cancel(C);
     assert_eq!(r.active(), Some(B));
+}
+
+#[test]
+fn a_load_forgets_the_cue_to_go_back_to() {
+    let mut r = rig().a_playing();
+    r.launch(B);
+    let log = r.editor.log().clone();
+    browser::replace_patch(&mut r.editor, &mut r.ui, log);
+    cues::clock_report(&mut r.ui, r.clock, true, 40.3);
+    r.launch(C);
+    r.cancel(C);
+    assert_eq!(r.active(), None);
+    assert_eq!(r.pads(), vec![]);
 }

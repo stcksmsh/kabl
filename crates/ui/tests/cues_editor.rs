@@ -200,11 +200,7 @@ fn the_cues_editor_fits_the_drawer_without_overlap_at_both_sizes() {
         let id = h.cues;
         h.click(&format!("cue-card:{id}.1"));
         let screen = Rect::from_min_size(Pos2::ZERO, size);
-        // The drawer: 320 px left of the 44 px rail.
-        let drawer = Rect::from_min_max(
-            Pos2::new(size.x - 44.0 - 320.0, 0.0),
-            Pos2::new(size.x - 44.0, size.y),
-        );
+        let drawer = h.ui.hits["drawer"];
         let prefix = |k: &str| {
             [
                 "cue-launch:",
@@ -258,7 +254,7 @@ fn the_drawers_scroll_bar_stays_clear_of_the_cue_cards() {
         }
         h.settle();
         h.click(&format!("cue-card:{id}.1"));
-        let right = size.x - 44.0;
+        let right = h.ui.hits["drawer"].right();
         let bars: Vec<Rect> = h
             .rects
             .iter()
