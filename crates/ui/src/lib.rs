@@ -6679,8 +6679,9 @@ fn draw_authored_face(
     }
 }
 
-/// A port's face text: the direction cue once. A label that already opens with the direction
-/// word ("In", "Input", "out R") stands alone; a blank label leaves the bare cue.
+/// A port's face text: the direction cue once. A label that already opens or ends with the
+/// direction word ("In", "Input", "out R", "Dry In") stands alone; a blank label leaves the bare
+/// cue.
 fn port_face_text(dir: PortDirection, label: &str) -> String {
     let (cue, words) = if dir == PortDirection::Output {
         ("OUT", ["out", "output"])
@@ -6689,9 +6690,13 @@ fn port_face_text(dir: PortDirection, label: &str) -> String {
     };
     let label = label.trim();
     let first = label.split_whitespace().next().unwrap_or("");
+    let last = label.split_whitespace().next_back().unwrap_or("");
     if label.is_empty() {
         cue.to_string()
-    } else if words.iter().any(|w| first.eq_ignore_ascii_case(w)) {
+    } else if words
+        .iter()
+        .any(|w| first.eq_ignore_ascii_case(w) || last.eq_ignore_ascii_case(w))
+    {
         label.to_string()
     } else {
         format!("{cue} {label}")

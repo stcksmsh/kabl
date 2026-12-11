@@ -156,3 +156,69 @@ fn blank_control_label_falls_back_to_the_param_name_once() {
     let t = face_texts(&["In", "Out", "Out"], &[" ", "Edge"]);
     assert_eq!(count(&t, "Cutoff"), 1, "{t:?}");
 }
+
+/// Asserts each of `want` is painted once and none of `not` is. The default face's ports are
+/// two inputs then one output, in key order.
+fn painted(t: &[String], want: &[&str], not: &[&str]) {
+    for w in want {
+        assert_eq!(count(t, w), 1, "{w} not painted once: {t:?}");
+    }
+    for n in not {
+        assert_eq!(count(t, n), 0, "{n} painted: {t:?}");
+    }
+}
+
+#[test]
+fn direction_word_at_the_end_of_a_label_stands_alone() {
+    let t = face_texts(&["Dry In", "Extra In", "Main Out"], &["Tone", "Edge"]);
+    painted(
+        &t,
+        &["Dry In", "Extra In", "Main Out"],
+        &["IN Dry In", "IN Extra In", "OUT Main Out"],
+    );
+    let t = face_texts(
+        &["Sidechain input", "Left IN", "Send output"],
+        &["Tone", "Edge"],
+    );
+    painted(
+        &t,
+        &["Sidechain input", "Left IN", "Send output"],
+        &["IN Sidechain input", "IN Left IN", "OUT Send output"],
+    );
+}
+
+#[test]
+fn direction_word_at_the_start_of_a_label_still_stands_alone() {
+    let t = face_texts(&["In R", "Input", "Out L"], &["Tone", "Edge"]);
+    painted(
+        &t,
+        &["In R", "Input", "Out L"],
+        &["IN In R", "IN Input", "OUT Out L"],
+    );
+}
+
+#[test]
+fn words_that_only_contain_a_direction_word_keep_the_cue() {
+    let t = face_texts(&["Pinch", "Drain", "Hats/Bus"], &["Tone", "Edge"]);
+    painted(
+        &t,
+        &["IN Pinch", "IN Drain", "OUT Hats/Bus"],
+        &["Pinch", "Drain", "Hats/Bus"],
+    );
+    let t = face_texts(&["Pitch", "Gain Out", "In Bus"], &["Tone", "Edge"]);
+    // The MIDI module's own jack paints a bare "Pitch" too, so only the face's text is checked.
+    painted(
+        &t,
+        &["IN Pitch", "IN Gain Out", "OUT In Bus"],
+        &["Gain Out", "In Bus"],
+    );
+    let t = face_texts(&["Main", "Main", "Shout"], &["Tone", "Edge"]);
+    painted(&t, &["OUT Shout"], &["Shout"]);
+}
+
+#[test]
+fn blank_port_labels_are_exactly_the_bare_cue() {
+    let t = face_texts(&[" ", "\t", "  "], &["Tone", "Edge"]);
+    painted(&t, &["OUT"], &["IN ", "OUT "]);
+    assert_eq!(count(&t, "IN"), 2, "{t:?}");
+}
