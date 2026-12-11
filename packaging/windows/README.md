@@ -116,21 +116,33 @@ restricted capability needs a written reason at submission. Text for Partner Cen
 > the app is uninstalled.
 
 If the Store refuses it: remove the capability and both `FileSystemWriteVirtualization`
-declarations, update `store_msix.rs`, and drop the "share" line from `msix/stage.sh`'s README
-text. The Store app then keeps its own private library, not shared with the plugins and
-removed on uninstall.
+declarations and update `store_msix.rs`. The Store app then keeps its own private library, not
+shared with the plugins and removed on uninstall, so these lines become false and must change:
+
+- `msix/stage.sh`, the README text: "The app and the plugins share your sounds, favorites and
+  settings." and "Uninstalling the app leaves your sounds and logs in place." (the app still
+  sees the "Your sounds" and "Logs" paths there, but the files are in its private copy);
+- `CHANGELOG.md`, the MSIX entry: "shared with the VST3 and CLAP plugins and kept on
+  uninstall";
+- `docs/windows/PATHS.md`, "Microsoft Store app";
+- this section and "CI check" below; `msix/test-msix.ps1` fails by design, so it goes or
+  checks the opposite.
 
 ### CI check
 
 `windows-installer` builds the Store `kabl-ui.exe` after the installer checks, stages and packs
-the package, uploads it as `kabl-windows-msix`, and runs `msix/test-msix.ps1`: developer mode
-on, the real `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` deleted (an existing file would be
-written in place anyway), the staged folder registered (`Add-AppxPackage -Register`) and
-started through its app id on Mesa's OpenGL. Within 120 s the real `kabl.log` must show
-`start kabl-ui` and the real `library.json` (written at the first launch) must exist, and the
-package's private copies under `%LOCALAPPDATA%\Packages\stcksmsh.Kabl_7heyjfhdwbq50\LocalCache`
-must not. Then the app is stopped and the package removed.
+the package, uploads it as `kabl-windows-msix`, and runs `msix/test-msix.ps1`, which needs
+Windows 11 (build 22000 or later) and fails on older Windows: developer mode on, the real
+`%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` deleted (an existing file would be written in place
+anyway), the staged folder registered (`Add-AppxPackage -Register`) and started through its app
+id on Mesa's OpenGL (explorer starts it, so the script's environment does not reach it and Mesa
+uses its default driver). Within 120 s the real `kabl.log` must show `start kabl-ui` and the
+package's factory sounds (`share\kabl\patches` in the staged folder), and the real
+`library.json` (written at the first launch) must exist. The app must still be running 5 s
+later; then it is stopped, and only then are the package's private copies under
+`%LOCALAPPDATA%\Packages\stcksmsh.Kabl_7heyjfhdwbq50\LocalCache` looked for: there must be
+none. Then the package is removed.
 
 Not covered by CI: Store certification and the capability's approval, signing, an install from
-the Store or from the signed `.msix`, and the Windows 10 behaviour before Windows 11 (the runner
-uses `ExcludedDirectories`, not the `desktop6` form).
+the Store or from the signed `.msix`, and the Windows 10 behaviour before Windows 11 (the check
+runs on Windows 11 only and tests `ExcludedDirectories`, not the `desktop6` form).

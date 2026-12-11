@@ -103,6 +103,36 @@ fn package() -> El {
 }
 
 #[test]
+fn namespaces_are_the_documented_ones() {
+    let p = package();
+    let prefixes = [
+        ("uap", "http://schemas.microsoft.com/appx/manifest/uap/windows10"),
+        (
+            "rescap",
+            "http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities",
+        ),
+        (
+            "desktop6",
+            "http://schemas.microsoft.com/appx/manifest/desktop/windows10/6",
+        ),
+        (
+            "virtualization",
+            "http://schemas.microsoft.com/appx/manifest/virtualization/windows10",
+        ),
+    ];
+    for (prefix, uri) in prefixes {
+        assert_eq!(p.attr(&format!("xmlns:{prefix}")), uri, "xmlns:{prefix}");
+    }
+    let ignorable: BTreeSet<&str> = p.attr("IgnorableNamespaces").split_whitespace().collect();
+    assert_eq!(ignorable, prefixes.iter().map(|(p, _)| *p).collect());
+    assert_eq!(
+        p.attr("IgnorableNamespaces").split_whitespace().count(),
+        prefixes.len(),
+        "IgnorableNamespaces lists a prefix twice"
+    );
+}
+
+#[test]
 fn identity_is_the_partner_center_reservation() {
     let p = package();
     let id = p.one(&["Identity"]);
