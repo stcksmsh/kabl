@@ -1,4 +1,4 @@
-# Stereo Sum (`kabl.stereo-sum` v1)
+# Stereo Sum (`kabl.stereo-sum` v2)
 
 Row 4 of `docs/composites/BREADTH.md` §2, one of the four composites §3 recommends for 1.0. A
 stereo return summed with a dry part: `split.left/right → mixer.in1 ×2 → join.left/right`. 26
@@ -8,7 +8,11 @@ after Space's reverb, so Space Return (the first pass's C6) is Space and Stereo 
 
 **Status: prototype.** Built so it can be judged on captures and renders. A definition is
 immutable once it ships (D09), so names, defaults and the face may still change before this
-version is released. No factory patch uses it yet: migrating the instances is a later slice.
+version is released. The Laundromat, Corner Store, Balcony and Lichen presets embed v1.
+
+v2 is v1 with a reset default on each level, at the value the card is built at: a double-click
+returns Return level to 1 and Dry level to 0.6. v1 reset Dry level to the mixer's own 1. v1
+stays in the bank, unchanged, for patches that embed it.
 
 ## Inside
 
@@ -63,8 +67,9 @@ No artwork.
 
 ## Regenerating
 
-`cargo run -p kabl-tools --example stereo_sum_composite -- write composites` writes
-`composites/stereo-sum/v1.json`; two runs write the same bytes. `encapsulate_with` takes one
+`cargo run -p kabl-tools --example stereo_sum_composite -- write composites` writes the
+newest, `composites/stereo-sum/v2.json`; two runs write the same bytes. The generator still
+builds v1, so its test can check `v1.json` too. `encapsulate_with` takes one
 target per control, so the generator wraps with each control's first target and then sets the
 mapped controls, as Dual Osc's does. `wav DIR` renders eight seconds of a 110 Hz saw on In
 through the card at its defaults, nothing on Dry In, into the output, as `DIR/stereo-sum.wav`.
@@ -75,7 +80,16 @@ The captures are the `chrome_capture` scenes `stereo-sum-rack`, `stereo-sum-face
 
 `crates/ui/tests/composites_stereo_sum.rs`:
 
-- `the_committed_stereo_sum_is_what_the_generator_writes`: the generator's bytes equal the file.
+- `the_committed_stereo_sum_is_what_the_generator_writes`: the generator's bytes equal each
+  version's file.
+- `v2_differs_from_v1_only_in_its_version_and_reset_defaults`: with the root's version and the
+  mappings' defaults set aside, the two packages are the same.
+- `a_fresh_card_sits_at_its_reset_defaults`: on a new v2 card each level's default maps both
+  mixers to their stored value.
+- `a_double_click_resets_dry_level_to_point_six`: Dry level turned to 0.2 and double-clicked on
+  the face is 0.6 on both mixers.
+- `v1_still_loads_without_reset_defaults_and_stays_v1`: v1 decodes and inserts with no reset
+  defaults, its Dry level resets to the mixer's default, and a saved patch keeps v1.
 - `stereo_sum_has_the_breadth_interface`: inserted into an empty rack, the split, two mixers and
   the join, the four cables between them and nothing else, the ports and controls with their
   keys and inner ends (Dry In, Return level and Dry level on both mixers), the mappings, the
@@ -94,4 +108,5 @@ The captures are the `chrome_capture` scenes `stereo-sum-rack`, `stereo-sum-face
 - `two_stereo_sums_in_one_rack_are_independent`: moving one card's levels leaves the other's
   params and output alone.
 
-`composites_factory.rs` `every_shipped_factory_definition_inserts` inserts it from the bank.
+`composites_factory.rs` `every_shipped_factory_definition_inserts` inserts both versions from
+the bank. The other tests use v2.

@@ -338,6 +338,9 @@ pub struct UiState {
     /// The cue last launched in each group of each `cues` module, keyed (module, group):
     /// what the pads show playing or queued. Cleared on load.
     pub cue_active: HashMap<(ModuleId, usize), cues::Active>,
+    /// The landed cue each group goes back to if its queued cue is cancelled, keyed like
+    /// `cue_active`. Cleared on load.
+    pub cue_back: HashMap<(ModuleId, usize), cues::Active>,
     /// What the engine's face taps last reported, for the live displays.
     pub live: displays::Live,
     pub wants: displays::Wants,
@@ -625,6 +628,7 @@ impl Default for UiState {
             param_live: HashMap::new(),
             last_cue: HashMap::new(),
             cue_active: HashMap::new(),
+            cue_back: HashMap::new(),
             live: displays::Live::default(),
             wants: displays::Wants::default(),
             host_clock: false,
@@ -1480,7 +1484,7 @@ pub fn show_with(
                 egui::pos2(avail.right() - DRAWER_W, avail.top()),
                 avail.max,
             );
-            egui::Area::new(egui::Id::new("kabl-params-overlay"))
+            let shown = egui::Area::new(egui::Id::new("kabl-params-overlay"))
                 .order(egui::Order::Foreground)
                 .fade_in(false)
                 .fixed_pos(rect.min + vec2(DRAWER_W * (1.0 - drawer_t), 0.0))
@@ -1492,10 +1496,11 @@ pub fn show_with(
                         drawer(editor, ui_state, ui, &st, now);
                     });
                 });
+            ui_state.record("drawer".into(), shown.response.rect);
         } else {
             let frame = kit::panel_frame(&st);
             let w = content_w(&frame);
-            egui::Panel::right("kabl-params")
+            let shown = egui::Panel::right("kabl-params")
                 .exact_size(DRAWER_W * drawer_t)
                 .resizable(false)
                 .frame(frame)
@@ -1507,6 +1512,7 @@ pub fn show_with(
                     inner.set_opacity(drawer_t);
                     drawer(editor, ui_state, &mut inner, &st, now);
                 });
+            ui_state.record("drawer".into(), shown.response.rect);
         }
     }
 

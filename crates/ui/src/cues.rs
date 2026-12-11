@@ -55,8 +55,9 @@ pub struct Group {
     pub name: String,
 }
 
-/// The cue last launched in a group (runtime, never saved): the one its pads show playing once
-/// its clock reaches `at`.
+/// A cue launched in a group (runtime, never saved). In `cue_active`, the group's last launched
+/// cue, the one its pads show playing once its clock reaches `at`; in `cue_back`, the landed cue
+/// it goes back to if that one is cancelled.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Active {
     pub n: usize,
@@ -1008,23 +1009,15 @@ pub fn launched(ui: &mut UiState, state: &PatchState, id: ModuleId, n: usize) {
     }
 }
 
-/// Where `cue_active` keeps, under module `id`, the landed cue that group `g` goes back to if
-/// its waiting cue is cancelled. A key no group uses, so readers by group never see it, while
-/// moving or deleting a cue updates it as it does every entry of the module.
-fn under(g: usize) -> usize {
-    usize::MAX - g
-}
-
-/// Makes `a` the active cue of group `g`. A cue that has landed is kept under it until `a`
-/// lands, so cancelling `a` gives the group back what still plays.
+/// Makes `a` the active cue of group `g`. A cue that has landed is kept in `cue_back` until
+/// `a` lands, so cancelling `a` gives the group back what still plays.
 fn set_active(ui: &mut UiState, id: ModuleId, g: usize, a: Active) {
     let old = ui.cue_active.insert((id, g), a);
     if let Some(old) = old.filter(|o| landed(o, ui.clock_pos.get(&o.clock))) {
-        ui.cue_active
-            .insert((id, under(g)), Active { at: None, ..old });
+        ui.cue_back.insert((id, g), Active { at: None, ..old });
     }
     if a.at.is_none() {
-        ui.cue_active.remove(&(id, under(g)));
+        ui.cue_back.remove(&(id, g));
     }
 }
 
@@ -1034,7 +1027,7 @@ fn drop_active(ui: &mut UiState, id: ModuleId, g: usize, cancel: impl Fn(&Active
     let Some(&a) = ui.cue_active.get(&(id, g)).filter(|a| cancel(a)) else {
         return;
     };
-    let back = ui.cue_active.remove(&(id, under(g)));
+    let back = ui.cue_back.remove(&(id, g));
     match back.filter(|_| !landed(&a, ui.clock_pos.get(&a.clock))) {
         Some(b) => ui.cue_active.insert((id, g), b),
         None => ui.cue_active.remove(&(id, g)),
@@ -1048,15 +1041,11 @@ fn drop_active(ui: &mut UiState, id: ModuleId, g: usize, cancel: impl Fn(&Active
 /// with sequencers reads them from the banks).
 pub fn clock_report(ui: &mut UiState, clock: ModuleId, running: bool, pos: f64) {
     let back = ui.clock_pos.get(&clock).is_some_and(|&p| pos < p);
-    let mut gone = Vec::new();
-    for (&(m, g), a) in ui.cue_active.iter_mut().filter(|(_, a)| a.clock == clock) {
-        if g <= GROUPS && (back || a.at.is_some_and(|at| pos >= at)) {
+    for (k, a) in ui.cue_active.iter_mut().filter(|(_, a)| a.clock == clock) {
+        if back || a.at.is_some_and(|at| pos >= at) {
             a.at = None;
-            gone.push((m, under(g)));
+            ui.cue_back.remove(k);
         }
-    }
-    for k in gone {
-        ui.cue_active.remove(&k);
     }
     ui.clock_running.insert(clock, running);
     ui.clock_pos.insert(clock, pos);
@@ -1089,7 +1078,7 @@ pub fn cancel_all(ui: &mut UiState) {
     let keys: Vec<(ModuleId, usize)> = ui
         .cue_active
         .iter()
-        .filter(|&(k, a)| k.1 <= GROUPS && !landed(a, pos.get(&a.clock)))
+        .filter(|&(_, a)| !landed(a, pos.get(&a.clock)))
         .map(|(&k, _)| k)
         .collect();
     for (id, g) in keys {

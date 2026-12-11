@@ -1,4 +1,4 @@
-# Dual Osc (`kabl.dual-osc` v1)
+# Dual Osc (`kabl.dual-osc` v2)
 
 Row 2 of `docs/composites/BREADTH.md` §2, one of the four composites §3 recommends for 1.0. The
 two-oscillator source most voices start from: two `osc.va` into a mixer. 94 hand-built
@@ -8,6 +8,10 @@ plain pair 23, a pair plus noise or ringmod on the mixer's third input 3).
 **Status: prototype.** Built so it can be judged on captures and renders. A definition is
 immutable once it ships (D09), so names, defaults and the face may still change before this
 version is released. No factory patch uses it yet: migrating the instances is a later slice.
+
+v2 is v1 with a reset default on each mapped control, at the value the card is built at: a
+double-click returns Unison to 1, Detune to 12 ct and Osc 2 tune to 0 st. v1 reset Detune to
+the oscillator's own 15 ct. v1 stays in the bank, unchanged, for patches that embed it.
 
 ## Inside
 
@@ -73,8 +77,9 @@ No artwork.
 
 ## Regenerating
 
-`cargo run -p kabl-tools --example dual_osc_composite -- write composites` writes
-`composites/dual-osc/v1.json`; two runs write the same bytes. `wav DIR` renders eight seconds
+`cargo run -p kabl-tools --example dual_osc_composite -- write composites` writes the newest,
+`composites/dual-osc/v2.json`; two runs write the same bytes. The generator still builds v1,
+so its test can check `v1.json` too. `wav DIR` renders eight seconds
 of the card at its defaults, nothing on Pitch, into the output, as `DIR/dual-osc.wav`. The
 captures are the `chrome_capture` scenes `dual-osc-rack`, `dual-osc-face` and
 `dual-osc-design`: a MIDI input's pitch on Pitch, Out into the output.
@@ -83,7 +88,16 @@ captures are the `chrome_capture` scenes `dual-osc-rack`, `dual-osc-face` and
 
 `crates/ui/tests/composites_dual_osc.rs`:
 
-- `the_committed_dual_osc_is_what_the_generator_writes`: the generator's bytes equal the file.
+- `the_committed_dual_osc_is_what_the_generator_writes`: the generator's bytes equal each
+  version's file.
+- `v2_differs_from_v1_only_in_its_version_and_reset_defaults`: with the root's version and the
+  mappings' defaults set aside, the two packages are the same.
+- `a_fresh_card_sits_at_its_reset_defaults`: on a new v2 card each mapped control's default maps
+  every target to its stored value.
+- `a_double_click_resets_detune_to_twelve_cents`: Detune turned to 30 ct and double-clicked on
+  the face is 12 ct on both oscillators.
+- `v1_still_loads_without_reset_defaults_and_stays_v1`: v1 decodes and inserts with no reset
+  defaults, its Detune resets to the oscillator's default, and a saved patch keeps v1.
 - `dual_osc_has_the_breadth_interface`: inserted into an empty rack, the two oscillators and the
   mixer, the two cables into the mixer and nothing else, the ports and controls with their keys
   and inner ends (Pitch, Unison and Detune on both oscillators), the three mappings, the stored
@@ -104,4 +118,5 @@ captures are the `chrome_capture` scenes `dual-osc-rack`, `dual-osc-face` and
 - `two_dual_oscs_in_one_rack_are_independent`: moving one card's Detune and Level 1 leaves the
   other's params and output alone.
 
-`composites_factory.rs` `every_shipped_factory_definition_inserts` inserts it from the bank.
+`composites_factory.rs` `every_shipped_factory_definition_inserts` inserts both versions from
+the bank. The other tests use v2.

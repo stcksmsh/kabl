@@ -1,4 +1,4 @@
-//! The factory composite `kabl.dual-osc` v1 (docs/composites/BREADTH.md §2 row 2): two `osc.va`
+//! The factory composite `kabl.dual-osc` (docs/composites/BREADTH.md §2 row 2): two `osc.va`
 //! into a mixer, the two-oscillator source most voices start from.
 //!
 //! Pitch feeds both oscillators (fan-in), and Unison and Detune each drive both through a
@@ -6,8 +6,11 @@
 //! semitones and cents. Defaults are two saws a few cents apart, osc 2 below osc 1. Extra In is
 //! the mixer's third input at its full level. See `docs/composites/DUAL-OSC.md`.
 //!
-//! `cargo run -p kabl-tools --example dual_osc_composite -- write composites` writes
-//! `composites/dual-osc/v1.json`. Running it again writes the same bytes: the package holds the
+//! Version 2 is version 1 with a reset default on each mapped control, at the value the card
+//! is built at. Version 1 is kept as released, for patches that embed it.
+//!
+//! `cargo run -p kabl-tools --example dual_osc_composite -- write composites` writes the newest,
+//! `composites/dual-osc/v2.json`. Running it again writes the same bytes: the package holds the
 //! patch state only, never the log's wall-clock timestamps.
 //!
 //! `cargo run --release -p kabl-tools --example dual_osc_composite -- wav DIR` renders eight
@@ -17,8 +20,8 @@
 //! The captures are scenes of `chrome_capture`: `dual-osc-rack`, `dual-osc-face`,
 //! `dual-osc-design`.
 //!
-//! The test `composites_dual_osc` includes this file to compare `bytes()` with the committed
-//! file, so only the generator is compiled there.
+//! The test `composites_dual_osc` includes this file to compare `bytes(version)` with each
+//! committed file, so only the generator is compiled there.
 use kabl_core::composite::{Curve, Mapping, Scale};
 use kabl_core::panel::{Kind, Panel, Placement};
 use kabl_core::{Definition, Exposure, PortRef, Vec2};
@@ -53,12 +56,23 @@ fn lin(lo: f32, hi: f32) -> Scale {
     }
 }
 
-/// A control on `targets`, shown as `lo`..`hi` in `unit`, each target taking `scale`.
-fn mapped(label: &str, targets: &[PortRef], unit: &str, show: Scale, scale: Scale) -> Exposure {
+/// The newest version, the one `write` writes.
+pub(crate) const NEWEST: u32 = 2;
+
+/// A control on `targets`, shown as `lo`..`hi` in `unit`, each target taking `scale`. A reset
+/// returns it to the shown value `reset`, when given.
+fn mapped(
+    label: &str,
+    targets: &[PortRef],
+    unit: &str,
+    show: Scale,
+    scale: Scale,
+    reset: Option<f32>,
+) -> Exposure {
     let mut x = expose(label, targets[0].clone());
     x.also = targets[1..].to_vec();
     x.mapping = Some(Mapping {
-        default: None,
+        default: reset.map(|v| show.position(v)),
         display: show,
         unit: unit.into(),
         scales: vec![scale; targets.len()],
@@ -66,7 +80,10 @@ fn mapped(label: &str, targets: &[PortRef], unit: &str, show: Scale, scale: Scal
     x
 }
 
-fn package() -> composites::Package {
+/// `kabl.dual-osc` at `version`: 1 as released, 2 with the reset defaults.
+pub(crate) fn package(version: u32) -> composites::Package {
+    // Version 2 resets each mapped control to the shown value the card is built at.
+    let reset = |v: f32| (version >= 2).then_some(v);
     let mut e = PatchEditor::new();
     let mut stage = |kind: &str, x: f32, y: f32, params: &[(&str, f32)]| {
         let id = e.add_module(kind, Vec2 { x, y });
@@ -110,13 +127,21 @@ fn package() -> composites::Package {
     let controls = [
         expose("Wave 1", param(osc1, "waveform")),
         expose("Wave 2", param(osc2, "waveform")),
-        mapped("Unison", &both("unison"), "", lin(1.0, 8.0), lin(1.0, 8.0)),
+        mapped(
+            "Unison",
+            &both("unison"),
+            "",
+            lin(1.0, 8.0),
+            lin(1.0, 8.0),
+            reset(1.0),
+        ),
         mapped(
             "Detune",
             &both("detune"),
             "ct",
             lin(0.0, 40.0),
             lin(0.0, 40.0),
+            reset(12.0),
         ),
         // Semitones from osc 1, three octaves down to one up: an exponential sweep of base_hz.
         mapped(
@@ -129,6 +154,7 @@ fn package() -> composites::Package {
                 hi: BASE_HZ * 2.0,
                 curve: Curve::Exponential,
             },
+            reset(0.0),
         ),
         expose("Osc 2 fine", param(osc2, "fine")),
         expose("Level 1", param(mix, "level1")),
@@ -173,7 +199,7 @@ fn package() -> composites::Package {
         "Dual Osc",
         Definition {
             id: "kabl.dual-osc".into(),
-            version: 1,
+            version,
         },
         BTreeSet::from([osc1, osc2, mix]),
         &ports,
@@ -190,9 +216,9 @@ fn package() -> composites::Package {
     composites::package(e.state(), id).expect("Dual Osc packages")
 }
 
-/// `composites/dual-osc/v1.json` exactly as committed.
-pub(crate) fn bytes() -> Vec<u8> {
-    serde_json::to_vec_pretty(&package()).expect("serialise")
+/// `composites/dual-osc/v<version>.json` exactly as committed.
+pub(crate) fn bytes(version: u32) -> Vec<u8> {
+    serde_json::to_vec_pretty(&package(version)).expect("serialise")
 }
 
 #[cfg(not(test))]
@@ -203,9 +229,9 @@ mod tool {
     fn write(root: &Path) {
         let dir = root.join("dual-osc");
         std::fs::create_dir_all(&dir).expect("bank folder");
-        let bytes = bytes();
+        let bytes = bytes(NEWEST);
         composites::decode(&bytes).expect("the package decodes");
-        let path = dir.join("v1.json");
+        let path = dir.join(format!("v{NEWEST}.json"));
         std::fs::write(&path, bytes).expect("write");
         println!("wrote {}", path.display());
     }

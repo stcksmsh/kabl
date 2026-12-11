@@ -1,4 +1,4 @@
-//! The factory composite `kabl.stereo-sum` v1 (docs/composites/BREADTH.md §2 row 4): a stereo
+//! The factory composite `kabl.stereo-sum` (docs/composites/BREADTH.md §2 row 4): a stereo
 //! return summed with a dry part, `split.left/right → mixer.in1 ×2 → join.left/right`.
 //!
 //! In is the stereo return (a reverb's output) into the split; each side goes into its own
@@ -7,9 +7,12 @@
 //! mapping (CI5), so L and R stay equal, as in all 26 hand-built instances. Defaults are the
 //! return at 1 and the dry part at 0.6. See `docs/composites/STEREO-SUM.md`.
 //!
-//! `cargo run -p kabl-tools --example stereo_sum_composite -- write composites` writes
-//! `composites/stereo-sum/v1.json`. Running it again writes the same bytes: the package holds
-//! the patch state only, never the log's wall-clock timestamps.
+//! Version 2 is version 1 with a reset default on each level, at the value the card is built
+//! at. Version 1 is kept as released, for patches that embed it.
+//!
+//! `cargo run -p kabl-tools --example stereo_sum_composite -- write composites` writes the
+//! newest, `composites/stereo-sum/v2.json`. Running it again writes the same bytes: the package
+//! holds the patch state only, never the log's wall-clock timestamps.
 //!
 //! `cargo run --release -p kabl-tools --example stereo_sum_composite -- wav DIR` renders eight
 //! seconds of a 110 Hz saw on In through Stereo Sum at its defaults, nothing on Dry In, into the
@@ -18,8 +21,8 @@
 //! The captures are scenes of `chrome_capture`: `stereo-sum-rack`, `stereo-sum-face`,
 //! `stereo-sum-design`.
 //!
-//! The test `composites_stereo_sum` includes this file to compare `bytes()` with the committed
-//! file, so only the generator is compiled there.
+//! The test `composites_stereo_sum` includes this file to compare `bytes(version)` with each
+//! committed file, so only the generator is compiled there.
 use kabl_core::composite::{Curve, Mapping, Scale};
 use kabl_core::panel::{Kind, Panel, Placement};
 use kabl_core::{Definition, Exposure, PortRef, Vec2};
@@ -43,8 +46,12 @@ fn element(kind: Kind, x: f32, y: f32, width: f32, height: f32) -> Placement {
     }
 }
 
-/// A control on `targets`, each taking the mixer level's own 0..1, shown as 0..1.
-fn both(label: &str, targets: [PortRef; 2]) -> Exposure {
+/// The newest version, the one `write` writes.
+pub(crate) const NEWEST: u32 = 2;
+
+/// A control on `targets`, each taking the mixer level's own 0..1, shown as 0..1. A reset
+/// returns it to `reset`, when given.
+fn both(label: &str, targets: [PortRef; 2], reset: Option<f32>) -> Exposure {
     let unit = Scale {
         lo: 0.0,
         hi: 1.0,
@@ -54,7 +61,7 @@ fn both(label: &str, targets: [PortRef; 2]) -> Exposure {
     let mut x = expose(label, first);
     x.also = vec![second];
     x.mapping = Some(Mapping {
-        default: None,
+        default: reset.map(|v| unit.position(v)),
         display: unit,
         unit: String::new(),
         scales: vec![unit; 2],
@@ -62,7 +69,10 @@ fn both(label: &str, targets: [PortRef; 2]) -> Exposure {
     x
 }
 
-fn package() -> composites::Package {
+/// `kabl.stereo-sum` at `version`: 1 as released, 2 with the reset defaults.
+pub(crate) fn package(version: u32) -> composites::Package {
+    // Version 2 resets each level to the value the card is built at.
+    let reset = |v: f32| (version >= 2).then_some(v);
     let mut e = PatchEditor::new();
     let split = e.add_module("split", Vec2 { x: 24.0, y: 20.0 });
     let mut mixer = |y: f32| {
@@ -89,8 +99,13 @@ fn package() -> composites::Package {
         both(
             "Return level",
             [param(left, "level1"), param(right, "level1")],
+            reset(1.0),
         ),
-        both("Dry level", [param(left, "level2"), param(right, "level2")]),
+        both(
+            "Dry level",
+            [param(left, "level2"), param(right, "level2")],
+            reset(0.6),
+        ),
     ];
     // The two knobs side by side at the top; the jacks along the face's bottom edge, In and Dry
     // In at the left and Out at the right, so the return, the dry part and the output patch in
@@ -119,7 +134,7 @@ fn package() -> composites::Package {
         "Stereo Sum",
         Definition {
             id: "kabl.stereo-sum".into(),
-            version: 1,
+            version,
         },
         BTreeSet::from([split, left, right, join]),
         &ports,
@@ -136,9 +151,9 @@ fn package() -> composites::Package {
     composites::package(e.state(), id).expect("Stereo Sum packages")
 }
 
-/// `composites/stereo-sum/v1.json` exactly as committed.
-pub(crate) fn bytes() -> Vec<u8> {
-    serde_json::to_vec_pretty(&package()).expect("serialise")
+/// `composites/stereo-sum/v<version>.json` exactly as committed.
+pub(crate) fn bytes(version: u32) -> Vec<u8> {
+    serde_json::to_vec_pretty(&package(version)).expect("serialise")
 }
 
 #[cfg(not(test))]
@@ -149,9 +164,9 @@ mod tool {
     fn write(root: &Path) {
         let dir = root.join("stereo-sum");
         std::fs::create_dir_all(&dir).expect("bank folder");
-        let bytes = bytes();
+        let bytes = bytes(NEWEST);
         composites::decode(&bytes).expect("the package decodes");
-        let path = dir.join("v1.json");
+        let path = dir.join(format!("v{NEWEST}.json"));
         std::fs::write(&path, bytes).expect("write");
         println!("wrote {}", path.display());
     }
