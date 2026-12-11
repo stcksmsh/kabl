@@ -7,12 +7,15 @@
 //! on In comes out on both sides, and two in one rack are independent.
 use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
 use kabl_ui::{composites, perform, PatchEditor};
+use reset_defaults::{stored, without_defaults};
 use std::path::Path;
 
 #[path = "support/face_reset.rs"]
 mod face_reset;
 #[path = "../../../tools/examples/stereo_sum_composite.rs"]
 mod generator;
+#[path = "support/reset_defaults.rs"]
+mod reset_defaults;
 
 const SR: f32 = 48000.0;
 
@@ -76,13 +79,6 @@ fn leaves(e: &PatchEditor, id: CompositeId) -> [ModuleId; 4] {
         .collect::<Vec<_>>()[..]
         .try_into()
         .unwrap()
-}
-
-fn stored(e: &PatchEditor, id: ModuleId, name: &str) -> f32 {
-    let m = &e.state().modules[&id];
-    let info = kabl_modules::registry::info_for(&m.kind).unwrap();
-    let q = info.params.iter().find(|q| q.name == name).unwrap();
-    m.params.get(name).copied().unwrap_or(q.default)
 }
 
 /// Writes mapped control `label` to display value `v` as the face does.
@@ -197,18 +193,6 @@ fn the_committed_stereo_sum_is_what_the_generator_writes() {
     }
 }
 
-/// `pkg` as JSON with the root's version set to 1 and every mapping's default removed.
-fn without_defaults(mut pkg: composites::Package) -> serde_json::Value {
-    let root = pkg.patch.composites.get_mut(&pkg.root).unwrap();
-    root.definition.version = 1;
-    for x in root.controls.values_mut() {
-        if let Some(m) = &mut x.mapping {
-            m.default = None;
-        }
-    }
-    serde_json::to_value(&pkg).unwrap()
-}
-
 /// v2 is v1 but for its version and the levels' reset defaults.
 #[test]
 fn v2_differs_from_v1_only_in_its_version_and_reset_defaults() {
@@ -224,27 +208,7 @@ fn v2_differs_from_v1_only_in_its_version_and_reset_defaults() {
 /// value they are stored at. Return level 1 and Dry level 0.6.
 #[test]
 fn a_fresh_card_sits_at_its_reset_defaults() {
-    let mut e = PatchEditor::seed_from(&PatchState::default());
-    let id = composites::insert(&mut e, &package()).unwrap();
-    let mut defaults = Vec::new();
-    for x in e.state().composites[&id].controls.values() {
-        let m = x.mapping.as_ref().expect("mapped");
-        let t = m
-            .default
-            .unwrap_or_else(|| panic!("{} has a default", x.label));
-        defaults.push((x.label.clone(), t));
-        for (target, scale) in x.targets().zip(&m.scales) {
-            let PortRef::Param { id, param } = target else {
-                panic!("{} targets a parameter", x.label);
-            };
-            let (want, got) = (scale.at(t), stored(&e, *id, param));
-            assert!(
-                (want - got).abs() < 1e-6,
-                "{}: {param} of #{id} is stored at {got}, its default is {want}",
-                x.label
-            );
-        }
-    }
+    let defaults = reset_defaults::fresh_defaults(&package(), 1e-6);
     let want = [("Return level", 1.0), ("Dry level", 0.6)];
     let want: Vec<_> = want.iter().map(|(l, t)| (l.to_string(), *t)).collect();
     assert_eq!(defaults, want);
@@ -277,28 +241,13 @@ fn a_double_click_resets_dry_level_to_point_six() {
 /// own default as before, and a patch that embeds v1 keeps v1 through a save and a load.
 #[test]
 fn v1_still_loads_without_reset_defaults_and_stays_v1() {
-    let bytes = std::fs::read(bank().join("stereo-sum/v1.json")).unwrap();
-    composites::decode(&bytes).expect("v1 decodes");
-    let mut e = PatchEditor::seed_from(&PatchState::default());
-    let id = composites::insert(&mut e, &released(1)).unwrap();
-    let c = &e.state().composites[&id];
-    assert_eq!(c.definition.version, 1);
-    assert!(c
+    let (e, id) = reset_defaults::insert_v1(&bank(), "stereo-sum", &released(1));
+    assert!(e.state().composites[&id]
         .controls
         .values()
-        .all(|x| x.mapping.as_ref().expect("mapped").default.is_none()));
-    let song = tempfile::tempdir().unwrap();
-    kabl_core::save(song.path(), e.log()).unwrap();
-    let reopened = PatchEditor::from_log(kabl_core::load(song.path()).unwrap());
-    assert_eq!(reopened.state(), e.state());
-    assert_eq!(reopened.state().composites[&id].definition.version, 1);
-    let info = kabl_modules::registry::info_for("mixer").unwrap();
-    let own = info
-        .params
-        .iter()
-        .find(|q| q.name == "level2")
-        .unwrap()
-        .default;
+        .all(|x| x.mapping.is_some()));
+    reset_defaults::stays_v1_through_save_and_load(&e, id);
+    let own = reset_defaults::own_default("mixer", "level2");
     assert_ne!(own, 0.6, "v2's default is a change");
     let (l, r) = dry_after_reset(1);
     assert!((l - own).abs() < 1e-6 && (r - own).abs() < 1e-6, "{l}, {r}");

@@ -9,12 +9,15 @@
 use kabl_core::composite::Curve;
 use kabl_core::{CompositeId, Exposure, ModuleId, ParamTarget, PatchState, PortRef, Vec2};
 use kabl_ui::{composites, perform, PatchEditor};
+use reset_defaults::{stored, without_defaults};
 use std::path::Path;
 
 #[path = "support/face_reset.rs"]
 mod face_reset;
 #[path = "../../../tools/examples/dual_osc_composite.rs"]
 mod generator;
+#[path = "support/reset_defaults.rs"]
+mod reset_defaults;
 
 const SR: f32 = 48000.0;
 
@@ -78,13 +81,6 @@ fn leaves(e: &PatchEditor, id: CompositeId) -> [ModuleId; 3] {
         .collect::<Vec<_>>()[..]
         .try_into()
         .unwrap()
-}
-
-fn stored(e: &PatchEditor, id: ModuleId, name: &str) -> f32 {
-    let m = &e.state().modules[&id];
-    let info = kabl_modules::registry::info_for(&m.kind).unwrap();
-    let q = info.params.iter().find(|q| q.name == name).unwrap();
-    m.params.get(name).copied().unwrap_or(q.default)
 }
 
 /// Dual Osc inserted into an empty rack, its Out into the output. Returns the output and the
@@ -170,18 +166,6 @@ fn the_committed_dual_osc_is_what_the_generator_writes() {
     }
 }
 
-/// `pkg` as JSON with the root's version set to 1 and every mapping's default removed.
-fn without_defaults(mut pkg: composites::Package) -> serde_json::Value {
-    let root = pkg.patch.composites.get_mut(&pkg.root).unwrap();
-    root.definition.version = 1;
-    for x in root.controls.values_mut() {
-        if let Some(m) = &mut x.mapping {
-            m.default = None;
-        }
-    }
-    serde_json::to_value(&pkg).unwrap()
-}
-
 /// v2 is v1 but for its version and the mapped controls' reset defaults.
 #[test]
 fn v2_differs_from_v1_only_in_its_version_and_reset_defaults() {
@@ -197,27 +181,7 @@ fn v2_differs_from_v1_only_in_its_version_and_reset_defaults() {
 /// to the value it is stored at. Unison 1, Detune 12 ct and Osc 2 tune 0 st.
 #[test]
 fn a_fresh_card_sits_at_its_reset_defaults() {
-    let mut e = PatchEditor::seed_from(&PatchState::default());
-    let id = composites::insert(&mut e, &package()).unwrap();
-    let mut defaults = Vec::new();
-    for x in e.state().composites[&id].controls.values() {
-        let Some(m) = &x.mapping else { continue };
-        let t = m
-            .default
-            .unwrap_or_else(|| panic!("{} has a default", x.label));
-        defaults.push((x.label.clone(), t));
-        for (target, scale) in x.targets().zip(&m.scales) {
-            let PortRef::Param { id, param } = target else {
-                panic!("{} targets a parameter", x.label);
-            };
-            let (want, got) = (scale.at(t), stored(&e, *id, param));
-            assert!(
-                (want - got).abs() <= 1e-4 * got.abs().max(1.0),
-                "{}: {param} of #{id} is stored at {got}, its default is {want}",
-                x.label
-            );
-        }
-    }
+    let defaults = reset_defaults::fresh_defaults(&package(), 1e-4);
     let want = [("Unison", 0.0), ("Detune", 0.3), ("Osc 2 tune", 0.75)];
     let want: Vec<_> = want.iter().map(|(l, t)| (l.to_string(), *t)).collect();
     assert_eq!(defaults, want);
@@ -254,31 +218,15 @@ fn a_double_click_resets_detune_to_twelve_cents() {
 /// a load.
 #[test]
 fn v1_still_loads_without_reset_defaults_and_stays_v1() {
-    let bytes = std::fs::read(bank().join("dual-osc/v1.json")).unwrap();
-    composites::decode(&bytes).expect("v1 decodes");
-    let mut e = PatchEditor::seed_from(&PatchState::default());
-    let id = composites::insert(&mut e, &released(1)).unwrap();
-    let c = &e.state().composites[&id];
-    assert_eq!(c.definition.version, 1);
-    let mapped: Vec<_> = c
+    let (e, id) = reset_defaults::insert_v1(&bank(), "dual-osc", &released(1));
+    let mapped = e.state().composites[&id]
         .controls
         .values()
-        .filter_map(|x| x.mapping.as_ref())
-        .collect();
-    assert_eq!(mapped.len(), 3);
-    assert!(mapped.iter().all(|m| m.default.is_none()));
-    let song = tempfile::tempdir().unwrap();
-    kabl_core::save(song.path(), e.log()).unwrap();
-    let reopened = PatchEditor::from_log(kabl_core::load(song.path()).unwrap());
-    assert_eq!(reopened.state(), e.state());
-    assert_eq!(reopened.state().composites[&id].definition.version, 1);
-    let info = kabl_modules::registry::info_for("osc.va").unwrap();
-    let own = info
-        .params
-        .iter()
-        .find(|q| q.name == "detune")
-        .unwrap()
-        .default;
+        .filter(|x| x.mapping.is_some())
+        .count();
+    assert_eq!(mapped, 3);
+    reset_defaults::stays_v1_through_save_and_load(&e, id);
+    let own = reset_defaults::own_default("osc.va", "detune");
     assert_ne!(own, 12.0, "v2's default is a change");
     let (a, b) = detune_after_reset(1);
     assert!((a - own).abs() < 1e-3 && (b - own).abs() < 1e-3, "{a}, {b}");
