@@ -42,15 +42,17 @@ fn main() {
     let mut hash = std::hash::DefaultHasher::new();
     hash_tree(&tmp, &tmp, &mut hash);
     let factory = out_dir.join(format!("factory-{:016x}", hash.finish()));
+    // Marks the tree used now, for `prune`, before it is published or reused, so a concurrent
+    // prune that reads the stamp after this keeps it. A file beside the tree, as Windows opens no
+    // folder as one.
+    std::fs::File::create(stamp(&factory))
+        .and_then(|f| f.set_modified(SystemTime::now()))
+        .unwrap();
     if let Err(e) = rename(&tmp, &factory) {
         // An earlier or a concurrent build published the same content.
         assert!(factory.is_dir(), "publish the factory sounds: {e}");
         std::fs::remove_dir_all(&tmp).unwrap();
     }
-    // Marks the tree used now, for `prune`. A file beside it, as Windows opens no folder as one.
-    std::fs::File::create(stamp(&factory))
-        .and_then(|f| f.set_modified(SystemTime::now()))
-        .unwrap();
     prune(&out_dir, &factory);
     println!("cargo:rustc-env=KABL_FACTORY_BUILD={}", factory.display());
     println!("cargo:rerun-if-changed=../../patches");
@@ -123,8 +125,8 @@ fn hash_tree(dir: &Path, base: &Path, h: &mut impl Hasher) {
 }
 
 /// Removes all but the few most recently used factory trees (a test built against an older one
-/// may still be reading it) with their stamps, and temporary files a killed build left over an
-/// hour ago.
+/// may still be reading it) with their stamps, and temporary files and stamps without a tree that
+/// a killed build left over an hour ago.
 fn prune(out_dir: &Path, current: &Path) {
     const KEEP: usize = 4;
     let now = SystemTime::now();
@@ -139,15 +141,25 @@ fn prune(out_dir: &Path, current: &Path) {
             let _ = std::fs::remove_dir_all(&path);
         } else if name.starts_with("lessons.rs.tmp-") && age.as_secs() > 3600 {
             let _ = std::fs::remove_file(&path);
-        } else if name.starts_with("factory-") && !name.ends_with(".used") && path != current {
+        } else if name.starts_with("factory-") && name.ends_with(".used") {
+            if age.as_secs() > 3600 && !path.with_extension("").exists() {
+                let _ = std::fs::remove_file(&path);
+            }
+        } else if name.starts_with("factory-") && path != current {
             // A tree a concurrent build has just published may not have its stamp yet.
             let used = modified(&stamp(&path)).or_else(|_| modified(&path));
             trees.push((used.unwrap_or(now), path));
         }
     }
     trees.sort();
-    for (_, path) in trees.iter().rev().skip(KEEP - 1) {
-        let _ = std::fs::remove_dir_all(path);
-        let _ = std::fs::remove_file(stamp(path));
+    for (i, (_, path)) in trees.iter().rev().skip(KEEP - 1).enumerate() {
+        // Moved aside first, so a removal that stops partway (a killed build, a file Windows holds
+        // open) leaves a temporary folder, never a damaged tree under a name a later build reuses.
+        // A tree that cannot be moved is left whole.
+        let doomed = out_dir.join(format!("factory.tmp-{}-{i}", unique()));
+        if std::fs::rename(path, &doomed).is_ok() {
+            let _ = std::fs::remove_dir_all(&doomed);
+            let _ = std::fs::remove_file(stamp(path));
+        }
     }
 }
