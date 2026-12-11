@@ -72,14 +72,15 @@ min_free_gb = 25
 audio_sink = ""
 
 [profile.cloud.merge]
-# Cloud agents never merge: Kosta, or the laptop coordinator, merges.
+# Merges wait for the owner's "merge <n>" (nonslop prompt policy; the guard does not enforce it).
 coordinator = "ask"
 
 [profile.cloud.rules]
 notes = [
   "Stay under 50% context; at 50% follow the checkpoint protocol in CLAUDE.md and report to the coordinator session.",
   "Cloud session: no audio server and no display. Never launch kabl-ui except under `xvfb-run`. Listening and KeyLab checks are the laptop's: hand the PR over with the needs-device label.",
-  "One heavy cargo build at a time: the container's disk holds one cold workspace test build, not two.",
+  "Never work in a worktree or checkout another session is using.",
+  "One heavy cargo build at a time: worktrees share one target dir, and a cold workspace test build takes about 23 GB of it.",
   "Every commit is signed off (`git commit -s`), per CONTRIBUTING.md.",
   "`gh pr ...` fails in cloud sessions (GraphQL): use `gh api` REST, e.g. `gh api -X PATCH repos/stcksmsh/kabl/pulls/<n> -F body=@<file>`.",
 ]
