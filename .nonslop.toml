@@ -72,8 +72,9 @@ min_free_gb = 25
 audio_sink = ""
 
 [profile.cloud.merge]
-# Merges wait for the owner's "merge <n>" (nonslop prompt policy; the guard does not enforce it).
-coordinator = "ask"
+# Same as the laptop: the coordinator merges once review (current head) and CI are green, gate-file
+# PRs included (Kosta, 2026-12-11: "Yes, merge all").
+coordinator = "auto"
 
 [profile.cloud.rules]
 notes = [
