@@ -59,6 +59,9 @@ standalone `kabl-ui` app.
 - Microsoft Store build of the standalone app (feature `store`): a one-time note on first launch and
   an "Install plugins..." item in the settings menu link to the kabl website for the VST3 and CLAP
   plugins.
+- Microsoft Store package (MSIX) of the standalone app. It keeps your sounds, settings and logs in
+  `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl`, shared with the VST3 and CLAP plugins and kept on
+  uninstall.
 
 ### Notes
 - The saved-sound format is schema 8 only; older schemas are no longer migrated.

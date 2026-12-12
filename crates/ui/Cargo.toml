@@ -56,3 +56,5 @@ tempfile = "3.27.0"
 skrifa = "=0.42.1"
 assert_no_alloc = { version = "1.1.2", default-features = false }
 wat = "1"
+# Already in the tree through wayland-scanner; parses the MSIX manifest (tests/store_msix.rs).
+quick-xml = "0.41.0"
