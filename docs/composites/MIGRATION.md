@@ -237,3 +237,32 @@ Left flat:
 
 - **The FM voice** (3 osc.fm6). No definition wraps an `osc.fm6`.
 - The chorus (7), macros, MIDI input and the output are not part of any definition.
+
+## Gantry
+
+87 modules, 7 song-local composites; 13 objects at the top level instead of 87. No group
+matches a factory definition (the stab is a 29-module voice, the pads have no filter, the drum
+mix has three level routes), so `composite_gen/gantry.rs` makes each part its own composite,
+`gantry-<part>` version 0, as a group made in the app would be. A part is what its source (the
+drum grid, each line's sequencer, the MIDI input's voice) alone reaches, plus the modules that
+only feed it; where parts meet is the Mix; the noise riser, which only feeds the Mix, is its own
+part. The macros, cues, clock, MIDI input and output stay at the top level and move into rows.
+Every cable crossing a part's edge lands on a port; no route into a cable parameter crosses.
+
+| part | modules |
+|---|---|
+| Drums | 47 grid, 48-52 drums, 53-56 mixers and hat filter |
+| Rumble | 4 seq, 5 divider, 6-10 voice, 60 mixer |
+| Stab | 11 seq, 67-94 (voice, LFOs, random, dividers, drive, limiter) |
+| Keys | 32-36 |
+| Pads | 17-30 (two lines with dividers) |
+| Mix | 37, 38, 41-46, 57-59, 61, 63 |
+| Riser | 39 noise, 40 vca |
+
+Proofs: `crates/ui/tests/migration_gantry.rs` (structure, generator bytes, the cued song after
+a JSON recall equals the flat build's, sample for sample); `write` twice, `diff -r` empty;
+`render_hash -- 20` `6ade7cdf6a385fd1` before and after; Lichen, Laundromat and Balcony
+written again are byte-identical.
+
+Grouping Gantry needed one fix: `composites::validate` refused a cue picking a drum grid's
+bank (`cue<n>.seq.<grid>`), so no group could be made in this song, in the app either.

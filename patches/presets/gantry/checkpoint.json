@@ -1,4 +1,927 @@
 {
+  "composites": {
+    "1": {
+      "name": "Drums",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-drums",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        47,
+        48,
+        49,
+        50,
+        51,
+        52,
+        53,
+        54,
+        55,
+        56
+      ],
+      "pos": {
+        "x": 24.0,
+        "y": 320.0
+      },
+      "ports": {
+        "1": {
+          "label": "Clock",
+          "target": {
+            "Module": {
+              "id": 47,
+              "port": "clock"
+            }
+          }
+        },
+        "2": {
+          "label": "Reset",
+          "target": {
+            "Module": {
+              "id": 47,
+              "port": "reset"
+            }
+          }
+        },
+        "3": {
+          "label": "Climb",
+          "target": {
+            "Param": {
+              "id": 55,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "4": {
+          "label": "Top level",
+          "target": {
+            "Param": {
+              "id": 56,
+              "param": "level3"
+            }
+          }
+        },
+        "5": {
+          "label": "Toms level",
+          "target": {
+            "Param": {
+              "id": 56,
+              "param": "level2"
+            }
+          }
+        },
+        "6": {
+          "label": "Kick level",
+          "target": {
+            "Param": {
+              "id": 53,
+              "param": "level1"
+            }
+          }
+        },
+        "7": {
+          "label": "Kick",
+          "target": {
+            "Module": {
+              "id": 48,
+              "port": "out"
+            }
+          }
+        },
+        "8": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 56,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "9": {
+          "label": "Tune",
+          "target": {
+            "Param": {
+              "id": 48,
+              "param": "tune_hz"
+            }
+          }
+        },
+        "10": {
+          "label": "Decay",
+          "target": {
+            "Param": {
+              "id": 48,
+              "param": "decay_ms"
+            }
+          }
+        },
+        "11": {
+          "label": "Drive",
+          "target": {
+            "Param": {
+              "id": 48,
+              "param": "drive_db"
+            }
+          }
+        },
+        "12": {
+          "label": "Hat tone",
+          "target": {
+            "Param": {
+              "id": 55,
+              "param": "cutoff_hz"
+            }
+          }
+        }
+      },
+      "next_interface": 13
+    },
+    "2": {
+      "name": "Rumble",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-rumble",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        60
+      ],
+      "pos": {
+        "x": 25.0,
+        "y": 320.0
+      },
+      "ports": {
+        "1": {
+          "label": "Clock",
+          "target": {
+            "Module": {
+              "id": 5,
+              "port": "clock"
+            }
+          }
+        },
+        "2": {
+          "label": "Reset",
+          "target": {
+            "Module": {
+              "id": 5,
+              "port": "reset"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 4,
+                "port": "reset"
+              }
+            }
+          ]
+        },
+        "3": {
+          "label": "Rumble",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "gain_db"
+            }
+          },
+          "also": [
+            {
+              "Param": {
+                "id": 4,
+                "param": "gate_len"
+              }
+            },
+            {
+              "Param": {
+                "id": 10,
+                "param": "cutoff_hz"
+              }
+            }
+          ]
+        },
+        "4": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 60,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "5": {
+          "label": "Gate",
+          "target": {
+            "Param": {
+              "id": 4,
+              "param": "gate_len"
+            }
+          }
+        },
+        "6": {
+          "label": "Cutoff",
+          "target": {
+            "Param": {
+              "id": 10,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "7": {
+          "label": "Level",
+          "target": {
+            "Param": {
+              "id": 9,
+              "param": "gain_db"
+            }
+          }
+        }
+      },
+      "next_interface": 8
+    },
+    "3": {
+      "name": "Stab",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-stab",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        11,
+        67,
+        68,
+        69,
+        70,
+        71,
+        72,
+        73,
+        74,
+        75,
+        76,
+        77,
+        78,
+        79,
+        80,
+        81,
+        82,
+        83,
+        84,
+        85,
+        86,
+        87,
+        88,
+        89,
+        90,
+        91,
+        92,
+        93,
+        94
+      ],
+      "pos": {
+        "x": 26.0,
+        "y": 320.0
+      },
+      "ports": {
+        "1": {
+          "label": "Clock",
+          "target": {
+            "Module": {
+              "id": 11,
+              "port": "clock"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 67,
+                "port": "clock"
+              }
+            },
+            {
+              "Module": {
+                "id": 69,
+                "port": "clock"
+              }
+            }
+          ]
+        },
+        "2": {
+          "label": "Reset",
+          "target": {
+            "Module": {
+              "id": 11,
+              "port": "reset"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 67,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 69,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 70,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 68,
+                "port": "reset"
+              }
+            }
+          ]
+        },
+        "3": {
+          "label": "Vary",
+          "target": {
+            "Module": {
+              "id": 71,
+              "port": "cv"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 72,
+                "port": "cv"
+              }
+            }
+          ]
+        },
+        "4": {
+          "label": "Acid",
+          "target": {
+            "Param": {
+              "id": 80,
+              "param": "level2"
+            }
+          },
+          "also": [
+            {
+              "Param": {
+                "id": 80,
+                "param": "level3"
+              }
+            },
+            {
+              "Param": {
+                "id": 82,
+                "param": "decay_ms"
+              }
+            },
+            {
+              "Param": {
+                "id": 81,
+                "param": "resonance"
+              }
+            },
+            {
+              "Param": {
+                "id": 92,
+                "param": "level1"
+              }
+            },
+            {
+              "Param": {
+                "id": 92,
+                "param": "level2"
+              }
+            }
+          ]
+        },
+        "5": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 94,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "6": {
+          "label": "Cutoff",
+          "target": {
+            "Param": {
+              "id": 81,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "7": {
+          "label": "Resonance",
+          "target": {
+            "Param": {
+              "id": 81,
+              "param": "resonance"
+            }
+          }
+        },
+        "8": {
+          "label": "Drive",
+          "target": {
+            "Param": {
+              "id": 89,
+              "param": "drive_db"
+            }
+          }
+        },
+        "9": {
+          "label": "Level",
+          "target": {
+            "Param": {
+              "id": 93,
+              "param": "gain_db"
+            }
+          }
+        }
+      },
+      "next_interface": 10
+    },
+    "4": {
+      "name": "Keys",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-keys",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        32,
+        33,
+        34,
+        35,
+        36
+      ],
+      "pos": {
+        "x": 24.0,
+        "y": 620.0
+      },
+      "ports": {
+        "1": {
+          "label": "Pitch",
+          "target": {
+            "Module": {
+              "id": 32,
+              "port": "pitch"
+            }
+          }
+        },
+        "2": {
+          "label": "Gate",
+          "target": {
+            "Module": {
+              "id": 33,
+              "port": "gate"
+            }
+          }
+        },
+        "3": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 36,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "4": {
+          "label": "Cutoff",
+          "target": {
+            "Param": {
+              "id": 35,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "5": {
+          "label": "Level",
+          "target": {
+            "Param": {
+              "id": 36,
+              "param": "gain_db"
+            }
+          }
+        }
+      },
+      "next_interface": 6
+    },
+    "5": {
+      "name": "Pads",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-pads",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30
+      ],
+      "pos": {
+        "x": 25.0,
+        "y": 620.0
+      },
+      "ports": {
+        "1": {
+          "label": "Clock",
+          "target": {
+            "Module": {
+              "id": 18,
+              "port": "clock"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 25,
+                "port": "clock"
+              }
+            }
+          ]
+        },
+        "2": {
+          "label": "Reset",
+          "target": {
+            "Module": {
+              "id": 18,
+              "port": "reset"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 19,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 17,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 25,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 26,
+                "port": "reset"
+              }
+            },
+            {
+              "Module": {
+                "id": 24,
+                "port": "reset"
+              }
+            }
+          ]
+        },
+        "3": {
+          "label": "Out 1",
+          "target": {
+            "Module": {
+              "id": 23,
+              "port": "out"
+            }
+          }
+        },
+        "4": {
+          "label": "Out 2",
+          "target": {
+            "Module": {
+              "id": 30,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "5": {
+          "label": "Level 1",
+          "target": {
+            "Param": {
+              "id": 23,
+              "param": "gain_db"
+            }
+          }
+        },
+        "6": {
+          "label": "Level 2",
+          "target": {
+            "Param": {
+              "id": 30,
+              "param": "gain_db"
+            }
+          }
+        }
+      },
+      "next_interface": 7
+    },
+    "6": {
+      "name": "Mix",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-mix",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        37,
+        38,
+        41,
+        42,
+        43,
+        44,
+        45,
+        46,
+        57,
+        58,
+        59,
+        61,
+        63
+      ],
+      "pos": {
+        "x": 25.0,
+        "y": 920.0
+      },
+      "ports": {
+        "1": {
+          "label": "Keys",
+          "target": {
+            "Module": {
+              "id": 37,
+              "port": "in1"
+            }
+          }
+        },
+        "2": {
+          "label": "Pads 1",
+          "target": {
+            "Module": {
+              "id": 37,
+              "port": "in2"
+            }
+          }
+        },
+        "3": {
+          "label": "Pads 2",
+          "target": {
+            "Module": {
+              "id": 37,
+              "port": "in3"
+            }
+          }
+        },
+        "4": {
+          "label": "Riser",
+          "target": {
+            "Module": {
+              "id": 41,
+              "port": "in2"
+            }
+          }
+        },
+        "5": {
+          "label": "Kick",
+          "target": {
+            "Module": {
+              "id": 46,
+              "port": "sc"
+            }
+          }
+        },
+        "6": {
+          "label": "Drums",
+          "target": {
+            "Module": {
+              "id": 58,
+              "port": "in2"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 59,
+                "port": "in2"
+              }
+            }
+          ]
+        },
+        "7": {
+          "label": "Rumble",
+          "target": {
+            "Module": {
+              "id": 58,
+              "port": "in3"
+            }
+          },
+          "also": [
+            {
+              "Module": {
+                "id": 59,
+                "port": "in3"
+              }
+            }
+          ]
+        },
+        "8": {
+          "label": "Climb",
+          "target": {
+            "Param": {
+              "id": 42,
+              "param": "cutoff_hz"
+            }
+          },
+          "also": [
+            {
+              "Param": {
+                "id": 42,
+                "param": "resonance"
+              }
+            },
+            {
+              "Param": {
+                "id": 44,
+                "param": "gain_db"
+              }
+            }
+          ]
+        },
+        "9": {
+          "label": "Pump",
+          "target": {
+            "Param": {
+              "id": 46,
+              "param": "threshold_db"
+            }
+          },
+          "also": [
+            {
+              "Param": {
+                "id": 45,
+                "param": "makeup_db"
+              }
+            }
+          ]
+        },
+        "10": {
+          "label": "Stab level",
+          "target": {
+            "Param": {
+              "id": 43,
+              "param": "level2"
+            }
+          }
+        },
+        "11": {
+          "label": "Pad level",
+          "target": {
+            "Param": {
+              "id": 37,
+              "param": "level2"
+            }
+          },
+          "also": [
+            {
+              "Param": {
+                "id": 37,
+                "param": "level3"
+              }
+            }
+          ]
+        },
+        "12": {
+          "label": "Stab",
+          "target": {
+            "Module": {
+              "id": 43,
+              "port": "in2"
+            }
+          }
+        },
+        "13": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 63,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {
+        "14": {
+          "label": "Filter",
+          "target": {
+            "Param": {
+              "id": 42,
+              "param": "cutoff_hz"
+            }
+          }
+        },
+        "15": {
+          "label": "Drive",
+          "target": {
+            "Param": {
+              "id": 38,
+              "param": "drive_db"
+            }
+          }
+        },
+        "16": {
+          "label": "Ceiling",
+          "target": {
+            "Param": {
+              "id": 63,
+              "param": "ceiling_db"
+            }
+          }
+        }
+      },
+      "next_interface": 17
+    },
+    "7": {
+      "name": "Riser",
+      "help": "Open internals to inspect the real modules and routes. Editing affects this instance only.",
+      "definition": {
+        "id": "gantry-riser",
+        "version": 0
+      },
+      "parent": null,
+      "members": [
+        39,
+        40
+      ],
+      "pos": {
+        "x": 24.0,
+        "y": 920.0
+      },
+      "ports": {
+        "1": {
+          "label": "Level",
+          "target": {
+            "Param": {
+              "id": 40,
+              "param": "gain"
+            }
+          }
+        },
+        "2": {
+          "label": "Out",
+          "target": {
+            "Module": {
+              "id": 40,
+              "port": "out"
+            }
+          }
+        }
+      },
+      "controls": {},
+      "next_interface": 3
+    }
+  },
   "modules": {
     "1": {
       "kind": "macro",
@@ -24,7 +947,7 @@
     "2": {
       "kind": "cues",
       "pos": {
-        "x": 214.0,
+        "x": 25.0,
         "y": 20.0
       },
       "params": {
@@ -293,7 +1216,7 @@
     "3": {
       "kind": "clock",
       "pos": {
-        "x": 404.0,
+        "x": 26.0,
         "y": 20.0
       },
       "params": {
@@ -1151,8 +2074,8 @@
     "31": {
       "kind": "midi.in",
       "pos": {
-        "x": 24.0,
-        "y": 620.0
+        "x": 28.0,
+        "y": 20.0
       },
       "params": {
         "bend": 2.0,
@@ -1616,8 +2539,8 @@
     "65": {
       "kind": "out",
       "pos": {
-        "x": 3634.0,
-        "y": 1220.0
+        "x": 26.0,
+        "y": 920.0
       },
       "params": {
         "level_db": 0.0
@@ -1626,8 +2549,8 @@
     "66": {
       "kind": "macro",
       "pos": {
-        "x": 3824.0,
-        "y": 1220.0
+        "x": 27.0,
+        "y": 20.0
       },
       "params": {
         "m1": 1.0,
