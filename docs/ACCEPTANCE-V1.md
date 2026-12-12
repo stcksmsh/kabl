@@ -114,7 +114,7 @@ Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch
 - [ ] A VST3 host (REAPER) finds `kabl.vst3`: load it on a track, MIDI notes sound, parameters appear and can be automated, the editor opens and closes repeatedly without a crash, and keys not used by kabl reach the host.
 - [ ] Project save and reopen in the host restore the patch.
 - [ ] The portable zip holds the same files as the install.
-- [ ] Uninstall removes the program files; `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` remain.
+- [ ] Uninstall removes the program files; `Documents\kabl`, `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` remain.
 
 ## Verdict
 - [ ] Accept 1.0, or list blockers: ____________________

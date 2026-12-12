@@ -26,7 +26,8 @@ $installed = @(
     $clap,
     $lnk
 )
-$markers = @((Join-Path $env:APPDATA 'kabl\installer-test-marker.txt'),
+$markers = @((Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'kabl\installer-test-marker.txt'),
+    (Join-Path $env:APPDATA 'kabl\installer-test-marker.txt'),
     (Join-Path $env:LOCALAPPDATA 'kabl\installer-test-marker.txt'))
 
 function Fail([string]$msg) { Write-Host "FAIL: $msg"; exit 1 }
