@@ -150,3 +150,10 @@ is played on an audio device.
   engine reading Acid's output in both Rise shots. Under the Focus selection every MACROS cable
   is drawn at full strength, so Acid's glow is there but does not single its six cables out of
   the seventeen; the ring on the knob does that.
+- Round 3, on the grouped rack (seven composites): the shots frame composite cards, not the
+  modules inside them (the tool cannot open a composite, and an open composite would hide the
+  selected MACROS module). The Stab card at 100 % for bar 31 and for where Acid's cables land;
+  the Drums and Stab cards side by side at about 71 % in the split. On the card, Acid's six
+  cables arrive as one cable into the Stab's `IN Acid` port, so "six destinations" is no longer
+  visible as six cables. Whole-song loudness is unchanged (-19.95 LUFS, -4.34 dBTP, +3.29 dB);
+  the rough-cut window measures -16.36 LUFS, -2.29 dBTP.
