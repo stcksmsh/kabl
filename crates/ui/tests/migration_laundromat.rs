@@ -69,7 +69,7 @@ fn replays_the_flat_build_with_only_composites_added() {
 
 /// Every row of the rack, as `show` draws it at the captures' size and in a wide window, runs
 /// edge to edge from the rack's left edge: a wrapped group's card leaves no empty slot where the
-/// group's other modules sat (issue #304).
+/// group's other modules sat, and no row stops short in the middle of the rack (issue #304).
 #[test]
 fn each_rack_row_is_packed_left() {
     use egui::{Pos2, RawInput, Rect};
@@ -113,7 +113,7 @@ fn each_rack_row_is_packed_left() {
             // Nothing is painted: the test reads the hit rects.
             drop(ctx.end_pass());
         }
-        let mut items: Vec<(&String, Rect)> = keys
+        let items: Vec<(&String, Rect)> = keys
             .iter()
             .map(|k| (k, *ui.hits.get(k).unwrap_or_else(|| panic!("no {k}"))))
             .collect();
@@ -121,24 +121,40 @@ fn each_rack_row_is_packed_left() {
             .iter()
             .map(|(_, r)| r.left())
             .fold(f32::INFINITY, f32::min);
-        items.sort_by(|a, b| {
-            (a.1.top(), a.1.left())
-                .partial_cmp(&(b.1.top(), b.1.left()))
-                .unwrap()
-        });
-        let mut edge = (f32::NAN, left);
-        for (k, r) in items {
-            if (r.top() - edge.0).abs() >= 1.0 || edge.0.is_nan() {
-                edge = (r.top(), left);
+        // The right edge of the rack's view: the drawer's left edge when it is open.
+        let view_right = ui.hits.get("drawer").map_or(size.x, |r| r.left());
+        let mut rows: Vec<Vec<(&String, Rect)>> = Vec::new();
+        for item in items {
+            match rows
+                .iter_mut()
+                .find(|row| (row[0].1.top() - item.1.top()).abs() < 1.0)
+            {
+                Some(row) => row.push(item),
+                None => rows.push(vec![item]),
             }
-            if r.left() - edge.1 > 1.0 {
+        }
+        rows.sort_by(|a, b| a[0].1.top().total_cmp(&b[0].1.top()));
+        let last = rows.len() - 1;
+        for (i, row) in rows.iter_mut().enumerate() {
+            row.sort_by(|a, b| a.1.left().total_cmp(&b.1.left()));
+            let mut edge = left;
+            for (k, r) in row.iter() {
+                if r.left() - edge > 1.0 {
+                    bad.push(format!(
+                        "at {size:?}, row {i}: {:.0} px empty before {k}",
+                        r.left() - edge
+                    ));
+                }
+                edge = r.right();
+            }
+            // In the captures' window every row between the first (macros, cues, clock) and the
+            // last runs on to the view's edge: none stops short in the middle of the rack.
+            if size.x < 2000.0 && i != 0 && i != last && edge < view_right - 1.0 {
                 bad.push(format!(
-                    "at {size:?}: {:.0} px empty before {k} (row at y {:.0})",
-                    r.left() - edge.1,
-                    r.top()
+                    "at {size:?}, row {i} ends at {edge:.0}, short of the view's edge \
+                     {view_right:.0}"
                 ));
             }
-            edge.1 = r.right();
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
