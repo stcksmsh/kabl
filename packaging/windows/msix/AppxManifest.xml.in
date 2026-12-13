@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- MSIX manifest of the Microsoft Store build of kabl-ui (packaging/windows/README.md).
+     stage.sh fills in the version. User data lives in Documents\kabl, which MSIX leaves alone, so
+     the manifest needs no AppData exceptions. -->
+<Package
+  xmlns="http://schemas.microsoft.com/appx/manifest/foundation/windows10"
+  xmlns:uap="http://schemas.microsoft.com/appx/manifest/uap/windows10"
+  xmlns:rescap="http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities"
+  IgnorableNamespaces="uap rescap">
+  <Identity
+    Name="stcksmsh.Kabl"
+    Publisher="CN=055D339A-E7FC-4D9E-A433-6DE91082B0F0"
+    Version="@VERSION@"
+    ProcessorArchitecture="x64"/>
+  <Properties>
+    <DisplayName>Kabl</DisplayName>
+    <PublisherDisplayName>stcksmsh</PublisherDisplayName>
+    <Logo>Assets\StoreLogo.png</Logo>
+  </Properties>
+  <Dependencies>
+    <TargetDeviceFamily Name="Windows.Desktop" MinVersion="10.0.18362.0" MaxVersionTested="10.0.26100.0"/>
+  </Dependencies>
+  <Resources>
+    <Resource Language="en-us"/>
+  </Resources>
+  <Applications>
+    <Application Id="kabl" Executable="kabl-ui.exe" EntryPoint="Windows.FullTrustApplication">
+      <uap:VisualElements
+        DisplayName="Kabl"
+        Description="Modular synthesizer: patch modules with cables and play them live."
+        BackgroundColor="transparent"
+        Square150x150Logo="Assets\Square150x150Logo.png"
+        Square44x44Logo="Assets\Square44x44Logo.png"/>
+    </Application>
+  </Applications>
+  <Capabilities>
+    <rescap:Capability Name="runFullTrust"/>
+    <DeviceCapability Name="microphone"/>
+  </Capabilities>
+</Package>

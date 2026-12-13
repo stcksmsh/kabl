@@ -1,7 +1,7 @@
 ﻿; Inno Setup 6 script for kabl's Windows installer (packaging/windows/README.md). It installs the
 ; folder stage.sh writes: VST3\ and CLAP\ into the common plugin folders, the rest into
-; Program Files\kabl. Per-machine, so it needs admin rights. User data (%APPDATA%\kabl,
-; %LOCALAPPDATA%\kabl) is never installed or removed here.
+; Program Files\kabl. Per-machine, so it needs admin rights. User data (Documents\kabl,
+; %APPDATA%\kabl, %LOCALAPPDATA%\kabl) is never installed or removed here.
 ;
 ;   iscc /DAppVersion=<version> /DStageDir=<staged folder> /DOutputDir=<dir> kabl.iss
 #ifndef AppVersion

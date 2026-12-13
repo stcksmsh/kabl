@@ -3,6 +3,8 @@
 //! `migration_lichen`, `migration_laundromat` and `migration_balcony` compare.
 use super::*;
 
+#[path = "gantry.rs"]
+mod gantry;
 #[path = "migrate.rs"]
 mod migrate;
 pub(crate) use migrate::log_jsonl;
@@ -38,6 +40,8 @@ pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
         "lichen" => piece_composites(&mut log, &["space"]),
         "laundromat" => piece_composites(&mut log, &["drum-kit", "stereo-sum"]),
         "balcony" => piece_composites(&mut log, &["drum-kit", "space"]),
+        // No group in Gantry matches a definition: its parts become song-local composites.
+        "gantry" => gantry::gantry_composites(&mut log),
         _ => {}
     }
     log

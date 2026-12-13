@@ -481,6 +481,12 @@ pub struct UiState {
     pub(crate) deferred: Vec<egui::Shape>,
     /// Screen rects of this frame's face text; cables dim where they cross (label_dim).
     pub(crate) text_rects: Vec<Rect>,
+    /// Screen rects of this frame's module faces and composite cards; a cable dims over the
+    /// cards it crosses, not over the ones it plugs into (label_dim).
+    pub(crate) body_rects: Vec<Rect>,
+    /// Each cable's shapes on the rack layer this frame (a range per paint pass) and its two
+    /// ends, so the dim pass can leave the cable's own cards out.
+    pub(crate) cable_spans: Vec<(std::ops::Range<usize>, [Pos2; 2])>,
     /// Face displays animate until this UI time (a signal was seen within the quiet time).
     pub(crate) faces_live_until: f64,
     /// The performance panel (bottom) is open.
@@ -701,6 +707,8 @@ impl Default for UiState {
             lanes_shown: None,
             deferred: Vec::new(),
             text_rects: Vec::new(),
+            body_rects: Vec::new(),
+            cable_spans: Vec::new(),
             faces_live_until: 0.0,
             perform_open: false,
             learn: None,
@@ -2893,6 +2901,8 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     let mut drawn = Drawn::default();
     ui_state.deferred.clear();
     ui_state.text_rects.clear();
+    ui_state.body_rects.clear();
+    ui_state.cable_spans.clear();
     ui_state.face_audit.clear();
     let open = ui_state.expanded_composites.clone();
     draw_composites(editor, ui_state, ui, xf, &mut drawn, &open, false);
@@ -2950,16 +2960,8 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     };
     let cables_start = next_idx(ui);
     let plugs = draw_cables(editor, ui_state, ui, &painter, th, xf, &lay, &drawn, None);
-    if !ui_state.text_rects.is_empty() {
-        let (end, rects) = (next_idx(ui), &ui_state.text_rects);
-        ui.ctx().graphics_mut(|g| {
-            let list = g.entry(painter.layer_id());
-            for i in cables_start..end {
-                list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
-                    label_dim::dim(std::slice::from_mut(&mut cs.shape), rects);
-                });
-            }
-        });
+    if !ui_state.text_rects.is_empty() || !ui_state.body_rects.is_empty() {
+        dim_cables(ui_state, ui, painter.layer_id(), cables_start..next_idx(ui));
     }
     if let Some((world, max_zoom)) = ui_state.pending_fit.take() {
         // The cables are known now: fit them too; the next frame draws the result.
@@ -3237,7 +3239,51 @@ fn draw_module(
     draw_module_shapes(editor, ui_state, ui, painter, th, xf, m, now, drawn);
     // A lifted module (Foreground layer) paints above the cables, which never cross its text.
     let dim = m.skin.is_none() && ui.layer_id().order != egui::Order::Foreground;
-    note_face(ui_state, ui, layer, format!("module:{}", m.id), start, dim);
+    let body = dim.then(|| xf.r(m.face));
+    note_face(ui_state, ui, layer, format!("module:{}", m.id), start, body);
+}
+
+/// Dims the cable shapes painted in `range` on `layer` (label_dim): each cable over face text and
+/// over the cards it crosses; over a card it plugs into, only over the text, so its ends stay
+/// whole. Shapes that belong to no cable dim over text only.
+fn dim_cables(
+    ui_state: &UiState,
+    ui: &egui::Ui,
+    layer: egui::LayerId,
+    range: std::ops::Range<usize>,
+) {
+    let texts = &ui_state.text_rects;
+    let mut done = vec![false; range.len()];
+    ui.ctx().graphics_mut(|g| {
+        let list = g.entry(layer);
+        let mut rects = Vec::new();
+        for (span, ends) in &ui_state.cable_spans {
+            rects.clear();
+            rects.extend(texts.iter().copied());
+            rects.extend(
+                ui_state
+                    .body_rects
+                    .iter()
+                    .filter(|r| !ends.iter().any(|e| r.contains(*e))),
+            );
+            for i in span.clone() {
+                let Some(k) = i.checked_sub(range.start).filter(|k| *k < done.len()) else {
+                    continue;
+                };
+                done[k] = true;
+                list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
+                    label_dim::dim(std::slice::from_mut(&mut cs.shape), &rects);
+                });
+            }
+        }
+        for (k, i) in range.clone().enumerate() {
+            if !done[k] {
+                list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
+                    label_dim::dim(std::slice::from_mut(&mut cs.shape), texts);
+                });
+            }
+        }
+    });
 }
 
 /// The rack layer's index of the next shape painted on `layer`.
@@ -3247,20 +3293,22 @@ fn shape_idx(ui: &egui::Ui, layer: egui::LayerId) -> usize {
 }
 
 /// Records the shapes a module or card face painted from `start` on (`face_audit`) and, with
-/// `dim`, where its text sits so cables dim over it (label_dim).
+/// `body` (the face's screen rect), where the face and its text sit so cables dim over them
+/// (label_dim).
 fn note_face(
     ui_state: &mut UiState,
     ui: &egui::Ui,
     layer: egui::LayerId,
     key: String,
     start: usize,
-    dim: bool,
+    body: Option<Rect>,
 ) {
     let end = shape_idx(ui, layer);
     ui_state.face_audit.push((key, start..end));
-    if !dim {
+    let Some(body) = body else {
         return;
-    }
+    };
+    ui_state.body_rects.push(body);
     let rects = ui.ctx().graphics(|g| {
         let Some(list) = g.get(layer) else {
             return Vec::new();
@@ -5643,11 +5691,21 @@ fn draw_cables(
         let casing = (rest_casing * (alpha / slots.rest_alpha).min(1.0) * (1.0 + 0.8 * t)).min(1.0);
         (t, alpha, w, col, casing)
     };
+    // Where each cable's shapes go on the rack layer, for the dim pass (label_dim).
+    let layer = painter.layer_id();
+    let mut spans: Vec<(std::ops::Range<usize>, [Pos2; 2])> = Vec::new();
+    let mut span = |ui: &egui::Ui, start: usize, pts: &[Pos2]| {
+        if let (Some(&a), Some(&b)) = (pts.first(), pts.last()) {
+            spans.push((start..shape_idx(ui, layer), [a, b]));
+        }
+    };
     // Themed: all glows first, then all cores.
     if slots.style == style::CableStyle::Themed {
         for &i in &order {
             let (t, alpha, _, col, _) = look(i);
+            let start = shape_idx(ui, layer);
             cable_look::glow(painter, &st, &runs[i].pts, col, alpha, t, z);
+            span(ui, start, &runs[i].pts);
         }
     }
     // The signal's own glow, under every core.
@@ -5661,6 +5719,7 @@ fn draw_cables(
     for &i in &order {
         if live_lit[i] >= cable_life::QUIET {
             let (_, _, w, _, _) = look(i);
+            let start = shape_idx(ui, layer);
             cable_life::paint_glow(
                 painter,
                 &runs[i].pts,
@@ -5669,6 +5728,7 @@ fn draw_cables(
                 (live_lit[i] * intensity.glow_alpha() * calm(i)).min(1.0),
                 cable_life::GLOW_PROFILE,
             );
+            span(ui, start, &runs[i].pts);
         }
     }
     let themed = slots.style == style::CableStyle::Themed;
@@ -5677,6 +5737,7 @@ fn draw_cables(
         let (t, alpha, w, col, casing) = look(i);
         let stereo = !r.route && port_width(editor, &r.c.from) == 2;
         let bypass = r.route && r.c.params.get("bypass").is_some_and(|&b| b >= 0.5);
+        let start = shape_idx(ui, layer);
         cable_look::paint(
             painter, &mut top, &st, &r.pts, col, w, alpha, casing, bypass, t, z, stereo,
         );
@@ -5691,6 +5752,7 @@ fn draw_cables(
                 ),
             ));
         }
+        span(ui, start, &r.pts);
         let mid = r.pts[r.pts.len() / 2];
         let steps = kabl_cables::Settings::from_params(&r.c.params);
         let len = kabl_cables::slot_value(&r.c.params, 0) as usize;
@@ -5738,6 +5800,9 @@ fn draw_cables(
         kit::context_menu(&resp, &st, |ui| {
             cable_menu(editor, ui_state, ui, cable_id, col, &from, &to)
         });
+    }
+    if only.is_none() {
+        ui_state.cable_spans = spans;
     }
     top
 }
@@ -5967,8 +6032,8 @@ fn draw_composites(
             draw_default_face(editor, view, ui, drawn, id, c, &snapshot, rect);
         }
         // Card titles and face labels read through the cables, as on module faces.
-        let dim = layer.order != egui::Order::Foreground;
-        note_face(view, ui, layer, format!("composite:{id}:body"), start, dim);
+        let body = (layer.order != egui::Order::Foreground).then_some(rect);
+        note_face(view, ui, layer, format!("composite:{id}:body"), start, body);
     }
 }
 
@@ -6009,27 +6074,26 @@ fn draw_default_face(
                 if r.clicked() {
                     view.enter_composite(editor.state(), id);
                 }
+                // What the header and frame leave of the card; the scroll area's own minimum
+                // height would otherwise push the list past it.
                 egui::ScrollArea::vertical()
-                    .max_height((rect.height() - 80.0).max(100.0))
+                    .min_scrolled_height(0.0)
+                    .max_height((rect.bottom() - 8.0 - ui.cursor().top()).max(0.0))
                     .show_owned(ui, |ui| {
                         for (&key, e) in &c.ports {
                             let dir = composites::direction(snapshot, &e.target)
                                 .unwrap_or(PortDirection::Input);
-                            let label = if dir == PortDirection::Output {
-                                format!("OUT {}", names::exposure_label(snapshot, e))
-                            } else {
-                                format!("IN {}", names::exposure_label(snapshot, e))
-                            };
+                            let label = port_text(dir, &names::exposure_label(snapshot, e), " ");
                             let r = ui.button(label);
                             if !ui.clip_rect().intersects(r.rect) {
                                 continue;
                             }
-                            view.record(format!("composite:{id}:port:{key}"), r.rect);
+                            // Only the part inside the list is a hit target and a cable dock.
+                            let vis = r.rect.intersect(ui.clip_rect());
+                            view.record(format!("composite:{id}:port:{key}"), vis);
                             match &e.target {
                                 PortRef::Module { id, port } => {
-                                    drawn
-                                        .ports
-                                        .insert((*id, dir, port.clone()), r.rect.center());
+                                    drawn.ports.insert((*id, dir, port.clone()), vis.center());
                                     view.record(
                                         format!(
                                             "{}:{id}.{port}",
@@ -6039,21 +6103,21 @@ fn draw_default_face(
                                                 "in"
                                             }
                                         ),
-                                        r.rect,
+                                        vis,
                                     );
                                 }
                                 PortRef::CableParam { .. } => {}
                                 PortRef::Param { id, param } => {
-                                    view.record(format!("knob:{id}.{param}"), r.rect);
+                                    view.record(format!("knob:{id}.{param}"), vis);
                                     for (&cid, cable) in &snapshot.cables {
                                         if cable.to == e.target {
-                                            drawn.plugs.push((cid, r.rect.center()));
+                                            drawn.plugs.push((cid, vis.center()));
                                         }
                                     }
                                 }
                             }
                             for t in &e.also {
-                                register_face_port(drawn, t, dir, r.rect.center(), snapshot);
+                                register_face_port(drawn, t, dir, vis.center(), snapshot);
                             }
                             if r.clicked() {
                                 if dir == PortDirection::Output {
@@ -6116,6 +6180,16 @@ fn draw_default_face(
                                             view.drawer_open = true;
                                         }
                                     }
+                                }
+                            }
+                            // A control scrolled out of view is not a hit target.
+                            let ckey = format!("composite:{id}:control:{key}");
+                            if let Some(r) = view.frame_hits.get_mut(&ckey) {
+                                let vis = r.intersect(ui.clip_rect());
+                                if vis.is_positive() {
+                                    *r = vis;
+                                } else {
+                                    view.frame_hits.remove(&ckey);
                                 }
                             }
                         }
@@ -6198,9 +6272,24 @@ fn draw_authored_face(
             );
         }
     }
-    // A quiet printed header/footer also provide guaranteed contrast over arbitrary art.
+    // A quiet printed header also provides guaranteed contrast over arbitrary art.
     let header = xf.r(Rect::from_min_size(face.min, vec2(face.width(), 60.0)));
     painter.rect_filled(header, 0.0, th.panel);
+    // Public controls and repair, one word at the title row's right end, clear of the jacks'
+    // cables. "Repair" means the artwork is missing; hover says the rest.
+    let (word, hint) = if missing {
+        ("Repair", "No artwork · Public controls / repair")
+    } else {
+        ("Help", "More controls / help")
+    };
+    let word = painter.layout_no_wrap(word.into(), egui::FontId::proportional(11.0 * z), th.ink);
+    let fallback = Rect::from_min_size(
+        pos2(
+            header.right() - (word.size().x + 22.0 * z),
+            header.top() + 6.0 * z,
+        ),
+        vec2(word.size().x + 12.0 * z, 22.0 * z),
+    );
     // The whole title when the card has room for it; cut with an ellipsis otherwise, the full
     // name on hover.
     let mut job = egui::text::LayoutJob::simple_singleline(
@@ -6208,7 +6297,8 @@ fn draw_authored_face(
         egui::FontId::proportional(15.0 * z),
         th.ink,
     );
-    job.wrap = egui::text::TextWrapping::truncate_at_width(header.width() - 24.0 * z);
+    job.wrap =
+        egui::text::TextWrapping::truncate_at_width(fallback.left() - header.left() - 20.0 * z);
     let galley = painter.layout_job(job);
     let at = egui::Align2::LEFT_CENTER
         .anchor_size(header.left_top() + vec2(12.0, 17.0) * z, galley.size());
@@ -6255,6 +6345,14 @@ fn draw_authored_face(
     if r.clicked() {
         panels::open(view, id, c);
     }
+    let r = ui
+        .interact(fallback, Id::new(("face-fallback", id)), Sense::click())
+        .on_hover_text(hint);
+    view.record(format!("composite:{id}:fallback"), fallback);
+    painter.galley(fallback.center() - word.size() / 2.0, word, th.ink);
+    if r.clicked() {
+        view.panels.fallback = Some(id);
+    }
     // The rack shows the expand chip in its reserved rect when anything is past the fold.
     let more = panel
         .placements
@@ -6262,31 +6360,6 @@ fn draw_authored_face(
         .filter(|p| panel.folded(p))
         .count();
     let chip = panel.compact_width.filter(|_| more > 0);
-    let fallback = xf.r(Rect::from_min_size(
-        pos2(face.left() + 8.0, face.bottom() - 28.0),
-        vec2(chip.map_or(face.width() - 16.0, |w| w - 78.0), 22.0),
-    ));
-    painter.rect_filled(fallback, 3.0, th.panel);
-    let r = ui.interact(fallback, Id::new(("face-fallback", id)), Sense::click());
-    view.record(format!("composite:{id}:fallback"), fallback);
-    text(
-        &painter,
-        fallback.center(),
-        egui::Align2::CENTER_CENTER,
-        match (missing, chip.is_some()) {
-            (true, false) => "No artwork · Public controls / repair",
-            (false, false) => "More controls / help",
-            // Beside the chip, a compact face has room for one word.
-            (true, true) => "Repair",
-            (false, true) => "Help",
-        },
-        11.0 * z,
-        th.ink,
-        false,
-    );
-    if r.clicked() {
-        view.panels.fallback = Some(id);
-    }
     if let Some(w) = chip {
         let at = face.min + vec2(w - kabl_core::panel::CHIP_X, kabl_core::panel::CHIP_Y);
         let size = kabl_core::panel::CHIP;
@@ -6335,12 +6408,18 @@ fn draw_authored_face(
             }
         }
     }
+    // Cables to unplaced ports still dock where the fallback strip was: bottom centre, left of
+    // the chip.
+    let dock = xf.p(pos2(
+        face.left() + 8.0 + chip.map_or(face.width() - 16.0, |w| w - 78.0) / 2.0,
+        face.bottom() - 17.0,
+    ));
     for (&key, e) in &c.ports {
         if !panel.placements.contains_key(&key) {
             let dir =
                 composites::direction(editor.state(), &e.target).unwrap_or(PortDirection::Input);
             for t in e.targets() {
-                register_face_port(drawn, t, dir, fallback.center(), editor.state());
+                register_face_port(drawn, t, dir, dock, editor.state());
             }
         }
     }
@@ -6475,7 +6554,7 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_face_text(dir, &names::exposure_label_in(&rack, e)),
+                &port_text(dir, &names::exposure_label_in(&rack, e), " "),
                 z,
                 &th,
             );
@@ -6679,9 +6758,10 @@ fn draw_authored_face(
     }
 }
 
-/// A port's face text: the direction cue once. A label that already opens with the direction
-/// word ("In", "Input", "out R") stands alone; a blank label leaves the bare cue.
-fn port_face_text(dir: PortDirection, label: &str) -> String {
+/// A port's text wherever it is listed or painted: the direction cue once, then `sep`, then the
+/// label. A label that already opens or ends with the direction word ("In", "Input", "out R",
+/// "Dry In") stands alone; a blank label leaves the bare cue.
+pub(crate) fn port_text(dir: PortDirection, label: &str, sep: &str) -> String {
     let (cue, words) = if dir == PortDirection::Output {
         ("OUT", ["out", "output"])
     } else {
@@ -6689,12 +6769,16 @@ fn port_face_text(dir: PortDirection, label: &str) -> String {
     };
     let label = label.trim();
     let first = label.split_whitespace().next().unwrap_or("");
+    let last = label.split_whitespace().next_back().unwrap_or("");
     if label.is_empty() {
         cue.to_string()
-    } else if words.iter().any(|w| first.eq_ignore_ascii_case(w)) {
+    } else if words
+        .iter()
+        .any(|w| first.eq_ignore_ascii_case(w) || last.eq_ignore_ascii_case(w))
+    {
         label.to_string()
     } else {
-        format!("{cue} {label}")
+        format!("{cue}{sep}{label}")
     }
 }
 

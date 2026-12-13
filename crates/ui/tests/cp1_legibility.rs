@@ -3,6 +3,7 @@
 //! card. The checks read the shapes the rack painted, not the hit rects.
 use egui::epaint::{ClippedShape, ColorMode, Shape};
 use egui::{LayerId, Pos2, RawInput, Rect};
+use kabl_core::ModuleId;
 use kabl_core::Op;
 use kabl_ui::{show, PatchEditor, UiState};
 use std::path::Path;
@@ -21,7 +22,14 @@ fn load(name: &str) -> PatchEditor {
 
 /// The rack layer's shapes after a few frames, as painted (cables already dimmed).
 fn paint(editor: &mut PatchEditor, size: (f32, f32)) -> (Vec<ClippedShape>, UiState) {
-    let mut ui = UiState::default();
+    paint_with(editor, size, UiState::default())
+}
+
+fn paint_with(
+    editor: &mut PatchEditor,
+    size: (f32, f32),
+    mut ui: UiState,
+) -> (Vec<ClippedShape>, UiState) {
     let ctx = egui::Context::default();
     let mut shapes = Vec::new();
     for i in 0..4 {
@@ -285,4 +293,296 @@ fn no_face_paints_outside_its_card() {
         }
     }
     assert!(bad.is_empty(), "{}", bad.join("\n"));
+}
+
+/// label_dim's soft edge plus a pixel: points closer than this to a rect's edge sit in the
+/// feather and are left out of the whole-card checks.
+const EDGE: f32 = 5.0;
+
+/// One cable stroke as painted: its pieces (points, alpha), whole or cut by label_dim.
+struct Stroke {
+    pieces: Vec<(Vec<Pos2>, u8)>,
+}
+
+impl Stroke {
+    fn ends(&self) -> [Pos2; 2] {
+        [
+            self.pieces[0].0[0],
+            *self.pieces.last().unwrap().0.last().unwrap(),
+        ]
+    }
+    /// The cable's own opacity: the strongest piece.
+    fn full(&self) -> u8 {
+        self.pieces.iter().map(|p| p.1).max().unwrap_or(0)
+    }
+    fn points(&self) -> impl Iterator<Item = (Pos2, u8)> + '_ {
+        self.pieces.iter().flat_map(|(pts, a)| {
+            pts.windows(2)
+                .flat_map(|w| along(w[0], w[1]))
+                .map(move |q| (q, *a))
+        })
+    }
+}
+
+/// The open strokes among a cable shape (a cut stroke is one `Vec` of open paths).
+fn strokes(s: &Shape, out: &mut Vec<Stroke>) {
+    let piece = |s: &Shape| match s {
+        Shape::Path(p) if !p.closed && p.points.len() > 1 => {
+            solid(p).map(|c| (p.points.clone(), c.a()))
+        }
+        _ => None,
+    };
+    match s {
+        Shape::Vec(v) if !v.is_empty() => match v.iter().map(piece).collect::<Option<Vec<_>>>() {
+            Some(pieces) => out.push(Stroke { pieces }),
+            None => v.iter().for_each(|s| strokes(s, out)),
+        },
+        s => out.extend(piece(s).map(|p| Stroke { pieces: vec![p] })),
+    }
+}
+
+/// A painted rack: its cable strokes, card rects (key, screen rect), face text rects and canvas.
+struct Rack {
+    strokes: Vec<Stroke>,
+    cards: Vec<(String, Rect)>,
+    texts: Vec<(String, Rect)>,
+    canvas: Rect,
+}
+
+fn rack(editor: &mut PatchEditor, size: (f32, f32), ui: UiState) -> Rack {
+    let (shapes, ui) = paint_with(editor, size, ui);
+    let (_, _, start, end) = ui.cable_audit;
+    let mut out = Vec::new();
+    for cs in &shapes[start..end] {
+        strokes(&cs.shape, &mut out);
+    }
+    let mut texts = Vec::new();
+    for (_, range) in &ui.face_audit {
+        for cs in &shapes[range.clone()] {
+            if let Shape::Text(t) = &cs.shape {
+                let r = t.galley.rect.translate(t.pos.to_vec2());
+                if r.is_positive() && !t.galley.text().trim().is_empty() {
+                    texts.push((t.galley.text().to_string(), r));
+                }
+            }
+        }
+    }
+    let cards = ui
+        .face_audit
+        .iter()
+        .map(|(key, _)| (key.clone(), ui.hits[key]))
+        .collect();
+    Rack {
+        strokes: out,
+        cards,
+        texts,
+        canvas: ui.rack_canvas(),
+    }
+}
+
+/// How a point of a stroke sits against the cards: on a card it does not plug into, on its own
+/// card away from text and other cards, clear of every card, or in a feather (unchecked).
+#[derive(PartialEq)]
+enum Spot {
+    Crossed(usize),
+    Own,
+    Clear,
+    Edge,
+}
+
+fn spot(r: &Rack, ends: [Pos2; 2], q: Pos2) -> Spot {
+    let own = |c: &Rect| ends.iter().any(|e| c.contains(*e));
+    if let Some(i) = r
+        .cards
+        .iter()
+        .position(|(_, c)| !own(c) && c.shrink(EDGE).contains(q))
+    {
+        return Spot::Crossed(i);
+    }
+    let near_text = r.texts.iter().any(|(_, t)| t.expand(EDGE).contains(q));
+    let near_other = r
+        .cards
+        .iter()
+        .any(|(_, c)| !own(c) && c.expand(EDGE).contains(q));
+    if near_text || near_other {
+        return Spot::Edge;
+    }
+    if r.cards.iter().any(|(_, c)| own(c) && c.contains(q)) {
+        return if r
+            .cards
+            .iter()
+            .any(|(_, c)| own(c) && c.shrink(EDGE).contains(q))
+        {
+            Spot::Own
+        } else {
+            Spot::Edge
+        };
+    }
+    Spot::Clear
+}
+
+/// Checks every cable point of a painted rack: dimmed on cards it crosses, whole on its own
+/// cards (away from text) and between cards. Returns the failures and the dimmed points per
+/// card key.
+fn check_whole_cards(
+    r: &Rack,
+    what: &str,
+    bad: &mut Vec<String>,
+    crossed: &mut std::collections::BTreeMap<String, usize>,
+    own_points: &mut usize,
+) {
+    for s in &r.strokes {
+        let (ends, full) = (s.ends(), s.full());
+        for (q, a) in s.points() {
+            if !r.canvas.contains(q) {
+                continue;
+            }
+            match spot(r, ends, q) {
+                Spot::Crossed(i) => {
+                    *crossed.entry(r.cards[i].0.clone()).or_default() += 1;
+                    if f32::from(a) > f32::from(full) * DIMMED + 2.0 {
+                        bad.push(format!(
+                            "{what}: cable at {q:?} over {} with alpha {a} of {full}",
+                            r.cards[i].0
+                        ));
+                    }
+                }
+                Spot::Own | Spot::Clear if u16::from(a) + 2 < u16::from(full) => {
+                    let place = if spot(r, ends, q) == Spot::Own {
+                        "its own card"
+                    } else {
+                        "the rack between cards"
+                    };
+                    bad.push(format!(
+                        "{what}: cable at {q:?} on {place} with alpha {a} of {full}"
+                    ));
+                }
+                Spot::Own => *own_points += 1,
+                _ => {}
+            }
+        }
+    }
+}
+
+/// A cable dims over every card it crosses, the whole card and not just its text, so a card
+/// under many cables (Lichen's Sequenced Part) reads clear. Over a card it plugs into it dims
+/// only over text, so its ends stay whole; between cards it keeps its full strength.
+#[test]
+fn cables_dim_over_whole_cards_they_cross() {
+    let mut bad = Vec::new();
+    let mut crossed = std::collections::BTreeMap::new();
+    let mut own = 0;
+    for name in MIGRATED {
+        let mut editor = load(name);
+        for size in SIZES {
+            let r = rack(&mut editor, size, UiState::default());
+            check_whole_cards(
+                &r,
+                &format!("{name} at {size:?}"),
+                &mut bad,
+                &mut crossed,
+                &mut own,
+            );
+        }
+    }
+    let lichen = load("lichen");
+    let parts: Vec<String> = lichen
+        .state()
+        .composites
+        .iter()
+        .filter(|(_, c)| c.name == "Sequenced Part")
+        .map(|(id, _)| format!("composite:{id}:body"))
+        .collect();
+    let on_parts: usize = parts.iter().filter_map(|k| crossed.get(k)).sum();
+    assert!(
+        on_parts > 0,
+        "no cable crosses a Sequenced Part card: the check checks nothing"
+    );
+    assert!(
+        own > 0,
+        "no cable runs over its own card: the check checks nothing"
+    );
+    assert!(
+        bad.is_empty(),
+        "{} bad points, first: {}",
+        bad.len(),
+        bad[..bad.len().min(20)].join("\n")
+    );
+}
+
+/// A lit cable (its module selected) dims over the cards it crosses like a resting one, as it
+/// already does over titles: one rule, one level.
+#[test]
+fn lit_cables_dim_over_crossed_cards_too() {
+    let mut editor = load("lichen");
+    let shown: Vec<ModuleId> = rack(&mut editor, SIZES[0], UiState::default())
+        .cards
+        .iter()
+        .filter_map(|(k, _)| k.strip_prefix("module:")?.parse().ok())
+        .collect();
+    // The module on the rack with the most cables.
+    let busiest = *shown
+        .iter()
+        .max_by_key(|id| {
+            editor
+                .state()
+                .cables
+                .values()
+                .filter(|c| c.from.module_id() == Some(**id) || c.to.module_id() == Some(**id))
+                .count()
+        })
+        .expect("a module on the rack");
+    let mut ui = UiState::default();
+    ui.selected_module = Some(busiest);
+    let r = rack(&mut editor, SIZES[0], ui);
+    let (mut bad, mut crossed, mut own) = (Vec::new(), Default::default(), 0);
+    check_whole_cards(
+        &r,
+        "lichen, a module selected",
+        &mut bad,
+        &mut crossed,
+        &mut own,
+    );
+    assert!(!crossed.is_empty(), "no cable crosses a card");
+    assert!(bad.is_empty(), "{}", bad[..bad.len().min(20)].join("\n"));
+}
+
+/// Space's jack labels are face text: the cable that runs across "IN Feedback mod" dims there,
+/// as over a title.
+#[test]
+fn the_cable_over_spaces_feedback_mod_label_dims() {
+    let mut hits = 0;
+    let mut bad = Vec::new();
+    for name in ["lichen", "balcony", "corner-store", "willow"] {
+        let mut editor = load(name);
+        for size in SIZES {
+            let r = rack(&mut editor, size, UiState::default());
+            let labels: Vec<Rect> = r
+                .texts
+                .iter()
+                .filter(|(t, _)| t == "IN Feedback mod")
+                .map(|(_, r)| *r)
+                .collect();
+            assert!(
+                !labels.is_empty(),
+                "{name}: Space shows its Feedback mod jack"
+            );
+            for s in &r.strokes {
+                let full = s.full();
+                for (q, a) in s.points() {
+                    if labels.iter().any(|l| l.contains(q)) {
+                        hits += 1;
+                        if f32::from(a) > f32::from(full) * DIMMED + 2.0 {
+                            bad.push(format!("{name} at {size:?}: {q:?} alpha {a} of {full}"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        hits > 0,
+        "no cable crosses the label: the check checks nothing"
+    );
+    assert!(bad.is_empty(), "{}", bad[..bad.len().min(20)].join("\n"));
 }

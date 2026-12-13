@@ -1,6 +1,6 @@
 name: Windows package
-# Reusable: ci.yml and release.yml both call it. Uploads kabl-windows-vst3, kabl-windows-installer
-# and kabl-windows-zip.
+# Reusable: ci.yml and release.yml both call it. Uploads kabl-windows-vst3, kabl-windows-installer,
+# kabl-windows-zip and kabl-windows-msix (the Microsoft Store package, not a release asset).
 on:
   workflow_call:
     inputs:
@@ -95,12 +95,13 @@ jobs:
 
   windows-installer:
     # Inno Setup installer and portable zip from release builds and the windows-vst3 bundle,
-    # then a silent install, a launch, an upgrade and an uninstall on this runner
-    # (packaging/windows/README.md). The release builds run here because the windows job
-    # already takes about 25 of its 45 minutes.
+    # then a silent install, a launch, an upgrade and an uninstall on this runner; then the
+    # Microsoft Store package (MSIX) and its Documents check (packaging/windows/README.md).
+    # The release builds run here because the windows job already takes about 25 of its 45
+    # minutes.
     needs: windows-vst3
     runs-on: windows-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@1.100.0
@@ -173,3 +174,32 @@ jobs:
           pwsh -File packaging/windows/installer/test-install.ps1 -Check launch -Mesa "$(cygpath -w "$PWD/mesa/x64")"
       - name: Upgrade, then uninstall keeps user data
         run: ./packaging/windows/installer/test-install.ps1 -Check upgrade -Setup "target\dist\kabl-$env:KABL_VERSION-windows-x64-setup.exe"
+      - name: Store build of kabl-ui
+        # Replaces the installer's kabl-ui.exe in target/release; the installer checks are done.
+        shell: bash
+        run: cargo build --locked --release -p kabl-ui --bin kabl-ui --features asio,store
+      - name: Stage the Store package
+        shell: bash
+        run: |
+          dir=$(packaging/windows/msix/stage.sh target/release target/dist | tail -1)
+          echo "KABL_MSIX_DIR=$(cygpath -w "$PWD/$dir")" >> "$GITHUB_ENV"
+      - name: Pack it with makeappx
+        run: |
+          $kits = "${env:ProgramFiles(x86)}\Windows Kits\10\bin"
+          $makeappx = Get-ChildItem -LiteralPath $kits -Directory -Filter '10.*' -ErrorAction SilentlyContinue |
+            Sort-Object { [version]$_.Name } -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\makeappx.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ } | Select-Object -First 1
+          if (-not $makeappx) { throw "makeappx.exe not found under $kits" }
+          $name = (Split-Path $env:KABL_MSIX_DIR -Leaf) -replace '-msix$', ''
+          & $makeappx pack /d $env:KABL_MSIX_DIR /p "target\dist\$name-x64.msix" /o
+          if ($LASTEXITCODE -ne 0) { throw "makeappx exited with $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kabl-windows-msix
+          path: target/dist/kabl-*-x64.msix
+          if-no-files-found: error
+      - name: Store app keeps its library and settings in Documents, not in its private AppData
+        # Windows PowerShell: its Appx cmdlets load natively. Mesa from the launch step.
+        shell: powershell
+        run: ./packaging/windows/msix/test-msix.ps1 -Folder $env:KABL_MSIX_DIR -Mesa "$PWD\mesa\x64"

@@ -1,46 +1,40 @@
-# State 2026-11-27 (3)
+# State 2026-12-13
 
 ## Goal
-Make kabl easy to start, learn, understand and reuse, and bring it to Windows through VST3, without losing musical depth. Plan: `docs/ROADMAP.md` (canonical). 1.0 = Linux + Windows, CLAP + VST3 + standalone, with faces (FACES.md slices 5-11), composites CB2-CB5 and lessons L5-L8; macOS 1.1. Composite faces plan: `docs/composites/FACES.md` (§9 = slice plan).
+Make kabl easy to start, learn, understand and reuse, and bring it to Windows (VST3, Microsoft Store), without losing musical depth. Plan: `docs/ROADMAP.md`. 1.0 = Linux + Windows, CLAP + VST3 + standalone + Store MSIX, faces, composites, lessons L5-L8; macOS 1.1.
 
 ## Done
-- Up to 11-27 morning: see git history (state #272, #278). Highlights: W6 VST3 #264, W7 #267, W8 editor #274, CB2-CB5 #268 #271 #273 #275, L5 #269, faces slices 1-7.
-- 11-27 day: state #278, cable-param controls #277 (Env Amt knob on Analog Voice), W9 Windows installer #276 (Inno Setup + zip; CI install/launch/upgrade/uninstall; kabl.exe not shipped), faces slice 8 engine morph #279 (ca337fe5), W9b #280 (4dba6cba: windows_subsystem; notices union linux+windows-msvc).
+- Up to 12-10: `git show origin/claude/state-1127d:docs/STATE.md` (state branch #285, never merged; superseded by this file).
+- 12-11 (cloud threads): #352 cloud profile, #353-#359, #361, #362, #365 face Public controls button, #366 cable dimming.
 
-## In flight (builders die on restart: resume from the pushed branch, never redispatch from scratch)
-- #282 W9c icon (`claude/w9c-icon`, builder a2748066): embed-resource, kabl.ico (16..256, frames byte-checked in CI exe), kabl.iss SetupIconFile; windows-installer green. Builder merging master + regenerating notices (licenses job). Then verify, review, CI, merge.
-- #203 promo v2: parked.
-- Every merge moves master: update-branch the other open PRs, re-verify, delta re-review (patch-id check), CI.
+- 12-12: #364 face IN/OUT cue merged (minor: "Out/L"/"In-L" keep cue, whitespace split). #369 Documents\kabl merged @286b74c1 (minors -> claude/paths-harden). #367 cloud profile auto merged @0bf4fc56.
+- #363 MSIX Documents edition merged @d9edd4a0 (review minor; open minors for a later docs slice: PATHS.md:46 "nothing in %APPDATA% is used" false, migration reads it; stage.sh:59/61 README Log button described twice). CI parse fix: PowerShell `"$log:"` needs `${log}`.
+- #370 paths hardening merged @8afc6bb2 (review minor; Windows clippy never run, CI windows builds+tests only).
+- #371 default face stays inside its card merged @f38a3928 (review minor: default face never drew cables to scrolled-out ports, unchanged).
+- Coordinator scratch: .claude/tmp/coord1212/ (briefs, ciwatch.sh <sha>..., this STATE draft). Agents: #368 builder a7cd401e, reviewer adb69e35 (#368), a73d9fa4 (#363).
 
-## Next
-1. Faces slice 9 snapshots: brief READY at .claude/tmp/coord1126/brief-faces-snapshots.md (#279 merged; after #282 frees the builder slot: `nonslop slice new`, dispatch opus).
-2. Faces slices 10 (whole blocks + Pin to Perform), 11 (compact face): briefs to write from FACES §9.
-3. Windows: W8b (host resize on DPI change + Live keyboard passthrough: public baseview method + vendor/nice-plug egui change), W10 release job (+ VST logo guidelines check), W11a standalone ASIO (required for 1.0), WA Kosta VM pass (list in PR #276 body / packaging/windows/README.md).
-4. L6 (lessons 6, 8; clap automation hook), then L7+L8 as one slice.
-5. Before v1.0.0: rc.3 from master + short re-check (proposed, Kosta to confirm).
-6. Follow-ups (minors): #277 route knob: own drag code (panels.rs:322) without Escape cancel and losing pre-threshold pixels, no macro pulse ring / double-click reset on authored face (lib.rs:6086); core format does not refuse two exposures on one target (only encapsulate_with/add_exposure do). #276: launch check stops kabl-ui before the window is up (test-install.ps1:221); Inno fallback pins 6.4.3 vs runner 6.7.1. Older minors: git show c224539d:docs/STATE.md (Next 6).
+## In flight
+- claude/cp1-polish: 5 CP1 face defects (brief .claude/tmp/coord1212/brief-cp1-polish.md), opus builder a2017ef9 dispatched 12-13.
+- #368 Gantry seven composites @3e79fce7 (master merged into ac2ce562, review minor there: jack labels touch at 54% zoom, gantry.rs:416). Authored faces, 4 rows, help texts; render_hash 6ade7cdf6a385fd1. WAITS FOR KOSTA's ok on captures .claude/tmp/b368/gantry-rack-3/ (vs gantry-rack/). CI running.
 
-## Waiting on owner
-- Morning review list: .claude/tmp/coord1126/kosta-review.md (captures, composite interface questions, VST3 id notation, validator allowlist, legacy input passthrough, lesson deviations).
-- #277 knob label "Env Amt" (labels must be unique vs port "Env Amount"): question in ANALOG-VOICE.md. Captures: .claude/tmp/coord1126/cap277/.
-- R4 acceptance pass on rc.2; rc.3 re-check before v1.0.0 (proposed).
+## Next (Kosta 12-12: resume in this order; several builders OK)
+1. Preset repack: commit 63163485 on claude/project-thread-lgm625 (Laundromat/Balcony/Corner Store rows pack left; overlaps #368 on piece.rs, MIGRATION.md: after #368). Open owner question: Corner Store lifts its y=620 items onto row 1's end.
+2. #360 Gantry video (draft, round 2 rough cut): continue to full length after #368 (grouped rack).
+3. Older queue: 8 piece presets on Gantry recipe (after Kosta accepts Gantry); CM2 migration (needs Kosta on CP1 captures). Mapping 3 already merged (fbf69fa8).
+
+## Owner only (tags, releases, public)
+- Nothing public (tags, releases, Store submission, video upload) without Kosta's yes.
+- "Repair" on factory faces: no factory composite face has artwork (panel.dark/light null), so every one shows "Repair" (lib.rs ~6214, 6271). Options: accept; artwork slice (taste); or "Help" when no art and not broken. Not blocking.
+- #365 question: cables to ports with no place on the face dock at the face's bottom centre; alternative: dock at the header button.
 
 ## Decisions (Kosta)
-- 11-27: Windows icon option A: add build-only `embed-resource`, kabl.ico in exe/installer/Start menu. Keep Inno Setup (licence permits commercial use; authors ask commercial users to buy): Kosta buys a licence if kabl revenue passes 5k.
-- 11-27 coordinator: W9 does not ship kabl.exe (Linux doesn't; its self-test path is build-time); recall behind a fresh pending Load lands (FACES §3.3 "a recall morph always lands"), cue macros there are dropped.
-- 11-26 night: D5 lessons 4+5 around composites; composites merge without waiting; ASIO GPLv3-only Windows binary OK; gate-tampered disabled until production (#265). VST3 bundle layout; validator allows one failure (Process Format 1234567.8 Hz).
-- 11-26: OD-W4 Inno Setup + zip; OD-W5 VST3 id bda9c239b42389589c969403a7b9d23e; OD-W6 VST compatible logo; OD-W7 ship kabl.clap; OD-W8 ASIO in first Windows release; OD-W9 native MSVC; macOS 1.1; faces, composites, lessons all in 1.0. Merge policy `[merge] coordinator = "auto"`.
-- 11-25: 1.0 includes Windows + VST3. Vertical face slider default. ONE builder at a time (shared target dir). Acceptance on rc.2.
-- Earlier: git show c224539d:docs/STATE.md.
-- Coordinator merges itself once verify, review (current head) and CI are green. Gate-file PRs (.github, .nonslop.toml) go to Kosta ("merge" from Kosta lets the coordinator merge them).
-- Communication: say "N decisions pending"; give them in full when asked.
+- 12-12: development resumes; several builders OK; every cargo/gradle build or test under `flock /tmp/heavy-build.lock` (laptop OOMs; Overgrown/nonslop coordinators share it). Local root .nonslop.toml: `[slice] max_in_flight = 3` + flock rule note. CI waits: one background `gh run watch` script (.claude/tmp/coord1212/ciwatch.sh), no polling.
+- 12-11: "Yes, merge all": gate-file PRs merge under the normal rule (verify + clean/minor review at head + CI green). Windows user data moves to Documents\kabl (#369) instead of AppData for MSIX sharing. Minors batch pick 1 = #364.
+- Earlier: `git show origin/claude/state-1127d:docs/STATE.md` Decisions.
 
 ## Hard-won facts
-- Builds through shared `/secondary/Programming/Github/kabl-target`, every cargo under `systemd-run --user --scope -p MemoryMax=10G -p MemorySwapMax=2G`, tests per crate -j 2. `cargo kabl test` does not exist; use `cargo +1.99.0 test -p <crate>`. Stale kabl_core errors = another worktree's artifacts: `touch crates/core/src/lib.rs`.
-- `nonslop slice verify` has no gates (slop, scope, master merged). CI is the test gate. slopstop blocks test names with v8/v9/v10.
-- `nonslop status` lists ~200 legacy `claude/*` branches with "no PR": ignore; filter with `grep -E 'record (open|released|blocked)|PR #[0-9]+ open|DIRTY|UNPUSHED'`.
-- `nonslop slice new` reads the stale root checkout ("paths do not exist": harmless). Declared-only overlap: check the real diff, then `--force`.
-- `gh pr checks --watch` right after a push exits early: wait until checks exist. GitHub: PR body `gh api -X PATCH .../pulls/N -F body=@file`; update branch `gh api -X PUT .../pulls/N/update-branch`; drafts need `gh pr ready`.
-- Reviewers have no SendMessage: their report comes as handback; a resumed reviewer can re-review a new head (cheap).
-- Captures: `xvfb-run -a -s "-screen 0 1440x900x24" cargo run --release -p kabl-tools --example chrome_capture -- OUT scene`. Silent.
-- Subagent reports can be lost after one SubagentHandback: ask it to answer via SendMessage. A session end kills running builders: worktree stays DIRTY; resume the same agent, not a fresh dispatch. Root checkout `master` is stale.
+- Root checkout master is ~900 commits stale; its .nonslop.toml is a local untracked copy. Use origin/master and worktrees.
+- Cargo: `flock /tmp/heavy-build.lock systemd-run --user --scope --slice=kabl.slice -p MemoryMax=10G -p MemorySwapMax=2G cargo +1.100.0 ...`, CARGO_TARGET_DIR=/secondary/Programming/Github/kabl-target, tests per target `-p kabl-ui --test <name> -j 4`.
+- Cloud-thread PRs: update with `gh api -X PUT repos/stcksmsh/kabl/pulls/N/update-branch`. `windows` job gets cancelled when superseded: rerun after update.
+- CI `windows` job (ci.yml, timeout-minutes 45) runs ~31 min warm, but a cache-miss build (15 min) plus a slow factory_levels_hold_the_target (512-831 s) hits 45 and shows as "cancelled", not timed out (#370, 12-12). Rerun with `gh run rerun <run> --failed`; raising the timeout is a gate change and needs Kosta.
+- `nonslop status` filter: `grep -E 'record (open|released|blocked)|PR #[0-9]+ (open|draft)|DIRTY|UNPUSHED'`. Old DIRTY worktrees (eng-reaper-bench, golden-corpus, lesson-format-docs, presets-piece, readme-v1): leave alone.

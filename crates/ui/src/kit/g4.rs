@@ -188,7 +188,7 @@ impl Size {
 /// Modal: scrim, title 17/600 with a 28 px close, body, footer (64 px, top rule, actions
 /// right-aligned, primary last; `lead` sits at the left edge, for a danger action). An empty
 /// `title` leaves the header out (About draws its own). Returns true when the user closed it
-/// (close, Esc, backdrop).
+/// (close, Esc, backdrop); `modal_framed_close` tells the close button apart.
 #[allow(clippy::too_many_arguments)]
 pub fn modal_framed<T>(
     ctx: &egui::Context,
@@ -200,6 +200,33 @@ pub fn modal_framed<T>(
     lead: impl FnOnce(&mut Ui),
     footer: impl FnOnce(&mut Ui),
 ) -> bool {
+    let c = modal_framed_close(ctx, st, id, size, title, body, lead, footer);
+    c.x || c.dismissed
+}
+
+/// How a framed modal was closed this frame.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct ModalClose {
+    /// The title bar's close button was clicked.
+    pub x: bool,
+    /// Esc or a click on the backdrop.
+    pub dismissed: bool,
+    /// The close button's rect; `None` without a header.
+    pub x_rect: Option<Rect>,
+}
+
+/// `modal_framed` with the close button told apart from Esc and the backdrop.
+#[allow(clippy::too_many_arguments)]
+pub fn modal_framed_close<T>(
+    ctx: &egui::Context,
+    st: &Style,
+    id: &str,
+    size: Size,
+    title: &str,
+    body: impl FnOnce(&mut Ui) -> T,
+    lead: impl FnOnce(&mut Ui),
+    footer: impl FnOnce(&mut Ui),
+) -> ModalClose {
     let width = size.width().min(ctx.content_rect().width() - 80.0);
     let frame = surface_frame(st, 12.0)
         .shadow(super::eshadow(st, 2))
@@ -209,7 +236,7 @@ pub fn modal_framed<T>(
         .backdrop_color(tokens(st).scrim)
         .show(ctx, |ui| {
             ui.set_width(width);
-            let mut closed = false;
+            let mut x: Option<Response> = None;
             ui.add_space(20.0);
             if !title.is_empty() {
                 ui.horizontal(|ui| {
@@ -217,7 +244,7 @@ pub fn modal_framed<T>(
                     ui.label(rich(st, Role::Title, Tone::Text, title));
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         ui.add_space(14.0);
-                        closed = icon_button(ui, st, Ic::Close, false, true).clicked();
+                        x = Some(icon_button(ui, st, Ic::Close, false, true));
                     });
                 });
                 ui.add_space(8.0);
@@ -236,9 +263,13 @@ pub fn modal_framed<T>(
                     footer(ui);
                 });
             });
-            closed
+            x
         });
-    resp.inner || resp.should_close()
+    ModalClose {
+        x: resp.inner.as_ref().is_some_and(Response::clicked),
+        dismissed: resp.should_close(),
+        x_rect: resp.inner.map(|r| r.rect),
+    }
 }
 
 /// Non-blocking tool window with a 44 px title bar: grip, title 14/600, optional tag chip

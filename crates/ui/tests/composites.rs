@@ -526,6 +526,47 @@ fn cue_clock_dependencies_preserve_external_ids_or_require_inclusion() {
     );
 }
 
+/// A cue that picks a drum grid's bank names it the way it names a sequencer (`cue<n>.seq.<id>`),
+/// so a song whose sections switch drum patterns can still be grouped (Gantry did not).
+#[test]
+fn a_cue_picking_a_drum_grid_bank_does_not_block_grouping() {
+    let mut e = voice();
+    let clock = e.add_module("clock", Vec2 { x: 24.0, y: 750.0 });
+    let grid = e.add_module("drum.grid", Vec2 { x: 270.0, y: 750.0 });
+    let kick = e.add_module("drum.kick", Vec2 { x: 520.0, y: 750.0 });
+    e.connect(
+        PortRef::Module {
+            id: grid,
+            port: "kick".into(),
+        },
+        PortRef::Module {
+            id: kick,
+            port: "gate".into(),
+        },
+    );
+    let cues = e.add_module("cues", Vec2 { x: 24.0, y: 1120.0 });
+    e.set_param(cues, "cue0.clock", clock as f32);
+    e.set_param(cues, &format!("cue0.seq.{grid}"), 1.0);
+    let drums = composites::encapsulate(
+        &mut e,
+        BTreeSet::from([grid, kick]),
+        BTreeSet::new(),
+        "Drums",
+    )
+    .unwrap();
+    assert!(e.state().composites[&drums].members.contains(&grid));
+    // The grid is still checked: a cue naming a module that is neither refuses as before.
+    let mut bad = e.state().clone();
+    bad.modules
+        .get_mut(&cues)
+        .unwrap()
+        .params
+        .insert(format!("cue0.seq.{kick}"), 1.0);
+    assert!(composites::validate(&bad)
+        .unwrap_err()
+        .contains("include referenced module"));
+}
+
 #[test]
 fn malformed_project_load_and_seeded_nested_undo_are_atomic() {
     let mut e = voice();

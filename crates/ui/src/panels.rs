@@ -940,14 +940,10 @@ pub fn editor(editor: &mut PatchEditor, view: &mut UiState, ctx: &egui::Context)
                         for (&key, e) in &c.ports {
                             let dir = composites::direction(editor.state(), &e.target)
                                 .unwrap_or(kabl_modules::PortDirection::Input);
-                            let r = ui.button(format!(
-                                "{} · {}",
-                                if dir == kabl_modules::PortDirection::Output {
-                                    "OUT"
-                                } else {
-                                    "IN"
-                                },
-                                crate::names::exposure_label(editor.state(), e)
+                            let r = ui.button(crate::port_text(
+                                dir,
+                                &crate::names::exposure_label(editor.state(), e),
+                                " · ",
                             ));
                             view.record(format!("fallback:{id}:port:{key}"), r.rect);
                             if r.clicked() {
