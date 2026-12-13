@@ -129,10 +129,10 @@ committed dir, `diff -r` empty; `render_hash -- 20` `e189ad8056f23205` before an
 Unlike Lichen's, Laundromat's Drum Kit has no Focus macro, so it matches.
 
 Repacked (Method, step 4): rows packed left, no lift. `each_rack_row_is_packed_left` in
-`migration_laundromat.rs`, `migration_balcony.rs` and `migration_corner_store.rs` checks that
-each row's items, as the rack draws them at 1440x900 and 4000x2400, touch from the rack's left
-edge, and that at 1440x900 every row between the first and the last reaches the view's right
-edge.
+`migration_laundromat.rs`, `migration_balcony.rs` and `migration_corner_store.rs` asserts that
+`crates/ui/tests/support/rack_rows.rs` finds no gap: each row's items, as the rack draws them
+at 1440x900 and 4000x2400, touch from the rack's left edge, and at 1440x900 every row between
+the first and the last reaches the view's right edge.
 
 Left flat:
 
