@@ -1232,14 +1232,25 @@ impl Pass {
     }
 }
 
+/// The screenshots that arrived this frame, without cloning the frame's other events.
+fn screenshots(ctx: &egui::Context) -> Vec<std::sync::Arc<egui::ColorImage>> {
+    ctx.input(|i| {
+        i.raw
+            .events
+            .iter()
+            .filter_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+            .collect()
+    })
+}
+
 impl eframe::App for Video {
     fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         ctx.request_repaint();
-        for e in ctx.input(|i| i.raw.events.clone()) {
-            let egui::Event::Screenshot { image, .. } = e else {
-                continue;
-            };
+        for image in screenshots(&ctx) {
             match self.wait.take() {
                 Some(Wait::Ui) => {
                     let img = (*image).clone();
