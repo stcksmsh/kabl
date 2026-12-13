@@ -46,7 +46,7 @@ use std::process::{Child, Command as Proc, Stdio};
 use basedrop::Collector;
 use eframe::egui;
 use egui::{Align2, Color32, FontId, Pos2, Rect};
-use kabl_core::{ModuleId, PatchState, PortRef};
+use kabl_core::{CompositeId, ModuleId, PatchState, PortRef};
 use kabl_engine::facetap::{FaceTarget, FaceTargets, MAX_FACE_TAPS};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::KeyEvent;
@@ -197,8 +197,12 @@ struct ShotList {
 
 #[derive(Debug, Deserialize)]
 struct Group {
+    /// Modules the rack shows at the top level (not inside a composite).
     #[serde(default)]
     ids: Vec<ModuleId>,
+    /// Composites by name: their cards on the rack.
+    #[serde(default)]
+    composites: Vec<String>,
     /// A macro knob by name: the macro module and every module its cables reach.
     #[serde(default, rename = "macro")]
     knob_name: Option<String>,
@@ -300,22 +304,67 @@ impl Shot {
     }
 }
 
-/// The modules a group names in `state`. Errors on an id or a macro name the patch lacks.
-fn resolve(group: &Group, state: &PatchState) -> Result<Vec<ModuleId>, String> {
+/// What the rack draws at the top level: a module, or a composite's card.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Shown {
+    Module(ModuleId),
+    Card(CompositeId),
+}
+
+/// Where module `id` is seen on the top-level rack: itself, or the outermost composite holding it.
+fn shown(state: &PatchState, id: ModuleId) -> Shown {
+    let Some(mut c) = state
+        .composites
+        .iter()
+        .find(|(_, c)| c.members.contains(&id))
+        .map(|(&c, _)| c)
+    else {
+        return Shown::Module(id);
+    };
+    while let Some(up) = state.composites[&c].parent {
+        c = up;
+    }
+    Shown::Card(c)
+}
+
+/// What a group frames in `state`. Errors on an id, a composite or a macro name the patch lacks,
+/// and on a module named by id that sits inside a composite (name the composite instead). A
+/// macro's cables that land inside a composite frame its card.
+fn resolve(group: &Group, state: &PatchState) -> Result<Vec<Shown>, String> {
     let mut out = Vec::new();
-    for id in &group.ids {
-        if !state.modules.contains_key(id) {
+    for &id in &group.ids {
+        if !state.modules.contains_key(&id) {
             return Err(format!("no module {id}"));
         }
-        out.push(*id);
+        match shown(state, id) {
+            Shown::Card(c) => {
+                let name = &state.composites[&c].name;
+                return Err(format!("module {id} is inside the {name} composite"));
+            }
+            m => out.push(m),
+        }
+    }
+    for name in &group.composites {
+        match state
+            .composites
+            .iter()
+            .find(|(_, c)| c.parent.is_none() && &c.name == name)
+        {
+            Some((&c, _)) => out.push(Shown::Card(c)),
+            None => return Err(format!("no top-level composite {name}")),
+        }
     }
     if let Some(name) = &group.knob_name {
         let (knob, port) = macro_knob(state, name)?;
         if group.knob {
-            out.push(knob);
+            out.push(shown(state, knob));
         }
         if group.reach {
-            out.extend(destinations(state, knob, &port));
+            out.extend(
+                destinations(state, knob, &port)
+                    .into_iter()
+                    .map(|d| shown(state, d)),
+            );
         }
     }
     out.sort_unstable();
@@ -599,8 +648,8 @@ enum Wait {
     Frame,
 }
 
-/// Where a module sits on the rack (world units), from a probe draw.
-type Rects = BTreeMap<ModuleId, Rect>;
+/// Where a module or a composite card sits on the rack (world units), from a probe draw.
+type Rects = BTreeMap<Shown, Rect>;
 
 struct Pass {
     kind: PassKind,
@@ -636,7 +685,7 @@ struct Pass {
 }
 
 struct Video {
-    list_groups: BTreeMap<String, Vec<ModuleId>>,
+    list_groups: BTreeMap<String, Vec<Shown>>,
     /// The macro a group is built on, by group name.
     group_macros: BTreeMap<String, String>,
     state: PatchState,
@@ -1150,11 +1199,20 @@ impl Pass {
         self.rects.clear();
         let mut whole = Rect::NOTHING;
         for (k, r) in &self.ui.hits {
-            if let Some(id) = k.strip_prefix("module:").and_then(|s| s.parse().ok()) {
-                let wr = to_world(*r);
-                self.rects.insert(id, wr);
-                whole = whole.union(wr);
-            }
+            let at = if let Some(id) = k.strip_prefix("module:").and_then(|s| s.parse().ok()) {
+                Shown::Module(id)
+            } else if let Some(id) = k
+                .strip_prefix("composite:")
+                .and_then(|s| s.strip_suffix(":body"))
+                .and_then(|s| s.parse().ok())
+            {
+                Shown::Card(id)
+            } else {
+                continue;
+            };
+            let wr = to_world(*r);
+            self.rects.insert(at, wr);
+            whole = whole.union(wr);
         }
         if let Some(cb) = self.ui.cable_bounds() {
             whole = whole.union(to_world(cb));
@@ -1162,12 +1220,12 @@ impl Pass {
         self.whole = whole.expand(8.0);
     }
 
-    fn group_rect(&self, ids: &[ModuleId]) -> Rect {
+    fn group_rect(&self, ids: &[Shown]) -> Rect {
         let mut r = Rect::NOTHING;
         for id in ids {
             match self.rects.get(id) {
                 Some(m) => r = r.union(*m),
-                None => panic!("module {id} was not drawn on the rack"),
+                None => panic!("{id:?} was not drawn on the rack"),
             }
         }
         r.expand(36.0)
@@ -1302,7 +1360,7 @@ impl eframe::App for Video {
             p.warm = WARM;
             p.mark = None;
             let one = |g: &str| match self.list_groups[g].as_slice() {
-                &[id] => id,
+                &[Shown::Module(id)] => id,
                 ids => panic!("select {g}: one module, not {ids:?}"),
             };
             p.ui.selected_module = shot.select.as_deref().map(one);
@@ -1429,7 +1487,7 @@ fn args(a: &[String]) -> Args {
     }
 }
 
-fn groups(list: &ShotList, state: &PatchState) -> BTreeMap<String, Vec<ModuleId>> {
+fn groups(list: &ShotList, state: &PatchState) -> BTreeMap<String, Vec<Shown>> {
     list.groups
         .iter()
         .map(|(k, g)| {
@@ -1917,29 +1975,55 @@ mod tests {
         assert_eq!(destinations(&state, knob, &port).len(), 6);
         assert!(macro_knob(&state, "Nope").is_err());
         // `"reach": false`: the knob's module alone.
-        assert_eq!(groups["acid_knob"], vec![knob]);
+        assert_eq!(groups["acid_knob"], vec![Shown::Module(knob)]);
+        // The grouped rack: Acid's cables all land inside the Stab composite, so where they land
+        // is its card.
+        let card = |name: &str| {
+            let (&c, _) = state.composites.iter().find(|(_, c)| c.name == name).unwrap();
+            Shown::Card(c)
+        };
+        assert_eq!(groups["acid_close"], vec![card("Stab")]);
         // A macro group with its reach holds the knob and where its cables land.
         let climb = macro_knob(&state, "Climb").unwrap();
-        assert!(groups["climb"].contains(&climb.0));
+        assert!(groups["climb"].contains(&Shown::Module(climb.0)));
         assert!(destinations(&state, climb.0, &climb.1)
             .iter()
-            .all(|d| groups["climb"].contains(d)));
-        // Every split shot frames a group (the whole patch is unreadable in a 960 px half), and
-        // a selection is one module.
+            .all(|&d| groups["climb"].contains(&shown(&state, d))));
+        // Every split shot frames a group (the whole patch is unreadable in a 960 px half) of
+        // modules and composite cards the top-level rack draws, and a selection is one module.
+        let top = |s: &Shown| match *s {
+            Shown::Module(id) => shown(&state, id) == *s,
+            Shown::Card(c) => state.composites[&c].parent.is_none(),
+        };
         for cut in list.cuts.values() {
             for s in &cut.shots {
                 if s.view == View::Split {
                     let f = s.frame.as_deref().unwrap_or("whole");
                     assert!(groups.contains_key(f), "split frame {f}");
+                    assert!(groups[f].iter().all(top), "split frame {f}");
                 }
                 if let Some(g) = &s.select {
-                    assert_eq!(groups[g].len(), 1, "select {g}");
+                    assert!(matches!(groups[g][..], [Shown::Module(_)]), "select {g}");
                 }
                 if let Some(m) = &s.mark {
                     assert!(macro_knob(&state, m).is_ok(), "mark {m}");
                 }
             }
         }
+        // A module inside a composite is not drawn on the rack: a group names its composite.
+        let inside = |ids: Vec<ModuleId>, composites: Vec<String>| Group {
+            ids,
+            composites,
+            knob_name: None,
+            knob: true,
+            reach: true,
+        };
+        assert!(resolve(&inside(vec![80], vec![]), &state).is_err());
+        assert!(resolve(&inside(vec![], vec!["Nope".into()]), &state).is_err());
+        assert_eq!(
+            resolve(&inside(vec![65], vec!["Stab".into()]), &state),
+            Ok(vec![Shown::Module(65), card("Stab")])
+        );
         assert_eq!(
             caption_text("{modules} modules, {cables} cables", &state),
             format!(

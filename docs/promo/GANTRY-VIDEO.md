@@ -21,13 +21,13 @@ The shot list is data: `docs/promo/gantry-video.json`. The tool is
 |---|---|---|---|
 | 0-2 | Intro: kick, hats | Black, title card "kabl", under it "Gantry: a whole techno track in one patch"; dissolves to the Rack over bar 2 | - |
 | 2-8 | Intro, Drums Full at 4 | Rack, whole patch fitted, slow push toward the drums (to 1.25) | 3-7: "One patch: N modules, M cables" (counted from the patch: 87 / 150) |
-| 8-16 | Pads | Rack framed on the pads and the bus (`pads`); cut at 12 to the master filter and Climb's cables (`climb`) | - |
+| 8-16 | Pads | Rack framed on the Pads and Mix cards (`pads`); cut at 12 to the master filter and Climb's cables (`climb`) | - |
 | 16-24 | Verse (stab enters) | Perform: the Verse pad lights on the cut | 17-21: "Eleven sections, launched as cues on the bar" |
-| 24-32 | Build | Perform, macro rings moving; cut at 28 to the Rack on the stab's filter (`stab_filter`) | - |
-| 32-40 | Rise | Rack at 100 % on the MACROS module (`acid_knob`), selected with the Focus cable view; a ring marks the Acid knob, which turns as the cue moves it, and its six cables glow; slow push toward it (to 1.2). Cut at 36 to where the cables land (`acid_close`), MACROS still selected | 33-36: "One knob, six destinations"; 37-39: "Acid: the stab from pluck to punch" |
-| 40-56 | Drop (Stab Busy at 48) | Split screen: Rack on the left, Perform (Drop pad lit) on the right. The left half frames the stab's mixer, filter, envelope and slew under the drums (`drop`); cut at 48 to the drum grid and kick (`drum_grid`) | - |
-| 56-72 | Break | Perform (Break pad); cut at 64 to the Rack on the stab (`stab`) | 57-61: "Part groups switch the drums and the stab on their own" |
-| 72-80 | Rise again | Rack on Climb's cables and the master (`climb_master`), push toward the master (to 1.2) | - |
+| 24-32 | Build | Perform, macro rings moving; cut at 28 to the Rack on the Stab card (`stab`) | - |
+| 32-40 | Rise | Rack at 100 % on the MACROS module (`acid_knob`), selected with the Focus cable view; a ring marks the Acid knob, which turns as the cue moves it, and its six cables glow; slow push toward it (to 1.2). Cut at 36 to where the cables land, all six on the Stab card (`acid_close`), MACROS still selected | 33-36: "One knob, six destinations"; 37-39: "Acid: the stab from pluck to punch" |
+| 40-56 | Drop (Stab Busy at 48) | Split screen: Rack on the left, Perform (Drop pad lit) on the right. The left half frames the Drums and Stab cards (`drop`); cut at 48 to the Drums card (`drums`) | - |
+| 56-72 | Break | Perform (Break pad); cut at 64 to the Rack on the Stab card (`stab`) | 57-61: "Part groups switch the drums and the stab on their own" |
+| 72-80 | Rise again | Rack on Climb's cables and the Mix card with the output (`climb_master`), push toward the master (to 1.2) | - |
 | 80-96 | Peak (Stab Drive at 88) | Perform, every ring full; cut at 88 to the Rack, whole patch | - |
 | 96-104 | Outro | Rack, slow pull back out to the whole patch (1.3 to 1) | - |
 | 104-112 | End, Fade 2 | Rack, the picture dims with the fade (to 60 %) | - |
@@ -37,18 +37,23 @@ The shot list is data: `docs/promo/gantry-video.json`. The tool is
 
 The `rough` cut in the shot list, to judge the look before the full render.
 
-- 31-32: the title card over the end of the Build, dissolving over the last beat.
+- 31-32: the title card over the end of the Build, dissolving over the last beat; the Stab card.
 - 32-40: Rise, Rack on MACROS with the Acid knob marked, both Acid captions; cut at 36 to where
-  Acid's cables land.
-- 40-47: Drop, split screen Rack (`drop`) | Perform.
+  Acid's cables land, the Stab card.
+- 40-47: Drop, split screen Rack (`drop`, the Drums and Stab cards) | Perform.
 - 47-48: end card over the drop; picture and sound fade out.
 
 ## The shot list
 
-`gantry-video.json` holds the patch, the song length and tail, named module groups, and the cuts
-(`full`, `rough`). A group is a list of module ids, or a macro knob by name (`"macro": "Acid"`):
-the macro module and every module its cables reach, read from the patch (`"knob": false` leaves
-the knob's module out, `"reach": false` the modules its cables reach). A cut has its bars, its
+`gantry-video.json` holds the patch, the song length and tail, named groups, and the cuts
+(`full`, `rough`). Gantry is grouped into seven composites (Drums, Rumble, Stab, Keys, Pads, Mix,
+Riser); the rack shows each as one card, and only the macros, cues, clock, MIDI input and output
+as modules. A group is what the rack draws at the top level: module ids (`ids`, only modules
+outside the composites), composite cards by name (`composites`), or a macro knob by name
+(`"macro": "Acid"`): the macro module and every module its cables reach, read from the patch,
+where a module inside a composite counts as its card (`"knob": false` leaves the knob's module
+out, `"reach": false` what its cables reach). A group naming a module inside a composite is an
+error: name the composite. A cut has its bars, its
 shots, captions, title card and end card.
 
 A shot starts on its `bar` and runs to the next shot. `view` is `rack`, `perform` or `split`
@@ -83,7 +88,7 @@ in.
   overlays its right half during the split shots. Both draw the same captions and cards. The
   tool compares the two runs' samples and prints the largest difference.
 - The rack's camera is placed by the tool: a probe draw of the whole rack finds where every
-  module sits, and each shot fits its group into the view (at most 100 %), kept on the patch.
+  module and composite card sits, and each shot fits its group into the view (at most 100 %), kept on the patch.
 - Face taps (what makes a cable glow): the engine reads at most 16 outputs, and only one output
   of each module, the first target naming it. The rack asks for its cables' sources in its own
   order, so of the MACROS module it usually read Climb's output and never Acid's. The tool puts
