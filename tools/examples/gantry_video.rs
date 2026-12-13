@@ -1497,18 +1497,17 @@ fn groups(list: &ShotList, state: &PatchState) -> BTreeMap<String, Vec<Shown>> {
         .collect()
 }
 
-/// Shots, captions, title and end card of `cut` on the frames `start..end`.
-#[allow(clippy::type_complexity)]
-fn layout(
-    a: &Args,
-    start: usize,
-    end: usize,
-) -> (
+/// A cut on frames: its shots, captions (`start, end, text`), title card (`start, end,
+/// dissolve frames, card`) and end card (`start, lines`).
+type Layout = (
     Vec<Placed>,
     Vec<(usize, usize, String)>,
     Option<(usize, usize, usize, Title)>,
     Option<(usize, Vec<String>)>,
-) {
+);
+
+/// Shots, captions, title and end card of `cut` on the frames `start..end`.
+fn layout(a: &Args, start: usize, end: usize) -> Layout {
     let cut = &a.list.cuts[&a.cut];
     let g = a.grid;
     let shots = place(cut, g, start, end);
@@ -1979,7 +1978,11 @@ mod tests {
         // The grouped rack: Acid's cables all land inside the Stab composite, so where they land
         // is its card.
         let card = |name: &str| {
-            let (&c, _) = state.composites.iter().find(|(_, c)| c.name == name).unwrap();
+            let (&c, _) = state
+                .composites
+                .iter()
+                .find(|(_, c)| c.name == name)
+                .unwrap();
             Shown::Card(c)
         };
         assert_eq!(groups["acid_close"], vec![card("Stab")]);
