@@ -202,6 +202,35 @@ pub fn distance_to(pts: &[Pos2], p: Pos2) -> f32 {
         .fold(f32::MAX, f32::min)
 }
 
+/// The first `len` of the polyline `pts`, measured along it from its start.
+pub fn head(pts: &[Pos2], len: f32) -> Vec<Pos2> {
+    let mut out = Vec::new();
+    let Some(&first) = pts.first() else {
+        return out;
+    };
+    out.push(first);
+    let mut left = len;
+    for w in pts.windows(2) {
+        let d = (w[1] - w[0]).length();
+        if d >= left {
+            if d > 0.0 {
+                out.push(w[0] + (w[1] - w[0]) * (left / d));
+            }
+            return out;
+        }
+        out.push(w[1]);
+        left -= d;
+    }
+    out
+}
+
+/// The stub ends of a cable: `len` out of the source jack and `len` into the destination
+/// jack, each running from its jack outwards.
+pub fn stub_ends(pts: &[Pos2], len: f32) -> (Vec<Pos2>, Vec<Pos2>) {
+    let back: Vec<Pos2> = pts.iter().rev().copied().collect();
+    (head(pts, len), head(&back, len))
+}
+
 /// Themed styles only: the glow under a lit cable, drawn for all cables before any core so one
 /// cable's halo never covers another's core. `z` is the zoom; `lit` is 0..=1.
 pub fn glow(p: &Painter, st: &Style, pts: &[Pos2], col: Color32, alpha: f32, lit: f32, z: f32) {
