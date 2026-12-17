@@ -37,6 +37,7 @@ pub mod first_run;
 mod fm6;
 mod fx_displays;
 pub mod help;
+pub mod i18n;
 pub mod inspect;
 pub mod keys;
 pub mod kit;
@@ -394,6 +395,8 @@ pub struct UiState {
     /// Settings "Theme" and "Reduce motion", and what the desktop said at start.
     pub theme_mode: desktop::ThemeMode,
     pub reduce_motion: desktop::ReduceMotion,
+    /// Setting "Language": the saved locale code, or `None` to follow the computer.
+    pub language: Option<String>,
     pub desktop: desktop::Hints,
     /// The reduced-motion state the active style was built for.
     style_reduced: bool,
@@ -659,6 +662,7 @@ impl Default for UiState {
             vertical_sliders: true,
             theme_mode: Default::default(),
             reduce_motion: Default::default(),
+            language: None,
             desktop: Default::default(),
             style_reduced: false,
             cable_palette: None,
@@ -1083,6 +1087,8 @@ impl UiState {
             desktop::ThemeMode::Light
         });
         self.reduce_motion = p.reduce_motion;
+        self.language.clone_from(&p.language);
+        i18n::set_language(p.language.as_deref());
         // `KABL_THEME` has set `p.dark` above and wins for this run.
         self.dark = if std::env::var_os("KABL_THEME").is_some() {
             p.dark
@@ -1126,6 +1132,7 @@ impl UiState {
             cable_palette: self.cable_palette,
             theme_mode: Some(self.theme_mode),
             reduce_motion: self.reduce_motion,
+            language: self.language.clone(),
             devices: match &self.devices {
                 Some(d) => d.clone(),
                 None => self
@@ -2376,6 +2383,22 @@ fn rail(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, st:
                         }
                     }
                 });
+                kit::paragraph(
+                    ui,
+                    st,
+                    style::Role::Caption,
+                    kit::Tone::Text2,
+                    i18n::t("settings.language"),
+                );
+                for (code, name) in i18n::languages() {
+                    let r = kit::menu_item(ui, st, name, i18n::language() == code);
+                    ui_state.record(format!("language:{code}"), r.rect);
+                    if r.clicked() {
+                        ui_state.language = Some(code.to_string());
+                        i18n::set_language(Some(code));
+                        changed = true;
+                    }
+                }
                 kit::paragraph(
                     ui,
                     st,

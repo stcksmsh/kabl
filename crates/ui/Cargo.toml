@@ -32,6 +32,7 @@ kabl-cables = { path = "../cables" }
 kabl-engine = { path = "../engine" }
 kabl-modules = { path = "../modules" }
 kabl-standalone = { path = "../standalone" }
+sys-locale = "0.3.2"
 
 # Already in the tree through audio_thread_priority; reads the settings portal (desktop.rs).
 [target.'cfg(target_os = "linux")'.dependencies]

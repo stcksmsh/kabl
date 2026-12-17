@@ -579,6 +579,10 @@ pub struct Prefs {
     /// Setting "Reduce motion".
     #[serde(default)]
     pub reduce_motion: crate::desktop::ReduceMotion,
+    /// Setting "Language": a locale code such as `pt-BR`. Absent or `None`:
+    /// follow the computer's language when kabl offers it, else English.
+    #[serde(default)]
+    pub language: Option<String>,
     /// The standalone app's output device and MIDI input.
     #[serde(default)]
     pub devices: crate::first_run::devices::Devices,
@@ -598,6 +602,7 @@ impl Default for Prefs {
             cable_palette: None,
             theme_mode: Some(Default::default()),
             reduce_motion: Default::default(),
+            language: None,
             devices: Default::default(),
             knob_profiles: Default::default(),
         }
@@ -881,6 +886,7 @@ mod tests {
             cable_palette: Some(super::super::CablePalette::Contrast),
             theme_mode: Some(crate::desktop::ThemeMode::Light),
             reduce_motion: crate::desktop::ReduceMotion::On,
+            language: Some("en".into()),
             devices: Default::default(),
             knob_profiles: Default::default(),
         };
@@ -901,6 +907,7 @@ mod tests {
             "dark stands for old files"
         );
         assert_eq!(Prefs::load(d.path()).reduce_motion, Default::default());
+        assert_eq!(Prefs::load(d.path()).language, None);
         assert_eq!(
             Prefs::load(d.path()).cable_intensity,
             crate::cable_life::Intensity::High,

@@ -80,6 +80,27 @@ fn main() {
     std::fs::write(&tmp, format!("&[\n{list}]")).unwrap();
     rename(&tmp, &out_dir.join("lessons.rs")).unwrap();
     println!("cargo:rerun-if-changed=../../lessons");
+
+    // Every `locales/*.json`, embedded by language code (`i18n`). Weblate names files like
+    // `pt_BR.json`; the code is `pt-BR`. Read at run time; a bad file fails the i18n tests.
+    let mut files: Vec<_> = std::fs::read_dir("../../locales")
+        .expect("the locales/ folder")
+        .map(|e| e.unwrap().path().canonicalize().unwrap())
+        .filter(|p| p.extension().is_some_and(|x| x == "json"))
+        .collect();
+    files.sort();
+    let list: String = files
+        .iter()
+        .map(|p| {
+            println!("cargo:rerun-if-changed={}", p.display());
+            let code = p.file_stem().unwrap().to_string_lossy().replace('_', "-");
+            format!("({code:?}, include_str!({:?})),\n", p.display().to_string())
+        })
+        .collect();
+    let tmp = out_dir.join(format!("locales.rs.tmp-{}", unique()));
+    std::fs::write(&tmp, format!("&[\n{list}]")).unwrap();
+    rename(&tmp, &out_dir.join("locales.rs")).unwrap();
+    println!("cargo:rerun-if-changed=../../locales");
 }
 
 /// A name no other build running now, or one that died earlier, has used.

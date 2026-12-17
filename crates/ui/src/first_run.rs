@@ -51,9 +51,8 @@ pub fn candidates() -> Vec<Candidate> {
     vec![
         Candidate {
             id: "pluck-line",
-            name: "Pluck line",
-            blurb: "A saw pluck over a minor pentatonic line, dotted echoes, a short room. \
-                    The cutoff snaps open on every note.",
+            name: crate::i18n::t("first_run.pluck_line.name"),
+            blurb: crate::i18n::t("first_run.pluck_line.blurb"),
             spec: Spec {
                 bpm: 112.0,
                 wave: 2.0,
@@ -71,8 +70,8 @@ pub fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             id: "warm-pulse",
-            name: "Warm pulse",
-            blurb: "A square bass pulse, slow and round; the filter breathes with every hit.",
+            name: crate::i18n::t("first_run.warm_pulse.name"),
+            blurb: crate::i18n::t("first_run.warm_pulse.blurb"),
             spec: Spec {
                 bpm: 96.0,
                 wave: 3.0,
@@ -90,8 +89,8 @@ pub fn candidates() -> Vec<Candidate> {
         },
         Candidate {
             id: "glass-arp",
-            name: "Glass arp",
-            blurb: "A bright triangle arpeggio over a major seventh, long echoes and a wide room.",
+            name: crate::i18n::t("first_run.glass_arp.name"),
+            blurb: crate::i18n::t("first_run.glass_arp.blurb"),
             spec: Spec {
                 bpm: 124.0,
                 wave: 1.0,
@@ -175,7 +174,10 @@ fn build(s: &Spec) -> PatchEditor {
     // Brightness (m1) and Space (m2), both resting at 0 with the rack knobs at the spec's
     // values: a macro only adds. At 0 a route adds exactly nothing, so the start patch plays bit
     // for bit as it did without the macros (`tests/first_run_macros.rs`).
-    for (key, name) in [("m1", "Brightness"), ("m2", "Space")] {
+    for (key, name) in [
+        ("m1", crate::i18n::t("first_run.brightness")),
+        ("m2", crate::i18n::t("first_run.space")),
+    ] {
         e.set_label(knob, &format!("name.{key}"), Some(name.into()));
     }
     let norm = |kind: &str, param: &str, v: f32| {

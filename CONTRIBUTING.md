@@ -2,6 +2,8 @@
 
 These are the terms for contributing to kabl.
 
+To translate kabl, see [docs/TRANSLATING.md](docs/TRANSLATING.md).
+
 kabl is GPL-3.0-or-later. The owner named in `COPYRIGHT` holds the copyright of the whole
 project and must be able to relicense, sell or transfer it. Contributions are therefore accepted
 only under the terms below.

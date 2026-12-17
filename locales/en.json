@@ -1,0 +1,22 @@
+{
+  "language_name": "English",
+  "settings": {
+    "language": "Language"
+  },
+  "first_run": {
+    "pluck_line": {
+      "name": "Pluck line",
+      "blurb": "A saw pluck over a minor pentatonic line, dotted echoes, a short room. The cutoff snaps open on every note."
+    },
+    "warm_pulse": {
+      "name": "Warm pulse",
+      "blurb": "A square bass pulse, slow and round; the filter breathes with every hit."
+    },
+    "glass_arp": {
+      "name": "Glass arp",
+      "blurb": "A bright triangle arpeggio over a major seventh, long echoes and a wide room."
+    },
+    "brightness": "Brightness",
+    "space": "Space"
+  }
+}
