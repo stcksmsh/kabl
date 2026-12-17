@@ -23,7 +23,11 @@ pub(crate) fn flat(slug: &str) -> kabl_core::PatchLog {
     rack.e.log().clone()
 }
 
-/// The patch as written: the flat build with its composite instances appended. Left flat in
+/// The patch as written: the flat build with its composite instances appended, and for Corner
+/// Store the top level packed left (`migrate::repack`). Corner Store's keys chain ends in a gain
+/// on the next generator row (y 620), which the rack draws merged with the bus row below it, so
+/// the keys' row stops after Amp Env: that row's items (the keys' gain, the clock and the two
+/// sequenced parts) are lifted onto the end of the keys' row. Left flat in
 /// Corner Store (MIGRATION.md): the drum kit (no ladder on the hats, one mixer chain), the bus
 /// (no duck gain before the second compressor, and the Wah and Bite macros route into the
 /// ladder's resonance and the drive's levels, which Tone Stage has no port for), the keys'
@@ -31,7 +35,10 @@ pub(crate) fn flat(slug: &str) -> kabl_core::PatchLog {
 pub(crate) fn migrated(slug: &str) -> kabl_core::PatchLog {
     let mut log = flat(slug);
     match slug {
-        "corner-store" => migrate::piece_composites(&mut log, &["space"]),
+        "corner-store" => {
+            migrate::piece_composites(&mut log, &["space"]);
+            migrate::repack(&mut log, &[(620.0, 1)]);
+        }
         "willow" => migrate::piece_composites(&mut log, &["tone-stage", "space"]),
         _ => {}
     }
