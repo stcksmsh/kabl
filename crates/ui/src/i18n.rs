@@ -31,6 +31,8 @@ pub fn flatten(json: &str) -> Result<Texts, String> {
                 }
                 Ok(())
             }
+            // Weblate may keep an untranslated text as "": that is no translation.
+            serde_json::Value::String(s) if s.is_empty() => Ok(()),
             serde_json::Value::String(s) => {
                 out.insert(prefix.to_string(), s.clone());
                 Ok(())

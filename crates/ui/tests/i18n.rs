@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kabl_ui::i18n::{fill, flatten, Catalog, Texts};
+use kabl_ui::i18n::{fill, flatten, plural_base, Catalog, Texts};
 
 fn locales_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../locales")
@@ -107,6 +107,27 @@ fn english_names_itself() {
     );
 }
 
+/// What is wrong with a locale against English: keys English lacks, and placeholders that
+/// differ. A plural form English has no use for (`_few` in Polish) belongs to English's
+/// family when English has that family's `_other`, and is held to its placeholders.
+fn locale_problems(en: &Texts, own: &Texts) -> Vec<String> {
+    let mut problems = Vec::new();
+    for (key, value) in own {
+        let english = en
+            .get(key)
+            .or_else(|| plural_base(key).and_then(|base| en.get(&format!("{base}_other"))));
+        match english {
+            None => problems.push(format!("{key} is not in en.json")),
+            Some(english) if placeholders(english) != placeholders(value) => {
+                problems.push(format!("{key} placeholders differ from en.json"))
+            }
+            Some(_) => {}
+        }
+    }
+    problems.sort();
+    problems
+}
+
 #[test]
 fn other_locales_fit_english() {
     let en = english();
@@ -117,24 +138,49 @@ fn other_locales_fit_english() {
             continue;
         }
         let text = fs::read_to_string(&path).expect("read locale");
-        let own = match flatten(&text) {
-            Ok(own) => own,
-            Err(e) => {
-                problems.push(format!("{}: {e}", path.display()));
-                continue;
-            }
-        };
-        for (key, value) in &own {
-            match en.get(key) {
-                None => problems.push(format!("{}: {key} is not in en.json", path.display())),
-                Some(english) if placeholders(english) != placeholders(value) => problems.push(
-                    format!("{}: {key} placeholders differ from en.json", path.display()),
-                ),
-                Some(_) => {}
-            }
+        match flatten(&text) {
+            Ok(own) => problems.extend(
+                locale_problems(&en, &own)
+                    .into_iter()
+                    .map(|p| format!("{}: {p}", path.display())),
+            ),
+            Err(e) => problems.push(format!("{}: {e}", path.display())),
         }
     }
     assert!(problems.is_empty(), "{problems:?}");
+}
+
+#[test]
+fn a_locale_that_does_not_fit_english_is_caught() {
+    let en = flatten(
+        r#"{"hi": "Hi {{name}}", "files_one": "{{count}} file", "files_other": "{{count}} files"}"#,
+    )
+    .unwrap();
+    let fits = flatten(
+        r#"{"hi": "Zdravo {{name}}", "files_one": "{{count}} fajl", "files_few": "{{count}} fajla", "files_other": "{{count}} fajlova"}"#,
+    )
+    .unwrap();
+    assert_eq!(locale_problems(&en, &fits), Vec::<String>::new());
+    let wrong = flatten(
+        r#"{"hi": "Zdravo {{ime}}", "bye": "Zbogom", "files_few": "fajla", "x_few": "{{count}}"}"#,
+    )
+    .unwrap();
+    assert_eq!(
+        locale_problems(&en, &wrong),
+        [
+            "bye is not in en.json",
+            "files_few placeholders differ from en.json",
+            "hi placeholders differ from en.json",
+            "x_few is not in en.json",
+        ]
+    );
+}
+
+#[test]
+fn an_empty_text_counts_as_untranslated() {
+    let own = flatten(r#"{"a": "", "b": {"c": "C"}}"#).unwrap();
+    assert!(!own.contains_key("a"));
+    assert_eq!(own.get("b.c").map(String::as_str), Some("C"));
 }
 
 /// English with 99 plain texts and one plural family (100 texts), and a language that
