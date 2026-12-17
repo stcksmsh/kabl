@@ -1,0 +1,67 @@
+{
+  "about": "The Gantry promo video as data (docs/promo/GANTRY-VIDEO.md). Bars count from the clock's Run at 0.5 s, 132 BPM; every shot starts on a bar line and runs to the next. Read by tools/examples/gantry_video.rs.",
+  "patch": "patches/presets/gantry",
+  "slug": "gantry",
+  "song_bars": 112,
+  "tail_secs": 2.5,
+  "groups": {
+    "drums": { "composites": ["Drums"], "note": "the Drums card: grid, kick, snare, clap, hats, tom, their mixers and filter" },
+    "pads": { "composites": ["Pads", "Mix"], "note": "the Pads card and the Mix card they reach" },
+    "climb": { "macro": "Climb", "note": "the Climb knob and its cables: to the Mix, Drums and Riser cards (master filter, hats filter, riser, bus gain)" },
+    "master": { "ids": [65], "composites": ["Mix"], "note": "the Mix card (split, bus mixers, join, limiter) and the out" },
+    "climb_master": { "macro": "Climb", "ids": [65], "composites": ["Mix"] },
+    "acid_knob": { "macro": "Acid", "reach": false, "note": "the MACROS module that holds the Acid knob, its cables leaving it" },
+    "acid_close": { "macro": "Acid", "knob": false, "note": "where Acid's six cables land: all on the Stab card (its layer mixer, filter, envelope and output mixer inside)" },
+    "drop": { "composites": ["Drums", "Stab"], "note": "the Drums and Stab cards side by side" },
+    "stab": { "composites": ["Stab"], "note": "the Stab card: the whole stab voice" }
+  },
+  "cuts": {
+    "full": {
+      "bars": [0, null],
+      "title": { "bars": [0, 2], "dissolve_beats": 4, "text": "kabl", "sub": "Gantry: a whole techno track in one patch" },
+      "end": { "bar": 112, "lines": ["kabl 1.0", "Microsoft Store and GitHub", "github.com/stcksmsh/kabl"] },
+      "captions": [
+        { "bars": [3, 7], "text": "One patch: {modules} modules, {cables} cables" },
+        { "bars": [17, 21], "text": "Eleven sections, launched as cues on the bar" },
+        { "bars": [33, 36], "text": "One knob, six destinations" },
+        { "bars": [37, 39], "text": "Acid: the stab from pluck to punch" },
+        { "bars": [57, 61], "text": "Part groups switch the drums and the stab on their own" }
+      ],
+      "shots": [
+        { "bar": 0, "view": "rack", "frame": "whole", "note": "under the title card" },
+        { "bar": 2, "view": "rack", "frame": "whole", "push": { "to": 1.25, "toward": "drums" }, "note": "Intro, Drums Full at 4" },
+        { "bar": 8, "view": "rack", "frame": "pads", "note": "Pads" },
+        { "bar": 12, "view": "rack", "frame": "climb", "note": "the master filter and Climb's cables" },
+        { "bar": 16, "view": "perform", "note": "Verse: the Verse pad lights on the cut" },
+        { "bar": 24, "view": "perform", "note": "Build, macro rings moving" },
+        { "bar": 28, "view": "rack", "frame": "stab", "note": "the Stab card (was the stab's filter, now inside the card)" },
+        { "bar": 32, "view": "rack", "frame": "acid_knob", "select": "acid_knob", "mark": "Acid", "push": { "to": 1.2, "toward": "acid_knob" }, "note": "Rise: the MACROS module selected, the Acid knob ringed and turning, its six cables glowing" },
+        { "bar": 36, "view": "rack", "frame": "acid_close", "select": "acid_knob", "note": "Rise, where Acid's cables land: the Stab card; MACROS still selected, the other cables faint" },
+        { "bar": 40, "view": "split", "frame": "drop", "note": "Drop: Rack on the Drums and Stab cards | Perform" },
+        { "bar": 48, "view": "split", "frame": "drums", "note": "Stab Busy: Rack on the Drums card | Perform" },
+        { "bar": 56, "view": "perform", "note": "Break pad" },
+        { "bar": 64, "view": "rack", "frame": "stab", "note": "the stab" },
+        { "bar": 72, "view": "rack", "frame": "climb_master", "push": { "to": 1.2, "toward": "master" }, "note": "Rise again: push toward the master, Climb's cables" },
+        { "bar": 80, "view": "perform", "note": "Peak, every ring full" },
+        { "bar": 88, "view": "rack", "frame": "whole", "note": "Peak, Stab Drive: whole patch" },
+        { "bar": 96, "view": "rack", "frame": "whole", "pull": { "from": 1.3 }, "note": "Outro: slow pull back out" },
+        { "bar": 104, "view": "rack", "frame": "whole", "dim": 0.6, "note": "End, Fade 2: the picture dims with the fade" }
+      ]
+    },
+    "rough": {
+      "bars": [31, 48],
+      "title": { "bars": [31, 32], "dissolve_beats": 1, "text": "kabl", "sub": "Gantry: a whole techno track in one patch" },
+      "end": { "bar": 47, "lines": ["kabl 1.0", "Microsoft Store and GitHub", "github.com/stcksmsh/kabl"] },
+      "captions": [
+        { "bars": [33, 36], "text": "One knob, six destinations" },
+        { "bars": [37, 39], "text": "Acid: the stab from pluck to punch" }
+      ],
+      "shots": [
+        { "bar": 31, "view": "rack", "frame": "stab", "note": "under the title card, end of the Build: the Stab card" },
+        { "bar": 32, "view": "rack", "frame": "acid_knob", "select": "acid_knob", "mark": "Acid", "push": { "to": 1.2, "toward": "acid_knob" }, "note": "Rise: the MACROS module selected, the Acid knob ringed and turning, its six cables glowing" },
+        { "bar": 36, "view": "rack", "frame": "acid_close", "select": "acid_knob", "note": "where Acid's cables land: the Stab card" },
+        { "bar": 40, "view": "split", "frame": "drop", "note": "Drop: Rack on the Drums and Stab cards | Perform; the end card from 47" }
+      ]
+    }
+  }
+}
