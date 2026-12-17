@@ -406,6 +406,9 @@ pub struct UiState {
     style_cables: Option<style::CablePalette>,
     /// The settle spring of each cable, and when the pointer last let go (egui time).
     settle: cable_settle::Settle,
+    /// The stub cable the pointer was on last frame: while it is drawn in full, its whole path
+    /// keeps the hover, not only the two stub ends.
+    stub_hover: Option<CableId>,
     released_at: f64,
     /// Smoothed glow per cable, and whether any cable needs frames.
     pub life: cable_life::Life,
@@ -470,6 +473,11 @@ pub struct UiState {
     /// Paint audit of the last rack frame: each module's and composite card's hit key and the
     /// shape indices its face painted on the rack layer.
     pub face_audit: Vec<(String, std::ops::Range<usize>)>,
+    /// Stub audit of the last rack frame: each stub cable's id, its click target, whether it
+    /// was drawn in full, and whether it is a route.
+    pub stub_audit: Vec<(CableId, Rect, bool, bool)>,
+    /// Screen rects of the stub label pills painted in the last rack frame.
+    pub pill_audit: Vec<Rect>,
     /// A fit of the whole patch that still has to account for the cables: (world, max zoom).
     pending_fit: Option<(Rect, f32)>,
     /// Compact window (below `COMPACT_W`), set each frame.
@@ -668,6 +676,7 @@ impl Default for UiState {
             cable_palette: None,
             style_cables: None,
             settle: Default::default(),
+            stub_hover: None,
             released_at: f64::NEG_INFINITY,
             life: Default::default(),
             pulses: Default::default(),
@@ -703,6 +712,8 @@ impl Default for UiState {
             cable_ends: Vec::new(),
             cable_audit: (Rect::NOTHING, 0, 0, 0),
             face_audit: Vec::new(),
+            stub_audit: Vec::new(),
+            pill_audit: Vec::new(),
             pending_fit: None,
             compact: false,
             auto_fit: true,
@@ -5473,6 +5484,8 @@ fn draw_cables(
     let mut top = Vec::new();
     if only.is_none() {
         ui_state.cable_ends.clear();
+        ui_state.stub_audit.clear();
+        ui_state.pill_audit.clear();
     }
     if ui_state.cable_view == CableView::Hidden {
         return top;
@@ -5611,29 +5624,7 @@ fn draw_cables(
         .iter()
         .map(|r| r.stub.then(|| cable_look::stub_ends(&r.pts, stub_len)))
         .collect();
-    // The cable under the pointer, if several, the nearest. A stub is reached by its ends.
-    let reach = (slots.width * z * 0.5).max(6.0);
-    let hover_cable = pointer.and_then(|p| {
-        runs.iter()
-            .zip(&stubs)
-            .map(|(r, s)| match s {
-                Some((a, b)) => (
-                    r.id,
-                    cable_look::distance_to(a, p).min(cable_look::distance_to(b, p)),
-                ),
-                None => (r.id, cable_look::distance_to(&r.pts, p)),
-            })
-            .filter(|&(_, d)| d <= reach)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(id, _)| id)
-    });
-    if only.is_none() {
-        if calm {
-            ui_state.settle.clear();
-        } else if ui_state.settle.end_frame(ctx.input(|i| i.stable_dt)) {
-            ctx.request_repaint();
-        }
-    }
+    // Whether a cable lights for a reason other than the pointer resting on it.
     let lit_of = |r: &Run| -> bool {
         let touches =
             |m: Option<ModuleId>| m.is_some() && (m == selected || (!pinned && m == hover_module));
@@ -5651,11 +5642,46 @@ fn draw_cables(
             || ui_state.selected_route == Some(r.id)
             || inspected
             || (!pinned
-                && (hover_cable == Some(r.id)
-                    || jack(PortDirection::Output, &r.c.from)
-                    || jack(PortDirection::Input, &r.c.to)))
+                && (jack(PortDirection::Output, &r.c.from) || jack(PortDirection::Input, &r.c.to)))
     };
-    let lit: Vec<bool> = runs.iter().map(&lit_of).collect();
+    let lit_base: Vec<bool> = runs.iter().map(&lit_of).collect();
+    // The cable under the pointer, if several, the nearest. A resting stub is reached by its
+    // ends; once drawn in full (lit, or held from last frame), by its whole path too.
+    let reach = (slots.width * z * 0.5).max(6.0);
+    let held = ui_state.stub_hover;
+    let hover_cable = pointer.and_then(|p| {
+        runs.iter()
+            .zip(&stubs)
+            .zip(&lit_base)
+            .map(|((r, s), &on)| match s {
+                Some((a, b)) => {
+                    let ends = cable_look::distance_to(a, p).min(cable_look::distance_to(b, p));
+                    let full = if on || held == Some(r.id) {
+                        cable_look::distance_to(&r.pts, p)
+                    } else {
+                        f32::INFINITY
+                    };
+                    (r.id, ends.min(full))
+                }
+                None => (r.id, cable_look::distance_to(&r.pts, p)),
+            })
+            .filter(|&(_, d)| d <= reach)
+            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .map(|(id, _)| id)
+    });
+    if only.is_none() {
+        ui_state.stub_hover = hover_cable.filter(|id| runs.iter().any(|r| r.stub && r.id == *id));
+        if calm {
+            ui_state.settle.clear();
+        } else if ui_state.settle.end_frame(ctx.input(|i| i.stable_dt)) {
+            ctx.request_repaint();
+        }
+    }
+    let lit: Vec<bool> = runs
+        .iter()
+        .zip(&lit_base)
+        .map(|(r, &on)| on || (!pinned && hover_cable == Some(r.id)))
+        .collect();
     let resting: Vec<bool> = (0..runs.len())
         .map(|i| stubs[i].is_some() && !lit[i])
         .collect();
@@ -5803,6 +5829,9 @@ fn draw_cables(
     }
     let mut fan_drawn: HashSet<(ModuleId, String)> = HashSet::new();
     let stub_font = egui::FontId::proportional((10.0 * z).clamp(9.0, 12.0));
+    // Stub tags keep clear of card text and of each other.
+    let mut taken: Vec<Rect> = ui_state.text_rects.clone();
+    let pointer = ui.ctx().pointer_hover_pos();
     for i in order {
         let r = &runs[i];
         let (t, alpha, w, col, casing) = look(i);
@@ -5822,7 +5851,19 @@ fn draw_cables(
                     .module_id()
                     .map(|m| names::rack_title(editor.state(), m));
             if let Some(text) = from {
-                stub_label(painter, &mut top, b, text, stub_font.clone(), th);
+                let tag = stub_label(
+                    painter,
+                    &mut top,
+                    &mut taken,
+                    b,
+                    &short_names(text),
+                    stub_font.clone(),
+                    th,
+                    pointer,
+                );
+                if only.is_none() {
+                    ui_state.pill_audit.extend(tag);
+                }
             }
             let out = match &r.c.from {
                 PortRef::Module { id, port } => {
@@ -5839,7 +5880,19 @@ fn draw_cables(
                 _ => None,
             };
             if let Some(text) = out {
-                stub_label(painter, &mut top, a, text, stub_font.clone(), th);
+                let tag = stub_label(
+                    painter,
+                    &mut top,
+                    &mut taken,
+                    a,
+                    &short_names(text),
+                    stub_font.clone(),
+                    th,
+                    pointer,
+                );
+                if only.is_none() {
+                    ui_state.pill_audit.extend(tag);
+                }
             }
         } else {
             cable_look::paint(
@@ -5858,9 +5911,11 @@ fn draw_cables(
             ));
         }
         span(ui, start, &r.pts);
-        let mid = match (resting[i], &stubs[i]) {
-            (true, Some((_, b))) => b[b.len() / 2],
-            _ => r.pts[r.pts.len() / 2],
+        // A stub keeps its hit spot on its input end whether it rests or draws in full, so the
+        // click target stays where the pointer found it.
+        let mid = match &stubs[i] {
+            Some((_, b)) => b[b.len() / 2],
+            None => r.pts[r.pts.len() / 2],
         };
         let steps = kabl_cables::Settings::from_params(&r.c.params);
         let len = kabl_cables::slot_value(&r.c.params, 0) as usize;
@@ -5882,6 +5937,9 @@ fn draw_cables(
             ));
         }
         let hit = Rect::from_center_size(mid, EguiVec2::splat(12.0));
+        if only.is_none() && stubs[i].is_some() {
+            ui_state.stub_audit.push((r.id, hit, !resting[i], r.route));
+        }
         if r.route {
             let key = if r.lead == 0 {
                 format!("route:{}", r.id)
@@ -6038,38 +6096,117 @@ fn port_width(editor: &PatchEditor, from: &PortRef) -> u8 {
         .map_or(1, |p| p.width)
 }
 
-/// A small name tag just past a resting stub's tip, on the far side from its jack.
+/// A stub tag's texts, longest first: the full name, then its first word, then the first
+/// word cut to four letters.
+fn short_names(full: String) -> Vec<String> {
+    let mut out = vec![full.clone()];
+    let word = full.split_whitespace().next().unwrap_or("").to_string();
+    if !word.is_empty() && word != full {
+        out.push(word.clone());
+    }
+    let cut: String = word.chars().take(4).collect();
+    if !cut.is_empty() && !out.contains(&cut) {
+        out.push(cut);
+    }
+    out
+}
+
+/// Where a stub's label may go: past the tip first, then on rings around the tip, turning
+/// away from the stub's direction a step at a time. `size` is the label's size.
+fn label_spots(jack: Pos2, tip: Pos2, size: EguiVec2) -> Vec<Pos2> {
+    let dir = (tip - jack).normalized();
+    let reach = dir.x.abs() * size.x * 0.5 + dir.y.abs() * size.y * 0.5 + 2.0;
+    let mut spots = vec![tip + dir * reach];
+    let base = dir.y.atan2(dir.x);
+    for ring in 0..4 {
+        let r = reach + ring as f32 * (size.y + 2.0);
+        for k in 1..=16u32 {
+            // 0, +a, -a, +2a, -2a ... around the circle.
+            let step = k.div_ceil(2) as f32 * std::f32::consts::TAU / 16.0;
+            let ang = base + if k % 2 == 1 { step } else { -step };
+            let d = EguiVec2::new(ang.cos(), ang.sin());
+            let r = r.max(d.x.abs() * size.x * 0.5 + d.y.abs() * size.y * 0.5 + 2.0);
+            spots.push(tip + d * r);
+        }
+    }
+    spots
+}
+
+/// A small name tag by a resting stub's tip, placed where it covers no card text and no
+/// other tag (`taken`). Tries each text in turn, longest first; when none fits, a small
+/// textless badge that shows the first text while the pointer is on it. Returns the rect
+/// it took, if any.
+#[allow(clippy::too_many_arguments)]
 fn stub_label(
     painter: &egui::Painter,
     top: &mut Vec<egui::Shape>,
+    taken: &mut Vec<Rect>,
     end: &[Pos2],
-    text: String,
+    texts: &[String],
     font: egui::FontId,
     th: &Theme,
-) {
+    pointer: Option<Pos2>,
+) -> Option<Rect> {
     let (Some(&jack), Some(&tip)) = (end.first(), end.last()) else {
-        return;
+        return None;
     };
-    let dir = (tip - jack).normalized();
-    let g = painter.layout_no_wrap(text, font, th.ink);
+    let free = |taken: &[Rect], rect: Rect| !taken.iter().any(|t| t.expand(1.0).intersects(rect));
+    let pill = |top: &mut Vec<egui::Shape>, rect: Rect, g: std::sync::Arc<egui::Galley>| {
+        let pad = (rect.size() - g.size()) * 0.5;
+        top.push(egui::Shape::rect_filled(
+            rect,
+            rect.height() * 0.5,
+            th.panel,
+        ));
+        top.push(egui::Shape::rect_stroke(
+            rect,
+            rect.height() * 0.5,
+            Stroke::new(1.0, th.panel_edge),
+            egui::StrokeKind::Inside,
+        ));
+        top.push(egui::Shape::galley(rect.min + pad, g, th.ink));
+    };
     let pad = EguiVec2::new(4.0, 1.0);
-    let size = g.size() + pad * 2.0;
-    let reach = dir.x.abs() * size.x * 0.5 + dir.y.abs() * size.y * 0.5 + 2.0;
-    let rect = Rect::from_center_size(tip + dir * reach, size);
-    top.push(egui::Shape::rect_filled(rect, size.y * 0.5, th.panel));
-    top.push(egui::Shape::rect_stroke(
-        rect,
-        size.y * 0.5,
+    for text in texts {
+        let g = painter.layout_no_wrap(text.clone(), font.clone(), th.ink);
+        let size = g.size() + pad * 2.0;
+        let spot = label_spots(jack, tip, size)
+            .into_iter()
+            .map(|c| Rect::from_center_size(c, size))
+            .find(|&r| free(taken, r));
+        if let Some(rect) = spot {
+            pill(top, rect, g);
+            taken.push(rect);
+            return Some(rect);
+        }
+    }
+    // No room for any text: a badge, with the name on hover.
+    let size = EguiVec2::splat(8.0);
+    let rect = label_spots(jack, tip, size)
+        .into_iter()
+        .map(|c| Rect::from_center_size(c, size))
+        .find(|&r| free(taken, r))?;
+    top.push(egui::Shape::circle_filled(rect.center(), 4.0, th.panel));
+    top.push(egui::Shape::circle_stroke(
+        rect.center(),
+        4.0,
         Stroke::new(1.0, th.panel_edge),
-        egui::StrokeKind::Inside,
     ));
-    top.push(egui::Shape::galley(rect.min + pad, g, th.ink));
+    taken.push(rect);
+    let hovered = pointer.is_some_and(|p| rect.expand(3.0).contains(p));
+    if let (true, Some(text)) = (hovered, texts.first()) {
+        let g = painter.layout_no_wrap(text.clone(), font, th.ink);
+        let size = g.size() + pad * 2.0;
+        let at = Rect::from_min_size(rect.right_top() + EguiVec2::new(3.0, -size.y), size);
+        pill(top, at, g);
+    }
+    Some(rect)
 }
 
 /// Whether a cable from this output draws as a stub at rest: any output of
 /// a Macros card, or a gate output of a clock card (`clock` or `clock.*`).
 /// These run to most of the rack, so drawing them in full buries the rest.
-fn is_stub(editor: &PatchEditor, from: &PortRef) -> bool {
+pub fn is_stub(editor: &PatchEditor, from: &PortRef) -> bool {
     let PortRef::Module { id, port } = from else {
         return false;
     };
