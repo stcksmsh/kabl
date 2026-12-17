@@ -721,6 +721,19 @@ fn video_file(scratch: &Path, kind: PassKind) -> PathBuf {
     })
 }
 
+/// A fresh scratch folder beside `out`, in `<out stem>-scratch/`, so the job's scratch
+/// stays with its output and nothing is left in the system temp folder.
+fn scratch_beside(out: &Path) -> tempfile::TempDir {
+    let stem = out.file_stem().and_then(|s| s.to_str()).unwrap_or("gantry");
+    let dir = out
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."))
+        .join(format!("{stem}-scratch"));
+    std::fs::create_dir_all(&dir).expect("the scratch folder");
+    tempfile::tempdir_in(&dir).expect("scratch")
+}
+
 fn frame_sink(path: &Path) -> Child {
     Proc::new("ffmpeg")
         .args([
@@ -967,6 +980,39 @@ fn driver_reports(d: &Driver, ui: &mut UiState, morphs: &mut Vec<(RuntimeTarget,
     e.param_morphs(|t, v, to, p| morphs.push((t, v, to, p)));
 }
 
+/// The engine run to `to` samples, its face reports and cue launches given to the UI at
+/// `now`, and the output meter fed from the samples it made, as the app's status bar
+/// feeds it each frame from the audio thread's peaks.
+fn run_to(
+    d: &mut Driver,
+    ui: &mut UiState,
+    morphs: &mut Vec<(RuntimeTarget, f32, f32, f32)>,
+    to: usize,
+    now: f64,
+) {
+    let from = d.audio.len();
+    while d.samples() < to {
+        let launched = d.block();
+        if let Some(rep) = d.engine.take_face_report() {
+            ui.live.accept(&rep, now);
+        }
+        if let Some(n) = launched {
+            driver_reports(d, ui, morphs);
+            let (state, id) = (d.state.clone(), d.cue_id);
+            cues::launched(ui, &state, id, n);
+        }
+    }
+    let made = &d.audio[from..];
+    let mut peaks = [0.0f32; 2];
+    let mut bad = false;
+    for (i, s) in made.iter().enumerate() {
+        bad |= !s.is_finite();
+        peaks[i % 2] = peaks[i % 2].max(s.abs());
+    }
+    ui.meter.update(peaks, bad, (made.len() / 2) as f32 / SR);
+    ui.live.master = ui.meter.level;
+}
+
 /// Morphs as the engine reports them: (target, value, to, progress).
 type Morphs = [(RuntimeTarget, f32, f32, f32)];
 
@@ -1065,17 +1111,7 @@ impl Pass {
     /// The engine through the end of `self.frame`, the reports given to the UI at `now`.
     fn advance(&mut self, now: f64) {
         let to = (self.frame + 1) * STEP;
-        while self.driver.samples() < to {
-            let launched = self.driver.block();
-            if let Some(rep) = self.driver.engine.take_face_report() {
-                self.ui.live.accept(&rep, now);
-            }
-            if let Some(n) = launched {
-                driver_reports(&self.driver, &mut self.ui, &mut self.morphs);
-                let (state, id) = (self.driver.state.clone(), self.driver.cue_id);
-                cues::launched(&mut self.ui, &state, id, n);
-            }
-        }
+        run_to(&mut self.driver, &mut self.ui, &mut self.morphs, to, now);
         driver_reports(&self.driver, &mut self.ui, &mut self.morphs);
         self.mirror_macros();
     }
@@ -1566,7 +1602,7 @@ fn video(a: &[String]) {
     );
     let full = start == 0 && end == frame_of(song_end + a.list.tail_secs);
     let (shots, captions, title, end_card) = layout(&a, start, end);
-    let scratch = tempfile::tempdir().expect("scratch").keep();
+    let scratch = scratch_beside(&out).keep();
     println!(
         "cut {} bars {:?}: frames {start}..{end} ({:.2} s), scratch {}",
         a.cut,
@@ -1614,7 +1650,7 @@ fn video(a: &[String]) {
         shot_tex: None,
         idle: 0,
         scratch: scratch.clone(),
-        user: tempfile::tempdir().expect("a user folder"),
+        user: tempfile::tempdir_in(&scratch).expect("a user folder"),
         main_audio: None,
         right_audio: None,
         result: Default::default(),
@@ -1783,7 +1819,7 @@ fn video(a: &[String]) {
 fn audio(a: &[String]) {
     let out = PathBuf::from(&a[2]);
     let a = args(a);
-    let scratch = tempfile::tempdir().expect("scratch");
+    let scratch = scratch_beside(&out);
     let song = render_song(&a.state, &a.score, a.list.tail_secs);
     let (i, tp, g) = measure_song(&song, scratch.path());
     let lin = 10f32.powf(g as f32 / 20.0);
@@ -2112,5 +2148,48 @@ mod tests {
         // A peak in the way: the gain stops at -1 dBTP.
         assert!((song_gain(-18.0, -2.0) - 0.95).abs() < 1e-9);
         assert!((song_gain(-10.0, 0.5) - (-4.0)).abs() < 1e-9);
+    }
+
+    /// The OUT module's meter reads `live.master`, which the app fills
+    /// from the peaks of each output block. The tool must do the same,
+    /// or the meter stays blank for the whole video.
+    #[test]
+    fn the_output_meter_moves_in_a_loud_section() {
+        let list: ShotList = serde_json::from_str(SHOTS).unwrap();
+        let state = load_patch(&list);
+        let none = Score {
+            secs: 4.0,
+            hits: vec![],
+            cues: vec![],
+        };
+        let probe = Driver::new(&state, &none);
+        let n = cues::cues(&state, probe.cue_id)
+            .iter()
+            .find(|c| c.name == "Drop" || c.name == "Peak")
+            .expect("a loud cue")
+            .n;
+        let score = Score {
+            secs: 4.0,
+            hits: vec![],
+            cues: vec![(0.0, n)],
+        };
+        let mut d = Driver::new(&state, &score);
+        let mut ui = UiState::default();
+        let mut morphs = Vec::new();
+        for f in 1..=(3 * FPS) {
+            run_to(
+                &mut d,
+                &mut ui,
+                &mut morphs,
+                f * STEP,
+                f as f64 / FPS as f64,
+            );
+        }
+        let floor = 10f32.powf(-48.0 / 20.0);
+        assert!(
+            ui.live.master.iter().all(|&l| l > floor),
+            "{:?}",
+            ui.live.master
+        );
     }
 }
