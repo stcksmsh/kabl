@@ -2,6 +2,7 @@
 
 use egui::epaint::{ClippedShape, ColorMode, Shape};
 use egui::{LayerId, Pos2, RawInput, Rect};
+use kabl_core::CableId;
 use kabl_ui::{show, PatchEditor, UiState};
 use std::path::{Path, PathBuf};
 
@@ -136,6 +137,11 @@ struct Rack {
     cards: Vec<(String, Rect)>,
     texts: Vec<(String, Rect)>,
     canvas: Rect,
+    /// The app's own stub flag: each stub cable's id, click target, drawn-in-full flag,
+    /// route flag and jack ends.
+    stubs: Vec<(CableId, Rect, bool, bool, [Pos2; 2])>,
+    /// Every stub pill and badge the rack drew.
+    pills: Vec<Rect>,
 }
 
 fn rack(editor: &mut PatchEditor, size: (f32, f32)) -> Rack {
@@ -171,6 +177,8 @@ fn rack(editor: &mut PatchEditor, size: (f32, f32)) -> Rack {
         cards,
         texts,
         canvas: ui.rack_canvas(),
+        stubs: ui.stub_audit.clone(),
+        pills: ui.pill_audit.clone(),
     }
 }
 
@@ -256,7 +264,16 @@ struct Metrics {
 fn measure(editor: &mut PatchEditor, size: (f32, f32)) -> Metrics {
     let r = rack(editor, size);
     let all = cables(&r.strokes);
-    let stubs = all.iter().filter(|p| is_stub(p)).count();
+    // A polyline is a resting stub when one of its ends sits on the jack end of a stub
+    // cable that the app did not draw in full.
+    let resting: Vec<[Pos2; 2]> = r.stubs.iter().filter(|s| !s.2).map(|s| s.4).collect();
+    let is_stub = |p: &Vec<Pos2>| {
+        let (a, b) = (p[0], *p.last().unwrap());
+        resting
+            .iter()
+            .any(|e| e.iter().any(|x| x.distance(a) < 4.0 || x.distance(b) < 4.0))
+    };
+    let stubs = resting.len();
     let cs: Vec<Vec<Pos2>> = all.into_iter().filter(|p| !is_stub(p)).collect();
     let ends: Vec<[Pos2; 2]> = cs.iter().map(|p| [p[0], *p.last().unwrap()]).collect();
     let near_end = |q: Pos2, e: &[Pos2; 2]| e.iter().any(|x| x.distance(q) < 8.0);
@@ -309,16 +326,6 @@ fn measure(editor: &mut PatchEditor, size: (f32, f32)) -> Metrics {
     }
 }
 
-fn polyline_len(p: &[Pos2]) -> f32 {
-    p.windows(2).map(|w| w[0].distance(w[1])).sum()
-}
-
-/// A resting stub end is one jack-width long at most (three jack radii at the zoom in use), so
-/// anything under twice that is a stub, never a drawn cable.
-fn is_stub(p: &[Pos2]) -> bool {
-    polyline_len(p) < 2.0 * 13.0 * 3.0
-}
-
 /// Gantry at rest, at both capture sizes: clock, reset and macro cables rest as stubs, and the
 /// drawn cables cross less and cover fewer cards than on master
 /// (`cargo test -p kabl-ui --test cable_stubs -- --nocapture` prints the numbers).
@@ -344,4 +351,239 @@ fn gantry_metrics_below_master() {
             m.over_cards
         );
     }
+}
+
+/// The stub rule, read off every module the registry knows: audio never rests as a stub, a gate
+/// out of anything but a clock is drawn in full, and every clock gate (clock, reset) and every
+/// macro output rests as a stub.
+#[test]
+fn is_stub_rule_pinned() {
+    use kabl_modules::{registry, PortDirection, PortType};
+    let (mut audio, mut gate, mut clock_gate, mut macros) = (0, 0, 0, 0);
+    for kind in registry::KNOWN_KINDS {
+        let Some(info) = registry::info_for(kind) else {
+            continue;
+        };
+        let mut ed = PatchEditor::new();
+        let id = ed.add_module(kind, kabl_core::Vec2 { x: 0.0, y: 0.0 });
+        let clock = *kind == "clock" || kind.starts_with("clock.");
+        for p in info
+            .ports
+            .iter()
+            .filter(|p| p.direction == PortDirection::Output)
+        {
+            let from = kabl_core::PortRef::Module {
+                id,
+                port: p.name.to_string(),
+            };
+            let got = kabl_ui::is_stub(&ed, &from);
+            let want = if *kind == "macro" {
+                macros += 1;
+                true
+            } else if p.port_type == PortType::Audio {
+                audio += 1;
+                false
+            } else if p.port_type == PortType::Gate && clock {
+                clock_gate += 1;
+                true
+            } else {
+                if p.port_type == PortType::Gate {
+                    gate += 1;
+                }
+                false
+            };
+            assert_eq!(got, want, "{kind}.{}", p.name);
+        }
+    }
+    assert!(audio > 0 && gate > 0 && clock_gate > 0 && macros > 0);
+}
+
+fn factory() -> Vec<String> {
+    let mut names: Vec<String> = std::fs::read_dir(presets())
+        .expect("presets")
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().join("meta.toml").exists())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .collect();
+    names.sort();
+    names
+}
+
+/// No stub pill or badge covers card text or another pill, and each stays readable (at least
+/// 9 px tall), on every factory rack at both capture sizes.
+#[test]
+fn pills_clear_text_and_each_other() {
+    let mut seen = 0;
+    for name in factory() {
+        for size in [(1440.0, 900.0), (960.0, 1080.0)] {
+            let r = rack(&mut load(&name), size);
+            for (i, p) in r.pills.iter().enumerate() {
+                seen += 1;
+                assert!(p.height() >= 9.0, "{name} {size:?}: pill {p:?} under 9 px");
+                for q in &r.pills[i + 1..] {
+                    let (a, b) = (p.shrink(0.5), q.shrink(0.5));
+                    assert!(
+                        !a.intersects(b),
+                        "{name} {size:?}: pills {p:?} and {q:?} overlap"
+                    );
+                }
+                for (t, rect) in &r.texts {
+                    assert!(
+                        !p.shrink(0.5).intersects(*rect),
+                        "{name} {size:?}: pill {p:?} covers card text {t:?} at {rect:?}"
+                    );
+                }
+            }
+        }
+    }
+    assert!(seen > 0, "no pills drawn on any factory rack");
+}
+
+/// Runs the rack through idle passes, then one pass per frame of events, then idle passes with
+/// the pointer left where it was, and returns everything the last pass painted on every layer.
+fn drive(
+    editor: &mut PatchEditor,
+    size: (f32, f32),
+    ui: &mut UiState,
+    frames: &[Vec<egui::Event>],
+) -> Vec<ClippedShape> {
+    let ctx = egui::Context::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, egui::vec2(size.0, size.1));
+    let idle = vec![Vec::new(); 3];
+    let mut shapes = Vec::new();
+    for (i, events) in idle.iter().chain(frames).chain(&idle).enumerate() {
+        let i = u32::try_from(i).expect("few passes");
+        ctx.begin_pass(RawInput {
+            screen_rect: Some(screen),
+            time: Some(f64::from(i) / 60.0),
+            events: events.clone(),
+            ..Default::default()
+        });
+        let mut root = egui::Ui::new(
+            ctx.clone(),
+            egui::Id::new("root"),
+            egui::UiBuilder::new().max_rect(screen),
+        );
+        show(editor, ui, &mut root);
+        shapes = ctx.end_pass().shapes;
+    }
+    shapes
+}
+
+fn hover(at: Pos2) -> Vec<Vec<egui::Event>> {
+    vec![vec![egui::Event::PointerMoved(at)]; 3]
+}
+
+fn click(at: Pos2, button: egui::PointerButton) -> Vec<Vec<egui::Event>> {
+    let press = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button,
+        pressed,
+        modifiers: Default::default(),
+    };
+    let mut frames = hover(at);
+    frames.push(vec![press(true)]);
+    frames.push(vec![press(false)]);
+    frames
+}
+
+const SIZE: (f32, f32) = (1440.0, 900.0);
+
+/// The resting stubs of a rack, read the way the app draws them.
+fn stubs_at_rest(editor: &mut PatchEditor) -> Vec<(CableId, Rect, bool, bool, [Pos2; 2])> {
+    let mut ui = UiState::default();
+    drive(editor, SIZE, &mut ui, &[]);
+    let stubs = ui.stub_audit.clone();
+    assert!(
+        stubs.iter().all(|s| !s.2),
+        "a stub is drawn in full at rest"
+    );
+    stubs
+}
+
+/// Whether the cable is drawn in full after the given frames.
+fn lit(name: &str, id: CableId, setup: impl Fn(&mut UiState), frames: &[Vec<egui::Event>]) -> bool {
+    let mut ed = load(name);
+    let mut ui = UiState::default();
+    setup(&mut ui);
+    drive(&mut ed, SIZE, &mut ui, frames);
+    ui.stub_audit.iter().any(|s| s.0 == id && s.2)
+}
+
+/// Right-clicking a stub opens the cable's menu, even though hovering it lights it in full.
+#[test]
+fn right_click_on_stub_opens_menu() {
+    let mut ed = load("gantry");
+    let stub = stubs_at_rest(&mut ed)[0];
+    let mut ui = UiState::default();
+    let shapes = drive(
+        &mut ed,
+        SIZE,
+        &mut ui,
+        &click(stub.1.center(), egui::PointerButton::Secondary),
+    );
+    let mut words = Vec::new();
+    for s in &shapes {
+        texts(&s.shape, &mut words);
+    }
+    assert!(
+        words.iter().any(|w| w.contains("Remove")),
+        "no cable menu after right-clicking stub {:?}",
+        stub.0
+    );
+}
+
+/// Clicking a route stub selects that route.
+#[test]
+fn click_on_route_stub_selects_it() {
+    let mut found = false;
+    for name in factory() {
+        let mut ed = load(&name);
+        let Some(stub) = stubs_at_rest(&mut ed).into_iter().find(|s| s.3) else {
+            continue;
+        };
+        let mut ui = UiState::default();
+        drive(
+            &mut ed,
+            SIZE,
+            &mut ui,
+            &click(stub.1.center(), egui::PointerButton::Primary),
+        );
+        assert_eq!(ui.selected_route, Some(stub.0), "{name}: route stub click");
+        found = true;
+        break;
+    }
+    assert!(found, "no factory rack has a route stub");
+}
+
+/// A stub lights in full on stub hover, on its jack's hover, and on hovering or selecting the
+/// module it comes from.
+#[test]
+fn stub_lights_on_hover_and_select() {
+    let mut ed = load("gantry");
+    let stubs = stubs_at_rest(&mut ed);
+    let mut ui = UiState::default();
+    drive(&mut ed, SIZE, &mut ui, &[]);
+    let hits = ui.hits.clone();
+    let stub = stubs[0];
+    let jack = stub.4[0];
+    let (key, card) = hits
+        .iter()
+        .filter(|(k, r)| k.starts_with("module:") && r.contains(jack))
+        .min_by(|a, b| a.1.area().total_cmp(&b.1.area()))
+        .expect("source module under the stub's jack");
+    let module: kabl_core::ModuleId = key["module:".len()..].parse().expect("module id");
+    assert!(
+        lit("gantry", stub.0, |_| {}, &hover(stub.1.center())),
+        "stub hover"
+    );
+    assert!(lit("gantry", stub.0, |_| {}, &hover(jack)), "jack hover");
+    assert!(
+        lit("gantry", stub.0, |_| {}, &hover(card.center())),
+        "module hover"
+    );
+    assert!(
+        lit("gantry", stub.0, |u| u.selected_module = Some(module), &[]),
+        "module select"
+    );
 }

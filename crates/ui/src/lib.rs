@@ -474,8 +474,8 @@ pub struct UiState {
     /// shape indices its face painted on the rack layer.
     pub face_audit: Vec<(String, std::ops::Range<usize>)>,
     /// Stub audit of the last rack frame: each stub cable's id, its click target, whether it
-    /// was drawn in full, and whether it is a route.
-    pub stub_audit: Vec<(CableId, Rect, bool, bool)>,
+    /// was drawn in full, whether it is a route, and its two jack ends on screen.
+    pub stub_audit: Vec<(CableId, Rect, bool, bool, [Pos2; 2])>,
     /// Screen rects of the stub label pills painted in the last rack frame.
     pub pill_audit: Vec<Rect>,
     /// A fit of the whole patch that still has to account for the cables: (world, max zoom).
@@ -5938,7 +5938,10 @@ fn draw_cables(
         }
         let hit = Rect::from_center_size(mid, EguiVec2::splat(12.0));
         if only.is_none() && stubs[i].is_some() {
-            ui_state.stub_audit.push((r.id, hit, !resting[i], r.route));
+            let ends = [r.pts[0], r.pts[r.pts.len() - 1]];
+            ui_state
+                .stub_audit
+                .push((r.id, hit, !resting[i], r.route, ends));
         }
         if r.route {
             let key = if r.lead == 0 {
@@ -6181,15 +6184,15 @@ fn stub_label(
         }
     }
     // No room for any text: a badge, with the name on hover.
-    let size = EguiVec2::splat(8.0);
+    let size = EguiVec2::splat(9.0);
     let rect = label_spots(jack, tip, size)
         .into_iter()
         .map(|c| Rect::from_center_size(c, size))
         .find(|&r| free(taken, r))?;
-    top.push(egui::Shape::circle_filled(rect.center(), 4.0, th.panel));
+    top.push(egui::Shape::circle_filled(rect.center(), 4.5, th.panel));
     top.push(egui::Shape::circle_stroke(
         rect.center(),
-        4.0,
+        4.5,
         Stroke::new(1.0, th.panel_edge),
     ));
     taken.push(rect);
