@@ -2986,7 +2986,6 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         .filter_map(|m| Some((m.id, xf.r(m.adv?).intersect(canvas))))
         .collect();
 
-    let deferred = std::mem::take(&mut ui_state.deferred);
     let modules_end = ui
         .ctx()
         .graphics(|g| g.get(painter.layer_id()).map_or(0, |l| l.next_idx().0));
@@ -3008,7 +3007,7 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     }
     painter.extend(plugs);
     ui_state.cable_audit = (painter.clip_rect(), modules_end, cables_start, next_idx(ui));
-    painter.extend(deferred);
+    painter.extend(std::mem::take(&mut ui_state.deferred));
     // Hidden modulated controls: the lead docks on the `+N` button, which says so.
     for m in &lay.mods {
         let Some(t) = m.toggle else { continue };
@@ -5839,8 +5838,9 @@ fn draw_cables(
     }
     let mut fan_drawn: HashSet<(ModuleId, String)> = HashSet::new();
     let stub_font = egui::FontId::proportional((10.0 * z).clamp(9.0, 12.0));
-    // Stub tags keep clear of card text and of each other.
+    // Stub tags keep clear of card text, of the value boxes painted over them, and of each other.
     let mut taken: Vec<Rect> = ui_state.text_rects.clone();
+    taken.extend(ui_state.deferred.iter().map(|s| s.visual_bounding_rect()));
     // Tags stay inside the visible rack.
     let bounds = painter.clip_rect().shrink(2.0);
     let pointer = ui.ctx().pointer_hover_pos();

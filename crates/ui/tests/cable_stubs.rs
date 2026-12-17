@@ -578,7 +578,6 @@ fn right_click_on_stub_opens_menu() {
     );
 }
 
-/// Clicking a route stub selects that route.
 #[test]
 fn click_on_route_stub_selects_it() {
     let mut found = false;
