@@ -5537,8 +5537,10 @@ fn draw_cables(
     let calm = ui_state.reduced_motion();
     ui_state.life.slow_release = calm;
     ui_state.pulses.slow_release = calm;
-    let offset = |ui_state: &mut UiState, id: CableId, a: Pos2, b: Pos2| -> f32 {
-        if calm {
+    // A stub cable does not swing: at rest only its ends show, and they must hold still under
+    // the pointer so hover and click keep the stub they found.
+    let offset = |ui_state: &mut UiState, id: CableId, stub: bool, a: Pos2, b: Pos2| -> f32 {
+        if calm || stub {
             return 0.0;
         }
         if only.is_none() {
@@ -5571,7 +5573,7 @@ fn draw_cables(
                 b,
                 z,
                 slots.sag,
-                offset(ui_state, *cable_id, a, b),
+                offset(ui_state, *cable_id, is_stub(editor, &c.from), a, b),
             );
             runs.push(Run {
                 id: *cable_id,
@@ -5607,7 +5609,7 @@ fn draw_cables(
             *pos,
             z,
             slots.sag,
-            offset(ui_state, *cable_id, a, *pos),
+            offset(ui_state, *cable_id, is_stub(editor, &c.from), a, *pos),
         );
         runs.push(Run {
             id: *cable_id,
@@ -5646,7 +5648,7 @@ fn draw_cables(
     };
     let lit_base: Vec<bool> = runs.iter().map(&lit_of).collect();
     // The cable under the pointer, if several, the nearest. A resting stub is reached by its
-    // ends; once drawn in full (lit, or held from last frame), by its whole path too.
+    // hit spot first, then its ends; once drawn in full (lit, or held from last frame), by its whole path too.
     let reach = (slots.width * z * 0.5).max(6.0);
     let held = ui_state.stub_hover;
     let hover_cable = pointer.and_then(|p| {
@@ -5654,6 +5656,13 @@ fn draw_cables(
             .zip(&stubs)
             .zip(&lit_base)
             .map(|((r, s), &on)| match s {
+                // On a stub's own hit spot that stub wins, so hover and click agree.
+                Some((_, b))
+                    if Rect::from_center_size(b[b.len() / 2], EguiVec2::splat(12.0))
+                        .contains(p) =>
+                {
+                    (r.id, -1.0)
+                }
                 Some((a, b)) => {
                     let ends = cable_look::distance_to(a, p).min(cable_look::distance_to(b, p));
                     let full = if on || held == Some(r.id) {
@@ -5820,10 +5829,11 @@ fn draw_cables(
         }
     }
     let themed = slots.style == style::CableStyle::Themed;
-    // How many resting stubs leave each output, for the "×N" label at a shared jack.
+    // How many lit stubs leave each output, for the "×N" label at a shared jack.
     let mut fan: HashMap<(ModuleId, String), usize> = HashMap::new();
     for (i, r) in runs.iter().enumerate() {
-        if let (true, PortRef::Module { id, port }) = (resting[i], &r.c.from) {
+        let lit_stub = stubs[i].is_some() && !resting[i];
+        if let (true, PortRef::Module { id, port }) = (lit_stub, &r.c.from) {
             *fan.entry((*id, port.clone())).or_default() += 1;
         }
     }
@@ -5831,6 +5841,8 @@ fn draw_cables(
     let stub_font = egui::FontId::proportional((10.0 * z).clamp(9.0, 12.0));
     // Stub tags keep clear of card text and of each other.
     let mut taken: Vec<Rect> = ui_state.text_rects.clone();
+    // Tags stay inside the visible rack.
+    let bounds = painter.clip_rect().shrink(2.0);
     let pointer = ui.ctx().pointer_hover_pos();
     for i in order {
         let r = &runs[i];
@@ -5839,11 +5851,19 @@ fn draw_cables(
         let bypass = r.route && r.c.params.get("bypass").is_some_and(|&b| b >= 0.5);
         let start = shape_idx(ui, layer);
         if let (true, Some((a, b))) = (resting[i], &stubs[i]) {
+            // A resting stub is bare: its two ends in the cable's colour, no tags.
             for end in [a, b] {
                 cable_look::paint(
                     painter, &mut top, &st, end, col, w, alpha, casing, bypass, t, z, stereo,
                 );
             }
+        } else {
+            cable_look::paint(
+                painter, &mut top, &st, &r.pts, col, w, alpha, casing, bypass, t, z, stereo,
+            );
+        }
+        if let (false, Some((a, b))) = (resting[i], &stubs[i]) {
+            // A lit stub draws in full and names the cards at its ends.
             // The input end names the source card; the output end names the destination,
             // or how many stubs leave that jack.
             let from =
@@ -5859,6 +5879,7 @@ fn draw_cables(
                     &short_names(text),
                     stub_font.clone(),
                     th,
+                    bounds,
                     pointer,
                 );
                 if only.is_none() {
@@ -5888,16 +5909,13 @@ fn draw_cables(
                     &short_names(text),
                     stub_font.clone(),
                     th,
+                    bounds,
                     pointer,
                 );
                 if only.is_none() {
                     ui_state.pill_audit.extend(tag);
                 }
             }
-        } else {
-            cable_look::paint(
-                painter, &mut top, &st, &r.pts, col, w, alpha, casing, bypass, t, z, stereo,
-            );
         }
         if !resting[i] && live_lit[i] >= cable_life::QUIET {
             // The light on the core.
@@ -6148,12 +6166,15 @@ fn stub_label(
     texts: &[String],
     font: egui::FontId,
     th: &Theme,
+    bounds: Rect,
     pointer: Option<Pos2>,
 ) -> Option<Rect> {
     let (Some(&jack), Some(&tip)) = (end.first(), end.last()) else {
         return None;
     };
-    let free = |taken: &[Rect], rect: Rect| !taken.iter().any(|t| t.expand(1.0).intersects(rect));
+    let free = |taken: &[Rect], rect: Rect| {
+        bounds.contains_rect(rect) && !taken.iter().any(|t| t.expand(1.0).intersects(rect))
+    };
     let pill = |top: &mut Vec<egui::Shape>, rect: Rect, g: std::sync::Arc<egui::Galley>| {
         let pad = (rect.size() - g.size()) * 0.5;
         top.push(egui::Shape::rect_filled(
@@ -6200,8 +6221,20 @@ fn stub_label(
     if let (true, Some(text)) = (hovered, texts.first()) {
         let g = painter.layout_no_wrap(text.clone(), font, th.ink);
         let size = g.size() + pad * 2.0;
-        let at = Rect::from_min_size(rect.right_top() + EguiVec2::new(3.0, -size.y), size);
-        pill(top, at, g);
+        let spots = [
+            rect.right_top() + EguiVec2::new(3.0, -size.y),
+            rect.left_top() - EguiVec2::new(size.x + 3.0, size.y),
+            rect.right_bottom() + EguiVec2::new(3.0, 0.0),
+            rect.left_bottom() - EguiVec2::new(size.x + 3.0, 0.0),
+        ];
+        if let Some(at) = spots
+            .into_iter()
+            .map(|p| Rect::from_min_size(p, size))
+            .find(|&r| free(taken, r))
+        {
+            pill(top, at, g);
+            taken.push(at);
+        }
     }
     Some(rect)
 }

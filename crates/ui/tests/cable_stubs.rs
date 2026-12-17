@@ -409,34 +409,79 @@ fn factory() -> Vec<String> {
     names
 }
 
-/// No stub pill or badge covers card text or another pill, and each stays readable (at least
-/// 9 px tall), on every factory rack at both capture sizes.
+/// A resting rack draws bare stubs: no pill or badge on any factory rack at either capture size.
 #[test]
-fn pills_clear_text_and_each_other() {
-    let mut seen = 0;
+fn resting_racks_draw_no_pills() {
     for name in factory() {
         for size in [(1440.0, 900.0), (960.0, 1080.0)] {
             let r = rack(&mut load(&name), size);
-            for (i, p) in r.pills.iter().enumerate() {
-                seen += 1;
-                assert!(p.height() >= 9.0, "{name} {size:?}: pill {p:?} under 9 px");
-                for q in &r.pills[i + 1..] {
-                    let (a, b) = (p.shrink(0.5), q.shrink(0.5));
-                    assert!(
-                        !a.intersects(b),
-                        "{name} {size:?}: pills {p:?} and {q:?} overlap"
-                    );
-                }
-                for (t, rect) in &r.texts {
-                    assert!(
-                        !p.shrink(0.5).intersects(*rect),
-                        "{name} {size:?}: pill {p:?} covers card text {t:?} at {rect:?}"
-                    );
-                }
-            }
+            assert!(
+                r.pills.is_empty(),
+                "{name} {size:?}: {} pills at rest",
+                r.pills.len()
+            );
         }
     }
-    assert!(seen > 0, "no pills drawn on any factory rack");
+}
+
+/// Checks the pills a lit frame drew: each is readable (at least 9 px tall), inside the visible
+/// rack, and clear of card text and of every other pill.
+fn check_pills(what: &str, pills: &[Rect], texts: &[(String, Rect)], clip: Rect) {
+    for (i, p) in pills.iter().enumerate() {
+        assert!(p.height() >= 9.0, "{what}: pill {p:?} under 9 px");
+        assert!(
+            clip.contains_rect(*p),
+            "{what}: pill {p:?} leaves the rack {clip:?}"
+        );
+        for q in &pills[i + 1..] {
+            assert!(
+                !p.shrink(0.5).intersects(q.shrink(0.5)),
+                "{what}: pills {p:?} and {q:?} overlap"
+            );
+        }
+        for (t, rect) in texts {
+            assert!(
+                !p.shrink(0.5).intersects(*rect),
+                "{what}: pill {p:?} covers card text {t:?} at {rect:?}"
+            );
+        }
+    }
+}
+
+/// Hovering a stub, or the module it leaves from, shows its pill; the pills stay readable,
+/// inside the rack and clear of card text and each other, on every factory rack with stubs.
+#[test]
+fn pills_show_when_lit_and_stay_clear() {
+    let mut racks = 0;
+    for name in factory() {
+        let stubs = stubs_at_rest(&mut load(&name));
+        let r = rack(&mut load(&name), SIZE);
+        // A stub whose input end runs off the visible rack is reached by its output end, so
+        // take the first one whose hit spot the pointer can land on.
+        let Some(stub) = stubs.iter().find(|s| r.canvas.contains(s.1.center())) else {
+            continue;
+        };
+        racks += 1;
+        let module = r
+            .cards
+            .iter()
+            .map(|(_, c)| *c)
+            .find(|c| c.contains(stub.4[0]))
+            .unwrap_or_else(|| panic!("{name}: no card holds the stub's output jack"));
+        for (what, at) in [("stub", stub.1.center()), ("module", module.center())] {
+            let mut ui = UiState::default();
+            drive(&mut load(&name), SIZE, &mut ui, &hover(at));
+            let what = format!("{name}: hovering the {what}");
+            let full = ui.stub_audit.iter().any(|s| s.0 == stub.0 && s.2);
+            assert!(
+                !ui.pill_audit.is_empty(),
+                "{what} shows no pill (stub drawn in full: {full}, stub {stub:?}, rack {:?})",
+                ui.cable_audit.0
+            );
+            check_pills(&what, &ui.pill_audit, &r.texts, ui.cable_audit.0);
+        }
+    }
+    assert!(racks > 0, "no factory rack has stubs");
 }
 
 /// Runs the rack through idle passes, then one pass per frame of events, then idle passes with
