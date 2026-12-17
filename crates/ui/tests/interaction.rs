@@ -118,6 +118,34 @@ impl H {
         } // Let centered modal sizing and layer removal settle.
     }
 
+    /// Wheel the open gear menu down until `key` stops moving, so the last items (About sits at
+    /// the foot) are in view even when the menu is capped below its full height.
+    fn scroll_menu_to(&mut self, key: &str) {
+        let over = self.at("theme:system");
+        self.move_to(over);
+        let mut last = self.ui.hits.get(key).copied();
+        for _ in 0..30 {
+            self.events.push(Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -80.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: Modifiers::NONE,
+            });
+            self.frame();
+            self.frame();
+            let now = self.ui.hits.get(key).copied();
+            if now == last {
+                break;
+            }
+            last = now;
+        }
+        let r = last.unwrap_or_else(|| panic!("no hit target {key}"));
+        assert!(
+            r.bottom() <= self.size.y && r.top() >= 0.0,
+            "{key} still off-screen: {r:?}"
+        );
+    }
+
     fn drag(&mut self, from: Pos2, to: Pos2) {
         self.move_to(from);
         self.button(true);
@@ -1114,6 +1142,7 @@ fn about_opens_from_the_settings_menu_and_shows_the_notices() {
     let state = t.editor.state().clone();
     assert!(!t.ui.about.open);
     t.click("view-menu");
+    t.scroll_menu_to("menu:about");
     t.click("menu:about");
     assert!(t.ui.about.open);
     t.click("about:notices");

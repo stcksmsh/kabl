@@ -2270,200 +2270,217 @@ fn rail(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, st:
         }
         ui.with_layout(egui::Layout::bottom_up(egui::Align::Center), |ui| {
             let mut menu_open = false;
+            // The gear sits at the foot of the rail, so its menu opens upward: cap it at the room
+            // above the button and scroll the rest instead of running past the window.
+            let room = ui.available_rect_before_wrap().bottom()
+                - ui.ctx().content_rect().top()
+                - kit::popover_frame(st).total_margin().sum().y
+                - 8.0;
             let menu = kit::icon_menu(ui, st, kit::Ic::Gear, |ui| {
                 menu_open = true;
-                kit::paragraph(ui, st, style::Role::Caption, kit::Tone::Text2, "Theme");
-                kit::segmented(ui, st, |ui| {
-                    use desktop::ThemeMode as T;
-                    for (v, label, key) in [
-                        (T::System, "System", "theme:system"),
-                        (T::Light, "Light", "theme:light"),
-                        (T::Dark, "Dark", "theme:dark"),
-                    ] {
-                        let r = kit::seg(ui, st, label, ui_state.theme_mode == v);
-                        ui_state.record(key.into(), r.rect);
-                        if r.clicked() {
-                            ui_state.set_theme_mode(v);
+                egui::ScrollArea::vertical()
+                    .id_salt("gear-menu")
+                    .min_scrolled_height(0.0)
+                    .max_height(room.max(0.0))
+                    .show(ui, |ui| {
+                        kit::paragraph(ui, st, style::Role::Caption, kit::Tone::Text2, "Theme");
+                        kit::segmented(ui, st, |ui| {
+                            use desktop::ThemeMode as T;
+                            for (v, label, key) in [
+                                (T::System, "System", "theme:system"),
+                                (T::Light, "Light", "theme:light"),
+                                (T::Dark, "Dark", "theme:dark"),
+                            ] {
+                                let r = kit::seg(ui, st, label, ui_state.theme_mode == v);
+                                ui_state.record(key.into(), r.rect);
+                                if r.clicked() {
+                                    ui_state.set_theme_mode(v);
+                                }
+                            }
+                        });
+                        let themes = ui_state.themes.clone();
+                        for t in &themes.list {
+                            let r = kit::menu_item(ui, st, &t.name, t.id == st.id);
+                            ui_state.record(format!("theme-id:{}", t.id), r.rect);
+                            if r.clicked() {
+                                ui_state.theme.clone_from(&t.id);
+                            }
                         }
-                    }
-                });
-                let themes = ui_state.themes.clone();
-                for t in &themes.list {
-                    let r = kit::menu_item(ui, st, &t.name, t.id == st.id);
-                    ui_state.record(format!("theme-id:{}", t.id), r.rect);
-                    if r.clicked() {
-                        ui_state.theme.clone_from(&t.id);
-                    }
-                }
-                let notes = ui_state
-                    .theme_notes
-                    .iter()
-                    .take(4)
-                    .cloned()
-                    .collect::<Vec<_>>();
-                for n in notes {
-                    kit::paragraph(ui, st, style::Role::Caption, kit::Tone::Text2, &n);
-                }
-                kit::gap(ui, st, 1);
-                kit::rule(ui, st);
-                kit::gap(ui, st, 1);
-                kit::paragraph(ui, st, style::Role::Caption, kit::Tone::Text2, "Cable life");
-                let mut changed = false;
-                kit::segmented(ui, st, |ui| {
-                    use cable_life::CableLife as L;
-                    for (v, label, key) in [
-                        (L::GlowPulses, "Glow + pulses", "life:glow-pulses"),
-                        (L::Glow, "Glow", "life:glow"),
-                        (L::Off, "Off", "life:off"),
-                    ] {
-                        let r = kit::seg(ui, st, label, ui_state.cable_life == v);
-                        ui_state.record(key.into(), r.rect);
-                        if r.clicked() {
-                            ui_state.cable_life = v;
-                            changed = true;
+                        let notes = ui_state
+                            .theme_notes
+                            .iter()
+                            .take(4)
+                            .cloned()
+                            .collect::<Vec<_>>();
+                        for n in notes {
+                            kit::paragraph(ui, st, style::Role::Caption, kit::Tone::Text2, &n);
                         }
-                    }
-                });
-                kit::segmented(ui, st, |ui| {
-                    use cable_life::Intensity as I;
-                    for (v, label, key) in [
-                        (I::Low, "Low", "intensity:low"),
-                        (I::High, "High", "intensity:high"),
-                    ] {
-                        let r = kit::seg(ui, st, label, ui_state.cable_intensity == v);
-                        ui_state.record(key.into(), r.rect);
-                        if r.clicked() {
-                            ui_state.cable_intensity = v;
-                            changed = true;
+                        kit::gap(ui, st, 1);
+                        kit::rule(ui, st);
+                        kit::gap(ui, st, 1);
+                        kit::paragraph(
+                            ui,
+                            st,
+                            style::Role::Caption,
+                            kit::Tone::Text2,
+                            "Cable life",
+                        );
+                        let mut changed = false;
+                        kit::segmented(ui, st, |ui| {
+                            use cable_life::CableLife as L;
+                            for (v, label, key) in [
+                                (L::GlowPulses, "Glow + pulses", "life:glow-pulses"),
+                                (L::Glow, "Glow", "life:glow"),
+                                (L::Off, "Off", "life:off"),
+                            ] {
+                                let r = kit::seg(ui, st, label, ui_state.cable_life == v);
+                                ui_state.record(key.into(), r.rect);
+                                if r.clicked() {
+                                    ui_state.cable_life = v;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        kit::segmented(ui, st, |ui| {
+                            use cable_life::Intensity as I;
+                            for (v, label, key) in [
+                                (I::Low, "Low", "intensity:low"),
+                                (I::High, "High", "intensity:high"),
+                            ] {
+                                let r = kit::seg(ui, st, label, ui_state.cable_intensity == v);
+                                ui_state.record(key.into(), r.rect);
+                                if r.clicked() {
+                                    ui_state.cable_intensity = v;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        kit::paragraph(
+                            ui,
+                            st,
+                            style::Role::Caption,
+                            kit::Tone::Text2,
+                            "Cable colours",
+                        );
+                        let own = ui_state.themes.resolve(&ui_state.theme);
+                        let own = own.style(ui_state.dark).cable_palette;
+                        let skin = format!("Skin default ({})", own.name());
+                        let choices = std::iter::once((None, skin, "cables:skin".to_string()))
+                            .chain(style::CablePalette::ALL.into_iter().map(|p| {
+                                (Some(p), p.name().to_string(), format!("cables:{}", p.key()))
+                            }));
+                        for (v, label, key) in choices {
+                            let r = kit::menu_item(ui, st, &label, ui_state.cable_palette == v);
+                            ui_state.record(key, r.rect);
+                            if r.clicked() {
+                                // The style is rebuilt with it, and remembered, next frame.
+                                ui_state.cable_palette = v;
+                            }
                         }
-                    }
-                });
-                kit::paragraph(
-                    ui,
-                    st,
-                    style::Role::Caption,
-                    kit::Tone::Text2,
-                    "Cable colours",
-                );
-                let own = ui_state.themes.resolve(&ui_state.theme);
-                let own = own.style(ui_state.dark).cable_palette;
-                let skin = format!("Skin default ({})", own.name());
-                let choices = std::iter::once((None, skin, "cables:skin".to_string())).chain(
-                    style::CablePalette::ALL
-                        .into_iter()
-                        .map(|p| (Some(p), p.name().to_string(), format!("cables:{}", p.key()))),
-                );
-                for (v, label, key) in choices {
-                    let r = kit::menu_item(ui, st, &label, ui_state.cable_palette == v);
-                    ui_state.record(key, r.rect);
-                    if r.clicked() {
-                        // The style is rebuilt with it, and remembered, next frame.
-                        ui_state.cable_palette = v;
-                    }
-                }
-                kit::paragraph(
-                    ui,
-                    st,
-                    style::Role::Caption,
-                    kit::Tone::Text2,
-                    "Reduce motion",
-                );
-                kit::segmented(ui, st, |ui| {
-                    use desktop::ReduceMotion as M;
-                    for (v, label, key) in [
-                        (M::System, "System", "motion:system"),
-                        (M::On, "On", "motion:on"),
-                        (M::Off, "Off", "motion:off"),
-                    ] {
-                        let r = kit::seg(ui, st, label, ui_state.reduce_motion == v);
-                        ui_state.record(key.into(), r.rect);
-                        if r.clicked() {
-                            ui_state.reduce_motion = v;
-                            changed = true;
+                        kit::paragraph(
+                            ui,
+                            st,
+                            style::Role::Caption,
+                            kit::Tone::Text2,
+                            "Reduce motion",
+                        );
+                        kit::segmented(ui, st, |ui| {
+                            use desktop::ReduceMotion as M;
+                            for (v, label, key) in [
+                                (M::System, "System", "motion:system"),
+                                (M::On, "On", "motion:on"),
+                                (M::Off, "Off", "motion:off"),
+                            ] {
+                                let r = kit::seg(ui, st, label, ui_state.reduce_motion == v);
+                                ui_state.record(key.into(), r.rect);
+                                if r.clicked() {
+                                    ui_state.reduce_motion = v;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        kit::paragraph(
+                            ui,
+                            st,
+                            style::Role::Caption,
+                            kit::Tone::Text2,
+                            i18n::t("settings.language"),
+                        );
+                        for (code, name) in i18n::languages() {
+                            let r = kit::menu_item(ui, st, name, i18n::language() == code);
+                            ui_state.record(format!("language:{code}"), r.rect);
+                            if r.clicked() {
+                                ui_state.language = Some(code.to_string());
+                                i18n::set_language(Some(code));
+                                changed = true;
+                            }
                         }
-                    }
-                });
-                kit::paragraph(
-                    ui,
-                    st,
-                    style::Role::Caption,
-                    kit::Tone::Text2,
-                    i18n::t("settings.language"),
-                );
-                for (code, name) in i18n::languages() {
-                    let r = kit::menu_item(ui, st, name, i18n::language() == code);
-                    ui_state.record(format!("language:{code}"), r.rect);
-                    if r.clicked() {
-                        ui_state.language = Some(code.to_string());
-                        i18n::set_language(Some(code));
-                        changed = true;
-                    }
-                }
-                kit::paragraph(
-                    ui,
-                    st,
-                    style::Role::Caption,
-                    kit::Tone::Text2,
-                    "Face sliders",
-                );
-                kit::segmented(ui, st, |ui| {
-                    for (v, label, key) in [
-                        (false, "Horizontal", "face-sliders:horizontal"),
-                        (true, "Vertical", "face-sliders:vertical"),
-                    ] {
-                        let r = kit::seg(ui, st, label, ui_state.vertical_sliders == v);
-                        ui_state.record(key.into(), r.rect);
-                        if r.clicked() {
-                            ui_state.vertical_sliders = v;
+                        kit::paragraph(
+                            ui,
+                            st,
+                            style::Role::Caption,
+                            kit::Tone::Text2,
+                            "Face sliders",
+                        );
+                        kit::segmented(ui, st, |ui| {
+                            for (v, label, key) in [
+                                (false, "Horizontal", "face-sliders:horizontal"),
+                                (true, "Vertical", "face-sliders:vertical"),
+                            ] {
+                                let r = kit::seg(ui, st, label, ui_state.vertical_sliders == v);
+                                ui_state.record(key.into(), r.rect);
+                                if r.clicked() {
+                                    ui_state.vertical_sliders = v;
+                                }
+                            }
+                        });
+                        if changed {
+                            ui_state.save_prefs();
                         }
-                    }
-                });
-                if changed {
-                    ui_state.save_prefs();
-                }
-                kit::gap(ui, st, 1);
-                kit::rule(ui, st);
-                kit::gap(ui, st, 1);
-                perform_view::macro_knobs(ui_state, ui, st);
-                kit::gap(ui, st, 1);
-                kit::rule(ui, st);
-                kit::gap(ui, st, 1);
-                kit::paragraph(
-                    ui,
-                    st,
-                    style::Role::Caption,
-                    kit::Tone::Text2,
-                    "More controls opens a focused view; rack layout stays fixed.",
-                );
-                kit::gap(ui, st, 1);
-                let r = kit::toggle(ui, st, &mut ui_state.skins, "Illustrated skins");
-                ui_state.record("menu:skins".into(), r.rect);
-                ui.add_enabled_ui(ui_state.skins, |ui| {
-                    let mut on_art = ui_state.skin_labels_on_art.unwrap_or(false);
-                    let r = kit::toggle(ui, st, &mut on_art, "Preview labels_on_art")
-                        .tip(st, "A skin maker's flag; off = theme plates (default)");
-                    ui_state.record("menu:labels-on-art".into(), r.rect);
-                    if r.changed() {
-                        ui_state.skin_labels_on_art = on_art.then_some(true);
-                    }
-                });
-                kit::gap(ui, st, 1);
-                kit::rule(ui, st);
-                if ui_state.store {
-                    let r =
-                        kit::menu_item(ui, st, store::MENU_LABEL, false).tip(st, store::MENU_TIP);
-                    ui_state.record("menu:install-plugins".into(), r.rect);
-                    if r.clicked() {
-                        store::open_page(ui.ctx());
-                        ui.close();
-                    }
-                }
-                let r = kit::menu_item(ui, st, "About kabl...", false);
-                ui_state.record("menu:about".into(), r.rect);
-                if r.clicked() {
-                    ui_state.about.open = true;
-                    ui.close();
-                }
+                        kit::gap(ui, st, 1);
+                        kit::rule(ui, st);
+                        kit::gap(ui, st, 1);
+                        perform_view::macro_knobs(ui_state, ui, st);
+                        kit::gap(ui, st, 1);
+                        kit::rule(ui, st);
+                        kit::gap(ui, st, 1);
+                        kit::paragraph(
+                            ui,
+                            st,
+                            style::Role::Caption,
+                            kit::Tone::Text2,
+                            "More controls opens a focused view; rack layout stays fixed.",
+                        );
+                        kit::gap(ui, st, 1);
+                        let r = kit::toggle(ui, st, &mut ui_state.skins, "Illustrated skins");
+                        ui_state.record("menu:skins".into(), r.rect);
+                        ui.add_enabled_ui(ui_state.skins, |ui| {
+                            let mut on_art = ui_state.skin_labels_on_art.unwrap_or(false);
+                            let r = kit::toggle(ui, st, &mut on_art, "Preview labels_on_art")
+                                .tip(st, "A skin maker's flag; off = theme plates (default)");
+                            ui_state.record("menu:labels-on-art".into(), r.rect);
+                            if r.changed() {
+                                ui_state.skin_labels_on_art = on_art.then_some(true);
+                            }
+                        });
+                        kit::gap(ui, st, 1);
+                        kit::rule(ui, st);
+                        if ui_state.store {
+                            let r = kit::menu_item(ui, st, store::MENU_LABEL, false)
+                                .tip(st, store::MENU_TIP);
+                            ui_state.record("menu:install-plugins".into(), r.rect);
+                            if r.clicked() {
+                                store::open_page(ui.ctx());
+                                ui.close();
+                            }
+                        }
+                        let r = kit::menu_item(ui, st, "About kabl...", false);
+                        ui_state.record("menu:about".into(), r.rect);
+                        if r.clicked() {
+                            ui_state.about.open = true;
+                            ui.close();
+                        }
+                    });
             })
             .tip(st, "Theme and view settings");
             ui_state.record("view-menu".into(), menu.rect);
