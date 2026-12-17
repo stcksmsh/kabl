@@ -219,6 +219,8 @@ impl UiState {
 /// Interaction and view state that is not part of the patch.
 pub struct UiState {
     pub composites: composites::View,
+    /// Rack legibility spike: which arrangement and cable look (`KABL_RACK_VARIANT`).
+    pub rack_variant: rack::variant::RackVariant,
     pub selected_kind: String,
     pub selected_module: Option<ModuleId>,
     pub(crate) selected_composite: Option<kabl_core::CompositeId>,
@@ -570,6 +572,7 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             composites: composites::View::default(),
+            rack_variant: rack::variant::RackVariant::from_env(),
             selected_kind: PatchEditor::known_kinds()
                 .first()
                 .copied()
@@ -5661,13 +5664,30 @@ fn draw_cables(
     // Resting cables first, lit ones on top.
     let mut order: Vec<usize> = (0..runs.len()).collect();
     order.sort_by_key(|&i| lit[i]);
+    let typed = ui_state.rack_variant == rack::variant::RackVariant::Typed;
     let bases: Vec<Color32> = runs
         .iter()
         .map(|r| {
-            if r.route {
+            if r.route && !typed {
                 cable_color(&st, r.id)
             } else {
                 port_color(th, editor, &r.c.from)
+            }
+        })
+        .collect();
+    // Typed weights by signal type, so audio reads as the spine and control recedes.
+    let kinds: Vec<f32> = runs
+        .iter()
+        .map(|r| {
+            if typed {
+                match port_type(editor, &r.c.from) {
+                    Some(kabl_modules::info::PortType::Audio) | None => 1.0,
+                    Some(_) => 0.55,
+                }
+            } else if r.route {
+                0.75
+            } else {
+                1.0
             }
         })
         .collect();
@@ -5675,7 +5695,7 @@ fn draw_cables(
     let look = |i: usize| {
         let r = &runs[i];
         let on = lit[i];
-        let kind = if r.route { 0.75 } else { 1.0 };
+        let kind = kinds[i];
         let t = ctx.animate_bool_with_time(Id::new(("kabl-cable-lit", r.id)), on, secs);
         let alpha_to = if on {
             1.0
@@ -5940,8 +5960,28 @@ pub(crate) fn port_color(th: &Theme, editor: &PatchEditor, from: &PortRef) -> Co
         .map_or(th.cv, |p| th.signal(p.port_type))
 }
 
+/// The source port's signal type, when it is a module output.
+fn port_type(editor: &PatchEditor, from: &PortRef) -> Option<kabl_modules::info::PortType> {
+    let PortRef::Module { id, port } = from else {
+        return None;
+    };
+    let m = editor.state().modules.get(id)?;
+    registry::info_for(&m.kind)?
+        .ports
+        .iter()
+        .find(|p| p.name == port && p.direction == PortDirection::Output)
+        .map(|p| p.port_type)
+}
+
 fn composite_layout(p: &PatchState, view: &UiState) -> rack::Layout {
-    rack_editor::layout(p, view)
+    let lay = rack_editor::layout(p, view);
+    if view.scope.is_some() {
+        return lay;
+    }
+    match rack::variant::reorder(p, view.rack_variant, &lay) {
+        Some(q) => rack_editor::layout(&q, view),
+        None => lay,
+    }
 }
 /// Shared world geometry for drawing, focus/reveal and zoomed hit tests.
 fn authored_control_geo(
