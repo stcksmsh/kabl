@@ -2068,7 +2068,12 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
     );
     // Right, read left to right: search, undo/redo, cable tools, fit, zoom, Save.
     let right = egui::Rect::from_min_max(egui::pos2(sw.right() + 8.0, full.min.y), full.max);
-    ui.scope_builder(
+    // Rack's zoom buttons give way when the cluster, at its full width last measured, would run
+    // into the view switch (a half-screen window); the wheel and Fit still zoom.
+    let full_w_id = ui.id().with("toolbar-right-w");
+    let full_w: f32 = ui.data(|d| d.get_temp(full_w_id)).unwrap_or(0.0);
+    let compact = full_w > right.width();
+    let used = ui.scope_builder(
         lay(egui::Layout::right_to_left(egui::Align::Center)).max_rect(right),
         |ui| {
             ui.spacing_mut().item_spacing.x = st.sp(1);
@@ -2077,27 +2082,29 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
             match scene {
                 Scene::Rack => {
                     let c = ui_state.canvas.center();
-                    if tool_icon(ui, st, ui_state, "zoom:in", kit::Ic::Plus, "Zoom in", true) {
-                        ui_state.zoom_about(ui_state.zoom_target() * 1.2, c);
-                    }
-                    let pct = format!("{:.0} %", ui_state.zoom * 100.0);
-                    let r = ui
-                        .add(kit::Button::new(st, pct).ghost().small())
-                        .tip(st, "Zoom to 100%");
-                    ui_state.record("zoom:100".into(), r.rect);
-                    if r.clicked() {
-                        ui_state.zoom_about(1.0, c);
-                    }
-                    if tool_icon(
-                        ui,
-                        st,
-                        ui_state,
-                        "zoom:out",
-                        kit::Ic::Minus,
-                        "Zoom out",
-                        true,
-                    ) {
-                        ui_state.zoom_about(ui_state.zoom_target() / 1.2, c);
+                    if !compact {
+                        if tool_icon(ui, st, ui_state, "zoom:in", kit::Ic::Plus, "Zoom in", true) {
+                            ui_state.zoom_about(ui_state.zoom_target() * 1.2, c);
+                        }
+                        let pct = format!("{:.0} %", ui_state.zoom * 100.0);
+                        let r = ui
+                            .add(kit::Button::new(st, pct).ghost().small())
+                            .tip(st, "Zoom to 100%");
+                        ui_state.record("zoom:100".into(), r.rect);
+                        if r.clicked() {
+                            ui_state.zoom_about(1.0, c);
+                        }
+                        if tool_icon(
+                            ui,
+                            st,
+                            ui_state,
+                            "zoom:out",
+                            kit::Ic::Minus,
+                            "Zoom out",
+                            true,
+                        ) {
+                            ui_state.zoom_about(ui_state.zoom_target() / 1.2, c);
+                        }
                     }
                     {
                         if tool_icon(
@@ -2166,6 +2173,13 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
             }
         },
     );
+    let used = used.response.rect;
+    if scene == Scene::Rack && !compact {
+        ui.data_mut(|d| d.insert_temp(full_w_id, used.width()));
+        if used.width() > right.width() {
+            ui.ctx().request_discard("toolbar zoom buttons give way");
+        }
+    }
 }
 
 /// Cable view as a segmented control of three icons: All, Focus, Hidden.

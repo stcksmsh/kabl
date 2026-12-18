@@ -51,11 +51,53 @@ const CUE_LABEL_W: f32 = 84.0;
 const CUE_HEAD_H: f32 = 64.0;
 const CUE_GAP: f32 = 10.0;
 
-/// The height of a cues card that holds every row of its pads at `pad_h`.
-fn cues_h(editor: &PatchEditor, id: ModuleId, pad_h: f32) -> f32 {
+/// The height of a cues card `card_w` wide that holds every row of its pads at `pad_h`.
+fn cues_h(
+    ui: &egui::Ui,
+    st: &Style,
+    editor: &PatchEditor,
+    id: ModuleId,
+    pad_h: f32,
+    card_w: f32,
+) -> f32 {
     let all = crate::cues::cues(editor.state(), id);
-    let rows = cue_rows(&cue_lanes(editor.state(), id, &all)) as f32;
+    let cols = cue_cols(ui, st, &all, cue_grid_w(st, card_w));
+    let rows = cue_rows(&cue_lanes(editor.state(), id, &all), cols) as f32;
     CUE_HEAD_H + rows * pad_h + (rows - 1.0) * CUE_GAP
+}
+
+/// The width the pads get in a cues card `card_w` wide, right of the lane labels.
+fn cue_grid_w(st: &Style, card_w: f32) -> f32 {
+    card_w - st.sp(4) * 2.0 - 4.0 - CUE_LABEL_W
+}
+
+/// A pad's width with `cols` pads in a row of `grid_w`.
+fn cue_pad_w(grid_w: f32, cols: usize) -> f32 {
+    ((grid_w - CUE_GAP * (cols - 1) as f32) / cols as f32).max(44.0)
+}
+
+/// Pads per row: the most, up to `CUE_COLS`, that leave every pad room for its state word and
+/// each word of the cue names, so a narrow window moves pads to the next row instead of
+/// splitting a word across lines.
+fn cue_cols(ui: &egui::Ui, st: &Style, all: &[crate::cues::Cue], grid_w: f32) -> usize {
+    let width = |s: &str, role| {
+        ui.painter()
+            .layout_no_wrap(s.to_string(), st.font(role), egui::Color32::WHITE)
+            .size()
+            .x
+    };
+    // The state words and the title fonts are the ones `kit::scene_pad` paints with.
+    let word = all
+        .iter()
+        .flat_map(|c| c.name.split_whitespace())
+        .map(|w| width(w, Role::Label))
+        .chain(["Playing", "Queued"].map(|w| width(w, Role::Caption)))
+        .fold(0.0, f32::max);
+    let need = word + st.sp(2) * 2.0 + 1.0;
+    (1..=CUE_COLS)
+        .rev()
+        .find(|&n| cue_pad_w(grid_w, n) >= need)
+        .unwrap_or(1)
 }
 
 /// The cues card's lanes in order: Sections (group 0), then each part group that exists, as
@@ -77,12 +119,9 @@ fn cue_lanes(
         .collect()
 }
 
-/// Pad rows the lanes take: each wraps at `CUE_COLS`, and an empty lane still takes one.
-fn cue_rows(lanes: &[(usize, String, Vec<usize>)]) -> usize {
-    lanes
-        .iter()
-        .map(|l| l.2.len().div_ceil(CUE_COLS).max(1))
-        .sum()
+/// Pad rows the lanes take: each wraps at `cols`, and an empty lane still takes one.
+fn cue_rows(lanes: &[(usize, String, Vec<usize>)], cols: usize) -> usize {
+    lanes.iter().map(|l| l.2.len().div_ceil(cols).max(1)).sum()
 }
 /// One sequencer lane: its name and bank row, then the step lane under it.
 const LANE_HEAD_H: f32 = 24.0;
@@ -306,6 +345,7 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                             ui.min_rect().bottom() - top + g
                         };
                         for &(i, pin) in &cues {
+                            let h = cues_h(ui, &st, editor, pin.id, 44.0, right_w);
                             cues_card(
                                 editor,
                                 ui_state,
@@ -314,7 +354,7 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                                 pin,
                                 i,
                                 n,
-                                vec2(right_w, (body_h - used).max(cues_h(editor, pin.id, 44.0))),
+                                vec2(right_w, (body_h - used).max(h)),
                             );
                         }
                     });
@@ -351,7 +391,7 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
                         macros_card(editor, ui_state, ui, &st, mine, n, vec2(w, top_h), knob);
                     }
                     for &(i, pin) in &cues {
-                        let h = cues_h(editor, pin.id, pad_h.min(CUE_PAD_H));
+                        let h = cues_h(ui, &st, editor, pin.id, pad_h.min(CUE_PAD_H), avail);
                         cues_card(editor, ui_state, ui, &st, pin, i, n, vec2(avail, h));
                     }
                     if !banks.is_empty() {
@@ -1189,9 +1229,10 @@ fn cues_card(
     // cues that exist.
     let lanes = cue_lanes(&state, id, &all);
     let gap = CUE_GAP;
-    let grid_w = size.x - st.sp(4) * 2.0 - 4.0 - CUE_LABEL_W;
-    let pad_w = ((grid_w - gap * (CUE_COLS - 1) as f32) / CUE_COLS as f32).max(44.0);
-    let rows = cue_rows(&lanes);
+    let grid_w = cue_grid_w(st, size.x);
+    let cols = cue_cols(ui, st, &all, grid_w);
+    let pad_w = cue_pad_w(grid_w, cols);
+    let rows = cue_rows(&lanes, cols);
     let pad_h =
         ((size.y - CUE_HEAD_H - gap * (rows as f32 - 1.0)) / rows as f32).clamp(44.0, CUE_PAD_H);
     let standing: Vec<(bool, bool)> = {
@@ -1359,7 +1400,7 @@ fn cues_card(
                     st.roles.text2,
                 );
                 ui.vertical(|ui| {
-                    for row in mine.chunks(CUE_COLS) {
+                    for row in mine.chunks(cols) {
                         ui.horizontal(|ui| {
                             ui.spacing_mut().item_spacing.x = gap;
                             for &i in row {
