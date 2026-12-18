@@ -20,10 +20,11 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows (V
 - Commit/PR attribution: no `Claude-Session:` line either (Kosta's global rule overrides the harness); #384's merged commit still carries one.
 
 ## In flight
+- Hat tone (#393) PARKED 12-18: no placement-only layout clears it without crossing another label (1080 indent combos + per-object search; best adds "IN Kick level"). Gantry has ~226 label crossings over 10 views (5 selections x 960/1920); fix belongs in rack cable drawing (#379 or follow-up). Reviewer's counting harness `zz_count` in .claude/tmp/rev393/wt (uncommitted; hook kept the worktree).
 - #379 rack-legibility spike (draft, KABL_RACK_VARIANT): taste call for Kosta on captures. #383 Weblate translations (bot).
 
 ## Next
-1. 960 px leftovers (one slice): "Hat tone" crossed by cable; status bar "Keys" overlaps "48.0 kHz" (pre-existing). The 12-18 review minors are cleared by #390 @032f06ad.
+1. Cable/label crossings in the rack (after Kosta's #379 call): a drawing-side fix, measured with the zz_count harness. Status bar fit merged #392 @7943e5be. 12-18 review minors cleared by #390 @032f06ad.
 2. Older queue: 8 piece presets on Gantry recipe (after Kosta accepts Gantry); CM2 migration (needs Kosta on CP1 captures). Mapping 3 already merged (fbf69fa8).
 
 ## Owner only (tags, releases, public)
@@ -32,6 +33,7 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows (V
 - #365 question: cables to ports with no place on the face dock at the face's bottom centre; alternative: dock at the header button.
 
 ## Decisions (Kosta)
+- 12-18: #392 accepted: at 960 px the status bar hides "Out" label, peak dB readout, audio message; MIDI name shows "…" (hover for name). Laptop max_in_flight is 1 when run from a worktree (origin .nonslop.toml).
 - 12-18: laptop session is coordinator ("continue"). #388 accepted as captured: at 960 px the top bar hides zoom -/%/+ (wheel and Fit still zoom), Perform shows fewer cue columns (6 for Gantry) so no label breaks mid-word.
 - 12-17: kabl unparked, top priority. Duet credit through Wed 12-23 (~$17/day for this thread). Cloud codes, PRs, reviews; laptop session thinkbook16-polished-breeze builds/tests/captures under `flock /tmp/heavy-build.lock`. One reviewer per PR, max 2 rounds.
 - 12-13: "timeout 75": windows CI job limit 45 -> 75 (gate file, PR #373).
