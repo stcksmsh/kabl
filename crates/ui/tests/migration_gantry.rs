@@ -220,3 +220,103 @@ fn the_cued_song_after_a_recall_matches_the_flat_build() {
         "the cues change nothing"
     );
 }
+
+/// Every cable segment the rack paints at `size` and the face texts named `label`.
+fn cable_points_and_labels(
+    size: (f32, f32),
+    zoom: f32,
+    selected: Option<u64>,
+    label: &str,
+) -> (Vec<(egui::Pos2, egui::Pos2)>, Vec<egui::Rect>) {
+    use egui::epaint::Shape;
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/presets/gantry");
+    let mut editor = kabl_ui::PatchEditor::from_log(kabl_core::load(&dir).expect("load gantry"));
+    let mut ui = kabl_ui::UiState::default();
+    ui.selected_module = selected;
+    let ctx = egui::Context::default();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size.0, size.1));
+    let mut shapes = Vec::new();
+    for i in 0..4 {
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(f64::from(i) / 60.0),
+            ..Default::default()
+        });
+        let mut root = egui::Ui::new(
+            ctx.clone(),
+            egui::Id::new("root"),
+            egui::UiBuilder::new().max_rect(screen),
+        );
+        ui.zoom = zoom;
+        ui.pan = egui::vec2(12.0, 12.0);
+        kabl_ui::show(&mut editor, &mut ui, &mut root);
+        shapes = ctx.graphics(|g| {
+            g.get(egui::LayerId::background())
+                .map(|l| l.all_entries().cloned().collect::<Vec<_>>())
+                .unwrap_or_default()
+        });
+        drop(ctx.end_pass());
+    }
+    fn paths(s: &Shape, out: &mut Vec<(egui::Pos2, egui::Pos2)>) {
+        match s {
+            Shape::Vec(v) => v.iter().for_each(|s| paths(s, out)),
+            Shape::Path(p) if !p.closed => out.extend(p.points.windows(2).map(|w| (w[0], w[1]))),
+            _ => {}
+        }
+    }
+    let (_, _, start, end) = ui.cable_audit;
+    assert!(start < end && end <= shapes.len(), "cables are painted");
+    let mut segs = Vec::new();
+    for cs in &shapes[start..end] {
+        paths(&cs.shape, &mut segs);
+    }
+    let mut labels = Vec::new();
+    for (_, range) in &ui.face_audit {
+        for cs in &shapes[range.clone()] {
+            if let Shape::Text(t) = &cs.shape {
+                if t.galley.text() == label {
+                    labels.push(t.galley.rect.translate(t.pos.to_vec2()));
+                }
+            }
+        }
+    }
+    (segs, labels)
+}
+
+/// At a half-screen window (the rack at 71 %, as the video shows it) and at full width, no cable
+/// runs across the "Hat tone" knob's label, resting or with a macro or the clock selected (their
+/// cables draw in full only then).
+#[test]
+fn no_cable_crosses_the_hat_tone_label() {
+    let now = committed();
+    let owned: BTreeSet<_> = now.composites.values().flat_map(|c| &c.members).collect();
+    let lit: Vec<Option<u64>> = std::iter::once(None)
+        .chain(
+            now.modules
+                .iter()
+                .filter(|(id, m)| {
+                    !owned.contains(id) && ["macro", "clock", "cues"].contains(&m.kind.as_str())
+                })
+                .map(|(&id, _)| Some(id)),
+        )
+        .collect();
+    for (size, zoom) in [((960.0, 1080.0), 0.71), ((1920.0, 1080.0), 1.0)] {
+        for sel in &lit {
+            let (segs, labels) = cable_points_and_labels(size, zoom, *sel, "Hat tone");
+            assert!(!labels.is_empty(), "{size:?} at {zoom}: Hat tone is drawn");
+            for l in &labels {
+                let hit = segs.iter().find(|(a, b)| seg_hits(*l, *a, *b));
+                assert!(
+                    hit.is_none(),
+                    "{size:?} at {zoom}, {sel:?} selected: a cable crosses Hat tone {l:?}: {hit:?}"
+                );
+            }
+        }
+    }
+}
+
+/// Whether the segment `a..b` passes through `r` (sampled one point per px).
+fn seg_hits(r: egui::Rect, a: egui::Pos2, b: egui::Pos2) -> bool {
+    let n = (a.distance(b).ceil() as usize).max(1);
+    (0..=n).any(|k| r.contains(a + (b - a) * (k as f32 / n as f32)))
+}

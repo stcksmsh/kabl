@@ -447,6 +447,11 @@ const ROWS: [&[&str]; 4] = [
     &["Riser", "Mix", "out"],
 ];
 
+/// How far each row of `ROWS` starts in from the rack's left edge, in rack units. The macros'
+/// cables fan down and right across the drums' face; with the drums at the edge one of them runs
+/// through the "Hat tone" label, and two units in clears it at every window width.
+const INDENT: [f32; 4] = [0.0, 2.0, 0.0, 0.0];
+
 pub(crate) fn gantry_composites(log: &mut PatchLog) {
     let p = log.state().clone();
     let parts = parts(&p);
@@ -507,7 +512,7 @@ pub(crate) fn gantry_composites(log: &mut PatchLog) {
             .map(|m| (m.id, m.face.width()))
             .collect();
     for (row, names) in ROWS.iter().enumerate() {
-        let mut x = kabl_ui::rack::RACK_X;
+        let mut x = kabl_ui::rack::RACK_X + INDENT[row] * kabl_ui::rack::UNIT;
         for name in names.iter() {
             let pos = Vec2 {
                 x,
