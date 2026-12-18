@@ -265,21 +265,22 @@ fn cable_points_and_labels(
         }
     }
     let (_, _, start, end) = ui.cable_audit;
-    assert!(start < end && end <= shapes.len(), "cables are painted");
+    assert!(start < end, "cables are painted");
     let mut segs = Vec::new();
-    for cs in &shapes[start..end] {
+    for cs in shapes.get(start..end).expect("cable shapes") {
         paths(&cs.shape, &mut segs);
     }
-    let mut labels = Vec::new();
-    for (_, range) in &ui.face_audit {
-        for cs in &shapes[range.clone()] {
-            if let Shape::Text(t) = &cs.shape {
-                if t.galley.text() == label {
-                    labels.push(t.galley.rect.translate(t.pos.to_vec2()));
-                }
+    let labels = ui
+        .face_audit
+        .iter()
+        .flat_map(|(_, range)| &shapes[range.clone()])
+        .filter_map(|cs| match &cs.shape {
+            Shape::Text(t) if t.galley.text() == label => {
+                Some(t.galley.rect.translate(t.pos.to_vec2()))
             }
-        }
-    }
+            _ => None,
+        })
+        .collect();
     (segs, labels)
 }
 
