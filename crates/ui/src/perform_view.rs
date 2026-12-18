@@ -1225,8 +1225,8 @@ fn cues_card(
     let id = pin.id;
     let state = editor.state().clone();
     let all = crate::cues::cues(&state, id);
-    // A lane per group, Sections first: its label, then its pads in a grid of up to 8 columns; only
-    // cues that exist.
+    // A lane per group, Sections first: its label, then its pads in a grid of up to 8
+    // columns; only cues that exist.
     let lanes = cue_lanes(&state, id, &all);
     let gap = CUE_GAP;
     let grid_w = cue_grid_w(st, size.x);
