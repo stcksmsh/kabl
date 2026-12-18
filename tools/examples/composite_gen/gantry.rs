@@ -401,6 +401,7 @@ fn controls(p: &PatchState, part: &Part) -> Vec<(PortRef, &'static str)> {
 /// `knobs` are the interface keys' counts: ports 1..=ports, then the knobs.
 fn panel(ports: u64, knobs: u64) -> Panel {
     const PITCH: f32 = 90.0;
+    const JACK_W: f32 = 70.0;
     let element = |kind, x, y, width, height| Placement {
         kind,
         x,
@@ -427,10 +428,12 @@ fn panel(ports: u64, knobs: u64) -> Panel {
     for k in 0..ports {
         let (row, col) = (k / per_row, k % per_row);
         let y = 248.0 - 64.0 * (rows - 1 - row) as f32;
-        let x = 8.0 + PITCH * col as f32;
+        // The jack's name is drawn across its whole box on a filled strip: a box much narrower
+        // than the pitch keeps neighbouring names a visible gap apart at the lowest zoom.
+        let x = 8.0 + (PITCH - JACK_W) / 2.0 + PITCH * col as f32;
         panel
             .placements
-            .insert(1 + k, element(Kind::Jack, x, y, 84.0, 58.0));
+            .insert(1 + k, element(Kind::Jack, x, y, JACK_W, 58.0));
     }
     panel
 }

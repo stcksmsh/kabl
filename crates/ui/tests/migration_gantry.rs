@@ -126,6 +126,29 @@ fn each_part_has_its_row_help_and_face() {
     assert_eq!(kabl_ui::rack::row_of(midi.pos.y), 0, "the MIDI input's row");
 }
 
+/// At the lowest zoom, every jack's name strip (the box's top 22 px, drawn on a filled panel
+/// colour) stays 4 screen px clear of its neighbours', in both rows of a face.
+#[test]
+fn jack_labels_do_not_touch_at_the_lowest_zoom() {
+    let gap = 8.0 / kabl_ui::MIN_ZOOM;
+    for c in committed().composites.values() {
+        let face = c.panel.as_ref().expect("a face");
+        let strips: Vec<(u64, f32, f32, f32, f32)> = face
+            .placements
+            .iter()
+            .filter(|(_, p)| p.kind == kabl_core::panel::Kind::Jack)
+            .map(|(&k, p)| (k, p.x, p.y, p.x + p.width, p.y + 22.0))
+            .collect();
+        for (i, a) in strips.iter().enumerate() {
+            for b in &strips[i + 1..] {
+                let apart =
+                    a.3 + gap <= b.1 || b.3 + gap <= a.1 || a.4 + gap <= b.2 || b.4 + gap <= a.2;
+                assert!(apart, "{}: jack {} and {} labels touch", c.name, a.0, b.0);
+            }
+        }
+    }
+}
+
 /// No two top-level rack objects in a row overlap at their stored places: a part is as wide as
 /// its face, a module as the rack draws it.
 #[test]
