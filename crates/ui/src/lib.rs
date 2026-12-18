@@ -2609,27 +2609,52 @@ fn status_bar(
             );
         }
         ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            // When the right side leaves too little room (a half-screen window with the host's
+            // controls), the Out label and the peak readout give way; the meter still shows the
+            // level. Measured from the widths last drawn in full, so translations are covered.
+            let sp = ui.spacing().item_spacing.x;
+            let full_id = Id::new("status-left-full-w");
+            let keys_id = Id::new("status-keys-w");
+            let full_w: f32 = ui.data(|d| d.get_temp(full_id)).unwrap_or(0.0);
+            let keys_w: f32 = ui.data(|d| d.get_temp(keys_id)).unwrap_or(0.0);
+            let avail = ui.available_width();
+            let compact = full_w > avail;
+            let start = ui.cursor().min.x;
+            // An elided text needs at least its ellipsis, or it runs past its room.
+            let ellipsis = ui
+                .painter()
+                .layout_no_wrap("…".into(), st.font(style::Role::Caption), st.roles.text2)
+                .size()
+                .x;
             if ui_state.status_meter {
-                let out = kit::label(ui, st, style::Role::Label, kit::Tone::Text2, "Out");
-                if ui_state.recorder.is_none() {
-                    out.on_hover_text("Recording needs an audio device.");
+                if !compact {
+                    let out = kit::label(ui, st, style::Role::Label, kit::Tone::Text2, "Out");
+                    if ui_state.recorder.is_none() {
+                        out.on_hover_text("Recording needs an audio device.");
+                    }
                 }
                 let meter = record::meter_ui(ui, st, &mut ui_state.meter);
                 ui_state.record("status:meter".into(), meter.rect);
-                let peak = ui_state
-                    .meter
-                    .max_db
-                    .map_or("no signal".to_string(), |m| format!("{m:+.1} dB"));
-                let r = kit::label(ui, st, style::Role::Value, kit::Tone::Text2, peak);
-                ui_state.record("status:peak".into(), r.rect);
+                if !compact {
+                    let peak = ui_state
+                        .meter
+                        .max_db
+                        .map_or("no signal".to_string(), |m| format!("{m:+.1} dB"));
+                    let r = kit::label(ui, st, style::Role::Value, kit::Tone::Text2, peak);
+                    ui_state.record("status:peak".into(), r.rect);
+                }
             }
-            if let Some(port) = ui_state.midi_input.clone() {
+            let mut fixed = ui.cursor().min.x - start;
+            let dot_w = st.sp(2);
+            // A long port name keeps room for the Keys toggle and the audio message.
+            let rem = ui.available_width() - dot_w - sp;
+            let w = (rem / 3.0).min(rem - keys_w - sp).max(0.0);
+            if let Some(port) = ui_state.midi_input.clone().filter(|_| w >= ellipsis) {
                 let (dot, _) =
-                    ui.allocate_exact_size(egui::Vec2::splat(st.sp(2)), egui::Sense::hover());
+                    ui.allocate_exact_size(egui::Vec2::splat(dot_w), egui::Sense::hover());
                 ui.painter()
                     .circle_filled(dot.center(), st.sp(1), st.roles.good);
-                // A long port name keeps room for the Keys toggle and the audio message.
-                let w = (ui.available_width() / 3.0).max(0.0);
+                fixed += dot_w + sp;
                 let r = ui
                     .scope(|ui| {
                         ui.set_max_width(w);
@@ -2645,8 +2670,19 @@ fn status_bar(
                     .on_hover_text(&port);
                 ui_state.record("status:midi".into(), r.rect);
             }
-            keys::toggle(ui_state, ui, st);
-            if !ui_state.status_audio.is_empty() {
+            let keys = keys::toggle(ui_state, ui, st).rect.width();
+            fixed += keys;
+            if keys != keys_w {
+                ui.data_mut(|d| d.insert_temp(keys_id, keys));
+                ui.ctx().request_discard("status bar Keys width measured");
+            }
+            if !compact {
+                ui.data_mut(|d| d.insert_temp(full_id, fixed));
+                if fixed > avail {
+                    ui.ctx().request_discard("status bar Out and peak give way");
+                }
+            }
+            if !ui_state.status_audio.is_empty() && ui.available_width() >= ellipsis {
                 let text = ui_state.status_audio.clone();
                 let r = kit::label_truncated(ui, st, style::Role::Caption, kit::Tone::Text2, &text)
                     .on_hover_text(&text);
