@@ -127,7 +127,8 @@ fn each_part_has_its_row_help_and_face() {
 }
 
 /// At the lowest zoom, every jack's name strip (the box's top 22 px, drawn on a filled panel
-/// colour) stays 4 screen px clear of its neighbours', in both rows of a face.
+/// colour) stays 8 screen px (16 design px at the lowest zoom) clear of its neighbours', in both
+/// rows of a face.
 #[test]
 fn jack_labels_do_not_touch_at_the_lowest_zoom() {
     let gap = 8.0 / kabl_ui::MIN_ZOOM;

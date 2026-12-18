@@ -257,6 +257,19 @@ pub enum PadState {
     Playing,
 }
 
+impl PadState {
+    /// The state word a pad prints under its title.
+    pub const WORDS: [&'static str; 2] = ["Playing", "Queued"];
+
+    fn word(self) -> Option<&'static str> {
+        match self {
+            PadState::Playing => Some(Self::WORDS[0]),
+            PadState::Queued => Some(Self::WORDS[1]),
+            PadState::Idle => None,
+        }
+    }
+}
+
 /// A large launch pad. `top` is the small text at the top left (the MIDI binding), `sub` a state
 /// word under the title. `progress` (0..=1) draws a bar at the bottom toward the launch point.
 #[allow(clippy::too_many_arguments)]
@@ -424,12 +437,7 @@ pub fn scene_pad(
         tr = p.layout(title.to_string(), st.font(Role::Label), ink, avail);
     }
     p.galley(rect.left_top() + vec2(pad, pad), tr, ink);
-    let word = match state {
-        PadState::Playing => Some("Playing"),
-        PadState::Queued => Some("Queued"),
-        PadState::Idle => None,
-    };
-    if let Some(word) = word {
+    if let Some(word) = state.word() {
         p.text(
             rect.left_bottom() + vec2(pad, -pad),
             egui::Align2::LEFT_BOTTOM,
