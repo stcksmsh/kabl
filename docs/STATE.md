@@ -16,13 +16,14 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows (V
 - Coordinator scratch (laptop): .claude/tmp/coord1212/ (12-12/13 briefs, ciwatch.sh). Cloud thread scratch: .claude/tmp/c1217/ (its container only). Agents: #368 builder a7cd401e, reviewer adb69e35 (#368), a73d9fa4 (#363).
 
 - 12-17 (cloud thread): #374 preset repack merged; #378 Gantry video tool merged (supersedes draft #360, closed); #380 i18n base; #381 cable stubs; #382 Weblate stubs.
-- 12-18 (laptop coordinator): #384 README Translations/Weblate section @ab28661d (for Weblate Libre hosting request, sent by Kosta). #386 PATHS.md/msix stage.sh minors from #363 @7f547274 (minor: PATHS.md:46 over wrap width). #387 Gantry jack boxes 84->70 px @339cd8c5, render bit-identical (minor: test comment "4 screen px" means 16 design px; "IN Stab level" ellipsizes at min zoom). #388 half-width top bar + Perform @06ad950d (minor: perform_view.rs:94 duplicates scene_pad's "Playing"/"Queued"; :1228 stale 8-column comment). Scratch .claude/tmp/coord1218/.
+- 12-18 (laptop coordinator): #384 README Translations/Weblate section @ab28661d (for Weblate Libre hosting request, sent by Kosta). #386 PATHS.md/msix stage.sh minors from #363 @7f547274 (minor: PATHS.md:46 over wrap width). #387 Gantry jack boxes 84->70 px @339cd8c5, render bit-identical (minor: test comment "4 screen px" means 16 design px; "IN Stab level" ellipsizes at min zoom). #388 half-width top bar + Perform @06ad950d (minor: perform_view.rs:94 duplicates scene_pad's "Playing"/"Queued"; :1228 stale 8-column comment). Scratch .claude/tmp/coord1218/. #390 review minors cleared @032f06ad (one must-fix round).
+- Commit/PR attribution: no `Claude-Session:` line either (Kosta's global rule overrides the harness); #384's merged commit still carries one.
 
 ## In flight
 - #379 rack-legibility spike (draft, KABL_RACK_VARIANT): taste call for Kosta on captures. #383 Weblate translations (bot).
 
 ## Next
-1. Minors batch (one slice): the 12-18 minors above; "Hat tone" crossed by cable at 960 px; status bar "Keys" overlaps "48.0 kHz" at 960 px (pre-existing).
+1. 960 px leftovers (one slice): "Hat tone" crossed by cable; status bar "Keys" overlaps "48.0 kHz" (pre-existing). The 12-18 review minors are cleared by #390 @032f06ad.
 2. Older queue: 8 piece presets on Gantry recipe (after Kosta accepts Gantry); CM2 migration (needs Kosta on CP1 captures). Mapping 3 already merged (fbf69fa8).
 
 ## Owner only (tags, releases, public)
