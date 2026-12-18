@@ -1,4 +1,4 @@
-# State 2026-12-17
+# State 2026-12-18
 
 ## Goal
 Make kabl easy to start, learn, understand and reuse, and bring it to Windows (VST3, Microsoft Store), without losing musical depth. Plan: `docs/ROADMAP.md`. 1.0 = Linux + Windows, CLAP + VST3 + standalone + Store MSIX, faces, composites, lessons L5-L8; macOS 1.1.
@@ -15,13 +15,16 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows (V
 - 12-13 park note #375 superseded by this file (12-17).
 - Coordinator scratch (laptop): .claude/tmp/coord1212/ (12-12/13 briefs, ciwatch.sh). Cloud thread scratch: .claude/tmp/c1217/ (its container only). Agents: #368 builder a7cd401e, reviewer adb69e35 (#368), a73d9fa4 (#363).
 
-## In flight (12-17: cloud coordinator thread; builds/listening/KeyLab on laptop session)
-- #374 and #360 both wait on Kosta (asked 12-17): Corner Store lift/no lift; full-cut verdict (= Gantry accepted?).
-- claude/preset-repack: PR #374 @5f182275, verify ok, review minor (unplaced helper hides moved modules in the flat-vs-migrated test; documented). Scope widened to crates/ui/tests/support/rack_rows.rs. CI green. Corner Store lift (moves Clock + seq part to row 2; no-lift = master) on private page https://claude.ai/artifact/TUXdWtacchUmEhnyj9h9k8; merge waits on Kosta's lift call.
-- #360 Gantry video (draft) @8d3235e8: grouped-rack rough cut rendered (.claude/tmp/gv1213/r3/rough-cut.mp4, 31 s bars 31-48); verify ok, review minor. Shots frame composite faces (opening one not reachable from tools). Kosta to judge: Acid six cables now arrive as one cable into STAB card IN Acid, so "One knob, six destinations" shows one cable; split rack at 71 %. Follow-up UI candidates (half width 960 px): top-bar search icon overlaps "Sounds" tab; Perform labels wrap ("Playin", "Brea k", "Groo ve"); "Hat tone" crossed by cable. Shown to Kosta on private page https://claude.ai/artifact/A2h24uFfcXLuHEo3x8Q992 (12-13). Kosta 12-13 "Video ok so far": full cut rendered (206.6 s, 18 shots; master .claude/tmp/gv1213/full/gantry.mp4; song -19.95 LUFS, gain +3.29 dB); private page https://claude.ai/artifact/6vgCcLMBWR5rz4JxRwfJa8 (12-13), awaiting Kosta. Notes: whole-patch shots 2/16/17/18 small with margin; shot 14 spans whole rack. Follow-up: gantry_video.rs leaves ~207 MB scratch in /tmp tempdir (move under job dir). Merge of tooling PR after Kosta judges.
+- 12-17 (cloud thread): #374 preset repack merged; #378 Gantry video tool merged (supersedes draft #360, closed); #380 i18n base; #381 cable stubs; #382 Weblate stubs.
+- 12-18 (laptop coordinator): #384 README Translations/Weblate section @ab28661d (for Weblate Libre hosting request, sent by Kosta). #386 PATHS.md/msix stage.sh minors from #363 @7f547274 (minor: PATHS.md:46 over wrap width). #387 Gantry jack boxes 84->70 px @339cd8c5, render bit-identical (minor: test comment "4 screen px" means 16 design px; "IN Stab level" ellipsizes at min zoom). #388 half-width top bar + Perform @06ad950d (minor: perform_view.rs:94 duplicates scene_pad's "Playing"/"Queued"; :1228 stale 8-column comment). Scratch .claude/tmp/coord1218/. #390 review minors cleared @032f06ad (one must-fix round).
+- Commit/PR attribution: no `Claude-Session:` line either (Kosta's global rule overrides the harness); #384's merged commit still carries one.
 
-## Next (Kosta 12-17: kabl top priority; coding in cloud, builds on laptop)
-1. Small fixes, no owner input: docs minors from #363 (PATHS.md:46, stage.sh:59/61); half-width UI (search icon over Sounds tab, Perform labels wrap mid-word); gantry.rs:416 jack labels at 54% zoom; gantry_video.rs tempdir under job dir (on #360).
+## In flight
+- Hat tone (#393) PARKED 12-18: no placement-only layout clears it without crossing another label (1080 indent combos + per-object search; best adds "IN Kick level"). Gantry has ~226 label crossings over 10 views (5 selections x 960/1920); fix belongs in rack cable drawing (#379 or follow-up). Reviewer's counting harness `zz_count` in .claude/tmp/rev393/wt (uncommitted; hook kept the worktree).
+- #379 rack-legibility spike (draft, KABL_RACK_VARIANT): taste call for Kosta on captures. #383 Weblate translations (bot).
+
+## Next
+1. Cable/label crossings in the rack (after Kosta's #379 call): a drawing-side fix, measured with the zz_count harness. Status bar fit merged #392 @7943e5be. 12-18 review minors cleared by #390 @032f06ad.
 2. Older queue: 8 piece presets on Gantry recipe (after Kosta accepts Gantry); CM2 migration (needs Kosta on CP1 captures). Mapping 3 already merged (fbf69fa8).
 
 ## Owner only (tags, releases, public)
@@ -30,6 +33,8 @@ Make kabl easy to start, learn, understand and reuse, and bring it to Windows (V
 - #365 question: cables to ports with no place on the face dock at the face's bottom centre; alternative: dock at the header button.
 
 ## Decisions (Kosta)
+- 12-18: #392 accepted: at 960 px the status bar hides "Out" label, peak dB readout, audio message; MIDI name shows "…" (hover for name). Laptop max_in_flight is 1 when run from a worktree (origin .nonslop.toml).
+- 12-18: laptop session is coordinator ("continue"). #388 accepted as captured: at 960 px the top bar hides zoom -/%/+ (wheel and Fit still zoom), Perform shows fewer cue columns (6 for Gantry) so no label breaks mid-word.
 - 12-17: kabl unparked, top priority. Duet credit through Wed 12-23 (~$17/day for this thread). Cloud codes, PRs, reviews; laptop session thinkbook16-polished-breeze builds/tests/captures under `flock /tmp/heavy-build.lock`. One reviewer per PR, max 2 rounds.
 - 12-13: "timeout 75": windows CI job limit 45 -> 75 (gate file, PR #373).
 - 12-12: development resumes; several builders OK; every cargo/gradle build or test under `flock /tmp/heavy-build.lock` (laptop OOMs; Overgrown/nonslop coordinators share it). Local root .nonslop.toml: `[slice] max_in_flight = 3` + flock rule note. CI waits: one background `gh run watch` script (.claude/tmp/coord1212/ciwatch.sh), no polling.
