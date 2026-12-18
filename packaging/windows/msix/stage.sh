@@ -57,10 +57,9 @@ Factory sounds: share\\kabl\\patches (read-only; Save As makes your own copy).
 Factory composites: share\\kabl\\factory-composites (read-only; inserting one embeds a copy in the patch).
 Your sounds:    Documents\\kabl\\sounds (favorites and recents: Documents\\kabl\\library.json).
 Logs:           %LOCALAPPDATA%\\kabl\\logs\\kabl.log (INFO and above; up to 4 MiB rotated). Windows
-                keeps the Store app's copy of this folder private to it; the status bar's Log
-                button shows the path the app sees.
-                KABL_LOG=debug adds detail; KABL_LOG_DIR=<dir> puts them elsewhere. The status
-                bar's Log button copies the path.
+                keeps the Store app's copy of this folder private to it; the status bar's
+                Log button shows the path the app sees.
+                KABL_LOG=debug adds detail; KABL_LOG_DIR=<dir> puts them elsewhere.
 Overrides:      KABL_FACTORY_DIR=<dir>, KABL_FACTORY_COMPOSITES_DIR=<dir>, KABL_USER_DIR=<dir>.
 Uninstalling the app leaves your sounds and settings in Documents\\kabl.
 TXT
