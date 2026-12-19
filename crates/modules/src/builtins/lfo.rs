@@ -31,7 +31,7 @@ use crate::info::{
     Category, ModuleInfo, ParamInfo, PortDirection, PortInfo, PortType, QualitySupport, Rate, Taper,
 };
 use crate::io::ProcessIo;
-use crate::module::{Module, QualityConfig, StateReader, StateWriter};
+use crate::module::{Module, StateReader, StateWriter};
 use crate::view::ModuleView;
 
 const PORTS: &[PortInfo] = &[
@@ -224,20 +224,7 @@ impl Default for Lfo {
 }
 
 impl Module for Lfo {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
-    fn info(&self) -> &'static ModuleInfo {
-        &LFO_INFO
-    }
-
-    fn prepare(&mut self, sample_rate: f32, _max_block: usize, _quality: &QualityConfig) {
-        self.sample_rate = sample_rate;
-    }
+    module_sample_rate_basics!(LFO_INFO);
 
     #[inline]
     fn process(&mut self, io: &mut ProcessIo) {

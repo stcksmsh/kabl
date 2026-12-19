@@ -16,7 +16,7 @@
 
 use crate::info::{Category, ModuleInfo, PortDirection, PortInfo, PortType, QualitySupport, Rate};
 use crate::io::ProcessIo;
-use crate::module::{Module, QualityConfig};
+use crate::module::Module;
 
 const PORTS: &[PortInfo] = &[
     PortInfo {
@@ -101,20 +101,7 @@ impl Tempo {
 }
 
 impl Module for Tempo {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-
-    fn info(&self) -> &'static ModuleInfo {
-        &TEMPO_INFO
-    }
-
-    fn prepare(&mut self, sample_rate: f32, _max_block: usize, _quality: &QualityConfig) {
-        self.sample_rate = sample_rate;
-    }
+    module_sample_rate_basics!(TEMPO_INFO);
 
     #[inline]
     fn process(&mut self, io: &mut ProcessIo) {

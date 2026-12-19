@@ -3,6 +3,32 @@
 //! - `osc.va`: saw waveform only, no hard sync.
 //! - `lfo`: all 5 waveforms, no sync (brief itself defers "sync" — no clock exists yet, v3).
 
+/// The `Module` methods that are the same for every module that keeps its sample rate in a
+/// `sample_rate` field: `as_any`, `as_any_mut`, `info` and a `prepare` that stores the rate.
+macro_rules! module_sample_rate_basics {
+    ($info:expr) => {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn info(&self) -> &'static $crate::info::ModuleInfo {
+            &$info
+        }
+
+        fn prepare(
+            &mut self,
+            sample_rate: f32,
+            _max_block: usize,
+            _quality: &$crate::module::QualityConfig,
+        ) {
+            self.sample_rate = sample_rate;
+        }
+    };
+}
+
 mod arp;
 mod attenuverter;
 mod audio_in;
