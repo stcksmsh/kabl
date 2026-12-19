@@ -19,8 +19,8 @@
 use std::path::{Path, PathBuf};
 
 use kabl_core::{CableState, ModuleState, PatchState, PortRef};
-use kabl_engine::compile::compile;
-use kabl_engine::golden::SampleHash;
+use kabl_engine::compile::{compile, CompiledPatch};
+use kabl_engine::golden::chord_render;
 use kabl_engine::graph::BLOCK;
 use kabl_ui::library::{Meta, META_FILE};
 
@@ -39,9 +39,9 @@ const PRESETS: [(&str, &str, bool); 3] = [
 /// Render hashes of the presets on master before the move, at the stored macros and with the
 /// pump macro at 1, in `PRESETS` order (Linux reference).
 const BEFORE: [[&str; 2]; 3] = [
-    ["b0778bc832ba05a1", "323197efae7b3c44"],
-    ["090cfcab3c094911", "26f697d863e47c1b"],
-    ["16e75a71628040c2", "27b0fd5838a89cc4"],
+    ["d89741540dec3939", "a1252daa92c1e628"],
+    ["ba2c6c960575f721", "93d2cf378940458b"],
+    ["a37fc64f0414daa2", "84bc2faf0f691dbc"],
 ];
 
 fn dir(slug: &str) -> PathBuf {
@@ -158,31 +158,27 @@ fn knob(state: &PatchState, key: &str) -> u64 {
     ids[0]
 }
 
-/// A three-note chord (0, 4, 7 semitones, velocity 0.8) held for 3 s of a 4 s render, the host
-/// playing at 124 bpm from beat 0. Left and right, interleaved.
-fn render(state: &PatchState) -> Vec<f32> {
+/// The golden chord held for 3 s of a 4 s render, the host playing at 124 bpm from beat 0: its
+/// hash and its samples, left and right interleaved.
+fn render(state: &PatchState) -> (String, Vec<f32>) {
     let _ftz = kabl_engine::ftz::FtzGuard::new();
     let mut c = compile(state, SR, 8).expect("compiles");
     let mut out = Vec::with_capacity(2 * BLOCKS * BLOCK);
-    for b in 0..BLOCKS {
-        if b == 0 {
-            for (v, n) in [(0usize, 0.0f32), (1, 4.0), (2, 7.0)] {
-                c.note_on(v, n, 0.8);
-            }
-        }
-        if b == RELEASE {
-            for v in 0..3 {
-                c.note_off(v);
-            }
-        }
-        let beats = (b * BLOCK) as f64 / SR as f64 * BPM / 60.0;
-        c.host_clock(Some((beats, BPM, true)));
-        c.process_block();
+    let mut take = |c: &CompiledPatch| {
         for (l, r) in c.left().iter().zip(c.right()) {
             out.extend([*l, *r]);
         }
-    }
-    out
+    };
+    let h = chord_render(&mut c, BLOCKS, RELEASE, |c, b| {
+        // The hook runs before each block, so it collects the block before it.
+        if b > 0 {
+            take(c);
+        }
+        let beats = (b * BLOCK) as f64 / SR as f64 * BPM / 60.0;
+        c.host_clock(Some((beats, BPM, true)));
+    });
+    take(&c);
+    (h.hex(), out)
 }
 
 /// Peak of `a - b` in dBFS.
@@ -242,18 +238,11 @@ fn the_former_clock_sounds_render_as_on_the_clock_at_124_bpm() {
             .insert(key.into(), 1.0);
         for (j, (label, after)) in [("stored", stored), ("pump", full)].into_iter().enumerate() {
             let before = clocked(&after);
-            let (a, b) = (render(&after), render(&before));
-            let mut h = SampleHash::default();
-            h.feed(&b);
-            eprintln!(
-                "{slug} {label}: before {} (master {})",
-                h.hex(),
-                BEFORE[i][j]
-            );
+            let ((_, a), (hash, b)) = (render(&after), render(&before));
+            eprintln!("{slug} {label}: before {hash} (master {})", BEFORE[i][j]);
             #[cfg(target_os = "linux")]
             assert_eq!(
-                h.hex(),
-                BEFORE[i][j],
+                hash, BEFORE[i][j],
                 "{slug} {label}: the rebuilt clock patch"
             );
             let full = residual_db(&a[first_beat..], &b[first_beat..]);
@@ -271,7 +260,7 @@ fn the_former_clock_sounds_render_as_on_the_clock_at_124_bpm() {
                 for m in dry.modules.values_mut().filter(|m| m.kind == "delay") {
                     m.params.insert("mix".into(), 0.0);
                 }
-                let (a, b) = (render(&dry), render(&clocked(&dry)));
+                let ((_, a), (_, b)) = (render(&dry), render(&clocked(&dry)));
                 let db = residual_db(&a[first_beat..], &b[first_beat..]);
                 eprintln!("{slug} {label}: echo muted, residual {db:.1} dBFS");
                 db
