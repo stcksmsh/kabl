@@ -37,7 +37,7 @@ sits on in the browser.
 
 | Kind | What it is | May contain | May not contain | Browser categories |
 |---|---|---|---|---|
-| Sound | One playable instrument. It takes MIDI and macros and makes sound. | `midi.in`, oscillators, filters, envelopes, LFOs, its own FX tail (delay, reverb, chorus), up to 8 macros, factory composites that are building blocks. Tempo-following modulation only if D1 allows it. | A sequencer (`seq`, `drum.grid`, `random` used as a note source), cues, a clock that makes notes, other presets by reference. It never makes sound without MIDI input. | Bass, Lead, Keys, Pad, Pluck, Strings, Wind, Voice, FX |
+| Sound | One playable instrument. It takes MIDI and macros and makes sound. | `midi.in`, oscillators, filters, envelopes, LFOs, its own FX tail (delay, reverb, chorus), up to 8 macros, factory composites that are building blocks. | A sequencer (`seq`, `drum.grid`, `random` used as a note source), a clock (any `clock` or `clock.div` module), cues, other presets by reference. It never makes sound without MIDI input. | Bass, Lead, Keys, Pad, Pluck, Strings, Wind, Voice, FX |
 | Percussion hit | A Sound that is one drum hit: kick, snare, clap, rim, snap, hat, tom, cymbal, shaker and so on. One MIDI note fires it. Velocity sets level and accent. A hat may use the mod wheel to move from closed to open. | One `drum.*` voice, or a small graph of oscillator, noise, filter and envelope for hits with no module (D9). Its own short FX (drive, EQ). Macros. | Everything a Sound may not contain. More than one hit (that is a kit). | Percussion (filter: Hits) |
 | Kit | One structure that plays several hits from MIDI notes. It has slots. Each slot holds a reference to a hit, a note, a level, a pan and a choke group. See [section 4](#4-kits). | Slots (references to hits), the note map, per-slot level, pan, tune and choke, one optional bus FX (glue, tone). Macros that move several slots (Tune, Decay, Drive, Tone). | A sequencer, clock or cues. Inline drum voices (a hit is always a reference). | Percussion (filter: Kits) |
 | Loop | A short sequenced pattern that repeats and is meant to be played over. It has no arrangement. | Sequencers and a clock, references to sounds and to one kit, macros, post FX (echo, delay, reverb, room, chop, bus compression and drive). One trivially simple inline voice (D14). A played part on `midi.in` that references a sound. | Cues, sections or scenes. Inline copies of sounds. Song-local composites. | Loops |
@@ -48,6 +48,8 @@ Rules that follow from the table:
 
 - A Sound, hit or Kit has `sequence = false`. A Loop or Piece has
   `sequence = true`. The `Meta.sequence` flag stays and is set from the kind.
+  The 10 Sounds that contain a clock today (section 2) have `sequence = true`.
+  When their clock is removed (D1 says how), their flag becomes `false`.
 - A Loop or Piece never stores a copy of a sound. It stores a reference
   ([section 5.1](#51-how-a-loop-or-piece-references-a-factory-preset)). The only
   exception is a trivially simple voice (D14).
@@ -84,15 +86,15 @@ Actions:
 - **Rebuild** means the preset is rebuilt from references, as mapped in
   [section 3](#3-sound-parts-of-every-groove-and-piece).
 - **Merge?** points to a merge candidate in [section 3.4](#34-merge-candidates).
-- **Clock** points to D1: the preset contains a `clock` module but no
-  sequencer.
+- **Clock** means the preset contains a `clock` module but no sequencer. A
+  Sound may not contain a clock, so the clock is removed; D1 asks how.
 
 | Preset | Name | Current | Kind | Proposed category | Action |
 |---|---|---|---|---|---|
 | `acid-line` | Acid Line | Groove | Loop | Loops | Rebuild. Sounds: Acid Line Bass (new), Groove Saw (new). Kit: Groove Kit. |
 | `acid-rain` | Acid Rain | Bass | Sound | Bass | Keep. Merge? Same oscillator graph as the Octave Bass group (3.4). |
 | `afterglow` | Afterglow | Lead | Sound | Lead | Keep. Clock: the clock gates a gain envelope and the delay; an LFO moves fine tune. |
-| `automaton` | Automaton | Voice | Sound | Voice | Keep. Merge? With Sock Puppet. |
+| `automaton` | Automaton | Voice | Sound | Voice | Keep. |
 | `balcony` | Balcony | Piece | Piece | Pieces | Rebuild. 9 bank composites become references. Identity piece: rebuild second. |
 | `boxwood` | Boxwood | Pluck | Sound | Pluck | Keep. |
 | `brass-filament` | Brass Filament | Keys | Sound | Keys | Keep. |
@@ -165,7 +167,7 @@ Actions:
 | `slab-city` | Slab City | Groove | Loop | Loops | Rebuild. Sounds: 808 Glide (new), Soft Saw Pad (new). Kit: Groove Kit. |
 | `slate-roof` | Slate Roof | Bass | Sound | Bass | Keep. |
 | `snowmelt` | Snowmelt | Keys | Sound | Keys | Keep. |
-| `sock-puppet` | Sock Puppet | Voice | Sound | Voice | Keep. Clock: synced LFO on the vowel. Merge? With Automaton. |
+| `sock-puppet` | Sock Puppet | Voice | Sound | Voice | Keep. Clock: synced LFO on the vowel. |
 | `soft-sine` | Soft Sine | Lead | Sound | Lead | Keep. |
 | `spark-plug` | Spark Plug | Pluck | Sound | Pluck | Keep. |
 | `spillway` | Spillway | Piece | Piece | Pieces | Rebuild. Sounds: 4 new. Kit: Drum Kit. |
@@ -206,7 +208,10 @@ Yard, Sock Puppet, Steel Toe, Turnstile, Vox Chop and Waiting Room. In every
 one, the amp envelope is gated by `midi.in`. The clock reaches only
 modulation: a gain envelope, an LFO, or the delay's tempo. So none makes a
 note without MIDI. Example from `steel-toe`: `clock -> clock.div -> env.adsr
--> gain.gain_db`, while `midi.in.gate -> env.adsr -> vca.cv`.
+-> gain.gain_db`, while `midi.in.gate -> env.adsr -> vca.cv`. They still
+break the rule that a Sound has no clock, and all 10 have `sequence = true`
+today. Each loses its `clock` (and `clock.div`) module and gets
+`sequence = false`. D1 asks what replaces the tempo-locked movement.
 
 ## 3. Sound parts of every Groove and Piece
 
@@ -324,7 +329,7 @@ against Groove Saw.
 | dead-calm | Bell: sine C5, 2/1500/0/1800 | Sine Bell (new, Keys) |
 | dead-calm | Played: saw C4 unison 3 | Dead Calm Keys (new, Keys) |
 | dead-calm | Noise riser | D14 |
-| dead-calm | Drums: kick tune 40 decay 1800 (impact), tom tune 90 decay 600 (heartbeat) | Impact Kit (new kit) |
+| dead-calm | Drums: kick tune 40 decay 1800 (impact), tom tune 90 decay 600 (heartbeat), plus snare (decay 200), clap and hat | Impact Kit (new kit) |
 | estuary | Pads: 3× saw C3 unison 4, SVF 1400 Hz, 1500/800/0.9/2500 | Estuary Pad (new, Pad) |
 | estuary | Bells: sine at C5, C5, C6 and C5, 2/1800/0/2000 | Sine Bell (shared with Dead Calm only if D7 merges them; otherwise Estuary Bell, new, Keys) |
 | estuary | Drone: sine C1, 3000/800/0.9/3000 | Trivially simple: inline sine (D14) or Sine Drone (new, Pad) |
@@ -386,7 +391,6 @@ A/B check (D7, D8).
 
 | Candidates | What matches | What differs |
 |---|---|---|
-| Sock Puppet, Automaton | Same voice graph: saw C4 unison 3, square C4, saw C3, saw G2, formant, vocoder, noise | Sock Puppet adds a clock-synced LFO on the vowel. If D1 strips clocks, they are duplicates. |
 | Loud Mouth, Vox Chop | Saw C4 unison 2 or 3 + square, formant, clock-synced LFO on the vowel, tempo delay | Vox Chop adds a clock.div gain envelope (chop). |
 | Rail Yard, Steel Toe | Saw C4 unison 2 + square C3, ladder, drive, compressor, clock.div gain envelope, tempo delay | Amp 2/190/0.8/50 against 6/180/0.8/45 (same class). Filter envelope not compared. |
 | Octave Bass group: Acid Rain, Cinder Block, Rail Yard, Steel Toe, Gutter, Tail Light, and the new Octave Bass | Saw plus a square one octave down, short attack, sustain above 0 | Unison count, extra layers (Gutter: a second square; Tail Light: saw C3), bitcrusher on Cinder Block and Gutter. Octave Bass sits two octaves lower in the grooves, but a played note can shift that. |
@@ -413,11 +417,16 @@ it needs, and **Add slot** appends one. Each slot holds:
 | Hit | A reference to a Percussion hit preset (id, version, hash; see 5.1) | (empty) |
 | Note | The MIDI note that fires the slot. Several slots may share a note to layer hits. | From the note map (4.2) |
 | Level | dB, −60 to +6 | 0 |
-| Pan | −1 (left) to +1 (right). Hits are mono, so pan is a constant-power pan. | 0 |
+| Pan | −1 (left) to +1 (right). Hits are mono, so pan is a constant-power pan. | See below |
 | Tune | Semitones, −24 to +24, added to the hit's own tune | 0 |
 | Choke | Group 0 to 8. 0 means none. | 0, hats 1 |
 | Mute / Solo | Per slot | off |
 | Velocity | Passed to the hit's velocity and accent inputs. A per-slot velocity curve is not in v1. | on |
+
+Default pans, as drawn in the kit mockup: kick 0 (centre), snare −0.10
+(L10), clap +0.10 (R10), hats +0.25 (R25), toms −0.20 (L20), and every other
+slot 0. No drum voice in today's presets has a pan, so these are proposed
+starting points. A factory kit may set its own.
 
 The kit's output is the stereo sum of its slots. Each slot also has its own
 mono output port, so a kick can key a sidechain compressor (as the
@@ -494,7 +503,7 @@ rack](organisation/kit-in-rack.svg)):
 **In the Sounds browser** both kits and hits sit on the Percussion shelf
 (mockup: [browser shelves](organisation/browser-shelves.svg)). Two filter
 chips, **Kits** and **Hits**, split them. A kit row shows its slot count and
-the first hit names. Auditioning a kit plays slots 36, 38 and 42 in turn
+the first hit names. Auditioning a kit plays notes 36, 38 and 42 in turn
 through the browser's preview. That is a browser feature, not a sequencer
 inside the kit. Dragging a kit into a patch adds the kit card. Dragging a hit
 adds a one-slot kit.
@@ -511,12 +520,12 @@ only differences are kick decay (160 to 330 ms) and kick drive (3 to 8).
 | Groove Kick | `drum.kick`. Decay and Drive macros cover d160–330 ms and drive 3–8. | 13 grooves |
 | Deep Kick | `drum.kick`, decay 500, drive 0 | still-water |
 | Tuned Kick | `drum.kick` at the `kabl.drum-kit` defaults, Tune macro (52–55 Hz) | balcony, laundromat, lichen, pawn-shop, roller-rink, spillway |
-| Gantry Kick | `drum.kick`, tune 52, decay 300, drive 10 | gantry |
+| Gantry Kick | `drum.kick`, tune 52, decay 300, drive 10 | gantry, loading-dock |
 | Impact Kick | `drum.kick`, tune 40, decay 1800 | dead-calm |
-| Snare | `drum.snare`, Decay macro (70, 130, 150 and 220 ms appear) | all kits but Impact and Dock |
-| Clap | `drum.clap` | all kits but Impact |
-| Hat | `drum.hat`, mod wheel closed/open (4.3) | all kits but Impact |
-| Tom | `drum.tom`, Tune macro | all kits but Dock |
+| Snare | `drum.snare`, Decay macro (70, 130, 150, 180, 200, 220 and 240 ms appear) | all kits but Dock |
+| Clap | `drum.clap` | all kits |
+| Hat | `drum.hat`, mod wheel closed/open (4.3) | all kits |
+| Tom | `drum.tom`, Tune macro (untuned in grooves; 110, 120 and 180 Hz in pieces) | all kits but Impact and Dock |
 | Heartbeat Tom | `drum.tom`, tune 90, decay 600 | dead-calm |
 | Rim, Snap, Cymbal, Ride, Shaker, Cowbell | No `drum.*` module exists for these (D9) | none yet; they fill the note map |
 
@@ -524,11 +533,11 @@ only differences are kick decay (160 to 330 ms) and kick drive (3 to 8).
 |---|---|---|
 | Groove Kit | Groove Kick, Snare, Clap, Hat, Tom | the `drum.grid` voices of 13 grooves |
 | Still Kit | Deep Kick, Snare, Clap, Hat (−2 dB), Tom | still-water |
-| Soft Kit | Tuned Kick (tune 55, decay 260), Snare, Clap, Hat, Tom (tune 180, decay 170), slots at −16 to −22 dB | lichen |
+| Soft Kit | Tuned Kick (tune 55, decay 260, −10 dB), Snare (decay 180, −20 dB), Clap (−16 dB), Hat (−22 dB), Tom (tune 180, decay 170, −20 dB) | lichen |
 | Drum Kit | Tuned Kick, Snare, Clap, Hat, Tom, with a Bus Tone macro | `kabl.drum-kit` in balcony, laundromat, pawn-shop, roller-rink, spillway |
 | Gantry Kit | Gantry Kick, Snare, Clap, Hat, Tom | gantry-drums |
-| Impact Kit | Impact Kick, Heartbeat Tom | dead-calm |
-| Dock Kit | Groove Kick (decay 300, drive 10), Clap, Hat | loading-dock |
+| Impact Kit | Impact Kick, Snare (decay 200), Clap, Hat, Heartbeat Tom. All five are wired from the `drum.grid` in dead-calm. | dead-calm |
+| Dock Kit | Gantry Kick, Clap, Hat. The loading-dock kick has the same decay 300 and drive 10; it leaves tune at the module default of 50 Hz (`crates/modules/src/builtins/drums.rs`), where Gantry sets 52 Hz. The slot's Tune covers the difference. | loading-dock |
 
 ## 5. References, loops, freezing and migration
 
@@ -542,7 +551,7 @@ It holds:
 | Field | Example | Why |
 |---|---|---|
 | Preset id | `factory:bass/octave-bass` or `user:<path>` | Which preset to load |
-| Version | `1` | Which frozen version (see 5.3) |
+| Version | `1` | Which version (see 5.3 and D4) |
 | Content hash | SHA-256 of the preset's `checkpoint.json` | Detects a changed preset |
 | Name at save time | `Octave Bass` | Shown when the preset is missing |
 | Macro values | `{m1: 0.4, m3: 0.7}` | The part's settings. Macros are the only knobs a reference exposes, so a part cannot drift from its sound in hidden ways. |
@@ -561,8 +570,9 @@ the macro names match. Whether to also embed a fallback copy is D3.
 
 **When the preset changed** (the hash differs): before v1, the part loads the
 new version and the rack shows a "changed since saved" mark until the patch is
-saved again. After v1, factory sounds do not change in place (5.3), so this
-only happens with user presets.
+saved again. After v1, a factory sound changes only through the re-check flow
+in 5.3, whose PR updates the stored hash in every factory dependant, so at load
+this only happens with user presets.
 
 **Edit from inside a piece:** a referenced sound is read-only in the piece.
 **Make local** copies it to a user preset and repoints the reference to that
@@ -579,8 +589,9 @@ rebuilt Loop.
 
 ### 5.3 Freezing and the dependency check
 
-From v1, a factory sound, hit or kit is frozen: its `checkpoint.json` does not
-change. To find and check every dependant:
+From v1, a factory sound, hit or kit changes only through the flow below: any
+change re-checks every Loop, Piece and Kit that uses it. To find and check
+every dependant:
 
 1. **Dependency index.** A test walks every factory Loop and Piece, reads
    each reference, and builds the map from sound to dependants. The browser's
@@ -596,8 +607,9 @@ change. To find and check every dependant:
    before and after, compare as in 5.4, and give Kosta a full-mix A/B of each.
    No isolated-part clips.
 
-Whether a post-v1 change is an in-place edit (as above) or a new version next
-to the old one is D4.
+Whether a post-v1 change edits the file in place or adds a v2 file that the
+same PR moves every dependant onto is D4. Both run this flow; neither lets a
+dependant stay on an unchecked version.
 
 ### 5.4 Migration order and checks
 
@@ -719,8 +731,9 @@ those 6 fall outside every category today.
 Proposed homes:
 
 - **Study** (5), the engine and palette demos filed under sound categories
-  (29: 19 in `sound-engines/demos`, 9 in `palette`, and `expressive/lead`) and
-  the feature demos filed as **Piece** (13) all become **Examples**. That is a separate browser section,
+  (23: 13 in `sound-engines/demos`, 9 in `palette`, and `expressive/lead`), the
+  6 "Sequence" demos (also in `sound-engines/demos`) and the feature demos
+  filed as **Piece** (13) all become **Examples** (47 in all). That is a separate browser section,
   outside the Sounds and Sequenced shelves. They teach features; they are not
   factory sounds or tracks.
 - **Basic** (`init-keyboard`) becomes the **New patch** template. It is not a
@@ -737,18 +750,22 @@ The full decision is D13.
 Each decision gives the question, the options and their consequences, and a
 recommendation. Nothing here is decided until Kosta answers.
 
-**D1. May a Sound follow the tempo?** 10 Sounds have a clock for pump, synced
-LFO or tempo delay (section 2). None plays a note without MIDI.
+**D1. How do the 10 clock Sounds lose their clock?** The rule holds: a Sound
+has no sequencer, clock or cues. Ten Sounds use a clock today for a pump, a
+synced LFO or a tempo delay (section 2). The question is what replaces that
+movement.
 
-- (a) Allow tempo-following modulation from the host or patch tempo. They stay
-  Sounds, the clock module is replaced by a tempo input, and none of the 10
-  sounds changes.
-- (b) Strip the clock. They become plain Sounds, but the pump and synced
-  movement (the character of Pump House, Vox Chop and Rail Yard) are lost.
-- (c) Make them Loops. That is wrong by definition, since a Loop sequences
-  notes.
-- *Recommendation:* (a). The rule becomes "a Sound may follow tempo, never
-  make notes."
+- (a) Replace the `clock` with a read-only tempo input (the host or patch
+  tempo as a number, with no gates). The LFO sync and the delay time read the
+  tempo from it, and the pump envelope becomes a tempo-synced LFO shape. The
+  sounds stay close to today's, but this needs a tempo-input module in code
+  before these 10 can migrate.
+- (b) Free-running: LFO rates in Hz and delay times in ms, set to the current
+  tempo. No code is needed, but the movement drifts against the beat at any
+  other tempo.
+- (c) Remove the tempo-locked movement entirely. No code is needed, but the
+  character of Pump House, Rail Yard, Steel Toe and Vox Chop is lost.
+- *Recommendation:* (a).
 
 **D2. A referenced Sound's own delay and reverb inside a piece.** Almost every
 Sound has its own delay and reverb tail.
@@ -768,21 +785,27 @@ Sound has its own delay and reverb tail.
 
 - (a) Silent placeholder with its name (5.1). Small files, but a user piece
   loses a part when a user sound is deleted.
-- (b) Also embed a fallback copy, used only when the preset is missing. That
-  is safe, but every piece again carries copies (bigger files), and the copy
-  can silently drift from the library.
-- *Recommendation:* (a) for factory references, which cannot go missing in a
-  shipped build. For user references, (b) only if user loss turns out to
+- (b) For references to **user** presets only, also keep a fallback copy,
+  used only when the user preset is missing. Factory references never carry a
+  copy. A user's piece survives deleting a user sound, but it carries a copy
+  that can drift from the user's library.
+- *Recommendation:* (a). Add (b) later only if losing user parts turns out to
   matter in practice.
 
-**D4. Changing a factory sound after v1.**
+**D4. How a factory sound changes after v1.** The rule holds: any change to a
+factory sound after v1 re-checks every Loop, Piece and Kit that uses it. The
+question is only how the change is recorded. In both options the hash test
+(5.3) fails until every dependant is updated and re-checked in the same PR.
 
-- (a) Edit in place, with the hash test forcing a re-check of every dependant
-  (5.3). Fixes reach every piece, but every piece has to be re-checked.
-- (b) Versioned files (`v1`, `v2`, as in the composite bank). Pieces keep
-  `v1` until moved on purpose. Nothing changes under a piece, but old
-  versions pile up.
-- *Recommendation:* (b) after v1, (a) before v1.
+- (a) Edit in place. The preset keeps one file. The PR updates the stored hash
+  in every dependant. This is the simplest, and the file history (git) is the
+  only record of the old sound.
+- (b) Add a new version file (`v2` next to `v1`, as in the composite bank).
+  The same PR moves every factory dependant to `v2` and removes `v1`, and
+  the test fails while any factory reference still points to an old version.
+  The version number shows in the browser, but there are more files and steps
+  for the same re-check.
+- *Recommendation:* (a).
 
 **D5. Kit note map.**
 
@@ -797,7 +820,8 @@ Sound has its own delay and reverb tail.
 sounds.
 
 - (a) Retire them from the bank's palette after migration. Existing user
-  patches keep their embedded snapshots (D09), so nothing breaks.
+  patches keep their embedded composite snapshots (item D09 of the
+  ACCEPTANCE-V1 milestone, `docs/ACCEPTANCE-V1.md`), so nothing breaks.
 - (b) Keep them as they are.
 - *Recommendation:* (a). Kits replace `kabl.drum-kit`, and a `seq` plus a
   referenced sound replaces sequenced-part.
@@ -811,8 +835,8 @@ sounds.
 - (c) Merge everything by graph (fewest sounds, but the pieces may change).
 - *Recommendation:* (a). Piece-part merges follow later by full-mix A/B.
 
-**D8. Merging existing Sounds** (3.4): Sock Puppet into Automaton, Vox Chop
-and Loud Mouth, Rail Yard and Steel Toe.
+**D8. Merging existing Sounds** (3.4): Vox Chop and Loud Mouth, Rail Yard
+and Steel Toe.
 
 - (a) Merge each pair into one preset with a macro for the difference.
 - (b) Keep all.
@@ -830,9 +854,14 @@ and Loud Mouth, Rail Yard and Steel Toe.
 
 **D10. Images in the browser.**
 
-- (a) Generated spectrogram thumbnails (6.4).
-- (b) No images.
-- (c) Hand-drawn art per preset.
+- (a) Generated spectrogram thumbnails (6.4). They always match the sound and
+  cost no hand work, but they need a render script and a thumbnail slot in
+  the browser, and some sounds will look alike.
+- (b) No images. Nothing to build or keep in sync, but the browser stays
+  text only, and sounds are told apart only by name, tags and audition.
+- (c) Hand-drawn art per preset. Most distinctive, but someone has to draw
+  about 160 images (100 presets plus the new sounds), and the art does not
+  follow a changed sound.
 - *Recommendation:* (a).
 
 **D11. Names for the about 57 new sounds** (18 groove sounds and 39 piece
@@ -851,10 +880,19 @@ macro)?
 - *Recommendation:* (a). Variation by macro already works through sequencer
   params. Switching patterns makes a Piece.
 
-**D13. Patches outside `patches/presets`** (section 7): move them to an
-**Examples** section, or remove them from the factory browser.
+**D13. Patches outside `patches/presets`** (section 7). There are 48 of them.
+They show in the factory browser today, mixed in with the factory sounds.
 
-- *Recommendation:* Examples.
+- (a) Move the 47 demos to an **Examples** section of the browser (and
+  `init-keyboard` to the New patch template), apart from the
+  Sounds and Sequenced shelves. They stay one click away as feature demos,
+  and the factory shelves hold only factory presets. This needs the browser
+  to know the section.
+- (b) Remove them from the factory browser. They stay on disk for tests and
+  docs. The browser is cleanest, but users lose the demos.
+- (c) Leave them as they are. No work, but the shelves keep demos and the
+  6 patches in the unknown "Sequence" category.
+- *Recommendation:* (a).
 
 **D14. What may stay inline.** Kosta's line is "trivially simple, such as a
 bare sine". The borderline cases are the noise risers (Dead Calm, Gantry,
