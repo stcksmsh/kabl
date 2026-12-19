@@ -44,7 +44,7 @@ use crate::builtins::{
     FILTER_SVF_INFO, GAIN_INFO, LFO_INFO, MIDI_IN_INFO, MIXER_INFO, OSC_VA_INFO, RINGMOD_INFO,
     VCA_INFO,
 };
-use crate::builtins::{Join, Split, JOIN_INFO, SPLIT_INFO};
+use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
 use crate::module::Module;
 use crate::ModuleInfo;
@@ -104,6 +104,7 @@ pub const KNOWN_KINDS: &[&str] = &[
     "drum.grid",
     "split",
     "join",
+    "tempo",
 ];
 
 /// Builds a fresh instance of `kind`: a built-in, else the latest registered code module.
@@ -168,13 +169,14 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "drum.tom" => Box::new(Tom::new()),
         "midi.note" => Box::new(MidiNote::new()),
         "drum.grid" => Box::new(DrumGrid::new()),
+        "tempo" => Box::new(Tempo::new()),
         _ => return crate::code::create_in(scope, kind),
     })
 }
 
 /// `ModuleInfo` for every known kind, in the same order as `KNOWN_KINDS` — what a catalog UI
 /// (not built) would enumerate.
-static ALL_INFOS: [&ModuleInfo; 53] = [
+static ALL_INFOS: [&ModuleInfo; 54] = [
     &OSC_VA_INFO,
     &FILTER_SVF_INFO,
     &ENV_ADSR_INFO,
@@ -228,6 +230,7 @@ static ALL_INFOS: [&ModuleInfo; 53] = [
     &DRUM_GRID_INFO,
     &SPLIT_INFO,
     &JOIN_INFO,
+    &TEMPO_INFO,
 ];
 
 pub fn all_infos() -> &'static [&'static ModuleInfo] {

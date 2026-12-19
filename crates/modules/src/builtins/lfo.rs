@@ -18,6 +18,12 @@
 //!   `phase` and restarts the pulse count: at once if the clock is high (the Restart pulse),
 //!   else on the next clock edge. Without sync it jumps at once.
 //!
+//! Tempo sync (`beat` patched from a `tempo` module, `sync` other than FREE) replaces the clock
+//! path: no pulses, no acquisition. The LFO counts the falls of the beat ramp, so its place in
+//! the cycle is `(16ths since the start or the last reset) / SYNC_TICKS + phase`, taken afresh
+//! every sample: the rate follows the tempo and the phase never drifts. `reset` puts the cycle
+//! start on the nearest 16th. Unpatched, `beat` changes nothing.
+//!
 //! `status` reports free / acquiring / synced / held for the UI.
 
 use crate::dsp::{FullLfo, LfoWaveform};
@@ -38,6 +44,12 @@ const PORTS: &[PortInfo] = &[
     PortInfo {
         name: "reset",
         port_type: PortType::Gate,
+        direction: PortDirection::Input,
+        width: 1,
+    },
+    PortInfo {
+        name: "beat",
+        port_type: PortType::UnipolarCv,
         direction: PortDirection::Input,
         width: 1,
     },
@@ -99,8 +111,8 @@ pub static LFO_INFO: ModuleInfo = ModuleInfo {
     name: "LFO",
     category: Category::Modulator,
     rate: Rate::Voice,
-    explain: "A slow wave for making other things wobble, sweep, or pulse. Patch a clock to \
-              sync one cycle to a musical length.",
+    explain: "A slow wave for making other things wobble, sweep, or pulse. Patch a clock, or a \
+              tempo module's beat, to sync one cycle to a musical length.",
     lesson: None,
     requires: &[],
     ports: PORTS,
@@ -120,6 +132,9 @@ const RATE_PARAM: usize = 0;
 const WAVEFORM_PARAM: usize = 1;
 const SYNC_PARAM: usize = 2;
 const PHASE_PARAM: usize = 3;
+const BEAT_IN: usize = 2;
+/// The tempo path counts 16ths modulo the longest cycle (8 bars), which every cycle divides.
+const WRAP_16THS: f64 = 128.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LfoSync {
@@ -165,6 +180,12 @@ pub struct Lfo {
     /// Phase error at the last edge, cycles.
     error: f32,
     status: LfoSync,
+    /// Tempo path: beat ramp of the last sample, falls of it counted modulo 32 beats, and the
+    /// 16th the cycle counts from.
+    beat_last: f32,
+    beat_seen: bool,
+    beat_count: u32,
+    origin: f64,
 }
 
 impl Lfo {
@@ -184,6 +205,10 @@ impl Lfo {
             correction: 0.0,
             error: 0.0,
             status: LfoSync::Free,
+            beat_last: 0.0,
+            beat_seen: false,
+            beat_count: 0,
+            origin: 0.0,
         }
     }
 
@@ -224,6 +249,36 @@ impl Module for Lfo {
         let n = io.block_len();
         let sr = self.sample_rate;
         let (clock, reset) = (io.input(0), io.input(1));
+        let beat = (io.input_count() > BEAT_IN)
+            .then(|| io.input(BEAT_IN))
+            .filter(|b| !b.is_scalar());
+        if let (Some(t), Some(beat)) = (ticks, beat) {
+            let out = &mut io.output(OUT)[..n];
+            for (i, o) in out.iter_mut().enumerate() {
+                let b = beat.at(i).clamp(0.0, 1.0);
+                if self.beat_seen && b < self.beat_last - 0.5 {
+                    self.beat_count = (self.beat_count + 1) % (WRAP_16THS as u32 / 4);
+                }
+                let inc = if self.beat_seen {
+                    (b - self.beat_last).rem_euclid(1.0) as f64 * 4.0 / t as f64
+                } else {
+                    0.0
+                };
+                (self.beat_last, self.beat_seen) = (b, true);
+                let q = 4.0 * (self.beat_count as f64 + b as f64);
+                let r = reset.at(i) > 0.0;
+                if r && !self.reset_high {
+                    self.origin = q.round();
+                }
+                self.reset_high = r;
+                self.phase = ((q - self.origin).rem_euclid(WRAP_16THS) / t as f64 + offset as f64)
+                    .rem_euclid(1.0);
+                self.lfo.phase = self.phase as f32;
+                *o = self.lfo.next((inc * sr as f64) as f32, sr, waveform);
+            }
+            self.status = LfoSync::Synced;
+            return;
+        }
         let out = &mut io.output(OUT)[..n];
         for (i, o) in out.iter_mut().enumerate() {
             let c = clock.at(i) > 0.0;
