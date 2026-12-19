@@ -172,5 +172,4 @@ fn a_modulated_clock_swing_is_undone_in_the_beats() {
         let got = tempo(&mut c).1;
         assert!((got - want).abs() < 1e-6, "block {b}: {got} vs {want}");
     }
-    assert!(c.clock(CLOCK).unwrap().swing_percent() > 10.0);
 }

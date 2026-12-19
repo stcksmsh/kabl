@@ -2348,17 +2348,26 @@ impl CompiledPatch {
         }
         let (index, id) = self.tempo_clock?;
         let clock = self.modules[index].as_any().downcast_ref::<Clock>()?;
-        // What the clock ran its last block at, modulation included. Before its first block
-        // there is none: the knob is the tempo then.
-        let bpm = match clock.bpm() {
-            b if b > 0.0 => b,
-            _ => self.param_value(id, 0)? as f64,
+        // What the clock ran its last block at, modulation included.
+        let bpm = self.running_param(id, 0)? as f64;
+        let swing = self.running_param(id, 1).unwrap_or(0.0) as f64;
+        Some((unswung_beats(clock.position(), swing), bpm, clock.running()))
+    }
+
+    /// The value param `index` of module `id` has in its step's param table: what the module
+    /// last ran with, modulation included (`param_value` gives the knob). No allocation.
+    fn running_param(&self, id: ModuleId, index: usize) -> Option<f32> {
+        let slot = self
+            .param_slots
+            .iter()
+            .find(|s| s.id == id && s.index as usize == index)?;
+        let Step::Process { params, .. } = &self.steps[slot.step as usize] else {
+            return None;
         };
-        Some((
-            unswung_beats(clock.position(), clock.swing_percent()),
-            bpm,
-            clock.running(),
-        ))
+        Some(match params[index] {
+            Signal::Scalar(v) => v,
+            Signal::Buffer(b) => b[0],
+        })
     }
 
     /// Calls `f(id, running, position in 16ths)` for every `clock` module. No allocation.

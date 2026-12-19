@@ -107,8 +107,6 @@ pub struct Clock {
     odd: bool,
     /// Swing of the last block, as `s` (see the module docs); a host position is mapped with it.
     swing: f64,
-    /// Tempo the last block ran at, modulation and host included; 0 before the first block.
-    bpm: f64,
     host: Option<(f64, f64, bool)>,
     sample_rate: f32,
     running: bool,
@@ -133,7 +131,6 @@ impl Clock {
             phase: 0.0,
             odd: false,
             swing: 0.0,
-            bpm: 0.0,
             host: None,
             sample_rate: 48000.0,
             running: true,
@@ -170,16 +167,6 @@ impl Clock {
         } else {
             (true, (u - first) / (1.0 - self.swing))
         };
-    }
-
-    /// Tempo the last block ran at (0 before the first block).
-    pub fn bpm(&self) -> f64 {
-        self.bpm
-    }
-
-    /// Swing the last block ran at, in percent (0..100).
-    pub fn swing_percent(&self) -> f64 {
-        self.swing * 200.0
     }
 
     pub fn running(&self) -> bool {
@@ -262,7 +249,6 @@ impl Module for Clock {
         let bpm = self
             .host
             .map_or(io.param(0).at(0) as f64, |(_, bpm, _)| bpm);
-        self.bpm = bpm;
         let inc = bpm / 60.0 * PULSES_PER_BEAT / self.sample_rate as f64;
         let swing = if io.param_count() > 1 {
             (io.param(1).at(0) as f64 / 200.0).clamp(0.0, 0.5)
