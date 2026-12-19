@@ -9,14 +9,15 @@
 //! before the move (`BEFORE`, hashed from the files on master before it), so a pump or delay
 //! wired to the wrong place fails even though the rebuild follows the new wiring.
 //!
-//! A synced echo (Pump House, Rail Yard, Steel Toe, Turnstile) cannot null: on a clock the delay
-//! played its free time until three pulses had locked it, then a 16th measured in whole samples
-//! (5806 at 124 bpm), where `bpm` gives the exact 5806.45 from the first sample. Their null runs
-//! with the echo muted in both renders; the echo's wiring is still pinned by `BEFORE`, and the
-//! full residual is printed.
+//! Pump House's synced echo cannot null: on a clock the delay played its free time until three
+//! pulses had locked it, then a 16th measured in whole samples (5806 at 124 bpm), where `bpm`
+//! gives the exact 5806.45 from the first sample. Its null runs with the echo muted in both
+//! renders; the echo's wiring is still pinned by `BEFORE`, and the full residual is printed.
 //!
 //! A swung clock's pulse into a `clock.div` of 4 lands on the beat, high for half of the swung
-//! 16th: the PUMP LFO's `pump_gate` is `0.5 * (1 + swing / 200)`.
+//! 16th: the PUMP LFO's `pump_gate` is `0.5 * (1 + swing / 200)`. A swung clock's 16ths differ
+//! by more than the delay's 10 % lock window, so the echoes of Rail Yard, Steel Toe and
+//! Turnstile never locked and played their free time; they are now FREE echoes with no tempo.
 //!
 //! `KABL_CLOCK_SOUNDS_WAVS=<dir>` also writes each before/after render as a float WAV file.
 
@@ -37,9 +38,9 @@ const PRESETS: [(&str, &str, bool, f32, f32); 6] = [
     ("afterglow", "m5", true, 124.0, 0.0),
     ("waiting-room", "m4", true, 124.0, 0.0),
     ("pump-house", "m1", false, 124.0, 0.0),
-    ("rail-yard", "m1", false, 124.0, 20.0),
-    ("steel-toe", "m4", false, 124.0, 25.0),
-    ("turnstile", "m1", false, 123.0, 25.0),
+    ("rail-yard", "m1", true, 124.0, 20.0),
+    ("steel-toe", "m4", true, 124.0, 25.0),
+    ("turnstile", "m1", true, 123.0, 25.0),
 ];
 
 /// Render hashes of the presets on master before the move, at the stored macros and with the
@@ -272,17 +273,6 @@ fn the_former_clock_sounds_render_as_on_their_clock() {
                 for m in dry.modules.values_mut().filter(|m| m.kind == "delay") {
                     m.params.insert("mix".into(), 0.0);
                 }
-                // A space macro routed to the echo's mix would open it again.
-                let delays: Vec<u64> = dry
-                    .modules
-                    .iter()
-                    .filter(|(_, m)| m.kind == "delay")
-                    .map(|(&id, _)| id)
-                    .collect();
-                dry.cables.retain(|_, c| {
-                    !matches!(&c.to, PortRef::Param { id, param }
-                        if delays.contains(id) && param == "mix")
-                });
                 let ((_, a), (_, b)) = (render(&dry, bpm), render(&clocked(&dry, bpm, swing), bpm));
                 let db = residual_db(&a[first_beat..], &b[first_beat..]);
                 eprintln!("{slug} {label}: echo muted, residual {db:.1} dBFS");

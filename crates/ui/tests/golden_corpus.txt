@@ -83,7 +83,7 @@ presets/picture-window fb62412d48e28bdc
 presets/pig-iron 0fc4fcada124998e
 presets/pulpit 43c8b80d6e64301b
 presets/pump-house 601aa045d549f8bf
-presets/rail-yard a0067ea96da7bf0a
+presets/rail-yard 60fc713aa6ada374
 presets/rain-gutter 4dc50114b2622d31
 presets/rivet-gun 6c436cc78a05b53a
 presets/roller-rink 3c10dc9e68b45259
@@ -105,7 +105,7 @@ presets/spillway e628919dcb4a9b33
 presets/spinet 93de193f12809280
 presets/spun-sugar 036a85ef9d0a01e8
 presets/static-garden f5acab95eef30617
-presets/steel-toe a83f5e6a20327062
+presets/steel-toe 9e2d8a044dd250c0
 presets/still-water a20a80b7dad122dd
 presets/stoop-sale cb3d08afb604a458
 presets/tail-light 7593dbb79702a0c9
@@ -114,7 +114,7 @@ presets/temple-bowl fa0b4161229c3ec0
 presets/tidepool fbc4713ea4abaaac
 presets/tin-roof c0b96f2ac2db5e17
 presets/tin-voice 6af2cba8d7e61ad4
-presets/turnstile 3443b64383f137b7
+presets/turnstile 24e11d59ca3de446
 presets/undertow 077fe61e66a7759d
 presets/updraft 92ad901cf4fd0a8d
 presets/velvet-tine 3ba1edba31967272

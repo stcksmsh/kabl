@@ -220,7 +220,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "presets/turnstile",
         "Turnstile",
         "Keys",
-        &["poly", "sequenced", "pumping", "phased", "french touch", "123bpm", "signature"],
+        &["poly", "pumping", "phased", "french touch", "123bpm", "signature"],
         "Hold a chord: a driven, phased saw chord that ducks on every beat of the host tempo (a silent envelope; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
     ),
     (
@@ -483,7 +483,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Rail Yard",
         "Bass",
         &["mono", "sidechain", "124bpm", "house"],
-        "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds a synced echo and a room.",
+        "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds an echo and a room.",
     ),
     (
         "presets/oak-stave",

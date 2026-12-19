@@ -192,7 +192,7 @@
       "params": {
         "feedback": 30.0,
         "mix": 6.6,
-        "sync": 3.0,
+        "sync": 0.0,
         "time_ms": 360.0,
         "tone_hz": 3500.0
       }
@@ -703,23 +703,7 @@
       "params": {},
       "steps": []
     },
-    "29": {
-      "from": {
-        "Module": {
-          "id": 13,
-          "port": "bpm"
-        }
-      },
-      "to": {
-        "Module": {
-          "id": 15,
-          "port": "bpm"
-        }
-      },
-      "params": {},
-      "steps": []
-    },
-    "31": {
+    "30": {
       "from": {
         "Module": {
           "id": 15,
@@ -735,7 +719,7 @@
       "params": {},
       "steps": []
     },
-    "32": {
+    "31": {
       "from": {
         "Module": {
           "id": 16,

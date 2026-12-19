@@ -76,15 +76,15 @@ fn tin_roof() -> Rack {
 
 /// The host tempo and a beat envelope (a PUMP LFO on the tempo's beat, one fast-decay envelope
 /// per beat) that ducks the music silently; no drum is built in. The gate is held for half a 16th
-/// swung by 25 %, as the first pulse of a swung clock's pair was. Returns (tempo, envelope).
-fn beat_duck(r: &mut Rack) -> (ModuleId, ModuleId) {
+/// swung by 25 %, as the first pulse of a swung clock's pair was. Returns the envelope.
+fn beat_duck(r: &mut Rack) -> ModuleId {
     let tempo = r.add("tempo", &[]);
     let gate = 0.5 * (1.0 + 25.0 / 200.0);
     let mut p = vec![("waveform", 5.0), ("sync", 3.0), ("pump_gate", gate)];
     p.extend(adsr(1.0, 230.0, 0.0, 50.0));
     let env = r.add("lfo", &p);
     r.wire(tempo, "beat", env, "beat");
-    (tempo, env)
+    env
 }
 
 /// Turnstile: a held chord that ducks on every beat of the host tempo: a silent envelope, no drum.
@@ -96,7 +96,7 @@ fn turnstile() -> Rack {
         &["Pump", "Swirl", "Grit", "Spread"],
         &[0.45, 0.60, 0.60, 0.35],
     );
-    let (tempo, duck) = beat_duck(&mut r);
+    let duck = beat_duck(&mut r);
     let m = r.add("midi.in", &[("bend", 2.0)]);
     let v = va(
         &mut r,
@@ -136,7 +136,7 @@ fn turnstile() -> Rack {
                 ("makeup_db", 4.0),
             ]),
             echo: &[
-                ("sync", 3.0),
+                ("sync", 0.0),
                 ("time_ms", 370.0),
                 ("feedback", 28.0),
                 ("mix", 0.0),
@@ -154,7 +154,6 @@ fn turnstile() -> Rack {
     let k = knob;
     r.route(v.fenv, "out", s.lad, "cutoff_hz", 0.3);
     r.route(m, "velocity", s.lad, "cutoff_hz", 0.1);
-    r.wire(tempo, "bpm", s.delay, "bpm");
     // Pump: the chord ducks harder on every beat and takes longer to come back.
     r.depth_route(duck, "out", s.trim, "gain_db", k, "m1", -0.1625 / 0.45);
     r.span(k, 1, duck, "lfo", "decay_ms", 140.0, 230.0);
@@ -1424,7 +1423,7 @@ pub fn presets() -> Vec<Preset> {
             slug: "turnstile",
             name: "Turnstile",
             category: "Keys",
-            tags: &["poly", "sequenced", "pumping", "phased", "french touch", "123bpm", "signature"],
+            tags: &["poly", "pumping", "phased", "french touch", "123bpm", "signature"],
             description: "Hold a chord: a driven, phased saw chord that ducks on every beat of the host tempo (a silent envelope; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
             listen: "The chord ducking on every beat and swelling back between beats; Pump at 0 holds it steady",
             group: 2,

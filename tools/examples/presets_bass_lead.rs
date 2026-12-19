@@ -1069,7 +1069,7 @@ fn steel_toe() -> Rack {
     v.finish(
         "",
         &[
-            ("sync", 3.0),
+            ("sync", 0.0),
             ("time_ms", 360.0),
             ("feedback", 30.0),
             ("mix", 0.0),
@@ -1077,7 +1077,7 @@ fn steel_toe() -> Rack {
         ],
         0.3 * 0.22 * 100.0,
         (0.45, 0.3 * 0.16 * 100.0),
-        Some(tempo),
+        None,
     )
 }
 
@@ -1893,7 +1893,7 @@ fn rail_yard() -> Rack {
     v.finish(
         "m4",
         &[
-            ("sync", 3.0),
+            ("sync", 0.0),
             ("time_ms", 360.0),
             ("feedback", 30.0),
             ("mix", 0.0),
@@ -1901,7 +1901,7 @@ fn rail_yard() -> Rack {
         ],
         0.2,
         (0.5, 0.16),
-        Some(tempo),
+        None,
     )
 }
 
@@ -2672,7 +2672,7 @@ fn presets() -> Vec<Preset> {
             name: "Rail Yard",
             category: "Bass",
             tags: &["mono", "sidechain", "124bpm", "house"],
-            description: "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds a synced echo and a room.",
+            description: "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds an echo and a room.",
             listen: "The bass breathing on every beat; Pump at 0 plays flat, at 1 it pumps hard and swells back over the whole beat.",
             build: rail_yard,
             group: 2,

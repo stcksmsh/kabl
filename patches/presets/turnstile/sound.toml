@@ -2,7 +2,6 @@ name = "Turnstile"
 category = "Keys"
 tags = [
     "poly",
-    "sequenced",
     "pumping",
     "phased",
     "french touch",
