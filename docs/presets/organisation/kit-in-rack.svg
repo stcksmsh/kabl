@@ -1,0 +1,84 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="900" height="460" viewBox="0 0 900 460" font-family="sans-serif" font-size="13">
+  <title>Mockup, drawn (SVG): a kit as one rack card</title>
+  <rect width="900" height="460" fill="#16181c"/>
+  <text x="16" y="24" fill="#8a8f99" font-size="11">MOCKUP: drawn (SVG), not a capture</text>
+
+  <!-- card -->
+  <rect x="120" y="40" width="660" height="400" fill="#23262d" rx="6" stroke="#5a4a2a"/>
+  <rect x="120" y="40" width="660" height="34" fill="#2e2a22" rx="6"/>
+  <text x="136" y="62" fill="#f0d9a0" font-size="11">KIT</text>
+  <text x="170" y="63" fill="#fff" font-size="15">Groove Kit</text>
+  <text x="640" y="62" fill="#8a8f99" font-size="11">factory v1 · ref</text>
+
+  <!-- macros -->
+  <g fill="#d6d9df" font-size="11">
+    <circle cx="160" cy="100" r="14" fill="#2f3440" stroke="#9ec1ff"/><text x="146" y="128">Tune</text>
+    <circle cx="220" cy="100" r="14" fill="#2f3440" stroke="#9ec1ff"/><text x="204" y="128">Decay</text>
+    <circle cx="280" cy="100" r="14" fill="#2f3440" stroke="#9ec1ff"/><text x="266" y="128">Drive</text>
+    <circle cx="340" cy="100" r="14" fill="#2f3440" stroke="#9ec1ff"/><text x="327" y="128">Tone</text>
+  </g>
+
+  <!-- header row -->
+  <g fill="#8a8f99" font-size="11">
+    <text x="140" y="158">NOTE</text><text x="200" y="158">HIT (reference)</text><text x="360" y="158">LEVEL</text>
+    <text x="440" y="158">PAN</text><text x="530" y="158">TUNE</text><text x="590" y="158">CHOKE</text><text x="650" y="158">M / S</text>
+  </g>
+  <g font-size="12">
+    <g transform="translate(0,170)">
+      <rect x="132" y="0" width="636" height="30" fill="#2a2d35" rx="3"/>
+      <text x="140" y="20" fill="#d6d9df">36 C1</text>
+      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Groove Kick</text>
+      <text x="360" y="20" fill="#d6d9df">0 dB</text><text x="440" y="20" fill="#d6d9df">C</text>
+      <text x="530" y="20" fill="#d6d9df">0</text><text x="600" y="20" fill="#d6d9df">-</text><text x="650" y="20" fill="#6c717b">M S</text>
+    </g>
+    <g transform="translate(0,206)">
+      <rect x="132" y="0" width="636" height="30" fill="#2a2d35" rx="3"/>
+      <text x="140" y="20" fill="#d6d9df">38 D1</text>
+      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Snare</text>
+      <text x="360" y="20" fill="#d6d9df">0 dB</text><text x="440" y="20" fill="#d6d9df">L 10</text>
+      <text x="530" y="20" fill="#d6d9df">0</text><text x="600" y="20" fill="#d6d9df">-</text><text x="650" y="20" fill="#6c717b">M S</text>
+    </g>
+    <g transform="translate(0,242)">
+      <rect x="132" y="0" width="636" height="30" fill="#2a2d35" rx="3"/>
+      <text x="140" y="20" fill="#d6d9df">39 D#1</text>
+      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Clap</text>
+      <text x="360" y="20" fill="#d6d9df">-9 dB</text><text x="440" y="20" fill="#d6d9df">R 10</text>
+      <text x="530" y="20" fill="#d6d9df">0</text><text x="600" y="20" fill="#d6d9df">-</text><text x="650" y="20" fill="#6c717b">M S</text>
+    </g>
+    <g transform="translate(0,278)">
+      <rect x="132" y="0" width="636" height="30" fill="#2a2d35" rx="3"/>
+      <text x="140" y="20" fill="#d6d9df">42 44 46</text>
+      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Hat (wheel: open)</text>
+      <text x="360" y="20" fill="#d6d9df">-11 dB</text><text x="440" y="20" fill="#d6d9df">R 25</text>
+      <text x="530" y="20" fill="#d6d9df">0</text><text x="600" y="20" fill="#f0d9a0">1</text><text x="650" y="20" fill="#6c717b">M S</text>
+    </g>
+    <g transform="translate(0,314)">
+      <rect x="132" y="0" width="636" height="30" fill="#2a2d35" rx="3"/>
+      <text x="140" y="20" fill="#d6d9df">45 A1</text>
+      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Tom</text>
+      <text x="360" y="20" fill="#d6d9df">-6 dB</text><text x="440" y="20" fill="#d6d9df">L 20</text>
+      <text x="530" y="20" fill="#d6d9df">0</text><text x="600" y="20" fill="#d6d9df">-</text><text x="650" y="20" fill="#6c717b">M S</text>
+    </g>
+  </g>
+  <text x="140" y="372" fill="#9ec1ff">+ Add slot</text>
+  <text x="140" y="420" fill="#6c717b" font-size="11">Click a hit chip: open read-only · Make local: copy to a user hit and repoint the slot</text>
+
+  <!-- ports left -->
+  <g font-size="11" fill="#d6d9df">
+    <circle cx="120" cy="100" r="6" fill="#9ec1ff"/><text x="20" y="104">Notes in</text>
+    <circle cx="120" cy="185" r="5" fill="#c7a0ff"/><text x="20" y="189">Kick gate</text>
+    <circle cx="120" cy="221" r="5" fill="#c7a0ff"/><text x="20" y="225">Snare gate</text>
+    <circle cx="120" cy="257" r="5" fill="#c7a0ff"/><text x="20" y="261">Clap gate</text>
+    <circle cx="120" cy="293" r="5" fill="#c7a0ff"/><text x="20" y="297">Hat gates</text>
+    <circle cx="120" cy="329" r="5" fill="#c7a0ff"/><text x="20" y="333">Tom gate</text>
+  </g>
+  <!-- ports right -->
+  <g font-size="11" fill="#d6d9df">
+    <circle cx="780" cy="100" r="6" fill="#7fd39a"/><text x="792" y="104">Out (stereo)</text>
+    <circle cx="780" cy="185" r="5" fill="#7fd39a"/><text x="792" y="189">Kick out</text>
+    <circle cx="780" cy="221" r="5" fill="#7fd39a"/><text x="792" y="225">Snare out</text>
+    <circle cx="780" cy="257" r="5" fill="#7fd39a"/><text x="792" y="261">Clap out</text>
+    <circle cx="780" cy="293" r="5" fill="#7fd39a"/><text x="792" y="297">Hat out</text>
+    <circle cx="780" cy="329" r="5" fill="#7fd39a"/><text x="792" y="333">Tom out</text>
+  </g>
+</svg>

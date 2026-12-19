@@ -1,0 +1,79 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="500" viewBox="0 0 960 500" font-family="sans-serif" font-size="13">
+  <title>Mockup, drawn (SVG): Laundromat rebuilt with sound references</title>
+  <rect width="960" height="500" fill="#16181c"/>
+  <text x="16" y="24" fill="#8a8f99" font-size="11">MOCKUP: drawn (SVG), not a capture · Laundromat (Piece) rebuilt from references</text>
+
+  <!-- sequencers -->
+  <g font-size="12">
+    <rect x="20" y="50" width="150" height="46" fill="#2a2d35" rx="4" stroke="#4a4e57"/><text x="32" y="78" fill="#d6d9df">seq · bass line</text>
+    <rect x="20" y="120" width="150" height="46" fill="#2a2d35" rx="4" stroke="#4a4e57"/><text x="32" y="148" fill="#d6d9df">seq · stab A</text>
+    <rect x="20" y="190" width="150" height="46" fill="#2a2d35" rx="4" stroke="#4a4e57"/><text x="32" y="218" fill="#d6d9df">seq · stab B</text>
+    <rect x="20" y="260" width="150" height="46" fill="#2a2d35" rx="4" stroke="#4a4e57"/><text x="32" y="288" fill="#d6d9df">midi.in (played)</text>
+    <rect x="20" y="330" width="150" height="46" fill="#2a2d35" rx="4" stroke="#4a4e57"/><text x="32" y="358" fill="#d6d9df">drum.grid</text>
+    <rect x="20" y="410" width="150" height="46" fill="#2a2d35" rx="4" stroke="#4a4e57"/><text x="32" y="430" fill="#d6d9df">clock · cues ×N</text><text x="32" y="446" fill="#8a8f99" font-size="11">macros 1-8</text>
+  </g>
+
+  <!-- references -->
+  <g font-size="12">
+    <g transform="translate(260,44)">
+      <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:bass/laundromat-bass v1 #3f9a</text>
+      <text x="10" y="38" fill="#fff">Laundromat Bass</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">Cutoff 0.42 · Decay 0.30 · FX dry · -24 st</text>
+    </g>
+    <g transform="translate(260,114)">
+      <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pluck/laundromat-stab v1 #c21e</text>
+      <text x="10" y="38" fill="#fff">Laundromat Stab</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">pan L 20 · FX dry</text>
+    </g>
+    <g transform="translate(260,184)">
+      <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pluck/laundromat-stab v1 #c21e</text>
+      <text x="10" y="38" fill="#fff">Laundromat Stab</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">pan R 20 · FX dry</text>
+    </g>
+    <g transform="translate(260,254)">
+      <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:keys/laundromat-keys v1 #77b0</text>
+      <text x="10" y="38" fill="#fff">Laundromat Keys</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">FX full</text>
+    </g>
+    <g transform="translate(260,324)">
+      <rect width="300" height="58" fill="#23262d" rx="5" stroke="#5a4a2a"/>
+      <text x="10" y="18" fill="#f0d9a0" font-size="10">KIT factory:percussion/drum-kit v1 #0d41</text>
+      <text x="10" y="38" fill="#fff">Drum Kit</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">Tune 55 Hz · Decay 250 · Drive 8 · 5 slots</text>
+    </g>
+    <g transform="translate(260,410)">
+      <rect width="300" height="58" fill="#2a1f1f" rx="5" stroke="#a84a4a" stroke-dasharray="5 3"/>
+      <text x="10" y="18" fill="#ff9e9e" font-size="10">MISSING user:my-lead (example)</text>
+      <text x="10" y="38" fill="#d6d9df">Silent placeholder · pick replacement</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">stored name and macro values kept</text>
+    </g>
+  </g>
+
+  <!-- post fx -->
+  <g font-size="12">
+    <rect x="660" y="150" width="200" height="150" fill="#23262d" rx="5" stroke="#4a4e57"/>
+    <text x="672" y="172" fill="#8a8f99" font-size="10">POST FX (in the piece)</text>
+    <text x="672" y="196" fill="#d6d9df">sum</text>
+    <text x="672" y="216" fill="#d6d9df">bitcrusher (bus)</text>
+    <text x="672" y="236" fill="#d6d9df">master chain</text>
+    <text x="672" y="286" fill="#d6d9df">out</text>
+  </g>
+
+  <!-- cables -->
+  <g stroke="#9ec1ff" stroke-width="1.5" fill="none">
+    <path d="M170 73 H260"/><path d="M170 143 H260"/><path d="M170 213 H260"/><path d="M170 283 H260"/>
+  </g>
+  <path d="M170 353 H260" stroke="#c7a0ff" stroke-width="1.5" fill="none"/>
+  <g stroke="#7fd39a" stroke-width="1.5" fill="none">
+    <path d="M560 73 C620 73 610 190 660 190"/><path d="M560 143 C610 143 620 200 660 200"/>
+    <path d="M560 213 C610 213 620 210 660 210"/><path d="M560 283 C610 283 620 220 660 220"/>
+    <path d="M560 353 C620 353 610 230 660 230"/>
+  </g>
+  <text x="600" y="420" fill="#6c717b" font-size="11">No inline voices, no song-local composites.</text>
+  <text x="600" y="436" fill="#6c717b" font-size="11">Each REF stores id, version, hash, name,</text>
+  <text x="600" y="452" fill="#6c717b" font-size="11">macro values, transpose, level, pan, FX mode.</text>
+</svg>
