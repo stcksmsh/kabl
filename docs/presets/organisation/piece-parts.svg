@@ -17,39 +17,39 @@
   <g font-size="12">
     <g transform="translate(260,44)">
       <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
-      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:bass/laundromat-bass v1 #3f9a</text>
-      <text x="10" y="38" fill="#fff">Laundromat Bass</text>
-      <text x="10" y="52" fill="#8a8f99" font-size="10">Cutoff 0.42 · Decay 0.30 · FX dry · -24 st</text>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pad/piece-voice #3f9a</text>
+      <text x="10" y="38" fill="#fff">Piece Voice · bass part</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">Octave C2 · Unison 2 · Cutoff 800 Hz · FX dry</text>
     </g>
     <g transform="translate(260,114)">
       <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
-      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pluck/laundromat-stab v1 #c21e</text>
-      <text x="10" y="38" fill="#fff">Laundromat Stab</text>
-      <text x="10" y="52" fill="#8a8f99" font-size="10">pan L 20 · FX dry</text>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pad/piece-voice #3f9a</text>
+      <text x="10" y="38" fill="#fff">Piece Voice · stab part</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">Wave sq · Detune 14 · Cutoff 3 kHz · pan L 20 · FX dry</text>
     </g>
     <g transform="translate(260,184)">
       <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
-      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pluck/laundromat-stab v1 #c21e</text>
-      <text x="10" y="38" fill="#fff">Laundromat Stab</text>
-      <text x="10" y="52" fill="#8a8f99" font-size="10">pan R 20 · FX dry</text>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:pad/piece-voice #3f9a</text>
+      <text x="10" y="38" fill="#fff">Piece Voice · stab part</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">Wave sq · Detune 14 · Cutoff 3 kHz · pan R 20 · FX dry</text>
     </g>
     <g transform="translate(260,254)">
       <rect width="300" height="58" fill="#23262d" rx="5" stroke="#3a6ea8"/>
-      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:keys/laundromat-keys v1 #77b0</text>
-      <text x="10" y="38" fill="#fff">Laundromat Keys</text>
-      <text x="10" y="52" fill="#8a8f99" font-size="10">FX full</text>
+      <text x="10" y="18" fill="#9ec1ff" font-size="10">REF factory:keys/piece-keys #77b0</text>
+      <text x="10" y="38" fill="#fff">Piece Keys</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">Unison 2 · FX full</text>
     </g>
     <g transform="translate(260,324)">
       <rect width="300" height="58" fill="#23262d" rx="5" stroke="#5a4a2a"/>
-      <text x="10" y="18" fill="#f0d9a0" font-size="10">KIT factory:percussion/drum-kit v1 #0d41</text>
+      <text x="10" y="18" fill="#f0d9a0" font-size="10">KIT factory:percussion/drum-kit #0d41</text>
       <text x="10" y="38" fill="#fff">Drum Kit</text>
       <text x="10" y="52" fill="#8a8f99" font-size="10">Tune 55 Hz · Decay 250 · Drive 8 · 5 slots</text>
     </g>
     <g transform="translate(260,410)">
       <rect width="300" height="58" fill="#2a1f1f" rx="5" stroke="#a84a4a" stroke-dasharray="5 3"/>
-      <text x="10" y="18" fill="#ff9e9e" font-size="10">MISSING user:my-lead (example)</text>
+      <text x="10" y="18" fill="#ff9e9e" font-size="10">MISSING user:my-lead (file gone outside the app)</text>
       <text x="10" y="38" fill="#d6d9df">Silent placeholder · pick replacement</text>
-      <text x="10" y="52" fill="#8a8f99" font-size="10">stored name and macro values kept</text>
+      <text x="10" y="52" fill="#8a8f99" font-size="10">stored name, knob and macro values kept</text>
     </g>
   </g>
 
@@ -73,7 +73,7 @@
     <path d="M560 213 C610 213 620 210 660 210"/><path d="M560 283 C610 283 620 220 660 220"/>
     <path d="M560 353 C620 353 610 230 660 230"/>
   </g>
-  <text x="600" y="420" fill="#6c717b" font-size="11">No inline voices, no song-local composites.</text>
-  <text x="600" y="436" fill="#6c717b" font-size="11">Each REF stores id, version, hash, name,</text>
+  <text x="600" y="420" fill="#6c717b" font-size="11">No copies of factory sounds; inline only per D14.</text>
+  <text x="600" y="436" fill="#6c717b" font-size="11">Each REF stores id, hash, name, knob and</text>
   <text x="600" y="452" fill="#6c717b" font-size="11">macro values, transpose, level, pan, FX mode.</text>
 </svg>

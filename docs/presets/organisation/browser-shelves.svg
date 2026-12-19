@@ -28,46 +28,41 @@
   <g>
     <rect x="220" y="86" width="396" height="56" fill="#2f3440" rx="3"/>
     <path d="M232 118 l0 -12 l10 6 z" transform="translate(0,2)" fill="#9ec1ff"/>
-    <rect x="252" y="94" width="40" height="40" fill="#3d3550"/>
-    <text x="302" y="108" fill="#fff">Groove Kit</text>
-    <rect x="380" y="96" width="30" height="16" fill="#5a4a2a" rx="3"/><text x="386" y="108" fill="#f0d9a0" font-size="10">KIT</text>
-    <text x="302" y="128" fill="#8a8f99" font-size="11">5 slots: Groove Kick, Snare, Clap, Hat, Tom</text>
+    <text x="256" y="108" fill="#fff">Groove Kit</text>
+    <rect x="334" y="96" width="30" height="16" fill="#5a4a2a" rx="3"/><text x="340" y="108" fill="#f0d9a0" font-size="10">KIT</text>
+    <text x="256" y="128" fill="#8a8f99" font-size="11">5 slots: Kick, Snare, Clap, Hat, Tom</text>
     <text x="596" y="108" fill="#f0c040">&#9733;</text>
   </g>
   <g>
     <rect x="220" y="148" width="396" height="56" fill="#272a31" rx="3"/>
     <path d="M232 180 l0 -12 l10 6 z" transform="translate(0,2)" fill="#9ec1ff"/>
-    <rect x="252" y="156" width="40" height="40" fill="#3d3550"/>
-    <text x="302" y="170" fill="#d6d9df">Drum Kit</text>
-    <rect x="370" y="158" width="30" height="16" fill="#5a4a2a" rx="3"/><text x="376" y="170" fill="#f0d9a0" font-size="10">KIT</text>
-    <text x="302" y="190" fill="#8a8f99" font-size="11">5 slots: Tuned Kick, Snare, Clap, Hat, Tom</text>
+    <text x="256" y="170" fill="#d6d9df">Drum Kit</text>
+    <rect x="324" y="158" width="30" height="16" fill="#5a4a2a" rx="3"/><text x="330" y="170" fill="#f0d9a0" font-size="10">KIT</text>
+    <text x="256" y="190" fill="#8a8f99" font-size="11">5 slots: Kick, Snare, Clap, Hat, Tom</text>
   </g>
   <g>
     <rect x="220" y="210" width="396" height="56" fill="#272a31" rx="3"/>
     <path d="M232 242 l0 -12 l10 6 z" transform="translate(0,2)" fill="#9ec1ff"/>
-    <rect x="252" y="218" width="40" height="40" fill="#3d3550"/>
-    <text x="302" y="232" fill="#d6d9df">Impact Kit</text>
-    <rect x="378" y="220" width="30" height="16" fill="#5a4a2a" rx="3"/><text x="384" y="232" fill="#f0d9a0" font-size="10">KIT</text>
-    <text x="302" y="252" fill="#8a8f99" font-size="11">5 slots: Impact Kick, Snare, Clap, Hat, Heartbeat Tom</text>
+    <text x="256" y="232" fill="#d6d9df">Impact Kit</text>
+    <rect x="332" y="220" width="30" height="16" fill="#5a4a2a" rx="3"/><text x="338" y="232" fill="#f0d9a0" font-size="10">KIT</text>
+    <text x="256" y="252" fill="#8a8f99" font-size="11">2 slots: Kick, Tom</text>
   </g>
-  <text x="232" y="296" fill="#6c717b" font-size="11">Row: play, image, name, kind badge, macros or slots, up to 3 tags, star</text>
+  <text x="232" y="296" fill="#6c717b" font-size="11">Row: play, name, kind badge, macros or slots, up to 3 tags, star</text>
 
   <!-- detail -->
   <rect x="640" y="40" width="304" height="500" fill="#23262d" rx="4"/>
-  <rect x="656" y="56" width="272" height="96" fill="#3d3550"/>
-  <text x="664" y="140" fill="#b9a8d8" font-size="10">spectrogram thumbnail (generated)</text>
-  <text x="656" y="180" fill="#fff" font-size="16">Groove Kit</text>
-  <text x="656" y="200" fill="#8a8f99" font-size="11">Kit · Percussion · factory v1</text>
-  <text x="656" y="226" fill="#d6d9df" font-size="12">House kit with a punchy kick. Decay</text>
-  <text x="656" y="242" fill="#d6d9df" font-size="12">and Drive shape the kick, Tone the bus.</text>
-  <text x="656" y="272" fill="#8a8f99" font-size="11">tags: punchy, house, techno</text>
-  <text x="656" y="306" fill="#8a8f99" font-size="11">USED BY</text>
+  <text x="656" y="80" fill="#fff" font-size="16">Groove Kit</text>
+  <text x="656" y="100" fill="#8a8f99" font-size="11">Kit · Percussion · factory</text>
+  <text x="656" y="126" fill="#d6d9df" font-size="12">House kit with a punchy kick. Decay</text>
+  <text x="656" y="142" fill="#d6d9df" font-size="12">and Drive shape the kick, Tone the bus.</text>
+  <text x="656" y="172" fill="#8a8f99" font-size="11">tags: punchy, house, techno</text>
+  <text x="656" y="206" fill="#8a8f99" font-size="11">USED BY</text>
   <g fill="#9ec1ff" font-size="12">
-    <text x="656" y="326">Brick Dust (Loop)</text><text x="656" y="344">Copper Mile (Loop)</text>
-    <text x="656" y="362">Rope Walk (Loop)</text><text x="656" y="380">... 10 more</text>
+    <text x="656" y="226">Brick Dust (Loop)</text><text x="656" y="244">Copper Mile (Loop)</text>
+    <text x="656" y="262">Rope Walk (Loop)</text><text x="656" y="280">... 10 more</text>
   </g>
-  <text x="656" y="420" fill="#8a8f99" font-size="11">USES</text>
+  <text x="656" y="320" fill="#8a8f99" font-size="11">USES</text>
   <g fill="#9ec1ff" font-size="12">
-    <text x="656" y="440">Groove Kick · Snare · Clap · Hat · Tom</text>
+    <text x="656" y="340">Kick · Snare · Clap · Hat · Tom</text>
   </g>
 </svg>

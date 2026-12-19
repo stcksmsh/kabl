@@ -8,7 +8,7 @@
   <rect x="120" y="40" width="660" height="34" fill="#2e2a22" rx="6"/>
   <text x="136" y="62" fill="#f0d9a0" font-size="11">KIT</text>
   <text x="170" y="63" fill="#fff" font-size="15">Groove Kit</text>
-  <text x="640" y="62" fill="#8a8f99" font-size="11">factory v1 · ref</text>
+  <text x="640" y="62" fill="#8a8f99" font-size="11">factory · ref</text>
 
   <!-- macros -->
   <g fill="#d6d9df" font-size="11">
@@ -27,7 +27,7 @@
     <g transform="translate(0,170)">
       <rect x="132" y="0" width="636" height="30" fill="#2a2d35" rx="3"/>
       <text x="140" y="20" fill="#d6d9df">36 C1</text>
-      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Groove Kick</text>
+      <rect x="200" y="6" width="130" height="18" fill="#2f3a4f" rx="9"/><text x="210" y="19" fill="#9ec1ff">Kick</text>
       <text x="360" y="20" fill="#d6d9df">0 dB</text><text x="440" y="20" fill="#d6d9df">C</text>
       <text x="530" y="20" fill="#d6d9df">0</text><text x="600" y="20" fill="#d6d9df">-</text><text x="650" y="20" fill="#6c717b">M S</text>
     </g>
