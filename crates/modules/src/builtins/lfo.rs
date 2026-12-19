@@ -2,8 +2,19 @@
 //!
 //! Waveform selection is a discrete choice, not a continuous value, but `ParamInfo` (brief
 //! section 8) only models float ranges — no enum-param variant exists. Represented as a stepped
-//! float param (`0..=4`, rounded in `process`), the standard modular-software convention for a
+//! float param (`0..=5`, rounded in `process`), the standard modular-software convention for a
 //! "pick one of N" knob. Documented here since it's not obvious from `ParamInfo`'s shape alone.
+//! New shapes are appended, so a stored value keeps its meaning.
+//!
+//! Waveform 5, PUMP, is the sidechain pump a clock used to make by retriggering an `env.adsr`:
+//! an exponential ADSR (`dsp::FullAdsr`, the same curve as `env.adsr`) whose gate is high for
+//! the first `pump_gate` 16ths of every cycle and which retriggers at every cycle start, even
+//! when the gate spans the whole cycle. The times are in ms, as on `env.adsr`, so the shape
+//! matches the envelope it replaces at any tempo; only its start and gate follow the cycle.
+//! A clock's 16th pulse is high for half a 16th, stretched to `0.5 * (1 + swing / 200)` for the
+//! first pulse of a swung pair, so `pump_gate` 0.5 (or that stretch) copies a clock-driven
+//! envelope. Unlike the other shapes it is unipolar, 0..1 like the envelope. With `sync` FREE
+//! the cycle counts as one beat (four 16ths). The pump params do nothing for other shapes.
 //!
 //! Clock sync (`sync` other than FREE): one cycle lasts `SYNC_TICKS` clock pulses (16ths).
 //! - The pulse period comes from the interval between rising `clock` edges, taken once it
@@ -26,7 +37,7 @@
 //!
 //! `status` reports free / acquiring / synced / held for the UI.
 
-use crate::dsp::{FullLfo, LfoWaveform};
+use crate::dsp::{FullAdsr, FullLfo, LfoWaveform};
 use crate::info::{
     Category, ModuleInfo, ParamInfo, PortDirection, PortInfo, PortType, QualitySupport, Rate, Taper,
 };
@@ -80,7 +91,7 @@ const PARAMS: &[ParamInfo] = &[
     ParamInfo {
         name: "waveform",
         min: 0.0,
-        max: 4.0,
+        max: 5.0,
         default: 0.0, // Sine
         unit: "",
         taper: Taper::Stepped,
@@ -104,6 +115,51 @@ const PARAMS: &[ParamInfo] = &[
         taper: Taper::Linear,
         smoothing_ms: 0.0,
     },
+    ParamInfo {
+        name: "attack_ms",
+        min: 0.1,
+        max: 10000.0,
+        default: 1.0,
+        unit: "ms",
+        taper: Taper::Exponential,
+        smoothing_ms: 0.0,
+    },
+    ParamInfo {
+        name: "decay_ms",
+        min: 0.1,
+        max: 10000.0,
+        default: 150.0,
+        unit: "ms",
+        taper: Taper::Exponential,
+        smoothing_ms: 0.0,
+    },
+    ParamInfo {
+        name: "sustain",
+        min: 0.0,
+        max: 1.0,
+        default: 0.0,
+        unit: "",
+        taper: Taper::Linear,
+        smoothing_ms: 0.0,
+    },
+    ParamInfo {
+        name: "release_ms",
+        min: 0.1,
+        max: 10000.0,
+        default: 50.0,
+        unit: "ms",
+        taper: Taper::Exponential,
+        smoothing_ms: 0.0,
+    },
+    ParamInfo {
+        name: "pump_gate",
+        min: 0.0,
+        max: 16.0,
+        default: 0.5,
+        unit: "16ths",
+        taper: Taper::Linear,
+        smoothing_ms: 0.0,
+    },
 ];
 
 pub static LFO_INFO: ModuleInfo = ModuleInfo {
@@ -124,7 +180,15 @@ pub static LFO_INFO: ModuleInfo = ModuleInfo {
     },
     skin: None,
     width_units: 7,
-    advanced: &["sync", "phase"],
+    advanced: &[
+        "sync",
+        "phase",
+        "attack_ms",
+        "decay_ms",
+        "sustain",
+        "release_ms",
+        "pump_gate",
+    ],
 };
 
 const OUT: usize = 0;
@@ -132,6 +196,9 @@ const RATE_PARAM: usize = 0;
 const WAVEFORM_PARAM: usize = 1;
 const SYNC_PARAM: usize = 2;
 const PHASE_PARAM: usize = 3;
+/// attack_ms, decay_ms, sustain, release_ms, pump_gate.
+const PUMP_PARAMS: usize = 4;
+const PUMP_WAVEFORM: i32 = 5;
 const BEAT_IN: usize = 2;
 /// The tempo path counts 16ths modulo the longest cycle (8 bars), which every cycle divides.
 const WRAP_16THS: f64 = 128.0;
@@ -186,6 +253,9 @@ pub struct Lfo {
     beat_seen: bool,
     beat_count: u32,
     origin: f64,
+    /// PUMP: the envelope and the phase of the last sample, to see the cycle wrap.
+    env: FullAdsr,
+    env_last: f64,
 }
 
 impl Lfo {
@@ -209,11 +279,25 @@ impl Lfo {
             beat_seen: false,
             beat_count: 0,
             origin: 0.0,
+            env: FullAdsr::new(1.0, 150.0, 0.0, 50.0, 48000.0),
+            env_last: 0.0,
         }
     }
 
     pub fn status(&self) -> LfoSync {
         self.status
+    }
+
+    /// PUMP at the current phase (before the wave advances), for a cycle of `sixteenths` 16ths
+    /// with the gate high for the first `gate` of them.
+    #[inline]
+    fn pump(&mut self, sixteenths: f64, gate: f64) -> f32 {
+        if self.phase < self.env_last {
+            // A new cycle retriggers even if the gate never fell.
+            self.env.gate_was_high = false;
+        }
+        self.env_last = self.phase;
+        self.env.next((self.phase * sixteenths < gate) as u8 as f32)
     }
 }
 
@@ -229,12 +313,26 @@ impl Module for Lfo {
     #[inline]
     fn process(&mut self, io: &mut ProcessIo) {
         let rate_hz = io.param(RATE_PARAM).at(0);
-        let waveform = waveform_from_param(io.param(WAVEFORM_PARAM).at(0));
+        let wf = io.param(WAVEFORM_PARAM).at(0);
+        let waveform = waveform_from_param(wf);
         let sync = io.param(SYNC_PARAM).at(0).round() as usize;
         let ticks = SYNC_TICKS.get(sync.wrapping_sub(1)).copied();
         let offset = (io.param(PHASE_PARAM).at(0) / 360.0).rem_euclid(1.0);
         let n = io.block_len();
         let sr = self.sample_rate;
+        // PUMP: the gate length in 16ths; the times are set once per block, as on `env.adsr`.
+        let pump = (wf.round() as i32 == PUMP_WAVEFORM).then(|| {
+            let p = |k: usize| {
+                if io.param_count() > PUMP_PARAMS + k {
+                    io.param(PUMP_PARAMS + k).at(0)
+                } else {
+                    PARAMS[PUMP_PARAMS + k].default
+                }
+            };
+            self.env.set_params(p(0), p(1), p(2), p(3), sr);
+            p(4) as f64
+        });
+        let sixteenths = ticks.unwrap_or(4) as f64;
         let (clock, reset) = (io.input(0), io.input(1));
         let beat = (io.input_count() > BEAT_IN)
             .then(|| io.input(BEAT_IN))
@@ -261,7 +359,9 @@ impl Module for Lfo {
                 self.phase = ((q - self.origin).rem_euclid(WRAP_16THS) / t as f64 + offset as f64)
                     .rem_euclid(1.0);
                 self.lfo.phase = self.phase as f32;
-                *o = self.lfo.next((inc * sr as f64) as f32, sr, waveform);
+                let p = pump.map(|g| self.pump(sixteenths, g));
+                let v = self.lfo.next((inc * sr as f64) as f32, sr, waveform);
+                *o = p.unwrap_or(v);
             }
             self.status = LfoSync::Synced;
             return;
@@ -305,7 +405,8 @@ impl Module for Lfo {
                 }
             }
             (self.clock_high, self.reset_high) = (c, r);
-            *o = match ticks {
+            let p = pump.map(|g| self.pump(sixteenths, g));
+            let v = match ticks {
                 Some(t) if self.period > 0.0 => {
                     let corr = if (self.since as f32) < self.period {
                         self.correction as f64
@@ -327,6 +428,7 @@ impl Module for Lfo {
                     v
                 }
             };
+            *o = p.unwrap_or(v);
         }
         self.status = match ticks {
             None => LfoSync::Free,
