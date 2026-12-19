@@ -83,7 +83,7 @@ fn built_in_glyphs_are_accepted_only_on_the_waveform_selectors() {
     verdict(param(OSC, "waveform"), icons(Vec::new(), 84.0))
         .0
         .unwrap();
-    verdict(param(lfo, "waveform"), icons(Vec::new(), 96.0))
+    verdict(param(lfo, "waveform"), icons(Vec::new(), 108.0))
         .0
         .unwrap();
     for target in [param(ENV, "timing"), param(VCA, "exponential")] {
@@ -102,9 +102,9 @@ fn pngs_are_accepted_on_any_stepped_param_with_one_per_option() {
         (param(VCA, "exponential"), 2),
         (param(ENV, "timing"), 2),
         (param(OSC, "waveform"), 4),
-        (param(lfo, "waveform"), 5),
+        (param(lfo, "waveform"), 6),
     ] {
-        verdict(target.clone(), icons(pngs(n), 96.0)).0.unwrap();
+        verdict(target.clone(), icons(pngs(n), 108.0)).0.unwrap();
         for wrong in [n - 1, n + 1] {
             let (r, key) = verdict(target.clone(), icons(pngs(wrong), 120.0));
             assert_eq!(

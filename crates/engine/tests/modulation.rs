@@ -209,7 +209,7 @@ fn exponential_param_is_modulated_in_log_space() {
 
 #[test]
 fn stepped_param_moves_by_whole_options() {
-    // waveform 0..4 stepped. Base 1 (triangle) + 0.5 × 4 options' span = 3 (square): only ±1.
+    // waveform 0..5 stepped. Base 1 (triangle) + 0.4 × 5 options' span = 3 (square): only ±1.
     let mut p = saw_probe();
     p.modules
         .get_mut(&20)
@@ -217,7 +217,7 @@ fn stepped_param_moves_by_whole_options() {
         .params
         .insert("waveform".into(), 1.0);
     p.cables
-        .insert(10, route((SQUARE, "out"), (20, "waveform"), 0.5, false));
+        .insert(10, route((SQUARE, "out"), (20, "waveform"), 0.4, false));
     let c = play(&p, 1, &[]);
     assert!(c.left().iter().all(|&s| s == 1.0 || s == -1.0), "square");
 }
