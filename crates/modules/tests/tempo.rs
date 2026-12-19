@@ -120,6 +120,15 @@ fn the_beat_ramp_follows_the_clock_position() {
                 "bpm {bpm} block {b}: {} vs {want}",
                 beat[0]
             );
+            // The last sample is one step short of where the clock is at the next block start,
+            // so a ramp that drifts from the clock inside the block fails here.
+            let last = beat[beat.len() - 1] as f64;
+            let want_last = (c.position() / 4.0 - bpm as f64 / 60.0 / SR as f64).rem_euclid(1.0);
+            let d = (last - want_last).abs();
+            assert!(
+                d.min(1.0 - d) < 1e-4,
+                "bpm {bpm} block {b} end: {last} vs {want_last}"
+            );
         }
     }
 }

@@ -1167,9 +1167,9 @@ fn path_line(state: &PatchState, ui: &mut egui::Ui, id: ModuleId) {
                 .map(|m| module_title(state, m))
                 .collect();
             if names.is_empty() {
-                weak(ui, "Sets the tempo of nothing in this patch yet.");
+                weak(ui, "Nothing in this patch follows it yet.");
             } else {
-                weak(ui, format!("Sets the tempo of: {}.", names.join(", ")));
+                weak(ui, format!("Gives the tempo to: {}.", names.join(", ")));
             }
         }
         return;

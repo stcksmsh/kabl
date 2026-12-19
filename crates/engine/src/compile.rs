@@ -2348,9 +2348,17 @@ impl CompiledPatch {
         }
         let (index, id) = self.tempo_clock?;
         let clock = self.modules[index].as_any().downcast_ref::<Clock>()?;
-        let bpm = self.param_value(id, 0)? as f64;
-        let swing = self.param_value(id, 1).unwrap_or(0.0) as f64;
-        Some((unswung_beats(clock.position(), swing), bpm, clock.running()))
+        // What the clock ran its last block at, modulation included. Before its first block
+        // there is none: the knob is the tempo then.
+        let bpm = match clock.bpm() {
+            b if b > 0.0 => b,
+            _ => self.param_value(id, 0)? as f64,
+        };
+        Some((
+            unswung_beats(clock.position(), clock.swing_percent()),
+            bpm,
+            clock.running(),
+        ))
     }
 
     /// Calls `f(id, running, position in 16ths)` for every `clock` module. No allocation.
