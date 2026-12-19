@@ -17,6 +17,7 @@ mod fx;
 mod osc;
 mod timing;
 mod util;
+pub mod variant;
 
 pub use osc::fm6_blocks;
 use osc::fm6_face;
