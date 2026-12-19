@@ -518,7 +518,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Afterglow",
         "Lead",
         &["mono", "legato", "unison", "chorus", "synthwave", "80s"],
-        "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead on the host clock from off to hard sixteenth-note chops (press Run).",
+        "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead in time with the host, from off to hard sixteenth-note chops.",
     ),
     (
         "presets/horn-section",
@@ -574,7 +574,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Waiting Room",
         "Pad",
         &["poly", "supersaw", "chorus", "dreamy", "liminal", "hazy"],
-        "A dreamy, liminal pad: soft detuned saws over a square, a slow breath of sway, a hazy wide chorus and a long, empty-room echo. Play slow minor chords and let them hang. Sway sets the depth of the slow pitch sway, Chorus brings in a wide, lush chorus, Weight brings the square an octave down forward, Pulse chops the pad into a tempo-synced gate (press Run).",
+        "A dreamy, liminal pad: soft detuned saws over a square, a slow breath of sway, a hazy wide chorus and a long, empty-room echo. Play slow minor chords and let them hang. Sway sets the depth of the slow pitch sway, Chorus brings in a wide, lush chorus, Weight brings the square an octave down forward, Pulse chops the pad into a gate in time with the host.",
     ),
     (
         "presets/dry-cleaner",
@@ -707,7 +707,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Pump House",
         "Pad",
         &["poly", "sidechain", "124bpm", "french touch", "signature"],
-        "A chord pad that pumps with the beat for French touch: saws and an octave down, ducked on every beat of the host tempo by a silent envelope, no drum. Press Run to start the clock, then hold chords. Cutoff opens the filter, Drive pushes the saturation, Pump sets how deep the duck goes, Room adds a tempo-synced echo and a tight room.",
+        "A chord pad that pumps with the beat for French touch: saws and an octave down, ducked on every beat of the host tempo by a silent envelope, no drum. Hold chords. Pump sets how deep and long the duck goes, Weight brings the octave down forward, Wide adds a wide chorus, Open opens the filter.",
     ),
     (
         "presets/tin-voice",

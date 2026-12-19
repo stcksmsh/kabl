@@ -82,7 +82,7 @@ presets/pawn-shop 7582b1a9de9298f4
 presets/picture-window fb62412d48e28bdc
 presets/pig-iron 0fc4fcada124998e
 presets/pulpit 43c8b80d6e64301b
-presets/pump-house 999432c188170c6a
+presets/pump-house 601aa045d549f8bf
 presets/rail-yard a0067ea96da7bf0a
 presets/rain-gutter 4dc50114b2622d31
 presets/rivet-gun 6c436cc78a05b53a

@@ -146,11 +146,11 @@ fn macros(r: &mut Rack, set: &[(&str, f32)]) -> ModuleId {
     knob
 }
 
-/// Pins (Perform panel order) and CC numbers: transport first when the patch has a clock, then
-/// the `n` macros on CC 20 upward.
+/// Pins (Perform panel order) and CC numbers: transport first when `clock` is a `clock` (a
+/// `tempo` has none), then the `n` macros on CC 20 upward.
 fn perform(r: &mut Rack, knob: ModuleId, n: usize, clock: Option<ModuleId>) {
     let mut pins = Vec::new();
-    if let Some(c) = clock {
+    if let Some(c) = clock.filter(|c| r.e.state().modules[c].kind == "clock") {
         pins.push((c, TRANSPORT.to_string()));
     }
     pins.extend((1..=n).map(|k| (knob, format!("m{k}"))));
@@ -171,8 +171,9 @@ fn perform(r: &mut Rack, knob: ModuleId, n: usize, clock: Option<ModuleId>) {
 // ---- shared stages ---------------------------------------------------------------------------
 
 /// The tail every preset shares: a short mono-in echo (a slapback, or a tempo-synced echo when
-/// `clock` is given) and a tight room, both at mix 0 until the space macro `mac` opens them. `src` is
-/// a stereo module (`left`/`right`); returns the room, whose outputs go on to the output.
+/// `clock`, a `clock` or `tempo` module, is given) and a tight room, both at mix 0 until the space
+/// macro `mac` opens them. `src` is a stereo module (`left`/`right`); returns the room, whose
+/// outputs go on to the output.
 #[allow(clippy::too_many_arguments)]
 fn space_tail(
     r: &mut Rack,
@@ -199,7 +200,11 @@ fn space_tail(
     let split = r.split(src);
     r.wire(split, "left", delay, "in");
     if let Some(c) = clock {
-        r.wire(c, "gate", delay, "clock");
+        if r.e.state().modules[&c].kind == "tempo" {
+            r.wire(c, "bpm", delay, "bpm");
+        } else {
+            r.wire(c, "gate", delay, "clock");
+        }
     }
     r.stereo(src, verb);
     r.wire(delay, "out", verb, "in");
@@ -2163,18 +2168,20 @@ fn afterglow() -> Rack {
         &[("rate_hz", 0.4), ("depth", 40.0), ("mix", 35.0)],
     );
     v.stage("compressor", &compressor(-24.0, 2.0, 15.0, 150.0, 2.0));
-    // Chop: a gate on the host clock, off at 0, up to hard sixteenth-note chops at 1 (the echo and
-    // room still ring through the gaps). The edges are 3 ms and 12 ms envelopes: no clicks.
-    // Press Run; with Chop up and the clock stopped the gate stays shut.
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
-    let gate = v.r.add("env.adsr", &adsr(3.0, 100.0, 1.0, 12.0));
-    v.r.wire(clock, "gate", gate, "gate");
+    // Chop: a gate in time with the host, off at 0, up to hard sixteenth-note chops at 1 (the echo
+    // and room still ring through the gaps): a PUMP LFO, one cycle per 16th, its gate held for
+    // half a 16th. The edges are 3 ms and 12 ms: no clicks.
+    let tempo = v.r.add("tempo", &[]);
+    let mut p = vec![("waveform", 5.0), ("sync", 1.0), ("pump_gate", 0.5)];
+    p.extend(adsr(3.0, 100.0, 1.0, 12.0));
+    let gate = v.r.add("lfo", &p);
+    v.r.wire(tempo, "beat", gate, "beat");
     v.r.depth_route(gate, "out", v.mono, "gain_db", v.knob, "m5", 0.5);
     v.r.route(v.knob, "m5", v.mono, "gain_db", -0.5);
-    // The echo stays free-running (the clock is patched in for the gate only).
+    // The echo stays free-running (the tempo is patched in for the gate only).
     let mut e = echo(375.0, 42.0, 4500.0).to_vec();
     e.push(("sync", 0.0));
-    v.finish("m4", &e, 0.4, (3.2, 0.35), Some(clock))
+    v.finish("m4", &e, 0.4, (3.2, 0.35), Some(tempo))
 }
 
 /// Horn Section: a synth brass stab for funk and disco, a saw stack with a swelling filter.
@@ -2723,8 +2730,8 @@ fn presets() -> Vec<Preset> {
             name: "Afterglow",
             category: "Lead",
             tags: &["mono", "legato", "unison", "chorus", "synthwave", "80s"],
-            description: "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead on the host clock from off to hard sixteenth-note chops (press Run).",
-            listen: "The wide stack and the long echo; Spread up for a bigger, looser sound, Rise up for a slow swell into each note, Chop up for a trance gate once Run is on.",
+            description: "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead in time with the host, from off to hard sixteenth-note chops.",
+            listen: "The wide stack and the long echo; Spread up for a bigger, looser sound, Rise up for a slow swell into each note, Chop up for a trance gate.",
             build: afterglow,
             group: 2,
             phrase: afterglow_phrase,

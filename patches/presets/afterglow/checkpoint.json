@@ -17,11 +17,11 @@
         "m3": 0.2,
         "m4": 0.6,
         "m5": 0.0,
-        "pin.m1": 1.0,
-        "pin.m2": 2.0,
-        "pin.m3": 3.0,
-        "pin.m4": 4.0,
-        "pin.m5": 5.0
+        "pin.m1": 0.0,
+        "pin.m2": 1.0,
+        "pin.m3": 2.0,
+        "pin.m4": 3.0,
+        "pin.m5": 4.0
       }
     },
     "2": {
@@ -201,19 +201,15 @@
       }
     },
     "16": {
-      "kind": "clock",
+      "kind": "tempo",
       "pos": {
         "x": 974.0,
         "y": 620.0
       },
-      "params": {
-        "bpm": 124.0,
-        "pin.transport": 0.0,
-        "swing": 0.0
-      }
+      "params": {}
     },
     "17": {
-      "kind": "env.adsr",
+      "kind": "lfo",
       "pos": {
         "x": 1164.0,
         "y": 620.0
@@ -221,8 +217,11 @@
       "params": {
         "attack_ms": 3.0,
         "decay_ms": 100.0,
+        "pump_gate": 0.5,
         "release_ms": 12.0,
-        "sustain": 1.0
+        "sustain": 1.0,
+        "sync": 1.0,
+        "waveform": 5.0
       }
     },
     "18": {
@@ -695,13 +694,13 @@
       "from": {
         "Module": {
           "id": 16,
-          "port": "gate"
+          "port": "beat"
         }
       },
       "to": {
         "Module": {
           "id": 17,
-          "port": "gate"
+          "port": "beat"
         }
       },
       "params": {},
@@ -797,13 +796,13 @@
       "from": {
         "Module": {
           "id": 16,
-          "port": "gate"
+          "port": "bpm"
         }
       },
       "to": {
         "Module": {
           "id": 18,
-          "port": "clock"
+          "port": "bpm"
         }
       },
       "params": {},
