@@ -61,8 +61,6 @@ pub struct Tempo {
     /// Position in beats. f64, like the clock's phase.
     beats: f64,
     bpm: f64,
-    /// The source's position for the next block, when it is running.
-    pending: Option<f64>,
     sample_rate: f32,
 }
 
@@ -71,7 +69,6 @@ impl Default for Tempo {
         Tempo {
             beats: 0.0,
             bpm: DEFAULT_BPM,
-            pending: None,
             sample_rate: 48000.0,
         }
     }
@@ -82,13 +79,15 @@ impl Tempo {
     /// for no source. No allocation.
     pub fn follow(&mut self, source: Option<(f64, f64, bool)>) {
         let Some((beats, bpm, running)) = source else {
-            (self.bpm, self.pending) = (DEFAULT_BPM, None);
+            self.bpm = DEFAULT_BPM;
             return;
         };
         if bpm.is_finite() && bpm > 0.0 {
             self.bpm = bpm;
         }
-        self.pending = (running && beats.is_finite()).then_some(beats);
+        if running && beats.is_finite() {
+            self.beats = beats;
+        }
     }
 
     pub fn bpm(&self) -> f64 {
@@ -119,9 +118,6 @@ impl Module for Tempo {
 
     #[inline]
     fn process(&mut self, io: &mut ProcessIo) {
-        if let Some(b) = self.pending.take() {
-            self.beats = b;
-        }
         let n = io.block_len();
         let bpm = self.bpm as f32;
         io.output(0)[..n].fill(bpm);
