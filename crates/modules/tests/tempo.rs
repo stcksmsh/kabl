@@ -22,7 +22,7 @@ fn clock() -> Clock {
 }
 
 fn tempo() -> Tempo {
-    let mut t = Tempo::new();
+    let mut t = Tempo::default();
     t.prepare(SR, BLOCK, &Q);
     t
 }

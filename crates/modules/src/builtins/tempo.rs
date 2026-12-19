@@ -66,8 +66,8 @@ pub struct Tempo {
     sample_rate: f32,
 }
 
-impl Tempo {
-    pub fn new() -> Self {
+impl Default for Tempo {
+    fn default() -> Self {
         Tempo {
             beats: 0.0,
             bpm: DEFAULT_BPM,
@@ -75,7 +75,9 @@ impl Tempo {
             sample_rate: 48000.0,
         }
     }
+}
 
+impl Tempo {
     /// Audio-thread call before each block: `(beats, bpm, running)` of the source, or `None`
     /// for no source. No allocation.
     pub fn follow(&mut self, source: Option<(f64, f64, bool)>) {
@@ -96,12 +98,6 @@ impl Tempo {
     /// Position in beats at the start of the next block.
     pub fn beats(&self) -> f64 {
         self.beats
-    }
-}
-
-impl Default for Tempo {
-    fn default() -> Self {
-        Self::new()
     }
 }
 
@@ -142,7 +138,7 @@ impl Module for Tempo {
     fn reset(&mut self) {
         *self = Tempo {
             sample_rate: self.sample_rate,
-            ..Tempo::new()
+            ..Tempo::default()
         };
     }
 

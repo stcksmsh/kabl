@@ -169,7 +169,7 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "drum.tom" => Box::new(Tom::new()),
         "midi.note" => Box::new(MidiNote::new()),
         "drum.grid" => Box::new(DrumGrid::new()),
-        "tempo" => Box::new(Tempo::new()),
+        "tempo" => Box::new(Tempo::default()),
         _ => return crate::code::create_in(scope, kind),
     })
 }
