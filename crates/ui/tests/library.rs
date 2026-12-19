@@ -221,7 +221,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Turnstile",
         "Keys",
         &["poly", "sequenced", "pumping", "phased", "french touch", "123bpm", "signature"],
-        "Hold a chord and press Run: a driven, phased saw chord that ducks on every beat (a silent envelope on the host clock at 123 BPM with swing; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
+        "Hold a chord: a driven, phased saw chord that ducks on every beat of the host tempo (a silent envelope; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
     ),
     (
         "presets/hand-bell",
@@ -385,7 +385,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Steel Toe",
         "Bass",
         &["mono", "distorted", "compressed", "sidechain", "124bpm", "french touch", "signature"],
-        "A blunt mono bass for French touch: two saws over a square sub, 18 dB of drive and a compressor squeezing it flat, then ducked on every beat by a silent envelope on the host clock (no drum is built in). Press Run to start the clock, then play short off-beat notes; the mod wheel opens the filter. Bite opens the filter and sharpens the snap of every note, Weight trades the saw for the square sub, Squash clamps the compressor harder, Pump sets how deep the beat ducks the bass and how long it takes to swell back.",
+        "A blunt mono bass for French touch: two saws over a square sub, 18 dB of drive and a compressor squeezing it flat, then ducked on every beat of the host tempo by a silent envelope (no drum is built in). Play short off-beat notes; the mod wheel opens the filter. Bite opens the filter and sharpens the snap of every note, Weight trades the saw for the square sub, Squash clamps the compressor harder, Pump sets how deep the beat ducks the bass and how long it takes to swell back.",
     ),
     (
         "presets/tar-pit",
@@ -483,7 +483,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Rail Yard",
         "Bass",
         &["mono", "sidechain", "124bpm", "house"],
-        "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down by a silent envelope on the host clock (no drum is built in). Press Run for the pump, then play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds a synced echo and a room.",
+        "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds a synced echo and a room.",
     ),
     (
         "presets/oak-stave",

@@ -4,15 +4,19 @@
 //! pump `env.adsr` (through a `clock.div` for a pump on every beat).
 //!
 //! The null test rebuilds the clocked patch from the new one ([`clocked`]), renders both with
-//! the same chord at a host tempo of 124 bpm, and requires them to match within -60 dBFS after
-//! the first beat. On Linux the rebuilt patch must also render bit for bit as the preset did
+//! the same chord at the host tempo the clock ran at (124 bpm, Turnstile 123), and requires them
+//! to match within -60 dBFS after the first beat. On Linux the rebuilt patch must also render bit for bit as the preset did
 //! before the move (`BEFORE`, hashed from the files on master before it), so a pump or delay
 //! wired to the wrong place fails even though the rebuild follows the new wiring.
 //!
-//! Pump House's synced echo cannot null: on a clock the delay played its free time until three
-//! pulses had locked it, then a 16th measured in whole samples (5806 at 124 bpm), where `bpm`
-//! gives the exact 5806.45 from the first sample. Its null runs with the echo muted in both
-//! renders; the echo's wiring is still pinned by `BEFORE`, and the full residual is printed.
+//! A synced echo (Pump House, Rail Yard, Steel Toe, Turnstile) cannot null: on a clock the delay
+//! played its free time until three pulses had locked it, then a 16th measured in whole samples
+//! (5806 at 124 bpm), where `bpm` gives the exact 5806.45 from the first sample. Their null runs
+//! with the echo muted in both renders; the echo's wiring is still pinned by `BEFORE`, and the
+//! full residual is printed.
+//!
+//! A swung clock's pulse into a `clock.div` of 4 lands on the beat, high for half of the swung
+//! 16th: the PUMP LFO's `pump_gate` is `0.5 * (1 + swing / 200)`.
 //!
 //! `KABL_CLOCK_SOUNDS_WAVS=<dir>` also writes each before/after render as a float WAV file.
 
@@ -25,23 +29,28 @@ use kabl_engine::graph::BLOCK;
 use kabl_ui::library::{Meta, META_FILE};
 
 const SR: f32 = 48000.0;
-const BPM: f64 = 124.0;
 const BLOCKS: usize = 4 * 48000 / BLOCK;
 const RELEASE: usize = 3 * 48000 / BLOCK;
 
-/// (preset, the macro its pump depth sits on, whether its echo nulls).
-const PRESETS: [(&str, &str, bool); 3] = [
-    ("afterglow", "m5", true),
-    ("waiting-room", "m4", true),
-    ("pump-house", "m1", false),
+/// (preset, the macro its pump depth sits on, whether its echo nulls, its clock's bpm and swing).
+const PRESETS: [(&str, &str, bool, f32, f32); 6] = [
+    ("afterglow", "m5", true, 124.0, 0.0),
+    ("waiting-room", "m4", true, 124.0, 0.0),
+    ("pump-house", "m1", false, 124.0, 0.0),
+    ("rail-yard", "m1", false, 124.0, 20.0),
+    ("steel-toe", "m4", false, 124.0, 25.0),
+    ("turnstile", "m1", false, 123.0, 25.0),
 ];
 
 /// Render hashes of the presets on master before the move, at the stored macros and with the
 /// pump macro at 1, in `PRESETS` order (Linux reference).
-const BEFORE: [[&str; 2]; 3] = [
+const BEFORE: [[&str; 2]; 6] = [
     ["d89741540dec3939", "a1252daa92c1e628"],
     ["ba2c6c960575f721", "93d2cf378940458b"],
     ["a37fc64f0414daa2", "84bc2faf0f691dbc"],
+    ["ce3bd4356ad03313", "04619cdaa2ea0788"],
+    ["f0bda3768943b8f3", "fc8824ff693df08f"],
+    ["09af05b7d9f2e869", "4bdc7bc6a9483e76"],
 ];
 
 fn dir(slug: &str) -> PathBuf {
@@ -74,10 +83,10 @@ fn cable(from: PortRef, to: PortRef) -> CableState {
     }
 }
 
-/// `state` as it was on a clock at 124 bpm: the `tempo` becomes the clock, `tempo.bpm ->
+/// `state` as it was on a clock at `bpm` with `swing`: the `tempo` becomes the clock, `tempo.bpm ->
 /// delay.bpm` becomes `clock.gate -> delay.clock`, and each PUMP LFO on `tempo.beat` becomes an
 /// `env.adsr` with its times, gated by the clock (1/16) or by a `clock.div` of 4 (1/4).
-fn clocked(state: &PatchState) -> PatchState {
+fn clocked(state: &PatchState, bpm: f32, swing: f32) -> PatchState {
     let mut s = state.clone();
     let tempos: Vec<u64> = s
         .modules
@@ -87,10 +96,8 @@ fn clocked(state: &PatchState) -> PatchState {
         .collect();
     assert_eq!(tempos.len(), 1, "one tempo module");
     let clock = tempos[0];
-    s.modules.insert(
-        clock,
-        module("clock", &[("bpm", BPM as f32), ("swing", 0.0)]),
-    );
+    s.modules
+        .insert(clock, module("clock", &[("bpm", bpm), ("swing", swing)]));
     let mut modules = Vec::new();
     let mut cables = Vec::new();
     let next = s.modules.keys().max().unwrap() + 1;
@@ -120,7 +127,11 @@ fn clocked(state: &PatchState) -> PatchState {
                 let lfo = &s.modules[&to];
                 assert_eq!(lfo.kind, "lfo");
                 assert_eq!(lfo.params["waveform"], 5.0, "a PUMP LFO");
-                assert_eq!(lfo.params["pump_gate"], 0.5, "the gate of a clock pulse");
+                assert_eq!(
+                    lfo.params["pump_gate"],
+                    0.5 * (1.0 + swing / 200.0),
+                    "the gate of a clock pulse"
+                );
                 let sync = lfo.params["sync"];
                 let env =
                     ["attack_ms", "decay_ms", "sustain", "release_ms"].map(|k| (k, lfo.params[k]));
@@ -158,9 +169,10 @@ fn knob(state: &PatchState, key: &str) -> u64 {
     ids[0]
 }
 
-/// The golden chord held for 3 s of a 4 s render, the host playing at 124 bpm from beat 0: its
+/// The golden chord held for 3 s of a 4 s render, the host playing at `bpm` from beat 0: its
 /// hash and its samples, left and right interleaved.
-fn render(state: &PatchState) -> (String, Vec<f32>) {
+fn render(state: &PatchState, bpm: f32) -> (String, Vec<f32>) {
+    let bpm = bpm as f64;
     let _ftz = kabl_engine::ftz::FtzGuard::new();
     let mut c = compile(state, SR, 8).expect("compiles");
     let mut out = Vec::with_capacity(2 * BLOCKS * BLOCK);
@@ -174,8 +186,8 @@ fn render(state: &PatchState) -> (String, Vec<f32>) {
         if b > 0 {
             take(c);
         }
-        let beats = (b * BLOCK) as f64 / SR as f64 * BPM / 60.0;
-        c.host_clock(Some((beats, BPM, true)));
+        let beats = (b * BLOCK) as f64 / SR as f64 * bpm / 60.0;
+        c.host_clock(Some((beats, bpm, true)));
     });
     take(&c);
     (h.hex(), out)
@@ -206,7 +218,7 @@ fn write_wav(path: &Path, samples: &[f32]) {
 
 #[test]
 fn the_former_clock_sounds_have_no_clock_sequencer_or_cues() {
-    for (slug, _, _) in PRESETS {
+    for (slug, ..) in PRESETS {
         let log = kabl_core::load(&dir(slug)).expect("loads");
         for m in log.state().modules.values() {
             assert!(
@@ -223,10 +235,10 @@ fn the_former_clock_sounds_have_no_clock_sequencer_or_cues() {
 }
 
 #[test]
-fn the_former_clock_sounds_render_as_on_the_clock_at_124_bpm() {
+fn the_former_clock_sounds_render_as_on_their_clock() {
     let wavs = std::env::var_os("KABL_CLOCK_SOUNDS_WAVS").map(PathBuf::from);
-    let first_beat = 2 * (60.0 * SR as f64 / BPM).ceil() as usize;
-    for (i, (slug, key, echo_nulls)) in PRESETS.into_iter().enumerate() {
+    for (i, (slug, key, echo_nulls, bpm, swing)) in PRESETS.into_iter().enumerate() {
+        let first_beat = 2 * (60.0 * SR / bpm).ceil() as usize;
         let log = kabl_core::load(&dir(slug)).expect("loads");
         let stored = log.state().clone();
         let mut full = stored.clone();
@@ -237,8 +249,8 @@ fn the_former_clock_sounds_render_as_on_the_clock_at_124_bpm() {
             .params
             .insert(key.into(), 1.0);
         for (j, (label, after)) in [("stored", stored), ("pump", full)].into_iter().enumerate() {
-            let before = clocked(&after);
-            let ((_, a), (hash, b)) = (render(&after), render(&before));
+            let before = clocked(&after, bpm, swing);
+            let ((_, a), (hash, b)) = (render(&after, bpm), render(&before, bpm));
             eprintln!("{slug} {label}: before {hash} (master {})", BEFORE[i][j]);
             #[cfg(target_os = "linux")]
             assert_eq!(
@@ -260,7 +272,18 @@ fn the_former_clock_sounds_render_as_on_the_clock_at_124_bpm() {
                 for m in dry.modules.values_mut().filter(|m| m.kind == "delay") {
                     m.params.insert("mix".into(), 0.0);
                 }
-                let ((_, a), (_, b)) = (render(&dry), render(&clocked(&dry)));
+                // A space macro routed to the echo's mix would open it again.
+                let delays: Vec<u64> = dry
+                    .modules
+                    .iter()
+                    .filter(|(_, m)| m.kind == "delay")
+                    .map(|(&id, _)| id)
+                    .collect();
+                dry.cables.retain(|_, c| {
+                    !matches!(&c.to, PortRef::Param { id, param }
+                        if delays.contains(id) && param == "mix")
+                });
+                let ((_, a), (_, b)) = (render(&dry, bpm), render(&clocked(&dry, bpm, swing), bpm));
                 let db = residual_db(&a[first_beat..], &b[first_beat..]);
                 eprintln!("{slug} {label}: echo muted, residual {db:.1} dBFS");
                 db
