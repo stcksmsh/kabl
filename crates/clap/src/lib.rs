@@ -1840,9 +1840,11 @@ mod tests {
         assert!(c.pump());
         assert_eq!(c.patch.label(2, "title"), Some("Recall me"));
         let accepted = c.patch.clone();
+        // Not `bad.module`: a test that loads a state with that kind registers a stand-in for
+        // it, which a compile without the kind in its scope then accepts.
         let id = c
             .editor
-            .add_module("bad.module", kabl_core::Vec2::default());
+            .add_module("bad.edit.module", kabl_core::Vec2::default());
         assert!(!c.pump());
         assert!(!c.pump());
         assert_eq!(c.patch, accepted);

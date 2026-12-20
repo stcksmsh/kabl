@@ -311,13 +311,13 @@ fn another_song_registering_the_kind_with_other_params_moves_no_lane_and_the_sav
     // A kind of its own: other tests register `KIND` in parallel.
     let kind = "test.rescope";
     let register = kabl_modules::code::host::register_blob_as;
-    // Another song in the process runs the kind, with a param `gain`.
-    register(&module_with(kind, 1, 0.25, "gain"), kind, 1).unwrap();
     // This song's version has only a param named over the cap: it runs as a stand-in.
     let mut state = state_of(kind, module_with(kind, 2, 0.25, &long_param()), 2);
     state.patch.modules.get_mut(&3).unwrap().params.clear();
     let p = tests::instrument();
     p.shared.load(state).unwrap();
+    // Another song in the process then runs the kind, with a param `gain`.
+    register(&module_with(kind, 1, 0.25, "gain"), kind, 1).unwrap();
     let mut c = p.shared.control.lock().unwrap();
     c.fill_with(|_| true);
     assert!(
