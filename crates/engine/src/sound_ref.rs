@@ -11,11 +11,15 @@
 //! - What fed the Sound's `out` goes through a `gain` (R's `level_db` plus the Sound's own out
 //!   level) and, when `pan` is set or modulated, a `pan`, then to wherever R's `out` was cabled.
 //!   The gain is exact at 0 dB; the pan is not exact at its centre, hence only when needed.
-//! - When R's gate, pitch or velocity is cabled, the Sound's `midi.in` is dropped and its gate,
-//!   pitch and velocity consumers read the cabled sources through `attenuverter`s; transpose is
-//!   the pitch one's offset and an unpatched velocity is a constant 1. Otherwise the `midi.in`
-//!   stays (the keyboard plays it) and only its pitch goes through the transposing attenuverter.
+//! - When R's gate, pitch or velocity is cabled, the Sound's `midi.in` is dropped and its gate
+//!   and velocity consumers read the cabled sources through `attenuverter`s (an unpatched
+//!   velocity is a constant 1), its pitch consumers through a `sound.pitch` that adds
+//!   `transpose`. Otherwise the `midi.in` stays (the keyboard plays it) and only its pitch goes
+//!   through the `sound.pitch`. A pitch-typed stage keeps a stepped pitch cable holding its steps.
 //! - Routes into R's `mN`, `k.*`, `transpose`, `level_db` and `pan` move the inner targets.
+//!   R's `level_db` reads like the Sound's out level, `transpose` and `pan` like the inserted
+//!   stages' params. A route acts in normalised knob travel, so one that lands on a param with
+//!   another range has its amount rescaled to keep its depth in dB.
 //! - R stays, unconnected, so composites that hold it still validate.
 //!
 //! A reference that cannot be linked (missing file, unsupported Sound) keeps only R, which is
@@ -25,8 +29,8 @@ use std::collections::BTreeMap;
 
 use kabl_core::sound_ref::{Linked, Linker, SOUND_KIND};
 use kabl_core::{CableId, CableState, ModuleId, ModuleState, Op, PatchState, PortRef};
-use kabl_modules::builtins::OUT_INFO;
-use kabl_modules::{registry, PortType};
+use kabl_modules::builtins::{GAIN_INFO, OUT_INFO, SOUND_PITCH_INFO};
+use kabl_modules::{registry, ParamInfo};
 
 use crate::compile::DEFAULT_ROUTE_AMOUNT;
 
@@ -35,12 +39,13 @@ const NAMESPACE: u64 = 1 << 62;
 const MAX_REF_ID: ModuleId = 1 << 38;
 // Inner ids of what the expansion inserts, above every id a supported Sound uses
 // (`sound_ref::MAX_INNER_ID`). Each is used once as a module id and, where named, as a cable id.
-const PAN: u64 = (1 << 24) - 1;
-const PITCH: u64 = PAN - 1;
+/// Inner id of the inserted `pan`.
+pub const PAN: u64 = (1 << 24) - 1;
+/// Inner id of the inserted `sound.pitch`.
+pub const PITCH: u64 = PAN - 1;
 const GATE: u64 = PAN - 2;
 const VELOCITY: u64 = PAN - 3;
 const NOTE_JACKS: [(&str, u64); 3] = [("gate", GATE), ("pitch", PITCH), ("velocity", VELOCITY)];
-const TRANSPOSE_RANGE: f32 = 24.0;
 
 /// The id inner module or cable `inner` of reference `r` gets in the expanded patch.
 pub fn namespaced(r: ModuleId, inner: u64) -> u64 {
@@ -118,6 +123,20 @@ fn cable(from: PortRef, to: PortRef) -> CableState {
     }
 }
 
+/// Keeps a route's depth in the target's units when it moves from a `from` param to a `to`
+/// param (both linear): routes add normalised travel, so the amount scales by the span ratio.
+fn rescale(c: &mut CableState, from: &ParamInfo, to: &ParamInfo) {
+    let amount = c
+        .params
+        .get("amount")
+        .copied()
+        .unwrap_or(DEFAULT_ROUTE_AMOUNT);
+    c.params.insert(
+        "amount".into(),
+        amount * (from.max - from.min) / (to.max - to.min),
+    );
+}
+
 /// The inner `(module, param)` a stored value or route key on R moves, if the Sound exposes it.
 fn exposed(l: &Linked, key: &str) -> Option<(ModuleId, String)> {
     if let Some(rest) = key.strip_prefix("k.") {
@@ -162,7 +181,9 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked) {
             }
         }
     }
-    let (lo, hi) = (OUT_INFO.params[0].min, OUT_INFO.params[0].max);
+    let level_info = &OUT_INFO.params[0];
+    let gain_info = &GAIN_INFO.params[0];
+    let (lo, hi) = (level_info.min, level_info.max);
     let own_level = inner[&out_id]
         .params
         .get("level_db")
@@ -190,25 +211,22 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked) {
         jack(gain, "out")
     };
 
+    let transpose_info = &SOUND_PITCH_INFO.params[0];
     let transpose = value("transpose")
         .unwrap_or(0.0)
-        .clamp(-TRANSPOSE_RANGE, TRANSPOSE_RANGE);
+        .clamp(transpose_info.min, transpose_info.max);
     if let Some(m) = midi {
+        out.modules.insert(
+            ns(PITCH),
+            module(SOUND_PITCH_INFO.kind, rm, &[("transpose", transpose)]),
+        );
         if sequenced {
-            for (j, id) in NOTE_JACKS {
-                let offset = match j {
-                    "pitch" => transpose,
-                    "velocity" if !velocity_cabled => 1.0,
-                    _ => 0.0,
-                };
+            let velocity = if velocity_cabled { 0.0 } else { 1.0 };
+            for (id, offset) in [(GATE, 0.0), (VELOCITY, velocity)] {
                 out.modules
                     .insert(ns(id), module("attenuverter", rm, &[("offset", offset)]));
             }
         } else {
-            out.modules.insert(
-                ns(PITCH),
-                module("attenuverter", rm, &[("offset", transpose)]),
-            );
             out.cables.insert(
                 ns(PITCH),
                 cable(jack(ns(m), "pitch"), jack(ns(PITCH), "in")),
@@ -217,7 +235,6 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked) {
     }
 
     // The Sound's cables, with the dropped `midi.in` and the removed `out` rewired.
-    let pitch_scale = PortType::Pitch.nominal_range().1;
     for (&cid, c) in &st.cables {
         let from = match &c.from {
             PortRef::Module { id, port } if Some(*id) == midi => {
@@ -252,25 +269,16 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked) {
         let (Some(from), Some(to)) = (from, to) else {
             continue;
         };
-        let mut params = c.params.clone();
-        // A route reads its depth against its source's full scale: a pitch (±60) now comes
-        // from an attenuverter (±1), so the stored amount is scaled to keep the same depth.
-        if c.to.is_route() && midi.is_some_and(|m| c.from == jack(m, "pitch")) {
-            let amount = params
-                .get("amount")
-                .copied()
-                .unwrap_or(DEFAULT_ROUTE_AMOUNT);
-            params.insert("amount".into(), amount / pitch_scale);
+        let mut copy = CableState {
+            from,
+            to,
+            params: c.params.clone(),
+            steps: c.steps.clone(),
+        };
+        if copy.to == param(gain, "gain_db") {
+            rescale(&mut copy, level_info, gain_info);
         }
-        out.cables.insert(
-            ns(cid),
-            CableState {
-                from,
-                to,
-                params,
-                steps: c.steps.clone(),
-            },
-        );
+        out.cables.insert(ns(cid), copy);
     }
 
     // The parent's cables at R move to the expansion.
@@ -284,17 +292,20 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked) {
                 c.to = jack(ns(a), "in");
             }
         }
-        let PortRef::Param { id, param: key } = &c.to else {
+        let PortRef::Param { id, param: key } = c.to.clone() else {
             continue;
         };
-        if *id != r {
+        if id != r {
             continue;
+        }
+        if key == "level_db" {
+            rescale(c, level_info, gain_info);
         }
         let target = match key.as_str() {
             "level_db" => Some((gain, "gain_db".to_string())),
             "pan" => Some((ns(PAN), "pan".to_string())),
-            "transpose" => midi.map(|_| (ns(PITCH), "offset".to_string())),
-            _ => exposed(l, key).map(|(id, p)| (ns(id), p)),
+            "transpose" => midi.map(|_| (ns(PITCH), "transpose".to_string())),
+            _ => exposed(l, &key).map(|(id, p)| (ns(id), p)),
         };
         // The target must be a copied module that has the param (a pin may name a button).
         let target = target.filter(|(id, p)| {

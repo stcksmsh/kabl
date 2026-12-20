@@ -129,7 +129,7 @@ pub use ringmod::{RingMod, RINGMOD_INFO};
 pub use sample_hold::{SampleHold, MODE_LABELS as HOLD_MODE_LABELS, SAMPLE_HOLD_INFO};
 pub use seq::{Direction, Seq, SEQ_INFO};
 pub use slew::{Slew, MODE_LABELS as SLEW_MODE_LABELS, SLEW_INFO};
-pub use sound::{SoundStub, SOUND_INFO};
+pub use sound::{SoundPitch, SoundStub, SOUND_INFO, SOUND_PITCH_INFO};
 pub use tempo::{Tempo, DEFAULT_BPM as TEMPO_DEFAULT_BPM, TEMPO_INFO};
 pub use vca::{Vca, VCA_INFO};
 pub use vocoder::{band_centers, Vocoder, MAX_BANDS, VOCODER_INFO};

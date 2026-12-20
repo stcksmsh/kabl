@@ -46,7 +46,7 @@ use crate::builtins::{
 };
 use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
-use crate::builtins::{SoundStub, SOUND_INFO};
+use crate::builtins::{SoundPitch, SoundStub, SOUND_INFO, SOUND_PITCH_INFO};
 use crate::module::Module;
 use crate::ModuleInfo;
 
@@ -173,6 +173,7 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "tempo" => Box::new(Tempo::default()),
         // Not a catalog kind: see `builtins::sound`.
         "sound" => Box::new(SoundStub),
+        "sound.pitch" => Box::new(SoundPitch),
         _ => return crate::code::create_in(scope, kind),
     })
 }
@@ -252,6 +253,10 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .iter()
         .copied()
         .find(|info| info.kind == kind)
-        .or_else(|| (kind == SOUND_INFO.kind).then_some(&SOUND_INFO))
+        .or_else(|| {
+            [&SOUND_INFO, &SOUND_PITCH_INFO]
+                .into_iter()
+                .find(|i| i.kind == kind)
+        })
         .or_else(|| crate::code::info_for_in(scope, kind))
 }
