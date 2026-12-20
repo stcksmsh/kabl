@@ -1324,6 +1324,26 @@ fn a_new_part_is_cabled_to_the_first_free_output_jack() {
         t.ui.last_message.as_deref(),
         Some("Added Afterglow; cable its Out to hear it.")
     );
+
+    // Fed by a mixer with every input taken: left unpatched too.
+    let full = patch(
+        &[(2, "out"), (3, "mixer"), (4, "osc.va")],
+        &[
+            (jack(3, "out"), jack(2, "in")),
+            (jack(4, "out"), jack(3, "in1")),
+            (jack(4, "out"), jack(3, "in2")),
+            (jack(4, "out"), jack(3, "in3")),
+            (jack(4, "out"), jack(3, "in4")),
+        ],
+    );
+    t.editor = PatchEditor::seed_from(&full);
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), None);
+    assert_eq!(t.editor.state().cables, full.cables);
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("Added Afterglow; cable its Out to hear it.")
+    );
 }
 
 #[test]

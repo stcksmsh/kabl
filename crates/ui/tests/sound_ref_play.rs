@@ -338,6 +338,25 @@ fn the_keyboard_follows_the_selected_part_and_stays_on_it() {
 }
 
 #[test]
+fn a_missing_part_first_in_rack_order_leaves_the_keyboard_to_the_next_part() {
+    let mut doc = parts([1.0, 1.0]);
+    doc.apply(&Op::SetSound {
+        id: A,
+        value: Some(SoundRef {
+            preset: "user:no-such-part-sound-ref-3a".into(),
+            hash: String::new(),
+            name: "Gone".into(),
+        }),
+    });
+    // The default skips a part that would not play.
+    assert_eq!(control::keys_part(&doc, None, None), Some(B));
+    // So does a part the keyboard played before that has since gone missing.
+    assert_eq!(control::keys_part(&doc, None, Some(A)), Some(B));
+    // The user may still pick it.
+    assert_eq!(control::keys_part(&doc, Some(A), Some(B)), Some(A));
+}
+
+#[test]
 fn selecting_another_part_recompiles_once_and_leaves_the_document_alone() {
     let mut editor = PatchEditor::from_log(parts_log([1.0, 1.0]));
     editor.take_dirty();

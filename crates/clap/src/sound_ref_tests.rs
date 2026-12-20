@@ -129,3 +129,74 @@ fn prepare_plays_the_expansion_and_does_not_compile_it_again() {
     );
     assert_eq!(p.shared.control.lock().unwrap().delivery.generation, 1);
 }
+
+/// References 1 (rack-first) and 3 to Afterglow, 1 cabled to output 2, 3 unpatched.
+fn two_parts() -> PatchState {
+    let mut p = reference();
+    p.apply(&Op::AddModule {
+        id: 3,
+        kind: SOUND_KIND.into(),
+        pos: Vec2 { x: 800.0, y: 0.0 },
+    });
+    p.apply(&Op::SetSound {
+        id: 3,
+        value: Some(SoundRef {
+            preset: AFTERGLOW.into(),
+            hash: String::new(),
+            name: "Afterglow".into(),
+        }),
+    });
+    p
+}
+
+#[test]
+fn a_host_load_keys_the_default_part_without_a_second_compile() {
+    let p = tests::instrument();
+    let mut state = p.shared.snapshot();
+    state.patch = two_parts();
+    state.lanes = crate::automation::per_slot_serde::empty();
+    let bytes = serde_json::to_vec(&state).unwrap();
+
+    let mut p = tests::instrument();
+    {
+        // The view still holds the previous document's selection and part, an id that names
+        // the second part of the state about to load.
+        let mut c = p.shared.control.lock().unwrap();
+        c.view.selected_module = Some(3);
+        c.view.keys_part = Some(3);
+    }
+    p.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+    let level = peak(&mut p);
+    assert!(level > 0.01, "the first part plays (peak {level})");
+    let c = p.shared.control.lock().unwrap();
+    assert_eq!(c.view.keys_part, Some(1));
+    assert_eq!(c.view.selected_module, None);
+    assert_eq!(c.delivery.generation, 1, "no compile after the load");
+}
+
+#[test]
+fn prepare_keeps_the_part_the_keyboard_played() {
+    let scope = kabl_modules::code::CodeScope::new();
+    let collector = Collector::new();
+    // As on re-activation: the same document, the view keyed to the second part.
+    let (_, mut delivery, ..) = prepare_keyed(
+        &two_parts(),
+        48000.0,
+        &collector.handle(),
+        0,
+        1.0,
+        &scope,
+        Some(3),
+    )
+    .unwrap();
+    let mut editor = PatchEditor::seed_from(&two_parts());
+    editor.take_dirty();
+    let mut view = UiState::default();
+    view.keys_part = Some(3);
+    assert_eq!(
+        kabl_ui::control::deliver(&mut editor, &mut view, &mut delivery),
+        kabl_ui::control::Outcome::Nothing
+    );
+    assert_eq!(view.keys_part, Some(3));
+    assert_eq!(delivery.generation, 1, "no compile after prepare");
+}

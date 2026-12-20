@@ -93,6 +93,9 @@ pub struct Delivery {
     expand_pending: bool,
     /// The part the last expansion gave the keyboard (`keys_part`).
     keys: Option<ModuleId>,
+    /// The selection and part `keys` was last worked out for: unchanged, with an unchanged
+    /// document, it need not be worked out (and Sounds looked up) again.
+    keys_for: Option<(Option<ModuleId>, Option<ModuleId>)>,
     held_graph: Option<Owned<CompiledPatch>>,
     /// The newest value per target, with its send-order key: the revision of the oldest
     /// value it coalesced, so a coalesced edit keeps its place before a later command.
@@ -157,6 +160,7 @@ impl Delivery {
             sent: playing.filter(|p| !has_references(p)).cloned(),
             expand_pending: playing.is_some_and(has_references),
             keys: None,
+            keys_for: None,
             held_graph: None,
             held: BTreeMap::new(),
             held_stopped: false,
@@ -178,10 +182,12 @@ impl Delivery {
     }
 
     /// What the audio side plays for `doc` before any `deliver`, for a caller that builds the
-    /// first engine itself: the expansion with the keyboard on the default part. The first
-    /// `deliver` of an unchanged `doc` then compiles nothing.
-    pub fn adopt(&mut self, doc: &PatchState) -> PatchState {
-        self.keys = keys_part(doc, None, None);
+    /// first engine itself: the expansion with the keyboard on `keys` (the part `deliver` gave
+    /// it for this `doc`, as `UiState::keys_part`) while that is still an uncabled reference,
+    /// else on the default part. The first `deliver` of an unchanged `doc` then compiles nothing.
+    pub fn adopt(&mut self, doc: &PatchState, keys: Option<ModuleId>) -> PatchState {
+        // `deliver` already chose `keys` for this document, so it holds as a selection would.
+        self.keys = keys_part_with(doc, keys, None, &self.linker);
         let playing = self.expanded(doc).into_owned();
         self.sent = Some(playing.clone());
         self.expand_pending = false;
@@ -512,7 +518,7 @@ fn has_references(doc: &PatchState) -> bool {
 }
 
 /// A Sound reference whose note jacks are uncabled: one the keyboard may play.
-fn keyable(doc: &PatchState, id: ModuleId) -> bool {
+fn uncabled(doc: &PatchState, id: ModuleId) -> bool {
     doc.modules.get(&id).is_some_and(|m| m.kind == SOUND_KIND)
         && doc.sounds.contains_key(&id)
         && !doc.cables.values().any(|c| {
@@ -522,19 +528,33 @@ fn keyable(doc: &PatchState, id: ModuleId) -> bool {
 }
 
 /// The part the keyboard plays: `selected` when it is an uncabled reference, else `last` while
-/// it still is one, else the first uncabled reference in rack order, else none.
+/// it still is one that expands, else the first uncabled reference in rack order that expands
+/// (linked and supported), else none. Sounds resolve through `library::linker`.
 pub fn keys_part(
     doc: &PatchState,
     selected: Option<ModuleId>,
     last: Option<ModuleId>,
 ) -> Option<ModuleId> {
+    keys_part_with(doc, selected, last, &crate::library::linker())
+}
+
+/// [`keys_part`] with `linker` resolving the Sounds.
+fn keys_part_with(
+    doc: &PatchState,
+    selected: Option<ModuleId>,
+    last: Option<ModuleId>,
+    linker: &Linker,
+) -> Option<ModuleId> {
+    // A missing or unsupported part stays silent; only one the user picks may hold the keys.
+    let expands =
+        |id: ModuleId| uncabled(doc, id) && kabl_engine::sound_ref::expands(doc, linker, id);
     selected
-        .filter(|&id| keyable(doc, id))
-        .or(last.filter(|&id| keyable(doc, id)))
+        .filter(|&id| uncabled(doc, id))
+        .or(last.filter(|&id| expands(id)))
         .or_else(|| {
             doc.modules
                 .iter()
-                .filter(|(&id, _)| keyable(doc, id))
+                .filter(|(&id, _)| expands(id))
                 .min_by_key(|(&id, m)| crate::names::rack_order(m.pos, id))
                 .map(|(&id, _)| id)
         })
@@ -572,9 +592,15 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
         .collect();
     let skip: Vec<RuntimeTarget> = morphs.iter().flat_map(|r| r.targets.clone()).collect();
     let dirty = editor.take_dirty();
-    if has_references(editor.state()) {
-        ui_state.keys_part =
-            keys_part(editor.state(), ui_state.selected_module, ui_state.keys_part);
+    let keys_for = Some((ui_state.selected_module, ui_state.keys_part));
+    if has_references(editor.state()) && (dirty || d.keys_for != keys_for) {
+        ui_state.keys_part = keys_part_with(
+            editor.state(),
+            ui_state.selected_module,
+            ui_state.keys_part,
+            &d.linker,
+        );
+        d.keys_for = Some((ui_state.selected_module, ui_state.keys_part));
         if ui_state.keys_part != d.keys {
             d.keys = ui_state.keys_part;
             d.expand_pending = true;

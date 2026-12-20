@@ -26,6 +26,7 @@
 //! silent; routes into its values are dropped so the rest of the patch compiles.
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use kabl_core::sound_ref::{Linked, Linker, SOUND_KIND};
 use kabl_core::{CableId, CableState, ModuleId, ModuleState, Op, PatchState, PortRef};
@@ -62,22 +63,12 @@ pub fn expand(doc: &PatchState, linker: &Linker) -> PatchState {
 /// drops its `midi.in` and stays gated off. `None` leaves every uncabled reference on the keys.
 pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> PatchState {
     let mut out = doc.clone();
-    let fits = doc
-        .modules
-        .keys()
-        .chain(doc.cables.keys())
-        .all(|&id| id < NAMESPACE);
+    let fits = fits(doc);
     for (&r, m) in &doc.modules {
         if m.kind != SOUND_KIND {
             continue;
         }
-        let linked = doc
-            .sounds
-            .get(&r)
-            .filter(|_| fits && r < MAX_REF_ID)
-            .and_then(|s| linker.link(&s.preset))
-            .filter(|l| l.supported);
-        match linked {
+        match linked(doc, linker, r, fits) {
             Some(l) => expand_one(&mut out, r, m, &l, keys.is_some_and(|k| k != r)),
             None => {
                 let routes: Vec<CableId> = out
@@ -91,6 +82,28 @@ pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> 
         }
     }
     out
+}
+
+/// Whether [`expand`] replaces reference `r` by its Sound (linked, supported, ids in range).
+pub fn expands(doc: &PatchState, linker: &Linker, r: ModuleId) -> bool {
+    doc.modules.get(&r).is_some_and(|m| m.kind == SOUND_KIND)
+        && linked(doc, linker, r, fits(doc)).is_some()
+}
+
+/// Every id in `doc` is below the namespace the expansion uses.
+fn fits(doc: &PatchState) -> bool {
+    doc.modules
+        .keys()
+        .chain(doc.cables.keys())
+        .all(|&id| id < NAMESPACE)
+}
+
+fn linked(doc: &PatchState, linker: &Linker, r: ModuleId, fits: bool) -> Option<Arc<Linked>> {
+    doc.sounds
+        .get(&r)
+        .filter(|_| fits && r < MAX_REF_ID)
+        .and_then(|s| linker.link(&s.preset))
+        .filter(|l| l.supported)
 }
 
 fn disconnect(p: &mut PatchState, ids: Vec<CableId>) {
