@@ -200,3 +200,63 @@ fn prepare_keeps_the_part_the_keyboard_played() {
     assert_eq!(view.keys_part, Some(3));
     assert_eq!(delivery.generation, 1, "no compile after prepare");
 }
+
+#[test]
+fn a_browser_load_starts_on_the_default_part() {
+    let mut p = tests::instrument();
+    {
+        // As the editor's browser opens a document: the view still holds the previous one's
+        // selection and part, an id that names the second part of the new document.
+        let mut c = p.shared.control.lock().unwrap();
+        c.editor = PatchEditor::seed_from(&two_parts());
+        c.view.loaded = true;
+        c.view.selected_module = Some(3);
+        c.view.keys_part = Some(3);
+        assert!(c.pump(), "the plugin's load published the document");
+        assert_eq!(c.view.keys_part, None, "the old part is forgotten");
+        assert_eq!(c.view.selected_module, None);
+    }
+    let level = peak(&mut p);
+    assert!(level > 0.01, "the first part plays (peak {level})");
+    assert_eq!(p.shared.control.lock().unwrap().view.keys_part, Some(1));
+}
+
+/// A host's activation context that does nothing.
+struct Host;
+
+impl ActivateContext<Instrument> for Host {
+    fn plugin_api(&self) -> PluginApi {
+        PluginApi::Clap
+    }
+    fn execute(&self, _: ()) {}
+    fn set_latency_samples(&self, _: u32) {}
+    fn set_current_voice_capacity(&self, _: u32) {}
+}
+
+#[test]
+fn reactivation_keeps_the_part_the_keyboard_played() {
+    let p = tests::instrument();
+    let mut state = p.shared.snapshot();
+    state.patch = two_parts();
+    state.lanes = crate::automation::per_slot_serde::empty();
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let mut p = tests::instrument();
+    p.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+    peak(&mut p);
+    p.shared.control.lock().unwrap().view.keys_part = Some(3);
+
+    // The host re-activates, at a new rate, on the same document.
+    let config = BufferConfig {
+        sample_rate: 44100.0,
+        min_buffer_size: None,
+        max_buffer_size: 512,
+        process_mode: ProcessMode::Realtime,
+    };
+    assert!(p.activate(&Instrument::AUDIO_IO_LAYOUTS[0], &config, &mut Host));
+    // Part 3 has no cable to the output, so the held key is silent; the delivery says which
+    // part the new engine keys.
+    peak(&mut p);
+    let c = p.shared.control.lock().unwrap();
+    assert_eq!(c.view.keys_part, Some(3), "the keyboard stays on part 3");
+    assert_eq!(c.delivery.generation, 1, "no compile after activation");
+}

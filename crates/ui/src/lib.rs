@@ -48,6 +48,7 @@ pub mod library;
 pub mod module_install;
 pub mod names;
 pub mod panels;
+mod part_card;
 mod pattern;
 #[cfg(test)]
 mod pattern_tests;
@@ -3592,13 +3593,20 @@ fn draw_module_shapes(
     | Decor::Banks(r)
     | Decor::Operators(r)
     | Decor::Grid(r)
+    | Decor::Part(r)
     | Decor::Cues(r) = m.decor
     {
         avoid.push(r);
     }
     let avoid: Vec<Rect> = avoid.into_iter().map(|r| xf.r(r)).collect();
     let ti = kit::face::family_ink(&st, m.info.kind, ink);
-    let title_r = kit::face::title(painter, &st, face, z, m.info.name, &tag, ti, ink2, &avoid);
+    // A part goes by its Sound's name.
+    let name = if m.info.kind == kabl_core::sound_ref::SOUND_KIND {
+        names::rack_title(editor.state(), m.id)
+    } else {
+        m.info.name.to_string()
+    };
+    let title_r = kit::face::title(painter, &st, face, z, &name, &tag, ti, ink2, &avoid);
     if title_r.is_positive() {
         let tip = ui.interact(
             title_r.expand(2.0),
@@ -3718,6 +3726,7 @@ fn draw_module_shapes(
     if let Decor::Grid(r) = m.decor {
         drum_grid::draw(editor, ui_state, ui, painter, th, xf, m.id, r);
     }
+    part_card::draw(editor, ui_state, ui, painter, th, xf, m);
     if let Decor::Banks(r) = m.decor {
         draw_banks(editor, ui_state, ui, painter, xf, "", m.id, r, now, drawn);
     }
@@ -4900,6 +4909,7 @@ fn draw_decor(p: &egui::Painter, th: &Theme, xf: Xf, m: &Placed) {
         | Decor::Transport(_)
         | Decor::Banks(_)
         | Decor::Grid(_)
+        | Decor::Part(_)
         | Decor::Cues(_) => {}
     }
 }

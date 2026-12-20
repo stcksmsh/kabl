@@ -168,6 +168,7 @@ fn containers(m: &Placed) -> Vec<Rect> {
         | Decor::Transport(r)
         | Decor::Banks(r)
         | Decor::Operators(r)
+        | Decor::Part(r)
         | Decor::Cues(r)
         | Decor::Grid(r) => v.push(r),
         _ => {}
@@ -463,6 +464,7 @@ fn check_face(kind: &str, z: f32, ruler: &Ruler, st: &Style, out: &mut Out) {
         | Decor::Banks(r)
         | Decor::Operators(r)
         | Decor::Grid(r)
+        | Decor::Part(r)
         | Decor::Cues(r) => Some(sc(&m, z, r)),
         _ => None,
     };
@@ -881,4 +883,47 @@ fn geometry_report() {
         0,
         "geometry errors; see target/ui-check/report.html"
     );
+}
+
+/// A part's face, placed alone in row 0, referring to `preset`.
+fn place_part(preset: &str) -> Placed {
+    use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
+    let mut p = PatchState::new();
+    p.apply(&kabl_core::Op::AddModule {
+        id: 1,
+        kind: SOUND_KIND.into(),
+        pos: WorldVec {
+            x: rack::RACK_X,
+            y: rack::row_y(0),
+        },
+    });
+    p.apply(&kabl_core::Op::SetSound {
+        id: 1,
+        value: Some(SoundRef {
+            preset: preset.into(),
+            hash: String::new(),
+            name: "Part".into(),
+        }),
+    });
+    let mut l = rack::layout(&p, &rack::View::default());
+    l.mods.remove(0)
+}
+
+#[test]
+fn a_part_card_widens_with_its_knobs_on_the_rack_grid() {
+    let missing = place_part("factory:presets/no-such-sound");
+    let afterglow = place_part("factory:presets/afterglow");
+    // No knobs: the module's own six units.
+    assert_eq!(missing.face.width(), 6.0 * rack::UNIT);
+    // Afterglow's five knobs sit in three columns of 56 px between 12 px side margins.
+    let want = ((2.0 * 12.0 + 3.0 * 56.0) / rack::UNIT).ceil() * rack::UNIT;
+    assert_eq!(afterglow.face.width(), want);
+    assert!(afterglow.face.width() > missing.face.width());
+    for m in [&missing, &afterglow] {
+        assert_eq!(m.face.width() % rack::UNIT, 0.0, "on the rack grid");
+        let Decor::Part(r) = m.decor else {
+            panic!("a part draws its card")
+        };
+        assert!(m.face.contains_rect(r), "the card stays on the face");
+    }
 }

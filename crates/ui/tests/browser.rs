@@ -61,6 +61,11 @@ impl H {
     }
 
     fn frame(&mut self) {
+        self.pass();
+    }
+
+    /// One frame, returning what it painted.
+    fn pass(&mut self) -> egui::FullOutput {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events: std::mem::take(&mut self.events),
@@ -79,7 +84,52 @@ impl H {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, self.size)),
         );
         show(&mut self.editor, &mut self.ui, &mut root);
-        let _ = self.ctx.end_pass();
+        self.ctx.end_pass()
+    }
+
+    /// Every text one frame paints.
+    fn texts(&mut self) -> Vec<String> {
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for c in self.pass().shapes {
+            walk(&c.shape, &mut out);
+        }
+        out
+    }
+
+    /// Presses on `key`, moves the pointer `dy` px down in ten steps, and lets go.
+    fn drag(&mut self, key: &str, dy: f32) {
+        let p = self
+            .ui
+            .hits
+            .get(key)
+            .unwrap_or_else(|| panic!("no hit target {key}"))
+            .center();
+        self.pointer = p;
+        self.events.push(Event::PointerMoved(p));
+        self.frame();
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.events.push(button(p, true));
+        self.frame();
+        for i in 1..=10 {
+            self.pointer = p + egui::vec2(0.0, dy * i as f32 / 10.0);
+            self.events.push(Event::PointerMoved(self.pointer));
+            self.frame();
+        }
+        self.events.push(button(self.pointer, false));
+        self.frame();
+        self.frame();
     }
 
     fn has(&self, key: &str) -> bool {
@@ -1179,7 +1229,7 @@ fn add_as_part_adds_one_reference_in_one_undo_step() {
     assert_eq!(new.len(), 1, "one module: {new:?}");
     let part = new[0];
     assert_eq!(t.editor.state().modules[&part].kind, SOUND_KIND);
-    let linked = kabl_ui::library::linker().link(AFTERGLOW).unwrap();
+    let linked = kabl_ui::library::link(AFTERGLOW).unwrap();
     assert_eq!(
         t.editor.state().sounds[&part],
         SoundRef {
@@ -1372,4 +1422,186 @@ fn a_part_saves_as_a_reference_without_the_sounds_modules() {
     t.click("filter:user");
     t.open("user:with-a-part");
     assert_eq!(t.editor.state(), &saved);
+}
+
+/// The keys of part `part`'s card knobs this frame.
+fn card_keys(t: &H, part: u64) -> std::collections::BTreeSet<String> {
+    let prefix = format!("part:{part}.");
+    t.ui.hits
+        .keys()
+        .filter_map(|k| k.strip_prefix(&prefix))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Adds Afterglow as a part through the browser and returns its id.
+fn add_afterglow(t: &mut H) -> u64 {
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    // Let the rack's camera settle on the new part.
+    for _ in 0..120 {
+        t.frame();
+    }
+    added(t, &before)[0]
+}
+
+#[test]
+fn the_part_card_shows_only_pins_and_named_macros() {
+    let mut t = H::new(1440.0, 900.0);
+    let part = add_afterglow(&mut t);
+    let linked = kabl_ui::library::link(AFTERGLOW).unwrap();
+    // Every pin on a param its module has (a pin on a named macro is that macro), and every
+    // named macro.
+    let mut expected: std::collections::BTreeSet<String> = linked
+        .pins
+        .iter()
+        .filter(|(id, p)| {
+            kabl_modules::registry::info_for(&linked.state.modules[id].kind)
+                .is_some_and(|i| i.params.iter().any(|q| q.name == p))
+        })
+        .map(|(id, p)| match linked.macros.get(p) {
+            Some(m) if m == id => p.clone(),
+            _ => format!("k.{id}.{p}"),
+        })
+        .collect();
+    expected.extend(linked.macros.keys().cloned());
+    assert!(expected.contains("m1"), "Afterglow names its macros");
+    assert_eq!(card_keys(&t, part), expected);
+    for key in ["transpose", "level_db", "pan"] {
+        assert!(
+            !t.has(&format!("part:{part}.{key}")),
+            "{key} stays off the card"
+        );
+    }
+}
+
+#[test]
+fn a_part_knob_edits_the_reference_and_undoes_in_one_step() {
+    let mut t = H::new(1440.0, 900.0);
+    let part = add_afterglow(&mut t);
+    let key = format!("part:{part}.m1");
+    t.ui.selected_module = None;
+    let before = t.editor.state().clone();
+    t.drag(&key, -60.0);
+    let after = t.editor.state().clone();
+    let m1 = after.modules[&part].params.get("m1").copied();
+    assert!(m1.is_some(), "the drag stored m1 on the part");
+    // Only the part's m1 changed: no other module, and no namespaced id, was written.
+    let mut expect = before.clone();
+    expect
+        .modules
+        .get_mut(&part)
+        .unwrap()
+        .params
+        .insert("m1".into(), m1.unwrap());
+    assert_eq!(after, expect);
+    assert!(after.modules.keys().all(|&id| id < 1 << 24));
+    assert_eq!(t.ui.selected_module, Some(part), "a press selects the part");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "the drag undoes in one step");
+
+    // A double-click returns it to following the Sound.
+    t.drag(&key, -60.0);
+    assert!(t.editor.state().modules[&part].params.contains_key("m1"));
+    t.click(&key);
+    t.click(&key);
+    assert_eq!(t.editor.state(), &before, "the double-click unset m1");
+}
+
+/// A patch with an `out` and a reference per `(id, preset, name)`, side by side in row 0.
+fn parts(refs: &[(u64, &str, &str)]) -> PatchState {
+    let mut p = patch(&[(1, "out")], &[]);
+    for (i, &(id, preset, name)) in refs.iter().enumerate() {
+        p.apply(&Op::AddModule {
+            id,
+            kind: SOUND_KIND.into(),
+            pos: Vec2 {
+                x: 300.0 + 300.0 * i as f32,
+                y: 10.0,
+            },
+        });
+        p.apply(&Op::SetSound {
+            id,
+            value: Some(SoundRef {
+                preset: preset.into(),
+                hash: String::new(),
+                name: name.into(),
+            }),
+        });
+    }
+    p
+}
+
+/// Shows `state` in the rack, the browser closed.
+fn rack(t: &mut H, state: &PatchState) {
+    t.editor = PatchEditor::seed_from(state);
+    t.ui.browser_open = false;
+    for _ in 0..3 {
+        t.frame();
+    }
+}
+
+#[test]
+fn a_missing_part_shows_its_stored_name_and_no_knobs() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[
+        (2, "factory:presets/no-such-sound", "Ghost"),
+        (3, AFTERGLOW, "Afterglow"),
+        (4, AFTERGLOW, "Afterglow"),
+    ]);
+    // A stored value the missing Sound no longer has a knob for is kept.
+    state.apply(&Op::SetParam {
+        target: kabl_core::ParamTarget::Module {
+            id: 2,
+            param: "m1".into(),
+        },
+        value: 0.25,
+    });
+    rack(&mut t, &state);
+    assert!(card_keys(&t, 2).is_empty(), "no knobs on a missing part");
+    assert!(!card_keys(&t, 3).is_empty());
+    let texts = t.texts();
+    // Condensed-caps titles paint one capital per glyph, so look in the joined text too.
+    let joined = texts.concat();
+    let painted = |s: &str| texts.iter().any(|x| x == s) || joined.contains(&s.to_uppercase());
+    for s in ["Ghost (missing)", "Afterglow (1)", "Afterglow (2)"] {
+        assert!(painted(s), "{s} in {texts:?}");
+    }
+    assert!(texts.iter().any(|x| x == "Sound not found"));
+    assert!(
+        !texts.iter().any(|x| x == "Sound") && !joined.contains("SOUND"),
+        "no part is titled Sound"
+    );
+    assert_eq!(t.editor.state().modules[&2].params.get("m1"), Some(&0.25));
+}
+
+#[test]
+fn the_keys_tag_marks_only_the_keyed_part() {
+    let mut t = H::new(1440.0, 900.0);
+    let state = parts(&[(2, AFTERGLOW, "Afterglow"), (3, AFTERGLOW, "Afterglow")]);
+    rack(&mut t, &state);
+    assert!(!t.has("part-keys:2") && !t.has("part-keys:3"));
+    for (keyed, other) in [(2, 3), (3, 2)] {
+        t.ui.keys_part = Some(keyed);
+        t.frame();
+        assert!(t.has(&format!("part-keys:{keyed}")));
+        assert!(!t.has(&format!("part-keys:{other}")));
+    }
+    // A sequenced part never shows it.
+    let mut cabled = state.clone();
+    cabled.apply(&Op::AddModule {
+        id: 9,
+        kind: "midi.in".into(),
+        pos: Vec2::default(),
+    });
+    cabled.apply(&Op::Connect {
+        id: 1,
+        from: jack(9, "gate"),
+        to: jack(3, "gate"),
+    });
+    rack(&mut t, &cabled);
+    t.ui.keys_part = Some(3);
+    t.frame();
+    assert!(!t.has("part-keys:3"));
 }
