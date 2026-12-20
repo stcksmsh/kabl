@@ -46,18 +46,23 @@ fn reference() -> PatchState {
     p
 }
 
-/// The loudest sample of a held note, both channels.
+/// Runs the control worker as the plugin does (`Control::pump`, which syncs the editor's
+/// document to the audio side), then holds a note and returns the loudest sample of
+/// `p.render`, both channels.
 fn peak(p: &mut Instrument) -> f32 {
     p.accept_loads();
-    let engine = &mut p.session.as_mut().unwrap().engine;
-    engine.key(KeyEvent::On {
+    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+    for _ in 0..4 {
+        p.shared.control.lock().unwrap().pump();
+        p.render(&mut l, &mut r);
+    }
+    p.session.as_mut().unwrap().engine.key(KeyEvent::On {
         note: 60,
         velocity: 100,
     });
-    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
     let mut peak = 0.0f32;
     for _ in 0..400 {
-        engine.process_block(&mut l, &mut r);
+        p.render(&mut l, &mut r);
         peak = l.iter().chain(&r).fold(peak, |m, s| m.max(s.abs()));
     }
     peak
@@ -76,6 +81,11 @@ fn a_reference_in_the_state_plays_and_saves_as_the_reference() {
     let level = peak(&mut p);
     assert!(level > 0.01, "the reference plays Afterglow (peak {level})");
 
+    // The editor, and so every later edit and save, holds the reference after the worker ran.
+    assert_eq!(
+        *p.shared.control.lock().unwrap().editor.state(),
+        reference()
+    );
     let saved = p.shared.snapshot_for_save().0.patch;
     assert_eq!(
         saved,

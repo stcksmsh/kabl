@@ -131,6 +131,16 @@ impl PatchEditor {
                 );
             }
         }
+        for (&id, r) in &patch.sounds {
+            editor.log.append(
+                Op::SetSound {
+                    id,
+                    value: Some(r.clone()),
+                },
+                0,
+                Source::User,
+            );
+        }
         // Seed the complete ownership tree atomically: Undo must not orphan children.
         if !patch.composites.is_empty() {
             editor.log.append(
