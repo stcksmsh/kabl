@@ -1,0 +1,97 @@
+//! A Sound reference in the plugin state plays its Sound, and the state keeps the reference.
+use super::*;
+use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
+use kabl_core::{Op, ParamTarget, PatchState, PortRef, Vec2};
+use kabl_engine::graph::BLOCK;
+use kabl_engine::keyboard::KeyEvent;
+
+const AFTERGLOW: &str = "factory:presets/afterglow";
+
+/// Reference 1 to Afterglow with m1 = 0.9, cabled to output 2.
+fn reference() -> PatchState {
+    let mut p = PatchState::new();
+    for (id, kind) in [(1, SOUND_KIND), (2, "out")] {
+        p.apply(&Op::AddModule {
+            id,
+            kind: kind.into(),
+            pos: Vec2::default(),
+        });
+    }
+    p.apply(&Op::SetParam {
+        target: ParamTarget::Module {
+            id: 1,
+            param: "m1".into(),
+        },
+        value: 0.9,
+    });
+    p.apply(&Op::SetSound {
+        id: 1,
+        value: Some(SoundRef {
+            preset: AFTERGLOW.into(),
+            hash: String::new(),
+            name: "Afterglow".into(),
+        }),
+    });
+    p.apply(&Op::Connect {
+        id: 1,
+        from: PortRef::Module {
+            id: 1,
+            port: "out".into(),
+        },
+        to: PortRef::Module {
+            id: 2,
+            port: "in".into(),
+        },
+    });
+    p
+}
+
+/// Runs the control worker as the plugin does (`Control::pump`, which syncs the editor's
+/// document to the audio side), then holds a note and returns the loudest sample of
+/// `p.render`, both channels.
+fn peak(p: &mut Instrument) -> f32 {
+    p.accept_loads();
+    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+    for _ in 0..4 {
+        p.shared.control.lock().unwrap().pump();
+        p.render(&mut l, &mut r);
+    }
+    p.session.as_mut().unwrap().engine.key(KeyEvent::On {
+        note: 60,
+        velocity: 100,
+    });
+    let mut peak = 0.0f32;
+    for _ in 0..400 {
+        p.render(&mut l, &mut r);
+        peak = l.iter().chain(&r).fold(peak, |m, s| m.max(s.abs()));
+    }
+    peak
+}
+
+#[test]
+fn a_reference_in_the_state_plays_and_saves_as_the_reference() {
+    let p = tests::instrument();
+    let mut state = p.shared.snapshot();
+    state.patch = reference();
+    state.lanes = crate::automation::per_slot_serde::empty();
+    let bytes = serde_json::to_vec(&state).unwrap();
+
+    let mut p = tests::instrument();
+    p.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+    let level = peak(&mut p);
+    assert!(level > 0.01, "the reference plays Afterglow (peak {level})");
+
+    // The editor, and so every later edit and save, holds the reference after the worker ran.
+    assert_eq!(
+        *p.shared.control.lock().unwrap().editor.state(),
+        reference()
+    );
+    let saved = p.shared.snapshot_for_save().0.patch;
+    assert_eq!(
+        saved,
+        reference(),
+        "the state keeps the reference, not its expansion"
+    );
+    assert_eq!(saved.modules[&1].kind, SOUND_KIND);
+    assert_eq!(saved.sounds[&1].preset, AFTERGLOW);
+}

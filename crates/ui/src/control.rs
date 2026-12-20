@@ -15,12 +15,17 @@
 //!   them. A command past `MAX_HELD_ACTIONS` is refused and reported.
 //! - **MIDI without the editor.** `midi` applies CC mappings, pickup and buttons and delivers
 //!   the result; `main.rs` calls it from its control thread, never from a frame.
+//! - **Sound references.** What the audio side plays is the document with every Sound
+//!   reference expanded (`kabl_engine::sound_ref::expand`); `sent` is that expansion. The
+//!   editor's document, its undo log and every save keep the reference.
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use basedrop::{Handle, Owned};
+use kabl_core::sound_ref::{Linker, SOUND_KIND};
 use kabl_core::{ModuleId, PatchState};
 use kabl_engine::compile::{compile_scoped, CompiledPatch};
 use kabl_engine::patch_engine::Command;
@@ -78,8 +83,11 @@ pub struct Delivery {
     rev: u64,
     /// Compile attempts (probe reports name the graph they measured).
     pub generation: u64,
-    /// The document state the audio side converges to; `None` = compile next.
+    /// The expanded document state the audio side converges to; `None` = compile next.
     sent: Option<PatchState>,
+    /// The first graph played a document holding Sound references unexpanded (its caller
+    /// compiled it): the next `deliver` compiles their expansion.
+    expand_pending: bool,
     held_graph: Option<Owned<CompiledPatch>>,
     /// The newest value per target, with its send-order key: the revision of the oldest
     /// value it coalesced, so a coalesced edit keeps its place before a later command.
@@ -100,6 +108,8 @@ pub struct Delivery {
     /// The song's code and settings. `None`: the open song of a single-document front end
     /// (`host::active_scope`); a plugin instance sets its own so instances never share code.
     pub scope: Option<kabl_modules::code::CodeScope>,
+    /// Resolves the Sound references a document holds (`library::linker` unless set).
+    pub linker: Arc<Linker>,
     compiling: Option<JoinHandle<Result<CompiledPatch, String>>>,
     next_compile: Option<CompileRequest>,
     compile_fresh: bool,
@@ -139,7 +149,8 @@ impl Delivery {
             voice_count,
             rev: 1,
             generation: 1,
-            sent: playing.cloned(),
+            sent: playing.filter(|p| !has_references(p)).cloned(),
+            expand_pending: playing.is_some_and(has_references),
             held_graph: None,
             held: BTreeMap::new(),
             held_stopped: false,
@@ -149,6 +160,7 @@ impl Delivery {
             actions_sent: 0,
             compile_error: None,
             scope: None,
+            linker: crate::library::linker(),
             counts: Counts::default(),
             async_compile: false,
             compile_delay_ms: 0,
@@ -175,6 +187,9 @@ impl Delivery {
         stopped: bool,
         skip: &[RuntimeTarget],
     ) -> Outcome {
+        self.expand_pending = false;
+        let expanded = self.expanded(doc);
+        let doc: &PatchState = &expanded;
         let changes = match &self.sent {
             _ if self.compiling.is_some() || self.next_compile.is_some() => None,
             Some(sent) if !fresh => runtime_changes(sent, doc),
@@ -219,6 +234,17 @@ impl Delivery {
         outcome
     }
 
+    /// What the engine plays for `doc`: `doc` itself when it holds no Sound reference, else its
+    /// expansion. Reads Sound files through the linker; never call it on the audio thread.
+    fn expanded<'a>(&self, doc: &'a PatchState) -> Cow<'a, PatchState> {
+        if has_references(doc) {
+            Cow::Owned(kabl_engine::sound_ref::expand(doc, &self.linker))
+        } else {
+            Cow::Borrowed(doc)
+        }
+    }
+
+    /// `doc` is the expanded document.
     fn compile(&mut self, doc: &PatchState, mut fresh: bool, mut stopped: bool) -> Outcome {
         // A waiting Load this edit replaces keeps its meaning: no state carried across
         // documents, and its clocks stopped when it was loaded stopped (review RC-02). A new
@@ -460,6 +486,10 @@ impl Delivery {
     }
 }
 
+fn has_references(doc: &PatchState) -> bool {
+    doc.modules.values().any(|m| m.kind == SOUND_KIND)
+}
+
 impl Drop for Delivery {
     fn drop(&mut self) {
         if let Some(worker) = self.compiling.take() {
@@ -491,7 +521,8 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
         })
         .collect();
     let skip: Vec<RuntimeTarget> = morphs.iter().flat_map(|r| r.targets.clone()).collect();
-    let out = if editor.take_dirty() {
+    let dirty = editor.take_dirty();
+    let out = if dirty || d.expand_pending {
         if let Some(s) = ui_state.open_scope.take() {
             match d.scope {
                 Some(_) => d.scope = Some(s),
