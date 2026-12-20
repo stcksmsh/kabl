@@ -5,7 +5,8 @@
 //! which a PUMP LFO replaces.
 //!
 //! The null test rebuilds the clocked patch from the new one ([`clocked`]) and renders both with
-//! the same chord at the host tempo the clock ran at (124 bpm, Turnstile 123). After the first
+//! the same chord at the host tempo the clock ran at (124 bpm, Turnstile 123, Parquet Loop 122).
+//! After the first
 //! beat they must match bit for bit, with the part that cannot null muted in both renders where
 //! there is one (below); the full residual is printed. On Linux the rebuilt patch must also render bit for
 //! bit as the preset did before the move (`BEFORE`, hashed from the files on master before it),
@@ -24,11 +25,19 @@
 //! every hop lands on the 16th or 8th itself. Their null runs with the hop's cables removed; the
 //! hop's wiring is still pinned by `BEFORE`.
 //!
+//! Parquet Loop's filter loop, a saw LFO at 1/4 on a clock swung 25 % that also reset it on Run,
+//! cannot null either. Its swung 16ths never agree within 10 %, so the LFO kept the first
+//! interval it measured as its period and steered its phase back at every pulse; on
+//! `tempo.beat` the saw falls exactly on each beat. Its null runs with the loop's cables removed,
+//! and the full residual is printed. Tempo has no reset: unpatched, the LFO counts from the
+//! start, where the clock's reset put it.
+//!
 //! A swung clock's pulse into a `clock.div` of 4 lands on the beat, high for half of the swung
 //! 16th: the PUMP LFO's `pump_gate` is `0.5 * (1 + swing / 200)`. A swung clock's 16ths differ
 //! by more than the delay's 10 % lock window, so the echoes of Rail Yard, Steel Toe and
 //! Turnstile never locked and played their free time; they are now FREE echoes with no tempo.
-//! The echoes of Vox Chop and Loud Mouth had `sync` FREE on their clock, so they stay free too.
+//! The echoes of Vox Chop and Loud Mouth had `sync` FREE on their clock, so they stay free too;
+//! Parquet Loop's echo sat on its swung clock and never locked, so it is now FREE as well.
 //!
 //! `KABL_CLOCK_SOUNDS_WAVS=<dir>` also writes each before/after render as a float WAV file.
 
@@ -46,21 +55,25 @@ const RELEASE: usize = 3 * 48000 / BLOCK;
 
 /// (preset, the macro its pump depth (or tempo-synced LFO depth) sits on, what its bit-exact
 /// null mutes in both renders ("" for the full mix), its clock's bpm and swing).
-const PRESETS: [(&str, &str, &str, f32, f32); 9] = [
+const PRESETS: [(&str, &str, &str, f32, f32); 10] = [
     ("afterglow", "m5", "", 124.0, 0.0),
     ("waiting-room", "m4", "", 124.0, 0.0),
     ("pump-house", "m1", "echo", 124.0, 0.0),
     ("rail-yard", "m1", "", 124.0, 20.0),
     ("steel-toe", "m4", "", 124.0, 25.0),
     ("turnstile", "m1", "", 123.0, 25.0),
-    ("vox-chop", "m1", "hop", 124.0, 0.0),
-    ("sock-puppet", "m2", "hop", 124.0, 0.0),
-    ("loud-mouth", "m2", "hop", 124.0, 0.0),
+    ("vox-chop", "m1", "lfo", 124.0, 0.0),
+    ("sock-puppet", "m2", "lfo", 124.0, 0.0),
+    ("loud-mouth", "m2", "lfo", 124.0, 0.0),
+    ("parquet-loop", "m1", "lfo", 122.0, 25.0),
 ];
+
+/// Presets whose clock also reset their synced LFO (`clock.reset -> lfo.reset`).
+const LFO_RESET: [&str; 1] = ["parquet-loop"];
 
 /// Render hashes of the presets on master before the move, at the stored macros and with the
 /// pump macro at 1, in `PRESETS` order (Linux reference).
-const BEFORE: [[&str; 2]; 9] = [
+const BEFORE: [[&str; 2]; 10] = [
     ["d89741540dec3939", "a1252daa92c1e628"],
     ["ba2c6c960575f721", "93d2cf378940458b"],
     ["a37fc64f0414daa2", "84bc2faf0f691dbc"],
@@ -70,6 +83,7 @@ const BEFORE: [[&str; 2]; 9] = [
     ["92fa9bbb7c74936a", "20472c6e5ad2652a"],
     ["c65fe8c0d3bb57fa", "eb569bce00d67182"],
     ["72b634a2bea3ce35", "1c347219d387d52b"],
+    ["99e3a5f0a8f3fe74", "adb85605a41a1ac0"],
 ];
 
 fn dir(slug: &str) -> PathBuf {
@@ -104,9 +118,9 @@ fn cable(from: PortRef, to: PortRef) -> CableState {
 
 /// `state` as it was on a clock at `bpm` with `swing`: the `tempo` becomes the clock, `tempo.bpm ->
 /// delay.bpm` becomes `clock.gate -> delay.clock`, `tempo.beat` into any other LFO becomes
-/// `clock.gate -> lfo.clock`, and each PUMP LFO on `tempo.beat` becomes an `env.adsr` with its
+/// `clock.gate -> lfo.clock` (and `clock.reset -> lfo.reset` with `lfo_reset`), and each PUMP LFO on `tempo.beat` becomes an `env.adsr` with its
 /// times, gated by the clock (1/16) or by a `clock.div` of 2 (1/8) or 4 (1/4).
-fn clocked(state: &PatchState, bpm: f32, swing: f32) -> PatchState {
+fn clocked(state: &PatchState, bpm: f32, swing: f32, lfo_reset: bool) -> PatchState {
     let mut s = state.clone();
     let tempos: Vec<u64> = s
         .modules
@@ -145,6 +159,9 @@ fn clocked(state: &PatchState, bpm: f32, swing: f32) -> PatchState {
             }
             ("beat", "beat") if s.modules[&to].params["waveform"] != 5.0 => {
                 assert_eq!(s.modules[&to].kind, "lfo");
+                if lfo_reset {
+                    cables.push(cable(port(clock, "reset"), port(to, "reset")));
+                }
                 cable(port(clock, "gate"), port(to, "clock"))
             }
             ("beat", "beat") => {
@@ -263,6 +280,7 @@ fn the_former_clock_sounds_render_as_on_their_clock() {
     let wavs = std::env::var_os("KABL_CLOCK_SOUNDS_WAVS").map(PathBuf::from);
     for (i, (slug, key, mute, bpm, swing)) in PRESETS.into_iter().enumerate() {
         let first_beat = 2 * (60.0 * SR / bpm).ceil() as usize;
+        let reset = LFO_RESET.contains(&slug);
         let log = kabl_core::load(&dir(slug)).expect("loads");
         let stored = log.state().clone();
         let mut full = stored.clone();
@@ -273,7 +291,7 @@ fn the_former_clock_sounds_render_as_on_their_clock() {
             .params
             .insert(key.into(), 1.0);
         for (j, (label, after)) in [("stored", stored), ("pump", full)].into_iter().enumerate() {
-            let before = clocked(&after, bpm, swing);
+            let before = clocked(&after, bpm, swing, reset);
             let ((_, a), (hash, b)) = (render(&after, bpm), render(&before, bpm));
             eprintln!("{slug} {label}: before {hash} (master {})", BEFORE[i][j]);
             #[cfg(target_os = "linux")]
@@ -298,28 +316,30 @@ fn the_former_clock_sounds_render_as_on_their_clock() {
                             m.params.insert("mix".into(), 0.0);
                         }
                     } else {
-                        assert_eq!(mute, "hop");
-                        let hops: Vec<u64> = dry
+                        assert_eq!(mute, "lfo");
+                        let lfos: Vec<u64> = dry
                             .modules
                             .iter()
-                            .filter(|(_, m)| m.kind == "lfo" && m.params["waveform"] == 4.0)
+                            .filter(|(_, m)| m.kind == "lfo" && m.params["waveform"] != 5.0)
                             .map(|(&id, _)| id)
                             .collect();
-                        assert_eq!(hops.len(), 1, "{slug}: one S&H LFO");
+                        assert_eq!(lfos.len(), 1, "{slug}: one synced LFO besides a pump");
                         let out: Vec<u64> = dry
                             .cables
                             .iter()
-                            .filter(|(_, c)| c.from.module_id() == Some(hops[0]))
+                            .filter(|(_, c)| c.from.module_id() == Some(lfos[0]))
                             .map(|(&id, _)| id)
                             .collect();
-                        // The hop's cables, and the macro routes into their amounts.
+                        // The LFO's cables, and the macro routes into their amounts.
                         dry.cables.retain(|id, c| {
                             !out.contains(id)
                                 && !matches!(&c.to, PortRef::CableParam { cable, .. } if out.contains(cable))
                         });
                     }
-                    let ((_, a), (_, b)) =
-                        (render(&dry, bpm), render(&clocked(&dry, bpm, swing), bpm));
+                    let ((_, a), (_, b)) = (
+                        render(&dry, bpm),
+                        render(&clocked(&dry, bpm, swing, reset), bpm),
+                    );
                     let db = residual_db(&a[first_beat..], &b[first_beat..]);
                     eprintln!("{slug} {label}: {mute} muted, residual {db:.1} dBFS");
                     db
