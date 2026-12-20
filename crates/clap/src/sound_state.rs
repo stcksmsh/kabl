@@ -108,13 +108,20 @@ impl SoundState {
         self.validate_in(&kabl_modules::code::CodeScope::default())
     }
     /// [`SoundState::validate`] against the code the state's own scope names, so a composite
-    /// exposing a custom module's port validates against the blob the state embeds.
+    /// exposing a custom module's port, and a lane on a custom module's param, validate against
+    /// the blob the state embeds and not whatever another song registered under that kind.
     pub fn validate_in(&self, scope: &kabl_modules::code::CodeScope) -> Result<(), String> {
         self.validate_envelope()?;
+        for target in self.lanes.iter().filter_map(|l| l.target.as_ref()) {
+            if crate::automation::resolve_in(&self.patch, scope, target).is_none() {
+                return Err("Invalid automation mapping".into());
+            }
+        }
         validate_patch_in(&self.patch, scope)
     }
-    /// Everything but the patch's own validation, which needs the code scope: version, gain,
-    /// lanes and the code section's size. `load` runs it before registering any code.
+    /// Everything but what needs the code scope (the patch and what the lanes' targets resolve
+    /// to): version, gain, lanes and the code section's size. `load` runs it before registering
+    /// any code.
     pub fn validate_envelope(&self) -> Result<(), String> {
         if self.version < 5 {
             return Err(
@@ -147,7 +154,6 @@ impl SoundState {
                 if lane.retired
                     || target.kind.len() > MAX_TARGET_KIND
                     || target.param.len() > MAX_TARGET_PARAM
-                    || crate::automation::resolve(&self.patch, target).is_none()
                     || !seen.insert((target.module, &target.param))
                 {
                     return Err("Invalid automation mapping".into());

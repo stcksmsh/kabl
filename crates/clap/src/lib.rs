@@ -322,16 +322,17 @@ impl Control {
         }
         if changed {
             let previous = std::mem::replace(&mut self.patch, self.editor.state().clone());
-            automation::retire_missing(&self.patch, &mut self.lanes);
+            automation::retire_missing(&self.patch, &self.scope, &mut self.lanes);
             // Modules added by this edit bring new targets, and so do controls it moved into
             // an exposed category (a pinned advanced control).
             let expose = self.expose;
+            let scope = self.scope.clone();
             self.fill_with(|t| {
                 previous
                     .modules
                     .get(&t.module)
                     .is_none_or(|m| m.kind != t.kind)
-                    || !expose.shows(automation::category(&previous, t))
+                    || !expose.shows(automation::category_in(&previous, &scope, t))
             });
             self.bank_dirty = true;
             self.rejected = None;
@@ -345,7 +346,7 @@ impl Control {
         if !self.bank_dirty {
             return;
         }
-        let next = automation::bank(&self.patch, &self.lanes, &self.expose);
+        let next = automation::bank_in(&self.patch, &self.scope, &self.lanes, &self.expose);
         let changes =
             automation::bank_changes(&self.patch, &self.published_bank, &next, self.fresh);
         if let Ok(chunk) = self.banks.write_chunk_uninit(changes.len()) {
@@ -358,7 +359,13 @@ impl Control {
 
     /// Puts the exposed targets `keep` accepts on never-used slots (`automation::fill`).
     fn fill_with(&mut self, keep: impl Fn(&automation::Target) -> bool) {
-        let filled = automation::fill(&self.patch, &mut self.lanes, &self.expose, keep);
+        let filled = automation::fill(
+            &self.patch,
+            &self.scope,
+            &mut self.lanes,
+            &self.expose,
+            keep,
+        );
         for &slot in &filled {
             self.fresh.set(slot);
         }
@@ -367,14 +374,20 @@ impl Control {
     /// Exposed targets with no slot, so the host does not see them.
     #[cfg(test)]
     fn unexposed(&self) -> Vec<automation::Target> {
-        automation::unexposed(&self.patch, &self.lanes, &self.expose)
+        automation::unexposed(&self.patch, &self.scope, &self.lanes, &self.expose)
     }
     /// The inspected control and why the host does not see it, for the editor's hint
     /// (`UiState::not_exposed`); `None` when it is exposed or nothing is inspected.
     fn not_exposed(&self) -> Option<((u64, String), &'static str)> {
         let (module, param) = self.view.inspected.clone()?;
-        let why =
-            automation::why_unexposed(&self.patch, &self.lanes, &self.expose, module, &param)?;
+        let why = automation::why_unexposed_in(
+            &self.patch,
+            &self.scope,
+            &self.lanes,
+            &self.expose,
+            module,
+            &param,
+        )?;
         Some(((module, param), why.reason()))
     }
 
@@ -394,7 +407,8 @@ impl Control {
         self.bank_dirty = true;
         if on {
             let patch = self.patch.clone();
-            self.fill_with(|t| automation::category(&patch, t) == category);
+            let scope = self.scope.clone();
+            self.fill_with(|t| automation::category_in(&patch, &scope, t) == category);
         }
     }
 
@@ -411,7 +425,8 @@ impl Control {
         if !std::mem::take(&mut self.free_asked) {
             return 0;
         }
-        let freed = automation::free_hidden(&self.patch, &mut self.lanes, &self.expose);
+        let freed =
+            automation::free_hidden(&self.patch, &self.scope, &mut self.lanes, &self.expose);
         self.fill_with(|_| true);
         freed
     }
@@ -677,13 +692,13 @@ impl Shared {
         // targets: a host envelope on one must not start driving a target.
         let expose = state
             .expose
-            .unwrap_or_else(|| automation::Expose::covering(&state.patch, &state.lanes));
+            .unwrap_or_else(|| automation::Expose::covering(&state.patch, &scope, &state.lanes));
         if state.expose.is_none() {
             for lane in state.lanes.iter_mut().take(automation::LEGACY_SLOTS) {
                 lane.retired |= lane.target.is_none();
             }
         }
-        let published_bank = automation::bank(&state.patch, &state.lanes, &expose);
+        let published_bank = automation::bank_in(&state.patch, &scope, &state.lanes, &expose);
         session.set_bank(published_bank.clone());
         session.host_clock = state.host_clock;
         session.slot_values = state.slot_values.clone();
@@ -707,7 +722,8 @@ impl Shared {
         c.editor = editor;
         c.rejected = None;
         // The host may read parameter info right after the load (the state bridge rescans).
-        self.slot_names.sync_all(&c.patch, &c.lanes, &c.expose);
+        self.slot_names
+            .sync_all_in(&c.patch, &c.scope, &c.lanes, &c.expose);
         // Keep library and view preferences; discard commands, keys and CC pickup.
         c.view.loaded = false;
         c.view.load_stopped = false;
@@ -799,10 +815,10 @@ impl NiceEguiApp for RackApp {
             c.lanes[i]
                 .target
                 .as_ref()
-                .map(|t| automation::normalized(c.editor.state(), t))
+                .map(|t| automation::normalized_in(c.editor.state(), &c.scope, t))
         });
         c.view.host_clock = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
-        let candidates = automation::candidates(c.editor.state());
+        let candidates = automation::candidates_in(c.editor.state(), &c.scope);
         ui.horizontal(|ui| {
             let old = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
             let mut host = old;
@@ -817,7 +833,8 @@ impl NiceEguiApp for RackApp {
             }
             ui.menu_button("Automation slots", |ui| {
                 ui.set_min_width(420.0);
-                let hidden = automation::hidden(c.editor.state(), &c.lanes, &c.expose);
+                let hidden =
+                    automation::hidden_in(c.editor.state(), &c.scope, &c.lanes, &c.expose);
                 // The slots that have or had a target, then the first never-used one.
                 let first_free = c
                     .lanes
@@ -858,8 +875,9 @@ impl NiceEguiApp for RackApp {
                                             "Unassigned",
                                         );
                                         for target in &candidates {
-                                            if !c.expose.shows(automation::category(
+                                            if !c.expose.shows(automation::category_in(
                                                 c.editor.state(),
+                                                &c.scope,
                                                 target,
                                             )) || c.lanes.iter().enumerate().any(|(j, l)| {
                                                 j != i && l.target.as_ref() == Some(target)
@@ -929,7 +947,8 @@ impl NiceEguiApp for RackApp {
                                 self.shared.dirty.store(true, Ordering::Release);
                                 state_bridge::request_main(&self.shared);
                                 if let Some(target) = &c.lanes[i].target {
-                                    let value = automation::normalized(c.editor.state(), target);
+                                    let value =
+                                        automation::normalized_in(c.editor.state(), &c.scope, target);
                                     if let Some(gui) = &self.gui {
                                         let setter = gui.param_setter();
                                         setter.begin_set_parameter(
@@ -964,7 +983,7 @@ impl NiceEguiApp for RackApp {
                     }
                 }
                 ui.label("A category turned off hides its slots from the host. They keep their numbers and come back when it is turned on.");
-                let freeable = automation::freeable(&c.patch, &c.lanes, &c.expose);
+                let freeable = automation::freeable(&c.patch, &c.scope, &c.lanes, &c.expose);
                 if freeable > 0 {
                     ui.label(format!(
                         "Freeing hidden slots gives {freeable} controls of these categories a slot."
@@ -1013,7 +1032,7 @@ impl NiceEguiApp for RackApp {
             let after = c.lanes[i]
                 .target
                 .as_ref()
-                .map(|t| automation::normalized(c.editor.state(), t));
+                .map(|t| automation::normalized_in(c.editor.state(), &c.scope, t));
             if after != *previous {
                 if let (Some(value), Some(gui)) = (after, &self.gui) {
                     let setter = gui.param_setter();
@@ -1070,8 +1089,9 @@ impl Default for Instrument {
     fn default() -> Self {
         let patch = kabl_standalone::default_patch();
         let expose = automation::Expose::default();
+        let scope = kabl_modules::code::CodeScope::new();
         let mut lanes = automation::per_slot(|_| automation::Lane::default());
-        let filled = automation::fill(&patch, &mut lanes, &expose, |_| true);
+        let filled = automation::fill(&patch, &scope, &mut lanes, &expose, |_| true);
         let mut fresh = automation::Mask::default();
         for &slot in &filled {
             fresh.set(slot);
@@ -1080,14 +1100,13 @@ impl Default for Instrument {
             lanes[i]
                 .target
                 .as_ref()
-                .map_or(0.0, |t| automation::normalized(&patch, t))
+                .map_or(0.0, |t| automation::normalized_in(&patch, &scope, t))
         });
         // The host may read parameter info right after init: the slots it may automate must
         // show from the start, not once the control worker first runs.
-        let slot_names = automation::SlotNames::new(&patch, &lanes, &expose);
+        let slot_names = automation::SlotNames::new(&patch, &scope, &lanes, &expose);
         let collector = Collector::new();
         let handle = collector.handle();
-        let scope = kabl_modules::code::CodeScope::new();
         let (_, delivery, cc, reports, banks) =
             prepare(&patch, 48000.0, &handle, 0, 1.0, &scope).expect("factory patch");
         let (tx, loads) = rtrb::RingBuffer::new(2);
@@ -1190,7 +1209,7 @@ impl Default for Instrument {
                             c.lanes[i]
                                 .target
                                 .as_ref()
-                                .map(|t| automation::normalized(c.editor.state(), t))
+                                .map(|t| automation::normalized_in(c.editor.state(), &c.scope, t))
                         });
                         c.view.host_clock = worker_shared.native_value(HOST_CLOCK, false) >= 0.5;
                         c.view.host_playing = worker_shared.host_playing.load(Ordering::Relaxed);
@@ -1215,7 +1234,7 @@ impl Default for Instrument {
                             let after = c.lanes[i]
                                 .target
                                 .as_ref()
-                                .map(|t| automation::normalized(c.editor.state(), t));
+                                .map(|t| automation::normalized_in(c.editor.state(), &c.scope, t));
                             if after != *previous {
                                 if let Some(value) = after {
                                     worker_shared.gesture(i, value);
@@ -1229,7 +1248,7 @@ impl Default for Instrument {
                         }
                         if worker_shared
                             .slot_names
-                            .sync_all(&c.patch, &c.lanes, &c.expose)
+                            .sync_all_in(&c.patch, &c.scope, &c.lanes, &c.expose)
                         {
                             state_bridge::request_main(&worker_shared);
                         }
@@ -1490,7 +1509,7 @@ impl Plugin for Instrument {
         ) else {
             return false;
         };
-        let published_bank = automation::bank(&c.patch, &c.lanes, &c.expose);
+        let published_bank = automation::bank_in(&c.patch, &c.scope, &c.lanes, &c.expose);
         session.set_bank(published_bank.clone());
         session.host_clock = self.shared.native_value(HOST_CLOCK, false) >= 0.5;
         session.slot_values = automation::per_slot(|i| self.shared.native_value(i + 1, false));
