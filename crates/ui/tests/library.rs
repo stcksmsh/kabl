@@ -903,7 +903,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Sock Puppet",
         "Voice",
         &["mono", "vocoder", "talkbox", "124bpm", "french touch", "signature"],
-        "A talkbox for French touch: your lead plays through a vocoder whose voice is a formant mouth built into the patch, close and dry. Press Run to start the clock for Chatter, then play a line and move the mod wheel. Mouth sets the vowel from a to u, Chatter makes the mouth hop to a new vowel every eighth note, Weight brings in a saw an octave down, Bite drives and crushes the voice.",
+        "A talkbox for French touch: your lead plays through a vocoder whose voice is a formant mouth built into the patch, close and dry. Play a line and move the mod wheel. Mouth sets the vowel from a to u, Chatter makes the mouth hop to a new vowel every eighth note in time with the host, Weight brings in a saw an octave down, Bite drives and crushes the voice.",
     ),
     (
         "presets/temple-bowl",
@@ -938,7 +938,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Vox Chop",
         "Voice",
         &["poly", "formant", "chopped", "124bpm", "house"],
-        "House chord stabs that talk: saws through a formant filter whose vowel hops on every sixteenth of the host clock, with a breathing chop on the level. Press Run to start the clock, then play short chords. Chop goes from a steady level to a deep, breathing pulse, Vowels from one vowel to a mouth that jumps all over, Shift from a small bright mouth to a large dark one, Space adds the echo and the room.",
+        "House chord stabs that talk: saws through a formant filter whose vowel hops on every sixteenth of the host tempo, with a breathing chop on the level in time with the host. Play short chords. Chop goes from a steady level to a deep, breathing pulse, Vowels from one vowel to a mouth that jumps all over, Shift from a small bright mouth to a large dark one, Space adds the echo and the room.",
     ),
     (
         "presets/chandelier",

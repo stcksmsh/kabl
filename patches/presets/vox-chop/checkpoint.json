@@ -15,10 +15,10 @@
         "m2": 0.5,
         "m3": 0.5,
         "m4": 0.3,
-        "pin.m1": 1.0,
-        "pin.m2": 2.0,
-        "pin.m3": 3.0,
-        "pin.m4": 4.0
+        "pin.m1": 0.0,
+        "pin.m2": 1.0,
+        "pin.m3": 2.0,
+        "pin.m4": 3.0
       }
     },
     "2": {
@@ -147,16 +147,12 @@
       }
     },
     "12": {
-      "kind": "clock",
+      "kind": "tempo",
       "pos": {
         "x": 404.0,
         "y": 620.0
       },
-      "params": {
-        "bpm": 124.0,
-        "pin.transport": 0.0,
-        "swing": 0.0
-      }
+      "params": {}
     },
     "13": {
       "kind": "filter.formant",
@@ -184,26 +180,29 @@
       }
     },
     "15": {
-      "kind": "clock.div",
+      "kind": "lfo",
       "pos": {
         "x": 974.0,
         "y": 620.0
       },
       "params": {
-        "div": 2.0
+        "attack_ms": 2.0,
+        "decay_ms": 110.0,
+        "pump_gate": 0.5,
+        "release_ms": 30.0,
+        "sustain": 0.0,
+        "sync": 2.0,
+        "waveform": 5.0
       }
     },
     "16": {
-      "kind": "env.adsr",
+      "kind": "gain",
       "pos": {
         "x": 1164.0,
         "y": 620.0
       },
       "params": {
-        "attack_ms": 2.0,
-        "decay_ms": 110.0,
-        "release_ms": 30.0,
-        "sustain": 0.0
+        "gain_db": 0.0
       }
     },
     "17": {
@@ -213,7 +212,7 @@
         "y": 620.0
       },
       "params": {
-        "gain_db": 0.0
+        "gain_db": -2.0
       }
     },
     "18": {
@@ -223,23 +222,13 @@
         "y": 620.0
       },
       "params": {
-        "gain_db": -2.0
-      }
-    },
-    "19": {
-      "kind": "gain",
-      "pos": {
-        "x": 1734.0,
-        "y": 620.0
-      },
-      "params": {
         "gain_db": 2.7
       }
     },
-    "20": {
+    "19": {
       "kind": "compressor",
       "pos": {
-        "x": 1924.0,
+        "x": 1734.0,
         "y": 620.0
       },
       "params": {
@@ -251,10 +240,10 @@
         "threshold_db": -22.0
       }
     },
-    "21": {
+    "20": {
       "kind": "delay",
       "pos": {
-        "x": 2114.0,
+        "x": 1924.0,
         "y": 620.0
       },
       "params": {
@@ -265,10 +254,10 @@
         "tone_hz": 3500.0
       }
     },
-    "22": {
+    "21": {
       "kind": "reverb",
       "pos": {
-        "x": 2304.0,
+        "x": 2114.0,
         "y": 620.0
       },
       "params": {
@@ -279,18 +268,18 @@
         "width": 60.0
       }
     },
-    "23": {
+    "22": {
       "kind": "split",
       "pos": {
-        "x": 2494.0,
+        "x": 2304.0,
         "y": 620.0
       },
       "params": {}
     },
-    "24": {
+    "23": {
       "kind": "out",
       "pos": {
-        "x": 2684.0,
+        "x": 2494.0,
         "y": 620.0
       },
       "params": {}
@@ -511,13 +500,13 @@
       "from": {
         "Module": {
           "id": 12,
-          "port": "gate"
+          "port": "beat"
         }
       },
       "to": {
         "Module": {
           "id": 14,
-          "port": "clock"
+          "port": "beat"
         }
       },
       "params": {},
@@ -563,13 +552,13 @@
       "from": {
         "Module": {
           "id": 12,
-          "port": "gate"
+          "port": "beat"
         }
       },
       "to": {
         "Module": {
           "id": 15,
-          "port": "clock"
+          "port": "beat"
         }
       },
       "params": {},
@@ -578,14 +567,14 @@
     "18": {
       "from": {
         "Module": {
-          "id": 12,
-          "port": "reset"
+          "id": 13,
+          "port": "out"
         }
       },
       "to": {
         "Module": {
-          "id": 15,
-          "port": "reset"
+          "id": 16,
+          "port": "in"
         }
       },
       "params": {},
@@ -595,32 +584,36 @@
       "from": {
         "Module": {
           "id": 15,
-          "port": "gate"
+          "port": "out"
         }
       },
       "to": {
-        "Module": {
+        "Param": {
           "id": 16,
-          "port": "gate"
+          "param": "gain_db"
         }
       },
-      "params": {},
+      "params": {
+        "amount": 0.0
+      },
       "steps": []
     },
     "20": {
       "from": {
         "Module": {
-          "id": 13,
-          "port": "out"
+          "id": 1,
+          "port": "m1"
         }
       },
       "to": {
-        "Module": {
-          "id": 17,
-          "port": "in"
+        "CableParam": {
+          "cable": 19,
+          "param": "amount"
         }
       },
-      "params": {},
+      "params": {
+        "amount": -0.5
+      },
       "steps": []
     },
     "21": {
@@ -631,14 +624,12 @@
         }
       },
       "to": {
-        "Param": {
+        "Module": {
           "id": 17,
-          "param": "gain_db"
+          "port": "in"
         }
       },
-      "params": {
-        "amount": 0.0
-      },
+      "params": {},
       "steps": []
     },
     "22": {
@@ -649,42 +640,8 @@
         }
       },
       "to": {
-        "CableParam": {
-          "cable": 21,
-          "param": "amount"
-        }
-      },
-      "params": {
-        "amount": -0.5
-      },
-      "steps": []
-    },
-    "23": {
-      "from": {
-        "Module": {
-          "id": 17,
-          "port": "out"
-        }
-      },
-      "to": {
-        "Module": {
-          "id": 18,
-          "port": "in"
-        }
-      },
-      "params": {},
-      "steps": []
-    },
-    "24": {
-      "from": {
-        "Module": {
-          "id": 1,
-          "port": "m1"
-        }
-      },
-      "to": {
         "Param": {
-          "id": 18,
+          "id": 17,
           "param": "gain_db"
         }
       },
@@ -693,7 +650,7 @@
       },
       "steps": []
     },
-    "25": {
+    "23": {
       "from": {
         "Module": {
           "id": 1,
@@ -708,6 +665,40 @@
       },
       "params": {
         "amount": -0.5833334
+      },
+      "steps": []
+    },
+    "24": {
+      "from": {
+        "Module": {
+          "id": 17,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 18,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "25": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "m3"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 18,
+          "param": "gain_db"
+        }
+      },
+      "params": {
+        "amount": -0.06428572
       },
       "steps": []
     },
@@ -730,47 +721,29 @@
     "27": {
       "from": {
         "Module": {
-          "id": 1,
-          "port": "m3"
-        }
-      },
-      "to": {
-        "Param": {
-          "id": 19,
-          "param": "gain_db"
-        }
-      },
-      "params": {
-        "amount": -0.06428572
-      },
-      "steps": []
-    },
-    "28": {
-      "from": {
-        "Module": {
           "id": 19,
           "port": "out"
         }
       },
       "to": {
         "Module": {
-          "id": 20,
+          "id": 22,
           "port": "in"
         }
       },
       "params": {},
       "steps": []
     },
-    "29": {
+    "28": {
       "from": {
         "Module": {
-          "id": 20,
-          "port": "out"
+          "id": 22,
+          "port": "left"
         }
       },
       "to": {
         "Module": {
-          "id": 23,
+          "id": 20,
           "port": "in"
         }
       },
@@ -780,8 +753,8 @@
     "30": {
       "from": {
         "Module": {
-          "id": 23,
-          "port": "left"
+          "id": 20,
+          "port": "out"
         }
       },
       "to": {
@@ -796,17 +769,37 @@
     "31": {
       "from": {
         "Module": {
-          "id": 12,
-          "port": "gate"
+          "id": 1,
+          "port": "m4"
         }
       },
       "to": {
-        "Module": {
-          "id": 21,
-          "port": "clock"
+        "Param": {
+          "id": 20,
+          "param": "mix"
         }
       },
-      "params": {},
+      "params": {
+        "amount": 0.2
+      },
+      "steps": []
+    },
+    "32": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "m4"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 21,
+          "param": "mix"
+        }
+      },
+      "params": {
+        "amount": 0.3
+      },
       "steps": []
     },
     "33": {
@@ -818,59 +811,7 @@
       },
       "to": {
         "Module": {
-          "id": 22,
-          "port": "in"
-        }
-      },
-      "params": {},
-      "steps": []
-    },
-    "34": {
-      "from": {
-        "Module": {
-          "id": 1,
-          "port": "m4"
-        }
-      },
-      "to": {
-        "Param": {
-          "id": 21,
-          "param": "mix"
-        }
-      },
-      "params": {
-        "amount": 0.2
-      },
-      "steps": []
-    },
-    "35": {
-      "from": {
-        "Module": {
-          "id": 1,
-          "port": "m4"
-        }
-      },
-      "to": {
-        "Param": {
-          "id": 22,
-          "param": "mix"
-        }
-      },
-      "params": {
-        "amount": 0.3
-      },
-      "steps": []
-    },
-    "36": {
-      "from": {
-        "Module": {
-          "id": 22,
-          "port": "out"
-        }
-      },
-      "to": {
-        "Module": {
-          "id": 24,
+          "id": 23,
           "port": "in"
         }
       },

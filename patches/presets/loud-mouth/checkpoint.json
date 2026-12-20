@@ -15,10 +15,10 @@
         "m2": 0.35,
         "m3": 0.5,
         "m4": 0.5,
-        "pin.m1": 1.0,
-        "pin.m2": 2.0,
-        "pin.m3": 3.0,
-        "pin.m4": 4.0
+        "pin.m1": 0.0,
+        "pin.m2": 1.0,
+        "pin.m3": 2.0,
+        "pin.m4": 3.0
       }
     },
     "2": {
@@ -158,16 +158,12 @@
       }
     },
     "13": {
-      "kind": "clock",
+      "kind": "tempo",
       "pos": {
         "x": 594.0,
         "y": 620.0
       },
-      "params": {
-        "bpm": 124.0,
-        "pin.transport": 0.0,
-        "swing": 0.0
-      }
+      "params": {}
     },
     "14": {
       "kind": "lfo",
@@ -492,13 +488,13 @@
       "from": {
         "Module": {
           "id": 13,
-          "port": "gate"
+          "port": "beat"
         }
       },
       "to": {
         "Module": {
           "id": 14,
-          "port": "clock"
+          "port": "beat"
         }
       },
       "params": {},
@@ -660,23 +656,7 @@
       "params": {},
       "steps": []
     },
-    "26": {
-      "from": {
-        "Module": {
-          "id": 13,
-          "port": "gate"
-        }
-      },
-      "to": {
-        "Module": {
-          "id": 16,
-          "port": "clock"
-        }
-      },
-      "params": {},
-      "steps": []
-    },
-    "28": {
+    "27": {
       "from": {
         "Module": {
           "id": 16,
@@ -692,7 +672,7 @@
       "params": {},
       "steps": []
     },
-    "29": {
+    "28": {
       "from": {
         "Module": {
           "id": 17,

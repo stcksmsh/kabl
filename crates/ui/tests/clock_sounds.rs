@@ -1,23 +1,34 @@
 //! Factory Sounds that used to run on a `clock` (docs/presets/ORGANISATION.md, D1: a Sound has
 //! no clock, sequencer or cues). Each now reads the host's tempo through a `tempo` module: the
-//! delay's `bpm` and a PUMP LFO's `beat`, in place of a clock pulse into the delay and into a
-//! pump `env.adsr` (through a `clock.div` for a pump on every beat).
+//! delay's `bpm` and an LFO's `beat`, in place of a clock pulse into the delay, into the LFO's
+//! `clock`, and into a pump `env.adsr` (through a `clock.div` for a pump every 8th or beat),
+//! which a PUMP LFO replaces.
 //!
-//! The null test rebuilds the clocked patch from the new one ([`clocked`]), renders both with
-//! the same chord at the host tempo the clock ran at (124 bpm, Turnstile 123), and requires them
-//! to match within -60 dBFS after the first beat. On Linux the rebuilt patch must also render bit for bit as the preset did
-//! before the move (`BEFORE`, hashed from the files on master before it), so a pump or delay
-//! wired to the wrong place fails even though the rebuild follows the new wiring.
+//! The null test rebuilds the clocked patch from the new one ([`clocked`]) and renders both with
+//! the same chord at the host tempo the clock ran at (124 bpm, Turnstile 123). After the first
+//! beat they must match bit for bit, with the part that cannot null muted in both renders where
+//! there is one (below); the full residual is printed. On Linux the rebuilt patch must also render bit for
+//! bit as the preset did before the move (`BEFORE`, hashed from the files on master before it),
+//! so a pump, LFO or delay wired to the wrong place fails even though the rebuild follows the
+//! new wiring.
 //!
 //! Pump House's synced echo cannot null: on a clock the delay played its free time until three
 //! pulses had locked it, then a 16th measured in whole samples (5806 at 124 bpm), where `bpm`
-//! gives the exact 5806.45 from the first sample. Its null runs with the echo muted in both
-//! renders; the echo's wiring is still pinned by `BEFORE`, and the full residual is printed.
+//! gives the exact 5806.45 from the first sample. Its null runs with the echo muted; the echo's
+//! wiring is still pinned by `BEFORE`.
+//!
+//! The sample-and-hold vowel hop of Vox Chop, Sock Puppet and Loud Mouth cannot null either. On
+//! a clock the LFO ran free at `rate_hz` until three pulses had locked it, then steered its phase
+//! onto pulses a whole number of samples apart, now and then wrapping twice a sample apart (one
+//! held value skipped); an 8th (`sync` 1/8) also started a 16th after the beat. On `tempo.beat`
+//! every hop lands on the 16th or 8th itself. Their null runs with the hop's cables removed; the
+//! hop's wiring is still pinned by `BEFORE`.
 //!
 //! A swung clock's pulse into a `clock.div` of 4 lands on the beat, high for half of the swung
 //! 16th: the PUMP LFO's `pump_gate` is `0.5 * (1 + swing / 200)`. A swung clock's 16ths differ
 //! by more than the delay's 10 % lock window, so the echoes of Rail Yard, Steel Toe and
 //! Turnstile never locked and played their free time; they are now FREE echoes with no tempo.
+//! The echoes of Vox Chop and Loud Mouth had `sync` FREE on their clock, so they stay free too.
 //!
 //! `KABL_CLOCK_SOUNDS_WAVS=<dir>` also writes each before/after render as a float WAV file.
 
@@ -33,25 +44,32 @@ const SR: f32 = 48000.0;
 const BLOCKS: usize = 4 * 48000 / BLOCK;
 const RELEASE: usize = 3 * 48000 / BLOCK;
 
-/// (preset, the macro its pump depth sits on, whether its echo nulls, its clock's bpm and swing).
-const PRESETS: [(&str, &str, bool, f32, f32); 6] = [
-    ("afterglow", "m5", true, 124.0, 0.0),
-    ("waiting-room", "m4", true, 124.0, 0.0),
-    ("pump-house", "m1", false, 124.0, 0.0),
-    ("rail-yard", "m1", true, 124.0, 20.0),
-    ("steel-toe", "m4", true, 124.0, 25.0),
-    ("turnstile", "m1", true, 123.0, 25.0),
+/// (preset, the macro its pump depth (or tempo-synced LFO depth) sits on, what its bit-exact
+/// null mutes in both renders ("" for the full mix), its clock's bpm and swing).
+const PRESETS: [(&str, &str, &str, f32, f32); 9] = [
+    ("afterglow", "m5", "", 124.0, 0.0),
+    ("waiting-room", "m4", "", 124.0, 0.0),
+    ("pump-house", "m1", "echo", 124.0, 0.0),
+    ("rail-yard", "m1", "", 124.0, 20.0),
+    ("steel-toe", "m4", "", 124.0, 25.0),
+    ("turnstile", "m1", "", 123.0, 25.0),
+    ("vox-chop", "m1", "hop", 124.0, 0.0),
+    ("sock-puppet", "m2", "hop", 124.0, 0.0),
+    ("loud-mouth", "m2", "hop", 124.0, 0.0),
 ];
 
 /// Render hashes of the presets on master before the move, at the stored macros and with the
 /// pump macro at 1, in `PRESETS` order (Linux reference).
-const BEFORE: [[&str; 2]; 6] = [
+const BEFORE: [[&str; 2]; 9] = [
     ["d89741540dec3939", "a1252daa92c1e628"],
     ["ba2c6c960575f721", "93d2cf378940458b"],
     ["a37fc64f0414daa2", "84bc2faf0f691dbc"],
     ["ce3bd4356ad03313", "04619cdaa2ea0788"],
     ["f0bda3768943b8f3", "fc8824ff693df08f"],
     ["09af05b7d9f2e869", "4bdc7bc6a9483e76"],
+    ["92fa9bbb7c74936a", "20472c6e5ad2652a"],
+    ["c65fe8c0d3bb57fa", "eb569bce00d67182"],
+    ["72b634a2bea3ce35", "1c347219d387d52b"],
 ];
 
 fn dir(slug: &str) -> PathBuf {
@@ -85,8 +103,9 @@ fn cable(from: PortRef, to: PortRef) -> CableState {
 }
 
 /// `state` as it was on a clock at `bpm` with `swing`: the `tempo` becomes the clock, `tempo.bpm ->
-/// delay.bpm` becomes `clock.gate -> delay.clock`, and each PUMP LFO on `tempo.beat` becomes an
-/// `env.adsr` with its times, gated by the clock (1/16) or by a `clock.div` of 4 (1/4).
+/// delay.bpm` becomes `clock.gate -> delay.clock`, `tempo.beat` into any other LFO becomes
+/// `clock.gate -> lfo.clock`, and each PUMP LFO on `tempo.beat` becomes an `env.adsr` with its
+/// times, gated by the clock (1/16) or by a `clock.div` of 2 (1/8) or 4 (1/4).
 fn clocked(state: &PatchState, bpm: f32, swing: f32) -> PatchState {
     let mut s = state.clone();
     let tempos: Vec<u64> = s
@@ -124,10 +143,13 @@ fn clocked(state: &PatchState, bpm: f32, swing: f32) -> PatchState {
                 assert_eq!(s.modules[&to].kind, "delay");
                 cable(port(clock, "gate"), port(to, "clock"))
             }
+            ("beat", "beat") if s.modules[&to].params["waveform"] != 5.0 => {
+                assert_eq!(s.modules[&to].kind, "lfo");
+                cable(port(clock, "gate"), port(to, "clock"))
+            }
             ("beat", "beat") => {
                 let lfo = &s.modules[&to];
                 assert_eq!(lfo.kind, "lfo");
-                assert_eq!(lfo.params["waveform"], 5.0, "a PUMP LFO");
                 assert_eq!(
                     lfo.params["pump_gate"],
                     0.5 * (1.0 + swing / 200.0),
@@ -140,9 +162,10 @@ fn clocked(state: &PatchState, bpm: f32, swing: f32) -> PatchState {
                 if sync == 1.0 {
                     cable(port(clock, "gate"), port(to, "gate"))
                 } else {
-                    assert_eq!(sync, 3.0, "a pump every 16th or every beat");
+                    assert!(sync == 2.0 || sync == 3.0, "a pump every 16th, 8th or beat");
+                    let n = if sync == 2.0 { 2.0 } else { 4.0 };
                     let div = next + modules.len() as u64;
-                    modules.push((div, module("clock.div", &[("div", 4.0)])));
+                    modules.push((div, module("clock.div", &[("div", n)])));
                     cables.push(cable(port(clock, "reset"), port(div, "reset")));
                     cables.push(cable(port(div, "gate"), port(to, "gate")));
                     cable(port(clock, "gate"), port(div, "clock"))
@@ -238,7 +261,7 @@ fn the_former_clock_sounds_have_no_clock_sequencer_or_cues() {
 #[test]
 fn the_former_clock_sounds_render_as_on_their_clock() {
     let wavs = std::env::var_os("KABL_CLOCK_SOUNDS_WAVS").map(PathBuf::from);
-    for (i, (slug, key, echo_nulls, bpm, swing)) in PRESETS.into_iter().enumerate() {
+    for (i, (slug, key, mute, bpm, swing)) in PRESETS.into_iter().enumerate() {
         let first_beat = 2 * (60.0 * SR / bpm).ceil() as usize;
         let log = kabl_core::load(&dir(slug)).expect("loads");
         let stored = log.state().clone();
@@ -266,19 +289,43 @@ fn the_former_clock_sounds_render_as_on_their_clock() {
                 write_wav(&d.join(format!("{slug}-{label}-before.wav")), &b);
                 write_wav(&d.join(format!("{slug}-{label}-after.wav")), &a);
             }
-            let db = if echo_nulls {
-                full
-            } else {
-                let mut dry = after.clone();
-                for m in dry.modules.values_mut().filter(|m| m.kind == "delay") {
-                    m.params.insert("mix".into(), 0.0);
+            let db = match mute {
+                "" => full,
+                _ => {
+                    let mut dry = after.clone();
+                    if mute == "echo" {
+                        for m in dry.modules.values_mut().filter(|m| m.kind == "delay") {
+                            m.params.insert("mix".into(), 0.0);
+                        }
+                    } else {
+                        assert_eq!(mute, "hop");
+                        let hops: Vec<u64> = dry
+                            .modules
+                            .iter()
+                            .filter(|(_, m)| m.kind == "lfo" && m.params["waveform"] == 4.0)
+                            .map(|(&id, _)| id)
+                            .collect();
+                        assert_eq!(hops.len(), 1, "{slug}: one S&H LFO");
+                        let out: Vec<u64> = dry
+                            .cables
+                            .iter()
+                            .filter(|(_, c)| c.from.module_id() == Some(hops[0]))
+                            .map(|(&id, _)| id)
+                            .collect();
+                        // The hop's cables, and the macro routes into their amounts.
+                        dry.cables.retain(|id, c| {
+                            !out.contains(id)
+                                && !matches!(&c.to, PortRef::CableParam { cable, .. } if out.contains(cable))
+                        });
+                    }
+                    let ((_, a), (_, b)) =
+                        (render(&dry, bpm), render(&clocked(&dry, bpm, swing), bpm));
+                    let db = residual_db(&a[first_beat..], &b[first_beat..]);
+                    eprintln!("{slug} {label}: {mute} muted, residual {db:.1} dBFS");
+                    db
                 }
-                let ((_, a), (_, b)) = (render(&dry, bpm), render(&clocked(&dry, bpm, swing), bpm));
-                let db = residual_db(&a[first_beat..], &b[first_beat..]);
-                eprintln!("{slug} {label}: echo muted, residual {db:.1} dBFS");
-                db
             };
-            assert!(db <= -60.0, "{slug} {label}: residual {db:.1} dBFS");
+            assert_eq!(db, -240.0, "{slug} {label}: not bit for bit");
         }
     }
 }

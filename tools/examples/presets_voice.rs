@@ -11,7 +11,7 @@
 //!
 //! Same recipe as `presets_pad.rs` (the helpers are copied): macros are named for what they do (CC 20
 //! upward), a space macro drives echo and room (0 is dry), no limiter, no drums: a rhythm comes from
-//! the host clock (press Run).
+//! the host tempo (a `tempo` module).
 
 #![allow(dead_code)]
 
@@ -934,7 +934,7 @@ fn mouth(r: &mut Rack, buzz_hz: f32, hiss_db: f32, q: f32) -> ModuleId {
 
 /// Sock Puppet: a talkbox for French touch. The played saw lead is the carrier of a vocoder; the
 /// modulator is a buzz and a hiss through a formant "mouth" built into the patch. Mouth places the
-/// vowel, Chatter makes the mouth hop on the host clock (press Run), Size moves the formants,
+/// vowel, Chatter makes the mouth hop in time with the host, Size moves the formants,
 /// Bite drives and crushes the voice.
 fn sock_puppet() -> Rack {
     let mut v = Voice::new(Recipe {
@@ -977,11 +977,11 @@ fn sock_puppet() -> Rack {
     // Mouth: a, e, i, o, u in clear steps (the mod wheel moves it too).
     v.r.route(v.knob, "m1", formant, "vowel", 1.0);
     v.r.route(v.m, "wheel", formant, "vowel", 0.5);
-    // Chatter: on the host clock the mouth hops to a new vowel every eighth note.
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
+    // Chatter: in time with the host the mouth hops to a new vowel every eighth note.
+    let tempo = v.r.add("tempo", &[]);
     let hop =
         v.r.add("lfo", &[("waveform", 4.0), ("sync", 2.0), ("rate_hz", 4.0)]);
-    v.r.wire(clock, "gate", hop, "clock");
+    v.r.wire(tempo, "beat", hop, "beat");
     v.r.depth_route(hop, "out", formant, "vowel", v.knob, "m2", 0.75);
     // Weight: a saw an octave down joins under the voice.
     let mix = v.mix;
@@ -998,7 +998,7 @@ fn sock_puppet() -> Rack {
     );
     span(&mut v, 4, s, crush, "bitcrusher", "mix", 0.0, 60.0 * s);
     v.stage("compressor", &compressor(-24.0, 5.0, 3.0, 120.0, 5.0));
-    v.finish_dry(Some(clock))
+    v.finish_dry(None)
 }
 
 /// Temple Bowl: a struck metal bowl. An FM voice with an inharmonic ratio and a ring modulated
@@ -1194,7 +1194,7 @@ fn presets() -> Vec<Preset> {
             name: "Sock Puppet",
             category: "Voice",
             tags: &["mono", "vocoder", "talkbox", "124bpm", "french touch", "signature"],
-            description: "A talkbox for French touch: your lead plays through a vocoder whose voice is a formant mouth built into the patch, close and dry. Press Run to start the clock for Chatter, then play a line and move the mod wheel. Mouth sets the vowel from a to u, Chatter makes the mouth hop to a new vowel every eighth note, Weight brings in a saw an octave down, Bite drives and crushes the voice.",
+            description: "A talkbox for French touch: your lead plays through a vocoder whose voice is a formant mouth built into the patch, close and dry. Play a line and move the mod wheel. Mouth sets the vowel from a to u, Chatter makes the mouth hop to a new vowel every eighth note in time with the host, Weight brings in a saw an octave down, Bite drives and crushes the voice.",
             listen: "A saw lead that talks; Mouth steps through the vowels, Chatter turns it into a chattering robot, Bite for grit.",
             build: sock_puppet,
             group: 1,
@@ -1254,7 +1254,7 @@ fn presets() -> Vec<Preset> {
             name: "Vox Chop",
             category: "Voice",
             tags: &["poly", "formant", "chopped", "124bpm", "house"],
-            description: "House chord stabs that talk: saws through a formant filter whose vowel hops on every sixteenth of the host clock, with a breathing chop on the level. Press Run to start the clock, then play short chords. Chop goes from a steady level to a deep, breathing pulse, Vowels from one vowel to a mouth that jumps all over, Shift from a small bright mouth to a large dark one, Space adds the echo and the room.",
+            description: "House chord stabs that talk: saws through a formant filter whose vowel hops on every sixteenth of the host tempo, with a breathing chop on the level in time with the host. Play short chords. Chop goes from a steady level to a deep, breathing pulse, Vowels from one vowel to a mouth that jumps all over, Shift from a small bright mouth to a large dark one, Space adds the echo and the room.",
             listen: "Stabs whose vowel jumps on every sixteenth; Vowels at 0 is one vowel, at 1 it chatters. Chop for the pulse.",
             build: vox_chop,
             group: 2,
@@ -1422,7 +1422,7 @@ fn automaton() -> Rack {
 }
 
 /// Vox Chop: house chord stabs through a formant filter whose vowel hops every sixteenth of the host
-/// clock, with a clock-driven chop on the level. Press Run.
+/// tempo, with a chop on the level in time with the host.
 fn vox_chop() -> Rack {
     let mut v = Voice::new(Recipe {
         bass: false,
@@ -1445,7 +1445,7 @@ fn vox_chop() -> Rack {
         aenv: [4.0, 300.0, 0.9, 140.0],
         trim_db: 23.5,
     });
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
+    let tempo = v.r.add("tempo", &[]);
     let formant = v.mono_after(
         "filter.formant",
         &[("vowel", 1.0), ("shift_st", 0.0), ("q", 1.6), ("hold", 1.0)],
@@ -1453,14 +1453,14 @@ fn vox_chop() -> Rack {
     // Vowels: the mouth hops to a new vowel on every sixteenth, from still to jumping all over.
     let hop =
         v.r.add("lfo", &[("waveform", 4.0), ("sync", 1.0), ("rate_hz", 8.0)]);
-    v.r.wire(clock, "gate", hop, "clock");
+    v.r.wire(tempo, "beat", hop, "beat");
     v.r.depth_route(hop, "out", formant, "vowel", v.knob, "m2", 0.5);
-    // Chop: a silent envelope on every eighth of the clock ducks the level (no drum), shallow to deep.
-    let eighth = v.r.add("clock.div", &[("div", 2.0)]);
-    v.r.wire(clock, "gate", eighth, "clock");
-    v.r.wire(clock, "reset", eighth, "reset");
-    let duck = v.r.add("env.adsr", &adsr(2.0, 110.0, 0.0, 30.0));
-    v.r.wire(eighth, "gate", duck, "gate");
+    // Chop: a PUMP LFO, one silent envelope on every eighth of the host tempo, its gate held for
+    // half a 16th, ducks the level (no drum), shallow to deep.
+    let mut p = vec![("waveform", 5.0), ("sync", 2.0), ("pump_gate", 0.5)];
+    p.extend(adsr(2.0, 110.0, 0.0, 30.0));
+    let duck = v.r.add("lfo", &p);
+    v.r.wire(tempo, "beat", duck, "beat");
     let g = v.mono_after("gain", &[("gain_db", 0.0)]);
     v.r.depth_route(duck, "out", g, "gain_db", v.knob, "m1", -0.5);
     comp_gain(&mut v, 1, 0.5, -4.0);
@@ -1479,7 +1479,8 @@ fn vox_chop() -> Rack {
     v.stage("compressor", &compressor(-22.0, 4.0, 3.0, 100.0, 8.0));
     let mut e = echo(250.0, 30.0, 3500.0).to_vec();
     e.push(("sync", 0.0));
-    v.finish("m4", &e, 0.2, (2.5, 0.3), Some(clock))
+    // The echo stays free-running (the tempo is patched in for the vowels and the chop only).
+    v.finish("m4", &e, 0.2, (2.5, 0.3), None)
 }
 
 /// Chandelier: glass. A sine, a high FM partial and a rubbed rim, bowed in slowly.

@@ -2025,12 +2025,12 @@ fn loud_mouth() -> Rack {
     // Vowel: a to u (the mod wheel moves it too).
     v.r.route(v.knob, "m1", formant, "vowel", 1.0);
     v.r.route(v.m, "wheel", formant, "vowel", 0.5);
-    // Talk: on the host clock, the mouth jumps to a new vowel every eighth note (a talkbox), from
-    // still to chattering. Press Run.
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
+    // Talk: in time with the host, the mouth jumps to a new vowel every eighth note (a talkbox),
+    // from still to chattering.
+    let tempo = v.r.add("tempo", &[]);
     let talk =
         v.r.add("lfo", &[("waveform", 4.0), ("sync", 2.0), ("rate_hz", 4.0)]);
-    v.r.wire(clock, "gate", talk, "clock");
+    v.r.wire(tempo, "beat", talk, "beat");
     v.r.depth_route(talk, "out", formant, "vowel", v.knob, "m2", 0.5);
     // Shift: a smaller or a larger mouth.
     let shift = routed("filter.formant", "shift_st", -6.0, 0.5, 0.5);
@@ -2051,7 +2051,7 @@ fn loud_mouth() -> Rack {
     span(&mut v, 4, 0.5, formant, "filter.formant", "q", 0.7, 1.5);
     let comp = v.stage("compressor", &compressor(-26.0, 6.0, 2.0, 80.0, 6.0));
     span(&mut v, 4, 0.5, comp, "compressor", "makeup_db", 0.0, 6.0);
-    // The old Room stays at its stored level.
+    // The old Room stays at its stored level; the echo stays free-running.
     let mut e = echo(110.0, 20.0, 3000.0).to_vec();
     e.push(("sync", 0.0));
     v.finish(
@@ -2059,7 +2059,7 @@ fn loud_mouth() -> Rack {
         &e,
         0.25 * 0.25 * 100.0,
         (0.4, 0.25 * 0.15 * 100.0),
-        Some(clock),
+        None,
     )
 }
 

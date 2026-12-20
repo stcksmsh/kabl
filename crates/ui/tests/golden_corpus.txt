@@ -68,7 +68,7 @@ presets/laundromat 47a5cde750c87601
 presets/lichen f43d5997c46a3d30
 presets/linoleum 18da6d5311fdaf3f
 presets/loading-dock dd80cd80029afcf9
-presets/loud-mouth 9f63ba1f8328f92e
+presets/loud-mouth eaf6101aff233bb1
 presets/low-tide 1bf68a9097d9f9f3
 presets/matinee 38cee9cf275c3cb8
 presets/maw 8886068a92225351
@@ -98,7 +98,7 @@ presets/short-circuit 1e10bdaf9604be06
 presets/slab-city 5f6968c41540f6d7
 presets/slate-roof 814298bc0156f721
 presets/snowmelt 4bb81c27eadc4f28
-presets/sock-puppet 64bc7439edf62356
+presets/sock-puppet 9468c9145ae92312
 presets/soft-sine 224169d4f5587486
 presets/spark-plug 1d4efc67c7d59819
 presets/spillway e628919dcb4a9b33
@@ -118,7 +118,7 @@ presets/turnstile 24e11d59ca3de446
 presets/undertow 077fe61e66a7759d
 presets/updraft 92ad901cf4fd0a8d
 presets/velvet-tine 3ba1edba31967272
-presets/vox-chop 06ecbaafed53ae96
+presets/vox-chop 3485e8f31e083a21
 presets/waiting-room 4a4ec566d8d874cc
 presets/whiteout 96f5827adfc5ae7b
 presets/willow 2160bc48c244e8fe
