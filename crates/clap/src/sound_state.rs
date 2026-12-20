@@ -175,8 +175,7 @@ fn resolves_without_code(patch: &PatchState, target: &crate::automation::Target)
         .modules
         .get(&target.module)
         .is_some_and(|m| m.kind == target.kind)
-        && (!builtin
-            || crate::automation::resolve_in(patch, &Default::default(), target).is_some())
+        && (!builtin || crate::automation::resolve_in(patch, &Default::default(), target).is_some())
 }
 /// Validates the patch against the code the instance's own scope names.
 pub fn validate_patch_in(
