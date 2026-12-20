@@ -385,7 +385,8 @@ fn a_missing_sound_is_looked_up_once_until_the_library_rescans() {
     }
     assert_eq!(kabl_ui::library::missing_lookups(preset), 1);
     let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-user-root");
-    let _ = kabl_ui::library::Library::open(None, root);
+    // Opening a library rescans it.
+    kabl_ui::library::Library::open(None, root);
     assert_eq!(kabl_ui::library::missing_lookups(preset), 0);
     names::rack_title(&doc, 1);
     assert_eq!(kabl_ui::library::missing_lookups(preset), 1);

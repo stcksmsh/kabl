@@ -1327,7 +1327,7 @@ fn a_new_part_is_cabled_to_the_first_free_output_jack() {
 }
 
 #[test]
-fn a_part_saves_as_a_reference_not_a_copy() {
+fn a_part_saves_as_a_reference_without_the_sounds_modules() {
     let mut t = H::new(1440.0, 900.0);
     let before = t.editor.state().clone();
     t.click(&format!("sound:{AFTERGLOW}"));
