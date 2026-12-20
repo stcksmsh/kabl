@@ -5,10 +5,11 @@
 //! and every control reachable at both window sizes.
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
-use kabl_core::PatchState;
+use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
+use kabl_core::{Op, PatchState, PortRef, Vec2};
 use kabl_engine::patch_engine::Command;
 use kabl_modules::builtins::Transport;
-use kabl_ui::browser::{is_modified, Dialog, DocOrigin, Pending};
+use kabl_ui::browser::{add_part, is_modified, part_blocked, Dialog, DocOrigin, Pending};
 use kabl_ui::library::Library;
 use kabl_ui::sound_preview;
 use kabl_ui::{show, PatchEditor, UiState};
@@ -1153,4 +1154,202 @@ fn the_sounds_scene_replaces_the_rack_and_fits_the_plugin_window() {
     }
     t.click("browser");
     assert!(!t.ui.browser_open);
+}
+
+const AFTERGLOW: &str = "factory:presets/afterglow";
+
+/// The modules `t`'s patch holds that `before` did not.
+fn added(t: &H, before: &PatchState) -> Vec<u64> {
+    t.editor
+        .state()
+        .modules
+        .keys()
+        .copied()
+        .filter(|id| !before.modules.contains_key(id))
+        .collect()
+}
+
+#[test]
+fn add_as_part_adds_one_reference_in_one_undo_step() {
+    let mut t = H::new(1440.0, 900.0);
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    let new = added(&t, &before);
+    assert_eq!(new.len(), 1, "one module: {new:?}");
+    let part = new[0];
+    assert_eq!(t.editor.state().modules[&part].kind, SOUND_KIND);
+    let linked = kabl_ui::library::linker().link(AFTERGLOW).unwrap();
+    assert_eq!(
+        t.editor.state().sounds[&part],
+        SoundRef {
+            preset: AFTERGLOW.into(),
+            hash: linked.hash.clone(),
+            name: "Afterglow".into(),
+        }
+    );
+    assert_eq!(t.ui.selected_module, Some(part));
+    assert!(!t.ui.browser_open, "back to the rack");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "one undo removes the part");
+}
+
+/// A patch with an encapsulated voice (every module but `out` and `midi.in`).
+fn voice() -> (PatchEditor, u64) {
+    let mut e = PatchEditor::seed_from(&kabl_standalone::default_patch());
+    let members = e
+        .state()
+        .modules
+        .iter()
+        .filter(|(_, m)| m.kind != "out" && m.kind != "midi.in")
+        .map(|(&id, _)| id)
+        .collect();
+    let id =
+        kabl_ui::composites::encapsulate(&mut e, members, Default::default(), "Voice").unwrap();
+    (e, id)
+}
+
+#[test]
+fn add_as_part_is_refused_for_loops_pieces_and_inside_a_composite() {
+    let mut t = H::new(1440.0, 900.0);
+    let piece = "factory:palette/bass";
+    let entry = t.ui.library.as_ref().unwrap().get(piece).unwrap().clone();
+    assert!(entry.meta.sequence, "{piece} is a piece");
+    assert_eq!(
+        part_blocked(&t.ui, &entry),
+        Some("Loops and pieces can't be parts")
+    );
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{piece}"));
+    t.click("add-part");
+    assert_eq!(t.editor.state(), &before);
+    assert!(t.ui.browser_open);
+
+    // Inside a composite, entered from its card in the rack.
+    let (e, cid) = voice();
+    t.editor = e;
+    t.ui.browser_open = false;
+    t.frame();
+    t.frame();
+    t.click(&format!("composite:{cid}:open"));
+    t.ui.browser_open = true;
+    t.frame();
+    t.frame();
+    let glow =
+        t.ui.library
+            .as_ref()
+            .unwrap()
+            .get(AFTERGLOW)
+            .unwrap()
+            .clone();
+    assert_eq!(
+        part_blocked(&t.ui, &glow),
+        Some("Leave the composite to add a part")
+    );
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    assert_eq!(t.editor.state(), &before);
+    assert!(add_part(&mut t.editor, &mut t.ui, AFTERGLOW).is_err());
+    assert_eq!(t.editor.state(), &before);
+}
+
+fn jack(id: u64, port: &str) -> PortRef {
+    PortRef::Module {
+        id,
+        port: port.into(),
+    }
+}
+
+/// A patch of `modules` and `cables` (`from`, `to`).
+fn patch(modules: &[(u64, &str)], cables: &[(PortRef, PortRef)]) -> PatchState {
+    let mut p = PatchState::new();
+    for &(id, kind) in modules {
+        p.apply(&Op::AddModule {
+            id,
+            kind: kind.into(),
+            pos: Vec2::default(),
+        });
+    }
+    for (i, (from, to)) in cables.iter().enumerate() {
+        p.apply(&Op::Connect {
+            id: i as u64 + 1,
+            from: from.clone(),
+            to: to.clone(),
+        });
+    }
+    p
+}
+
+#[test]
+fn a_new_part_is_cabled_to_the_first_free_output_jack() {
+    let mut t = H::new(1440.0, 900.0);
+    let out_of = |t: &H, part: u64| -> Option<PortRef> {
+        t.editor
+            .state()
+            .cables
+            .values()
+            .find(|c| c.from == jack(part, "out"))
+            .map(|c| c.to.clone())
+    };
+
+    // A free `in` on the lowest-id `out`.
+    t.editor = PatchEditor::seed_from(&patch(&[(5, "out"), (9, "out")], &[]));
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), Some(jack(5, "in")));
+
+    // That `in` is fed by a mixer: its first free input.
+    let mixed = patch(
+        &[(2, "out"), (3, "mixer"), (4, "osc.va")],
+        &[
+            (jack(3, "out"), jack(2, "in")),
+            (jack(4, "out"), jack(3, "in1")),
+        ],
+    );
+    t.editor = PatchEditor::seed_from(&mixed);
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), Some(jack(3, "in2")));
+    assert_eq!(t.editor.state().cables.len(), mixed.cables.len() + 1);
+
+    // Fed by something else: left unpatched, and the message says so.
+    let direct = patch(
+        &[(2, "out"), (4, "osc.va")],
+        &[(jack(4, "out"), jack(2, "in"))],
+    );
+    t.editor = PatchEditor::seed_from(&direct);
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), None);
+    assert_eq!(t.editor.state().cables, direct.cables);
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("Added Afterglow; cable its Out to hear it.")
+    );
+}
+
+#[test]
+fn a_part_saves_as_a_reference_not_a_copy() {
+    let mut t = H::new(1440.0, 900.0);
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    let part = added(&t, &before)[0];
+    t.ui.browser_open = true;
+    t.frame();
+    t.click("save");
+    t.save_as_named("With A Part");
+    assert!(!t.modified());
+    let saved = saved_state(&t, "user:with-a-part");
+    assert_eq!(saved.modules.len(), before.modules.len() + 1);
+    assert_eq!(saved.modules[&part].kind, SOUND_KIND);
+    assert_eq!(saved.sounds[&part].preset, AFTERGLOW);
+    assert!(saved
+        .modules
+        .iter()
+        .all(|(id, m)| *id == part || before.modules.get(id) == Some(m)));
+
+    // Reopened, the patch holds the same reference.
+    t.open("factory:palette/lead");
+    t.click("filter:user");
+    t.open("user:with-a-part");
+    assert_eq!(t.editor.state(), &saved);
 }

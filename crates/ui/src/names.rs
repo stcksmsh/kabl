@@ -3,8 +3,9 @@
 //! goes by its Sound's name, `Afterglow (missing)` when the Sound cannot be found.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
-use kabl_core::sound_ref::{Linker, SOUND_KIND};
+use kabl_core::sound_ref::{Linked, Linker, SOUND_KIND};
 use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
 use kabl_modules::registry;
 
@@ -25,13 +26,12 @@ pub fn names_by(
     name: impl Fn(&str) -> String,
 ) -> Names {
     let ids: BTreeSet<ModuleId> = ids.into_iter().collect();
-    let linker = crate::library::linker();
     tie_names(ids.into_iter().map(|id| {
         let m = state.modules.get(&id);
         let kind = m.map_or("", |m| m.kind.as_str());
         (
             id,
-            sound_title(state, id, &linker).unwrap_or_else(|| name(kind)),
+            title_by(state, id, crate::library::link).unwrap_or_else(|| name(kind)),
             m.map_or(Default::default(), |m| m.pos),
         )
     }))
@@ -41,6 +41,15 @@ pub fn names_by(
 /// module's rack name when none was stored), followed by ` (missing)` when `linker` cannot find
 /// the Sound. `None` when `id` is not a `sound` module holding a reference.
 pub fn sound_title(state: &PatchState, id: ModuleId, linker: &Linker) -> Option<String> {
+    title_by(state, id, |p| linker.link(p))
+}
+
+/// [`sound_title`] with `link` finding the Sound.
+fn title_by(
+    state: &PatchState,
+    id: ModuleId,
+    link: impl Fn(&str) -> Option<Arc<Linked>>,
+) -> Option<String> {
     if state.modules.get(&id)?.kind != SOUND_KIND {
         return None;
     }
@@ -50,7 +59,7 @@ pub fn sound_title(state: &PatchState, id: ModuleId, linker: &Linker) -> Option<
     } else {
         &r.name
     };
-    Some(match linker.link(&r.preset) {
+    Some(match link(&r.preset) {
         Some(_) => name.to_string(),
         None => format!("{name} (missing)"),
     })

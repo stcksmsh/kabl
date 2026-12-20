@@ -222,6 +222,8 @@ pub struct UiState {
     pub composites: composites::View,
     pub selected_kind: String,
     pub selected_module: Option<ModuleId>,
+    /// The Sound reference the keyboard plays (`control::keys_part`); never saved.
+    pub keys_part: Option<ModuleId>,
     pub(crate) selected_composite: Option<kabl_core::CompositeId>,
     pub(crate) scope: Option<kabl_core::CompositeId>,
     pub(crate) navigation: Vec<rack_editor::ReturnView>,
@@ -587,6 +589,7 @@ impl Default for UiState {
                 .unwrap_or("osc.va")
                 .to_string(),
             selected_module: None,
+            keys_part: None,
             selected_composite: None,
             scope: None,
             navigation: Vec::new(),
@@ -1873,15 +1876,20 @@ fn brand(ui: &mut egui::Ui, st: &Style) {
     kit::logo(ui, st, 32.0);
 }
 
-/// Adds a module of `kind` at the end of the first row and selects it.
-fn add_module_end(editor: &mut PatchEditor, ui_state: &mut UiState, kind: &str) {
+/// Where a module added at the end of the first row of the shown rack goes.
+pub(crate) fn end_of_first_row(editor: &PatchEditor, ui_state: &UiState) -> Vec2 {
     let lay = composite_layout(editor.state(), ui_state);
     let x = rack_editor::items(&lay)
         .into_iter()
         .filter(|(_, r)| rack::row_of(r.top()) == 0)
         .map(|(_, r)| r.right())
         .fold(rack::RACK_X, f32::max);
-    let pos = Vec2 { x, y: rack::ROW_Y0 };
+    Vec2 { x, y: rack::ROW_Y0 }
+}
+
+/// Adds a module of `kind` at the end of the first row and selects it.
+fn add_module_end(editor: &mut PatchEditor, ui_state: &mut UiState, kind: &str) {
+    let pos = end_of_first_row(editor, ui_state);
     // A code module with a ready-made panel goes in as its labelled composite (top level only).
     if ui_state.scope.is_none() && code_examples::has_panel(kind) {
         match code_examples::add(editor, kind, pos) {

@@ -95,3 +95,37 @@ fn a_reference_in_the_state_plays_and_saves_as_the_reference() {
     assert_eq!(saved.modules[&1].kind, SOUND_KIND);
     assert_eq!(saved.sounds[&1].preset, AFTERGLOW);
 }
+
+#[test]
+fn prepare_plays_the_expansion_and_does_not_compile_it_again() {
+    let scope = kabl_modules::code::CodeScope::new();
+    let collector = Collector::new();
+    let (_, mut delivery, ..) =
+        prepare(&reference(), 48000.0, &collector.handle(), 0, 1.0, &scope).unwrap();
+    let mut editor = PatchEditor::seed_from(&reference());
+    editor.take_dirty();
+    let mut view = UiState::default();
+    for _ in 0..2 {
+        assert_eq!(
+            kabl_ui::control::deliver(&mut editor, &mut view, &mut delivery),
+            kabl_ui::control::Outcome::Nothing
+        );
+    }
+    assert_eq!(delivery.generation, 1, "no compile after prepare");
+    drop(delivery);
+
+    // Through the plugin's own load: the prepared engine sounds a held key, uncompiled again.
+    let p = tests::instrument();
+    let mut state = p.shared.snapshot();
+    state.patch = reference();
+    state.lanes = crate::automation::per_slot_serde::empty();
+    let bytes = serde_json::to_vec(&state).unwrap();
+    let mut p = tests::instrument();
+    p.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+    let level = peak(&mut p);
+    assert!(
+        level > 0.01,
+        "the prepared engine plays Afterglow (peak {level})"
+    );
+    assert_eq!(p.shared.control.lock().unwrap().delivery.generation, 1);
+}

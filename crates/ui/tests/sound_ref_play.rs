@@ -10,7 +10,7 @@ use kabl_core::sound_ref::{Linker, SoundRef, SOUND_KIND};
 use kabl_core::{Op, ParamTarget, PatchLog, PatchState, PortRef, Source, Vec2};
 use kabl_engine::compile::{compile, CompiledPatch};
 use kabl_engine::runtime::{Feedback, ToAudio};
-use kabl_engine::sound_ref::expand;
+use kabl_engine::sound_ref::{expand, expand_for, namespaced};
 use kabl_ui::control::{self, Delivery, Outcome};
 use kabl_ui::{names, PatchEditor, UiState};
 
@@ -194,4 +194,199 @@ fn a_missing_reference_is_named_missing_and_the_patch_still_compiles() {
     let mut h = H::new(None);
     assert_eq!(h.d.sync(&missing, true, false), Outcome::Compiled);
     assert!(silent(&play(&mut h.graph())));
+}
+
+const A: u64 = 1;
+const B: u64 = 3;
+const C: u64 = 5;
+const OUT: u64 = 2;
+const MIXER: u64 = 7;
+const MIDI: u64 = 8;
+
+/// Afterglow parts `A` (rack-first) and `B` into a mixer's `in1`/`in2` at `levels`, the
+/// mixer to the out, and part `C` with its gate cabled from a `midi.in` and its Out unpatched.
+fn parts_log(levels: [f32; 2]) -> PatchLog {
+    let mut log = PatchLog::new();
+    let mut apply = |op| log.append_new(op, 0, Source::User);
+    for (id, kind, x) in [
+        (A, SOUND_KIND, 0.0),
+        (OUT, "out", 100.0),
+        (B, SOUND_KIND, 400.0),
+        (C, SOUND_KIND, 800.0),
+        (MIXER, "mixer", 1200.0),
+        (MIDI, "midi.in", 1600.0),
+    ] {
+        apply(Op::AddModule {
+            id,
+            kind: kind.into(),
+            pos: Vec2 { x, y: 0.0 },
+        });
+    }
+    for id in [A, B, C] {
+        apply(Op::SetSound {
+            id,
+            value: Some(SoundRef {
+                preset: AFTERGLOW.into(),
+                hash: String::new(),
+                name: "Afterglow".into(),
+            }),
+        });
+    }
+    for (i, level) in levels.into_iter().enumerate() {
+        apply(Op::SetParam {
+            target: ParamTarget::Module {
+                id: MIXER,
+                param: format!("level{}", i + 1),
+            },
+            value: level,
+        });
+    }
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    for (cid, from, to) in [
+        (1, jack(A, "out"), jack(MIXER, "in1")),
+        (2, jack(B, "out"), jack(MIXER, "in2")),
+        (3, jack(MIXER, "out"), jack(OUT, "in")),
+        (4, jack(MIDI, "gate"), jack(C, "gate")),
+    ] {
+        apply(Op::Connect { id: cid, from, to });
+    }
+    log
+}
+
+fn parts(levels: [f32; 2]) -> PatchState {
+    parts_log(levels).state().clone()
+}
+
+/// The modules and cables of reference `r`'s expansion.
+fn of_part(p: &PatchState, r: u64) -> (Vec<(u64, String)>, Vec<u64>) {
+    let mine = |id: u64| id >= 1 << 62 && (id & !(1 << 62)) >> 24 == r;
+    (
+        p.modules
+            .iter()
+            .filter(|(&id, _)| mine(id))
+            .map(|(&id, m)| (id, format!("{m:?}")))
+            .collect(),
+        p.cables.keys().copied().filter(|&id| mine(id)).collect(),
+    )
+}
+
+#[test]
+fn only_the_keyed_part_plays_from_the_keyboard() {
+    let linker = kabl_ui::library::linker();
+    let doc = parts([1.0, 1.0]);
+    assert_eq!(expand(&doc, &linker), expand_for(&doc, &linker, None));
+
+    let keyed = expand_for(&doc, &linker, Some(A));
+    let glow = linker.link(AFTERGLOW).unwrap();
+    let midi = *glow
+        .state
+        .modules
+        .iter()
+        .find(|(_, m)| m.kind == "midi.in")
+        .unwrap()
+        .0;
+    assert!(keyed.modules.contains_key(&namespaced(A, midi)));
+    assert!(!keyed.modules.contains_key(&namespaced(B, midi)));
+    assert!(!keyed.modules.contains_key(&namespaced(C, midi)));
+    // With no part named, both uncabled parts keep theirs.
+    let open = expand(&doc, &linker);
+    assert!(open.modules.contains_key(&namespaced(B, midi)));
+    // The cabled part expands the same either way.
+    assert_eq!(of_part(&keyed, C), of_part(&open, C));
+
+    // A held key: A alone makes the whole output, B adds nothing.
+    // As values: a silent B may turn a -0.0 sample into 0.0.
+    let render = |levels| -> Vec<f32> {
+        play(&mut compile(&expand_for(&parts(levels), &linker, Some(A)), SR, VOICES).unwrap())
+            .into_iter()
+            .map(f32::from_bits)
+            .collect()
+    };
+    let both = render([1.0, 1.0]);
+    assert!(both.iter().any(|&s| s != 0.0), "A sounds");
+    assert!(both == render([1.0, 0.0]), "B is silent");
+    assert!(
+        render([0.0, 1.0]).iter().all(|&s| s == 0.0),
+        "only A sounds"
+    );
+    // Without a keyed part, B plays too.
+    let all = |levels| play(&mut compile(&expand(&parts(levels), &linker), SR, VOICES).unwrap());
+    assert!(all([1.0, 1.0]) != all([1.0, 0.0]));
+}
+
+#[test]
+fn the_keyboard_follows_the_selected_part_and_stays_on_it() {
+    let doc = parts([1.0, 1.0]);
+    // Nothing selected yet: the first uncabled part in rack order.
+    assert_eq!(control::keys_part(&doc, None, None), Some(A));
+    // It follows a selected uncabled part.
+    assert_eq!(control::keys_part(&doc, Some(B), Some(A)), Some(B));
+    // A selected non-part, or the cabled part, leaves it where it was.
+    assert_eq!(control::keys_part(&doc, Some(OUT), Some(B)), Some(B));
+    assert_eq!(control::keys_part(&doc, Some(C), Some(B)), Some(B));
+    assert_eq!(control::keys_part(&doc, Some(C), None), Some(A));
+    // The keyed part deleted: back to the first uncabled part.
+    let mut gone = doc.clone();
+    gone.apply(&Op::RemoveModule { id: B });
+    assert_eq!(control::keys_part(&gone, Some(OUT), Some(B)), Some(A));
+    // Only a cabled part: none.
+    gone.apply(&Op::RemoveModule { id: A });
+    assert_eq!(control::keys_part(&gone, Some(C), Some(A)), None);
+}
+
+#[test]
+fn selecting_another_part_recompiles_once_and_leaves_the_document_alone() {
+    let mut editor = PatchEditor::from_log(parts_log([1.0, 1.0]));
+    editor.take_dirty();
+    let mut h = H::new(Some(editor.state()));
+    let mut ui = UiState::default();
+    assert_eq!(
+        control::deliver(&mut editor, &mut ui, &mut h.d),
+        Outcome::Compiled
+    );
+    h.graph();
+    assert_eq!(ui.keys_part, Some(A));
+    let log = editor.log().all_entries().len();
+    let undo = editor.can_undo();
+
+    ui.selected_module = Some(B);
+    assert_eq!(
+        control::deliver(&mut editor, &mut ui, &mut h.d),
+        Outcome::Compiled
+    );
+    h.graph();
+    assert_eq!(ui.keys_part, Some(B));
+    assert_eq!(
+        control::deliver(&mut editor, &mut ui, &mut h.d),
+        Outcome::Nothing
+    );
+    // Re-selecting it, or selecting a non-part, compiles nothing.
+    for selected in [Some(B), Some(OUT), None] {
+        ui.selected_module = selected;
+        assert_eq!(
+            control::deliver(&mut editor, &mut ui, &mut h.d),
+            Outcome::Nothing
+        );
+    }
+    assert_eq!(ui.keys_part, Some(B));
+    assert_eq!(editor.log().all_entries().len(), log);
+    assert_eq!(editor.can_undo(), undo);
+}
+
+#[test]
+fn a_missing_sound_is_looked_up_once_until_the_library_rescans() {
+    let preset = "user:no-such-sound-sound-ref-3a";
+    let doc = reference(preset, "Ghost", 0.9);
+    for _ in 0..200 {
+        assert_eq!(names::rack_title(&doc, 1), "Ghost (missing)");
+    }
+    assert_eq!(kabl_ui::library::missing_lookups(preset), 1);
+    let root = std::path::Path::new(env!("CARGO_TARGET_TMPDIR")).join("no-user-root");
+    let _ = kabl_ui::library::Library::open(None, root);
+    assert_eq!(kabl_ui::library::missing_lookups(preset), 0);
+    names::rack_title(&doc, 1);
+    assert_eq!(kabl_ui::library::missing_lookups(preset), 1);
 }

@@ -14,12 +14,12 @@
 //!
 //! Locations: docs/find-play-save/README.md, "Where things live".
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use kabl_core::sound_ref::Linker;
+use kabl_core::sound_ref::{Linked, Linker};
 use kabl_core::{PatchLog, PatchState};
 use serde::{Deserialize, Serialize};
 
@@ -286,6 +286,35 @@ pub fn linker() -> Arc<Linker> {
         .clone()
 }
 
+/// Sounds [`link`] did not find, with how many times each was looked up on disk. The linker
+/// caches only hits; this keeps a missing name off the disk until the library rescans.
+fn missing() -> &'static Mutex<BTreeMap<String, u32>> {
+    static MISSING: OnceLock<Mutex<BTreeMap<String, u32>>> = OnceLock::new();
+    MISSING.get_or_init(Default::default)
+}
+
+/// [`linker`]`.link(preset)`, remembering a miss until [`Library::rescan`], so code that runs
+/// every frame (the rack's names) never searches the disk for the same missing Sound twice.
+pub fn link(preset: &str) -> Option<Arc<Linked>> {
+    if missing().lock().is_ok_and(|m| m.contains_key(preset)) {
+        return None;
+    }
+    let linked = linker().link(preset);
+    if linked.is_none() {
+        if let Ok(mut m) = missing().lock() {
+            *m.entry(preset.to_string()).or_default() += 1;
+        }
+    }
+    linked
+}
+
+/// Disk lookups [`link`] made for `preset` that found nothing since the last rescan (tests).
+pub fn missing_lookups(preset: &str) -> u32 {
+    missing()
+        .lock()
+        .map_or(0, |m| m.get(preset).copied().unwrap_or(0))
+}
+
 fn is_patch_file(p: &Path) -> bool {
     p.is_file() && is_kabl_path(p)
 }
@@ -501,6 +530,9 @@ impl Library {
     }
 
     pub fn rescan(&mut self) {
+        if let Ok(mut m) = missing().lock() {
+            m.clear();
+        }
         let mut notes = Vec::new();
         let mut entries = Vec::new();
         match &self.factory_dir {

@@ -282,6 +282,8 @@ impl Control {
             self.view.takeover.clear();
             self.view.button_rearm = true;
             self.view.learn = None;
+            // The keyboard's part is not saved: a loaded state starts on the default part.
+            self.view.keys_part = None;
             return true;
         }
         let changed = self.patch != *self.editor.state();
@@ -480,12 +482,6 @@ fn prepare(
     scope: &kabl_modules::code::CodeScope,
 ) -> Result<PreparedSession, String> {
     sound_state::validate_patch_in(patch, scope)?;
-    // The state keeps its Sound references; the engine plays their expansion.
-    let linker = kabl_ui::library::linker();
-    let playing = kabl_engine::sound_ref::expand(patch, &linker);
-    let mut engine = PatchEngine::new_scoped(handle, &playing, rate, VOICES, scope)
-        .map_err(|e| e.to_string())?;
-    engine.reset();
     let (tx, rx) = rtrb::RingBuffer::new(kabl_ui::control::QUEUE);
     let feedback = Arc::new(Feedback::default());
     let mut delivery = Delivery::new(
@@ -497,7 +493,12 @@ fn prepare(
         Some(patch),
     );
     delivery.scope = Some(scope.clone());
-    delivery.linker = linker;
+    // The state keeps its Sound references; the engine plays their expansion, which the
+    // delivery then holds as sent, so the first `deliver` does not compile it again.
+    let playing = delivery.adopt(patch);
+    let mut engine = PatchEngine::new_scoped(handle, &playing, rate, VOICES, scope)
+        .map_err(|e| e.to_string())?;
+    engine.reset();
     let (cc_tx, cc_rx) = rtrb::RingBuffer::new(256);
     let (reports_tx, reports_rx) = rtrb::RingBuffer::new(256);
     // Room for two complete banks of changes.

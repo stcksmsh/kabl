@@ -18,6 +18,9 @@
 //! - **Sound references.** What the audio side plays is the document with every Sound
 //!   reference expanded (`kabl_engine::sound_ref::expand`); `sent` is that expansion. The
 //!   editor's document, its undo log and every save keep the reference.
+//! - **The keyboard plays one part.** Of the references whose note jacks are uncabled, only
+//!   [`keys_part`] keeps its `midi.in`; the others are gated off. It follows the selection,
+//!   which never enters the document, so a change costs one recompile and nothing in the log.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, VecDeque};
@@ -26,7 +29,7 @@ use std::thread::JoinHandle;
 
 use basedrop::{Handle, Owned};
 use kabl_core::sound_ref::{Linker, SOUND_KIND};
-use kabl_core::{ModuleId, PatchState};
+use kabl_core::{ModuleId, PatchState, PortRef};
 use kabl_engine::compile::{compile_scoped, CompiledPatch};
 use kabl_engine::patch_engine::Command;
 use kabl_engine::runtime::{runtime_changes, Feedback, ParamSet, RuntimeTarget, ToAudio};
@@ -88,6 +91,8 @@ pub struct Delivery {
     /// The first graph played a document holding Sound references unexpanded (its caller
     /// compiled it): the next `deliver` compiles their expansion.
     expand_pending: bool,
+    /// The part the last expansion gave the keyboard (`keys_part`).
+    keys: Option<ModuleId>,
     held_graph: Option<Owned<CompiledPatch>>,
     /// The newest value per target, with its send-order key: the revision of the oldest
     /// value it coalesced, so a coalesced edit keeps its place before a later command.
@@ -151,6 +156,7 @@ impl Delivery {
             generation: 1,
             sent: playing.filter(|p| !has_references(p)).cloned(),
             expand_pending: playing.is_some_and(has_references),
+            keys: None,
             held_graph: None,
             held: BTreeMap::new(),
             held_stopped: false,
@@ -169,6 +175,17 @@ impl Delivery {
             compile_fresh: false,
             compile_stopped: false,
         }
+    }
+
+    /// What the audio side plays for `doc` before any `deliver`, for a caller that builds the
+    /// first engine itself: the expansion with the keyboard on the default part. The first
+    /// `deliver` of an unchanged `doc` then compiles nothing.
+    pub fn adopt(&mut self, doc: &PatchState) -> PatchState {
+        self.keys = keys_part(doc, None, None);
+        let playing = self.expanded(doc).into_owned();
+        self.sent = Some(playing.clone());
+        self.expand_pending = false;
+        playing
     }
 
     /// Brings the audio side to `doc`. `fresh`: a Load (compiled, no state carried);
@@ -238,7 +255,11 @@ impl Delivery {
     /// expansion. Reads Sound files through the linker; never call it on the audio thread.
     fn expanded<'a>(&self, doc: &'a PatchState) -> Cow<'a, PatchState> {
         if has_references(doc) {
-            Cow::Owned(kabl_engine::sound_ref::expand(doc, &self.linker))
+            Cow::Owned(kabl_engine::sound_ref::expand_for(
+                doc,
+                &self.linker,
+                self.keys,
+            ))
         } else {
             Cow::Borrowed(doc)
         }
@@ -490,6 +511,35 @@ fn has_references(doc: &PatchState) -> bool {
     doc.modules.values().any(|m| m.kind == SOUND_KIND)
 }
 
+/// A Sound reference whose note jacks are uncabled: one the keyboard may play.
+fn keyable(doc: &PatchState, id: ModuleId) -> bool {
+    doc.modules.get(&id).is_some_and(|m| m.kind == SOUND_KIND)
+        && doc.sounds.contains_key(&id)
+        && !doc.cables.values().any(|c| {
+            matches!(&c.to, PortRef::Module { id: to, port }
+                if *to == id && matches!(port.as_str(), "gate" | "pitch" | "velocity"))
+        })
+}
+
+/// The part the keyboard plays: `selected` when it is an uncabled reference, else `last` while
+/// it still is one, else the first uncabled reference in rack order, else none.
+pub fn keys_part(
+    doc: &PatchState,
+    selected: Option<ModuleId>,
+    last: Option<ModuleId>,
+) -> Option<ModuleId> {
+    selected
+        .filter(|&id| keyable(doc, id))
+        .or(last.filter(|&id| keyable(doc, id)))
+        .or_else(|| {
+            doc.modules
+                .iter()
+                .filter(|(&id, _)| keyable(doc, id))
+                .min_by_key(|(&id, m)| crate::names::rack_order(m.pos, id))
+                .map(|(&id, _)| id)
+        })
+}
+
 impl Drop for Delivery {
     fn drop(&mut self) {
         if let Some(worker) = self.compiling.take() {
@@ -522,6 +572,14 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
         .collect();
     let skip: Vec<RuntimeTarget> = morphs.iter().flat_map(|r| r.targets.clone()).collect();
     let dirty = editor.take_dirty();
+    if has_references(editor.state()) {
+        ui_state.keys_part =
+            keys_part(editor.state(), ui_state.selected_module, ui_state.keys_part);
+        if ui_state.keys_part != d.keys {
+            d.keys = ui_state.keys_part;
+            d.expand_pending = true;
+        }
+    }
     let out = if dirty || d.expand_pending {
         if let Some(s) = ui_state.open_scope.take() {
             match d.scope {

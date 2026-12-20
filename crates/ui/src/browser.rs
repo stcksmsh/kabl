@@ -18,7 +18,8 @@ use crate::sound_preview::ClipLook;
 use crate::style::{Role, Style};
 use crate::wheel::OwnedScroll;
 use egui::{pos2, vec2, Rect, Sense};
-use kabl_core::{PatchLog, PatchState};
+use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
+use kabl_core::{Op, PatchLog, PatchState, PortRef};
 use kabl_engine::patch_engine::{Command, MAX_PREVIEW_NOTES, MAX_PREVIEW_SECS};
 use kabl_modules::builtins::Transport;
 use std::collections::HashMap;
@@ -382,6 +383,108 @@ pub fn insert_composite(
         format!("Inserted {id} v{version} as instance {}; it keeps this version when the library changes.", crate::names::composite_title(editor.state(), cid)),
     );
     Ok(cid)
+}
+
+/// Why "Add as part" is unavailable for library entry `e`, if it is.
+pub fn part_blocked(ui: &UiState, e: &Entry) -> Option<&'static str> {
+    insert_blocked(ui).or(if ui.scope.is_some() {
+        Some("Leave the composite to add a part")
+    } else if e.meta.sequence {
+        Some("Loops and pieces can't be parts")
+    } else if !crate::library::link(&e.id).is_some_and(|l| l.supported) {
+        Some("This Sound uses code or tables, so it can't be a part yet")
+    } else {
+        None
+    })
+}
+
+/// Adds library Sound `id` to the open patch as a part: a `sound` module that refers to the
+/// Sound (not a copy), at the end of the first row, its Out cabled where it can be heard. One
+/// undo step. Then shows the rack with the part selected.
+pub fn add_part(
+    editor: &mut PatchEditor,
+    ui: &mut UiState,
+    id: &str,
+) -> Result<kabl_core::ModuleId, String> {
+    let entry = ui
+        .library
+        .as_ref()
+        .and_then(|l| l.get(id).cloned())
+        .ok_or_else(|| format!("{id} is no longer in the library"))?;
+    if let Some(why) = part_blocked(ui, &entry) {
+        return Err(why.into());
+    }
+    let linked = crate::library::link(id).ok_or_else(|| format!("{id} could not be read"))?;
+    let (part, cable) = editor.reserved_ids();
+    let to = part_output(editor.state());
+    let mut ops = vec![
+        Op::AddModule {
+            id: part,
+            kind: SOUND_KIND.into(),
+            pos: crate::end_of_first_row(editor, ui),
+        },
+        Op::SetSound {
+            id: part,
+            value: Some(SoundRef {
+                preset: id.into(),
+                hash: linked.hash.clone(),
+                name: linked.name.clone(),
+            }),
+        },
+    ];
+    if let Some(to) = to.clone() {
+        ops.push(Op::Connect {
+            id: cable,
+            from: PortRef::Module {
+                id: part,
+                port: "out".into(),
+            },
+            to,
+        });
+    }
+    editor.edit(ops);
+    ui.browser_open = false;
+    ui.perform_open = false;
+    ui.selected_composite = None;
+    ui.selected_module = Some(part);
+    ui.reveal = Some(part);
+    let name = crate::names::rack_title(editor.state(), part);
+    message(
+        ui,
+        match to {
+            Some(_) => {
+                format!("Added {name} as a part; the keyboard plays the selected part.")
+            }
+            None => format!("Added {name}; cable its Out to hear it."),
+        },
+    );
+    Ok(part)
+}
+
+/// Where a new part's Out goes: the `in` of the lowest-id `out` module when it is free, else
+/// the first free input of a `mixer` that feeds that `in`, else nowhere.
+fn part_output(p: &PatchState) -> Option<PortRef> {
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let free = |to: &PortRef| !p.cables.values().any(|c| &c.to == to);
+    let out = p.modules.iter().find(|(_, m)| m.kind == "out")?.0;
+    let main = jack(*out, "in");
+    if free(&main) {
+        return Some(main);
+    }
+    let feeder = &p.cables.values().find(|c| c.to == main)?.from;
+    let PortRef::Module { id: mixer, port } = feeder else {
+        return None;
+    };
+    if port != "out" || p.modules.get(mixer)?.kind != "mixer" {
+        return None;
+    }
+    ["in1", "in2", "in3", "in4"]
+        .into_iter()
+        .map(|j| jack(*mixer, j))
+        .find(free)
 }
 
 pub fn io_busy(ui: &UiState) -> bool {
@@ -2393,6 +2496,25 @@ fn detail_column(
                         if r.clicked() {
                             *open = Some(e.id.clone());
                             ui_state.browser_open = false;
+                        }
+                        let blocked = part_blocked(ui_state, e);
+                        let r = ui
+                            .add_enabled(
+                                blocked.is_none(),
+                                kit::Button::new(st, "Add as part").min_width(ui.available_width()),
+                            )
+                            .tip(
+                                st,
+                                blocked.unwrap_or(
+                                    "Add this Sound to the open patch as a part that follows \
+                                     the library Sound",
+                                ),
+                            );
+                        hit(ui_state, "add-part", &r);
+                        if r.clicked() {
+                            if let Err(why) = add_part(editor, ui_state, &e.id) {
+                                message(ui_state, why);
+                            }
                         }
                         // Quiet facts below the buttons.
                         kit::gap(ui, st, 1);
