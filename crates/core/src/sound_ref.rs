@@ -1,0 +1,261 @@
+//! A part that refers to a Sound instead of holding a copy (docs/presets/ORGANISATION.md 5.1).
+//!
+//! A module of kind `sound` stands for the referenced Sound; its side-table entry
+//! ([`PatchState::sounds`], set by `Op::SetSound`) names the Sound, and the values a part changes
+//! are params on that module: `k.<inner id>.<param>` for a pinned knob, `m1`..`m8` for a named
+//! macro, and `transpose`, `level_db` and `pan`. The Sound's own modules never enter the log; the
+//! engine expands them in place of the reference before it compiles.
+//!
+//! [`Linker`] turns a preset id into the Sound's state. It runs on the UI/control thread (it
+//! reads files), never on the audio thread.
+
+use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::path::{Component, Path, PathBuf};
+use std::sync::{Arc, Mutex};
+
+use serde::{Deserialize, Serialize};
+
+use crate::{ModuleId, PatchState};
+
+/// The kind of the module that stands for a referenced Sound.
+pub const SOUND_KIND: &str = "sound";
+
+/// Inner module and cable ids of a Sound must stay below this, so they fit the namespace the
+/// engine expands them into and leave room for the modules it inserts.
+pub const MAX_INNER_ID: u64 = (1 << 24) - 16;
+
+/// What a `sound` module refers to: the library id (`factory:<rel>` or `user:<name>`), the
+/// content hash of the Sound when it was chosen, and its name then (shown when it is missing).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SoundRef {
+    pub preset: String,
+    pub hash: String,
+    pub name: String,
+}
+
+/// A Sound loaded for expansion.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Linked {
+    pub state: PatchState,
+    /// [`content_hash`] of `state`.
+    pub hash: String,
+    pub name: String,
+    /// The performance-panel pins (`pin.<param>` on a module): the knobs a part may set.
+    pub pins: BTreeSet<(ModuleId, String)>,
+    /// Named macros (`name.mN` labels) by `mN`, with the module that holds each.
+    pub macros: BTreeMap<String, ModuleId>,
+    /// False when the Sound cannot be expanded: it has tables, embedded code, a nested `sound`
+    /// module, not exactly one `out`, more than one `midi.in`, or an id past [`MAX_INNER_ID`].
+    pub supported: bool,
+}
+
+/// SHA-256 of the state as `format::save` writes it to `checkpoint.json`, in lower-case hex.
+pub fn content_hash(state: &PatchState) -> String {
+    // Every key is a string or an integer and serde_json writes non-finite floats as null, so
+    // serialising a state cannot fail.
+    let text = serde_json::to_string_pretty(state).expect("a patch state serialises");
+    crate::embedded::hash_hex(&crate::embedded::hash_of(text.as_bytes()))
+}
+
+/// Finds and loads referenced Sounds: `factory:<rel>` under the factory root, `user:<name>`
+/// under the user root, each as `<rel>.kabl` or a `<rel>/` patch folder. Loaded Sounds are
+/// cached for the life of the linker.
+#[derive(Debug, Default)]
+pub struct Linker {
+    factory: Option<PathBuf>,
+    user: Option<PathBuf>,
+    cache: Mutex<HashMap<String, Arc<Linked>>>,
+}
+
+impl Linker {
+    pub fn new(factory: Option<PathBuf>, user: Option<PathBuf>) -> Self {
+        Linker {
+            factory,
+            user,
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// Where `preset` lives, or `None` for an unknown origin, a missing file, or a path that is
+    /// empty, absolute or climbs out of its root (`..`).
+    pub fn path(&self, preset: &str) -> Option<PathBuf> {
+        let (origin, rel) = preset.split_once(':')?;
+        let root = match origin {
+            "factory" => self.factory.as_ref()?,
+            "user" => self.user.as_ref()?,
+            _ => return None,
+        };
+        let rel = Path::new(rel);
+        if rel.as_os_str().is_empty()
+            || !rel.components().all(|c| matches!(c, Component::Normal(_)))
+        {
+            return None;
+        }
+        let base = root.join(rel);
+        let mut file = base.clone().into_os_string();
+        file.push(".kabl");
+        let file = PathBuf::from(file);
+        if file.is_file() {
+            Some(file)
+        } else if base.join("meta.toml").is_file() {
+            Some(base)
+        } else {
+            None
+        }
+    }
+
+    /// The Sound `preset` names, loaded once and then served from the cache. `None` when it
+    /// cannot be found or read.
+    pub fn link(&self, preset: &str) -> Option<Arc<Linked>> {
+        if let Some(l) = self.cache.lock().ok()?.get(preset) {
+            return Some(l.clone());
+        }
+        let path = self.path(preset)?;
+        let fallback = path.file_stem()?.to_string_lossy().into_owned();
+        let (state, meta, code) = if path.is_file() {
+            let (log, meta, code) = crate::format::load_kabl_full(&path).ok()?;
+            (log.state().clone(), meta, !code.is_empty())
+        } else {
+            let log = crate::format::load(&path).ok()?;
+            let meta = std::fs::read_to_string(path.join("sound.toml")).ok();
+            (log.state().clone(), meta, false)
+        };
+        let name = meta
+            .and_then(|m| toml::from_str::<toml::Table>(&m).ok())
+            .and_then(|t| t.get("name")?.as_str().map(str::to_string))
+            .unwrap_or(fallback);
+        let linked = Arc::new(Linked::new(state, name, code));
+        self.cache
+            .lock()
+            .ok()?
+            .insert(preset.to_string(), linked.clone());
+        Some(linked)
+    }
+}
+
+impl Linked {
+    fn new(state: PatchState, name: String, has_code: bool) -> Self {
+        let count = |kind: &str| state.modules.values().filter(|m| m.kind == kind).count();
+        let supported = !has_code
+            && state.tables.is_empty()
+            && count(SOUND_KIND) == 0
+            && count("out") == 1
+            && count("midi.in") <= 1
+            && state
+                .modules
+                .keys()
+                .chain(state.cables.keys())
+                .all(|&id| id < MAX_INNER_ID);
+        let pins = state
+            .modules
+            .iter()
+            .flat_map(|(&id, m)| {
+                m.params
+                    .keys()
+                    .filter_map(move |k| Some((id, k.strip_prefix("pin.")?.to_string())))
+            })
+            .collect();
+        let mut macros = BTreeMap::new();
+        for (&id, labels) in &state.labels {
+            for key in labels.keys() {
+                if let Some(m) = key.strip_prefix("name.") {
+                    let n = m.strip_prefix('m').and_then(|n| n.parse::<u8>().ok());
+                    if n.is_some_and(|n| (1..=8).contains(&n)) {
+                        macros.entry(m.to_string()).or_insert(id);
+                    }
+                }
+            }
+        }
+        Linked {
+            hash: content_hash(&state),
+            state,
+            name,
+            pins,
+            macros,
+            supported,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Op, PatchLog, Source, Vec2};
+
+    fn factory() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches")
+    }
+
+    #[test]
+    fn a_reference_round_trips_through_save_load_and_undo() {
+        let r = SoundRef {
+            preset: "factory:presets/afterglow".into(),
+            hash: "ab".repeat(32),
+            name: "Afterglow".into(),
+        };
+        let mut log = PatchLog::new();
+        log.append_new(
+            Op::AddModule {
+                id: 7,
+                kind: SOUND_KIND.into(),
+                pos: Vec2::default(),
+            },
+            0,
+            Source::User,
+        );
+        log.append_new(
+            Op::SetSound {
+                id: 7,
+                value: Some(r.clone()),
+            },
+            0,
+            Source::User,
+        );
+        assert_eq!(log.state().sounds.get(&7), Some(&r));
+
+        let dir = tempfile::tempdir().unwrap();
+        crate::save(dir.path(), &log).unwrap();
+        let meta = std::fs::read_to_string(dir.path().join("meta.toml")).unwrap();
+        assert!(meta.contains("schema_version = 12"), "{meta}");
+        let mut back = crate::load(dir.path()).unwrap();
+        assert_eq!(back.state(), log.state());
+
+        back.append_new(Op::RemoveModule { id: 7 }, 0, Source::User);
+        assert!(
+            back.state().sounds.is_empty(),
+            "the reference goes with its module"
+        );
+        assert!(back.undo());
+        assert_eq!(back.state(), log.state());
+        assert_eq!(back.state().sounds.get(&7), Some(&r));
+    }
+
+    #[test]
+    fn the_content_hash_is_the_sha256_of_checkpoint_json() {
+        let dir = factory().join("presets/afterglow");
+        let bytes = std::fs::read(dir.join("checkpoint.json")).unwrap();
+        let want = crate::embedded::hash_hex(&crate::embedded::hash_of(&bytes));
+        let linker = Linker::new(Some(factory()), None);
+        let l = linker.link("factory:presets/afterglow").unwrap();
+        assert_eq!(l.hash, want);
+        assert_eq!(l.name, "Afterglow");
+        assert!(l.supported);
+        assert_eq!(l.macros.len(), 5);
+        assert!(!l.pins.is_empty());
+    }
+
+    #[test]
+    fn a_path_outside_the_root_is_refused() {
+        let linker = Linker::new(Some(factory()), Some(factory()));
+        for id in [
+            "factory:../patches/presets/afterglow",
+            "factory:/etc/passwd",
+            "user:presets/../presets/afterglow",
+            "factory:",
+            "other:presets/afterglow",
+        ] {
+            assert_eq!(linker.path(id), None, "{id}");
+        }
+        assert!(linker.path("factory:presets/afterglow").is_some());
+    }
+}

@@ -62,6 +62,11 @@ pub enum Op {
         slot: u64,
         value: Option<crate::Table>,
     },
+    /// Sets (`Some`) or removes the Sound a `sound` module refers to. Schema v12.
+    SetSound {
+        id: ModuleId,
+        value: Option<crate::SoundRef>,
+    },
     AddModule {
         id: ModuleId,
         kind: String,

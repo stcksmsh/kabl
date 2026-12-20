@@ -11,6 +11,7 @@ pub mod morph;
 pub mod patch_engine;
 pub mod probe;
 pub mod runtime;
+pub mod sound_ref;
 pub mod swap;
 pub mod timeline;
 pub mod voice_allocator;
