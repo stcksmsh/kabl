@@ -274,6 +274,37 @@ fn a_state_refused_for_another_reason_registers_none_of_its_code() {
 }
 
 #[test]
+fn a_state_with_a_lane_on_a_missing_module_registers_none_of_its_code() {
+    let p = tests::instrument();
+    let kind = "test.badlane";
+    let mut state = state_of(kind, module(kind, 1, 0.25), 1);
+    state.lanes[0].target = Some(crate::automation::Target {
+        module: 999,
+        kind: "vca".into(),
+        param: "gain".into(),
+    });
+    assert!(p.shared.load(state).is_err());
+    assert!(kabl_modules::code::host::blob_for(kind).is_none());
+}
+
+#[test]
+fn a_lane_on_a_param_the_state_code_lacks_is_dropped_and_the_rest_loads() {
+    let p = tests::instrument();
+    let kind = "test.lanegone";
+    let mut state = state_of(kind, module_with(kind, 1, 0.25, "gain"), 1);
+    let gone = crate::automation::Target {
+        module: 3,
+        kind: kind.into(),
+        param: "level".into(),
+    };
+    state.lanes[0].target = Some(gone);
+    p.shared.load(state).unwrap();
+    let c = p.shared.control.lock().unwrap();
+    assert_eq!(c.lanes[0].target, None);
+    assert!(c.lanes[0].retired, "the slot never takes another target");
+}
+
+#[test]
 fn a_state_whose_code_exceeds_the_load_cap_does_not_validate() {
     let mut state = state_with(module(KIND, 1, 0.25), 1);
     state.code = Some("0".repeat(2 * sound_state::MAX_CODE_BYTES + 2));

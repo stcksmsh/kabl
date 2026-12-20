@@ -119,9 +119,9 @@ impl SoundState {
         }
         validate_patch_in(&self.patch, scope)
     }
-    /// Everything but what needs the code scope (the patch and what the lanes' targets resolve
-    /// to): version, gain, lanes and the code section's size. `load` runs it before registering
-    /// any code.
+    /// Everything but what needs the code scope (the patch, and the params of a lane on a code
+    /// module): version, gain, lanes and the code section's size. `load` runs it before
+    /// registering any code.
     pub fn validate_envelope(&self) -> Result<(), String> {
         if self.version < 5 {
             return Err(
@@ -155,6 +155,7 @@ impl SoundState {
                     || target.kind.len() > MAX_TARGET_KIND
                     || target.param.len() > MAX_TARGET_PARAM
                     || !seen.insert((target.module, &target.param))
+                    || !resolves_without_code(&self.patch, target)
                 {
                     return Err("Invalid automation mapping".into());
                 }
@@ -162,6 +163,20 @@ impl SoundState {
         }
         Ok(())
     }
+}
+/// Whether `target` can resolve as far as is known before any code is registered: its module is
+/// in the patch with its kind, and a built-in's param resolves (a built-in is the same in every
+/// scope). A code module's params are checked against the state's own scope once its code is.
+fn resolves_without_code(patch: &PatchState, target: &crate::automation::Target) -> bool {
+    let builtin = kabl_modules::registry::all_infos()
+        .iter()
+        .any(|i| i.kind == target.kind);
+    patch
+        .modules
+        .get(&target.module)
+        .is_some_and(|m| m.kind == target.kind)
+        && (!builtin
+            || crate::automation::resolve_in(patch, &Default::default(), target).is_some())
 }
 /// Validates the patch against the code the instance's own scope names.
 pub fn validate_patch_in(

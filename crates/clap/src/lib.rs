@@ -674,6 +674,10 @@ impl Shared {
             .map(|l| l.prefs.code_trust.clone())
             .unwrap_or_default();
         let scope = open_code(code.as_ref(), &state.patch, &trust);
+        // A lane on a param this state's own code does not have (a stand-in, or a blob that
+        // changed) is dropped and its slot stays retired, as for a missing module: a project
+        // always opens, and its code is registered by now.
+        automation::retire_missing(&state.patch, &scope, &mut state.lanes);
         // Against this state's own code, not whatever the process has registered.
         state.validate_in(&scope)?;
         let (mut session, delivery, cc, reports, banks) = prepare(
