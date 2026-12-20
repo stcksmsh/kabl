@@ -17,7 +17,9 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, OnceLock};
 
+use kabl_core::sound_ref::Linker;
 use kabl_core::{PatchLog, PatchState};
 use serde::{Deserialize, Serialize};
 
@@ -267,6 +269,21 @@ pub fn built_factory_dir() -> PathBuf {
 /// The user library root (`paths::user_dir_in`).
 pub fn default_user_root() -> PathBuf {
     paths::user_dir()
+}
+
+/// The Sound linker every reference in this process resolves through: factory Sounds under
+/// [`find_factory_dir`], user Sounds under the default user root's `sounds/` (where `user:<name>`
+/// lives). One per process, so its cache is shared and a Sound file is read once.
+pub fn linker() -> Arc<Linker> {
+    static LINKER: OnceLock<Arc<Linker>> = OnceLock::new();
+    LINKER
+        .get_or_init(|| {
+            Arc::new(Linker::new(
+                find_factory_dir(),
+                Some(default_user_root().join("sounds")),
+            ))
+        })
+        .clone()
 }
 
 fn is_patch_file(p: &Path) -> bool {

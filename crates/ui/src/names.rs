@@ -1,8 +1,10 @@
 //! Module and composite names as the rack shows them, never by id: `VCA`, or `VCA (1)`,
-//! `VCA (2)` when several in one list share a name, numbered in rack order.
+//! `VCA (2)` when several in one list share a name, numbered in rack order. A Sound reference
+//! goes by its Sound's name, `Afterglow (missing)` when the Sound cannot be found.
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use kabl_core::sound_ref::{Linker, SOUND_KIND};
 use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
 use kabl_modules::registry;
 
@@ -23,14 +25,35 @@ pub fn names_by(
     name: impl Fn(&str) -> String,
 ) -> Names {
     let ids: BTreeSet<ModuleId> = ids.into_iter().collect();
+    let linker = crate::library::linker();
     tie_names(ids.into_iter().map(|id| {
         let m = state.modules.get(&id);
+        let kind = m.map_or("", |m| m.kind.as_str());
         (
             id,
-            name(m.map_or("", |m| m.kind.as_str())),
+            sound_title(state, id, &linker).unwrap_or_else(|| name(kind)),
             m.map_or(Default::default(), |m| m.pos),
         )
     }))
+}
+
+/// The name a Sound reference goes by: the Sound's name stored with the reference (the
+/// module's rack name when none was stored), followed by ` (missing)` when `linker` cannot find
+/// the Sound. `None` when `id` is not a `sound` module holding a reference.
+pub fn sound_title(state: &PatchState, id: ModuleId, linker: &Linker) -> Option<String> {
+    if state.modules.get(&id)?.kind != SOUND_KIND {
+        return None;
+    }
+    let r = state.sounds.get(&id)?;
+    let name = if r.name.is_empty() {
+        rack_name(SOUND_KIND)
+    } else {
+        &r.name
+    };
+    Some(match linker.link(&r.preset) {
+        Some(_) => name.to_string(),
+        None => format!("{name} (missing)"),
+    })
 }
 
 /// [`names_of`] over the whole patch: the name one module carries on its own (a drawer

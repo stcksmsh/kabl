@@ -297,7 +297,7 @@ impl Control {
             // Plugin recall requires the entire candidate to compile before accepting it.
             if self.rejected.is_some() {
                 if let Err(error) = kabl_engine::compile::compile_scoped(
-                    self.editor.state(),
+                    &kabl_engine::sound_ref::expand(self.editor.state(), &self.delivery.linker),
                     self.rate,
                     VOICES,
                     &self.scope.detached(),
@@ -480,8 +480,11 @@ fn prepare(
     scope: &kabl_modules::code::CodeScope,
 ) -> Result<PreparedSession, String> {
     sound_state::validate_patch_in(patch, scope)?;
-    let mut engine =
-        PatchEngine::new_scoped(handle, patch, rate, VOICES, scope).map_err(|e| e.to_string())?;
+    // The state keeps its Sound references; the engine plays their expansion.
+    let linker = kabl_ui::library::linker();
+    let playing = kabl_engine::sound_ref::expand(patch, &linker);
+    let mut engine = PatchEngine::new_scoped(handle, &playing, rate, VOICES, scope)
+        .map_err(|e| e.to_string())?;
     engine.reset();
     let (tx, rx) = rtrb::RingBuffer::new(kabl_ui::control::QUEUE);
     let feedback = Arc::new(Feedback::default());
@@ -494,6 +497,7 @@ fn prepare(
         Some(patch),
     );
     delivery.scope = Some(scope.clone());
+    delivery.linker = linker;
     let (cc_tx, cc_rx) = rtrb::RingBuffer::new(256);
     let (reports_tx, reports_rx) = rtrb::RingBuffer::new(256);
     // Room for two complete banks of changes.
@@ -2266,3 +2270,5 @@ mod expose_tests;
 mod host_tests;
 #[cfg(test)]
 mod lesson_tests;
+#[cfg(test)]
+mod sound_ref_tests;
