@@ -13,5 +13,7 @@ pub mod probe;
 pub mod runtime;
 pub mod sound_ref;
 pub mod swap;
+#[cfg(feature = "av")]
+mod telemetry;
 pub mod timeline;
 pub mod voice_allocator;
