@@ -201,7 +201,7 @@ fn a_plugin_finds_the_program_files_install() {
 }
 
 #[test]
-fn the_checkout_wins_over_an_installed_copy() {
+fn the_checkout_wins_over_the_install() {
     let e = env(&[("XDG_DATA_DIRS", "/sys"), ("HOME", "/h")]);
     assert_eq!(
         factory_search_in(
