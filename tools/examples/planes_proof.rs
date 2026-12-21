@@ -1192,7 +1192,7 @@ impl App {
         let after = self.map(p).back(s);
         self.shift(p, before - after);
     }
-    fn fit(&mut self) {
+    fn zoom_to_fit(&mut self) {
         let e = self.patch.extent;
         let k = self.canvas.size() / e.size();
         self.zoom = k.x.min(k.y);
@@ -1295,7 +1295,7 @@ impl App {
             Key::P => self.load(1 - self.which),
             Key::R => self.load(self.which),
             Key::H => self.help = !self.help,
-            Key::F => self.fit(),
+            Key::F => self.zoom_to_fit(),
             Key::Num0 => {
                 let by = 1.0 / self.scale();
                 self.zoom_at(mid, by);
@@ -1389,7 +1389,7 @@ impl App {
             pos2(full.max.x, full.max.y - FOOT),
         );
         if self.fitted {
-            self.fit();
+            self.zoom_to_fit();
         }
         self.input(&ctx);
 
@@ -2523,7 +2523,7 @@ fn shots() -> Vec<Shot> {
 }
 
 fn hold(a: &mut App, from: &str, to: &str) {
-    a.fit();
+    a.zoom_to_fit();
     a.held = Some(Held::Wire(a.patch.find(from)));
     a.moved = true;
     a.ptr = a.sock_at(a.patch.find(to));
@@ -2560,7 +2560,7 @@ impl App {
         if cap.frame == 5 {
             self.canvas =
                 Rect::from_min_max(pos2(0.0, BAR), (shot.size - vec2(0.0, FOOT)).to_pos2());
-            self.fit();
+            self.zoom_to_fit();
             (shot.set)(self);
         }
         // Well after the flip has ended.
