@@ -131,6 +131,13 @@ impl Linker {
             .insert(preset.to_string(), linked.clone());
         Some(linked)
     }
+
+    /// Drops every cached Sound, so the next [`Linker::link`] reads each one again.
+    pub fn forget(&self) {
+        if let Ok(mut cache) = self.cache.lock() {
+            cache.clear();
+        }
+    }
 }
 
 impl Linked {

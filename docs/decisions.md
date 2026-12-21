@@ -3055,3 +3055,18 @@ A patch can hold a reference to a Sound (a factory preset or a user Sound) inste
 **Hash.** `SoundRef.hash` is the SHA-256 of `serde_json::to_string_pretty(state)`, the bytes of `checkpoint.json`, which a `.kabl` file can produce as well.
 
 **What is refused.** A Sound with embedded code or tables, a nested `sound` module, more than one `out` or `midi.in`, or ids at or above `MAX_INNER_ID` is unsupported; a missing or unsupported Sound leaves the silent stub and drops routes into its values, so the rest of the patch still compiles. Preset ids with `..` or absolute paths are refused. The `sound` kind is resolved through the registry fallback, not `KNOWN_KINDS`, so the module list and the UI sweep are unchanged.
+
+## 2026-12-21 — Changed mark and Make local
+
+ORGANISATION.md 5.1: a part follows its Sound, so it must say when the Sound has changed under it, and it must be possible to stop following the library copy.
+
+**One predicate.** `part_card::changed(state, id)` is the only test: a `sound` module whose Sound is found and can be played as a part, and whose current content hash differs from the hash stamped in the part's `SoundRef`. A missing or unsupported Sound is never marked and never re-stamped, so nothing claims a version it cannot read. The card paints a "Changed" chip in its caption row, left of the Keys tag; it means "changed since the piece was saved".
+
+**Three ways to clear the mark.** Re-stamping sets the part's `SoundRef` to the same preset with the Sound's current hash and name; the part's stored values are never touched.
+- Saving the piece re-stamps every changed part in one undo step on the main editor, right before the write starts, so the saved state and the file hold the new hashes and the piece is not "modified" after the save. Undo brings the mark back and marks the piece modified.
+- "Use this version" (the chip's menu and the module menu) re-stamps one part in one undo step. This is the only way in the plugin, which has no Save; a host saving its project does not re-stamp.
+- Make local.
+
+**Make local is a copy plus a re-point, not inlining.** The Sound's file is read and saved as a new user Sound; the part is then pointed at the copy with one `SetSound`, one undo step. Undo points the part back at the library Sound and keeps the copy's file: undo never deletes files. The copy is named "<Sound> (<Piece>)" (owner decision 2026-12-20), e.g. "Afterglow (Balcony)". A clash takes " 2", " 3" (case-insensitive, as user names are compared); a copy of a copy drops the old " (<Piece>)" or " (<Piece>) N" first; the piece is shortened with "…" to stay within 60 characters, keeping the parentheses. With no open document (a new piece, the plugin, a blank name) the piece is "Untitled", for the owner to confirm. It is refused only while a file is read or saved: unlike Insert it needs no open document, so it works in the plugin. If the copy is saved but the part cannot find it, the part is not re-pointed and the message says so.
+
+**The linker forgets on rescan.** The process-wide linker cached every Sound it read for the life of the process, so a user Sound saved again kept linking with its old content and hash. `Library::rescan` (open, save, metadata changes) now clears that cache, without creating the linker if nothing has linked yet. A Sound edited outside the app while it runs is still picked up only by a rescan or a restart.

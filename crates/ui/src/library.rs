@@ -271,11 +271,13 @@ pub fn default_user_root() -> PathBuf {
     paths::user_dir()
 }
 
+/// Set on the first [`linker`] call; [`Library::rescan`] clears its cache without creating it.
+static LINKER: OnceLock<Arc<Linker>> = OnceLock::new();
+
 /// The Sound linker every reference in this process resolves through: factory Sounds under
 /// [`find_factory_dir`], user Sounds under the default user root's `sounds/` (where `user:<name>`
-/// lives). One per process, so its cache is shared and a Sound file is read once.
+/// lives). One per process, so its cache is shared and a Sound file is read once per rescan.
 pub fn linker() -> Arc<Linker> {
-    static LINKER: OnceLock<Arc<Linker>> = OnceLock::new();
     LINKER
         .get_or_init(|| {
             Arc::new(Linker::new(
@@ -532,6 +534,10 @@ impl Library {
     pub fn rescan(&mut self) {
         if let Ok(mut m) = missing().lock() {
             m.clear();
+        }
+        // A Sound saved again must link with its new content and hash.
+        if let Some(l) = LINKER.get() {
+            l.forget();
         }
         let mut notes = Vec::new();
         let mut entries = Vec::new();

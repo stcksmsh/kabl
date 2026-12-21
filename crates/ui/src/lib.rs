@@ -3931,6 +3931,11 @@ fn module_menu(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
         kit::Tone::Text2,
         names::rack_title(editor.state(), m.id),
     );
+    if m.info.kind == kabl_core::sound_ref::SOUND_KIND
+        && part_card::part_menu(editor, ui_state, ui, m.id)
+    {
+        kit::menu_rule(ui, st);
+    }
     if menu_row(
         ui,
         ui_state,

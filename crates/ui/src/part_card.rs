@@ -2,13 +2,14 @@
 //! referenced Sound's performance-panel pins and its named macros as knobs, and nothing else.
 //! Turning one writes the part's own stored value (`k.<inner>.<param>` or `mN` on the
 //! reference, never the Sound's modules); a double-click removes it, so the part follows the
-//! Sound again. A "Keys" tag marks the part the keyboard plays.
+//! Sound again. A "Keys" tag marks the part the keyboard plays, and a "Changed" chip a part
+//! whose Sound changed since the part was stamped; its menu re-stamps the part or makes it local.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, CornerRadius, Id, Painter, Rect, Sense, Ui};
-use kabl_core::sound_ref::{Linked, SOUND_KIND};
+use kabl_core::sound_ref::{Linked, SoundRef, SOUND_KIND};
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState, PortRef};
 use kabl_modules::builtins::MACRO_INFO;
 use kabl_modules::ParamInfo;
@@ -24,6 +25,10 @@ const KNOB_R: f32 = 16.0;
 pub const PITCH: f32 = 56.0;
 /// The caption line above the knobs: `+N` on the left, the Keys tag on the right.
 const TAG_H: f32 = 16.0;
+/// The Keys tag's width, and the Changed chip's, which sits left of it with a gap.
+const KEYS_W: f32 = 40.0;
+const CHANGED_W: f32 = 58.0;
+const TAG_GAP: f32 = 4.0;
 const ROW_GAP: f32 = 8.0;
 /// Pixels of vertical drag for the whole knob travel, as on every rack knob.
 const SWEEP_PX: f32 = 150.0;
@@ -45,6 +50,77 @@ fn linked(state: &PatchState, id: ModuleId) -> Option<Arc<Linked>> {
         return None;
     }
     crate::library::link(&state.sounds.get(&id)?.preset)
+}
+
+/// Part `id`'s Sound, when it is found, can be played as a part, and is not the version the part
+/// was stamped with. A missing or unsupported Sound is never marked or re-stamped.
+pub fn changed(state: &PatchState, id: ModuleId) -> Option<Arc<Linked>> {
+    let l = linked(state, id).filter(|l| l.supported)?;
+    (l.hash != state.sounds.get(&id)?.hash).then_some(l)
+}
+
+/// Stamps part `id` with its Sound's current version (hash and name), when [`changed`]. The
+/// part's stored values are left as they are.
+pub(crate) fn restamp(state: &PatchState, id: ModuleId) -> Option<Op> {
+    let l = changed(state, id)?;
+    let r = state.sounds.get(&id)?;
+    Some(Op::SetSound {
+        id,
+        value: Some(SoundRef {
+            preset: r.preset.clone(),
+            hash: l.hash.clone(),
+            name: l.name.clone(),
+        }),
+    })
+}
+
+/// Part `id`'s rows, in the Changed chip's menu and the module menu: "Use this version" when
+/// the Sound changed, "Make local" when the part can be copied now. True when it drew a row.
+pub fn part_menu(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut Ui,
+    id: ModuleId,
+) -> bool {
+    let mut drew = false;
+    if let Some(op) = restamp(editor.state(), id) {
+        drew = true;
+        let r = crate::menu_row(
+            ui,
+            ui_state,
+            "part-accept",
+            None,
+            "Use this version",
+            kit::Tone::Text,
+        )
+        .on_hover_text("Keep the Sound as it is now; the mark goes away.");
+        if r.clicked() {
+            editor.edit(vec![op]);
+            ui.close();
+        }
+    }
+    if linked(editor.state(), id).is_some_and(|l| l.supported)
+        && ui_state.library.is_some()
+        && crate::browser::make_local_blocked(ui_state).is_none()
+    {
+        drew = true;
+        let r = crate::menu_row(
+            ui,
+            ui_state,
+            "part-make-local",
+            None,
+            "Make local",
+            kit::Tone::Text,
+        )
+        .on_hover_text("Copy the Sound to Your Sounds and have this part follow the copy.");
+        if r.clicked() {
+            if let Err(e) = crate::browser::make_local(editor, ui_state, id) {
+                ui_state.last_message = Some(e);
+            }
+            ui.close();
+        }
+    }
+    drew
 }
 
 /// Every control of the card, before the [`MAX`] cut: the valid pins in panel order, then the
@@ -151,10 +227,11 @@ pub fn draw(
     // leave the Keys tag blank and the `+N` count missing on a rack zoomed out to fit.
     let caption = kit::face::face_font(&st, style::Role::Label, z);
 
-    if ui_state.keys_part == Some(id) && uncabled(editor.state(), id) {
+    let keys = ui_state.keys_part == Some(id) && uncabled(editor.state(), id);
+    if keys {
         let tag = xf.r(Rect::from_min_size(
-            pos2(r.right() - 40.0, r.top()),
-            vec2(40.0, TAG_H),
+            pos2(r.right() - KEYS_W, r.top()),
+            vec2(KEYS_W, TAG_H),
         ));
         ui_state.record(format!("part-keys:{id}"), tag);
         painter.rect_filled(tag, CornerRadius::same((3.0 * z) as u8), st.roles.accent);
@@ -181,6 +258,41 @@ pub fn draw(
             painter.text(xf.p(r.center()), Align2::CENTER_CENTER, msg, font, th.ink2);
         }
         return;
+    }
+
+    if changed(editor.state(), id).is_some() {
+        let right = if keys {
+            r.right() - KEYS_W - TAG_GAP
+        } else {
+            r.right()
+        };
+        let chip = xf.r(Rect::from_min_size(
+            pos2(right - CHANGED_W, r.top()),
+            vec2(CHANGED_W, TAG_H),
+        ));
+        ui_state.record(format!("part-changed:{id}"), chip);
+        let warn = kit::tone(&st, kit::Tone::Warn);
+        painter.rect_stroke(
+            chip,
+            CornerRadius::same((3.0 * z) as u8),
+            egui::Stroke::new(z, warn),
+            egui::StrokeKind::Inside,
+        );
+        if let Some(font) = caption.clone() {
+            painter.text(chip.center(), Align2::CENTER_CENTER, "Changed", font, warn);
+        }
+        let resp = ui
+            .interact(chip, Id::new(("kabl-part-changed", id)), Sense::click())
+            .on_hover_text(
+                "This Sound changed since the piece was saved. Saving the piece keeps the new \
+                 version.",
+            );
+        egui::Popup::menu(&resp)
+            .frame(kit::popover_frame(&st))
+            .width(180.0)
+            .show(|ui| {
+                part_menu(editor, ui_state, ui, id);
+            });
     }
 
     let every = all(editor.state(), id);
