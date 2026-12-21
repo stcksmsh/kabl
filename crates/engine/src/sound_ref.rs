@@ -21,17 +21,21 @@
 //!   stages' params. A route acts in normalised knob travel, so one that lands on a param with
 //!   another range has its amount rescaled to keep its depth in dB.
 //! - R stays, unconnected, so composites that hold it still validate.
+//! - With R's `dry` param set (5.1.1) and a Sound whose FX partition passes [`partition`], the
+//!   partition's modules and every cable at them are left out, and the dry point is cabled
+//!   straight to the gain at unity. A mono dry point reaches both sides of the stereo stage.
+//!   An unmarked Sound or a partition that breaks the rules plays full.
 //!
 //! A reference that cannot be linked (missing file, unsupported Sound) keeps only R, which is
 //! silent; routes into its values are dropped so the rest of the patch compiles.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kabl_core::sound_ref::{Linked, Linker, SOUND_KIND};
+use kabl_core::sound_ref::{fx_modules, Linked, Linker, DRY, SOUND_KIND};
 use kabl_core::{CableId, CableState, ModuleId, ModuleState, Op, PatchState, PortRef};
 use kabl_modules::builtins::{GAIN_INFO, OUT_INFO, SOUND_PITCH_INFO};
-use kabl_modules::{registry, ParamInfo};
+use kabl_modules::{registry, ParamInfo, PortDirection, PortType};
 
 use crate::compile::DEFAULT_ROUTE_AMOUNT;
 
@@ -46,6 +50,8 @@ pub const PAN: u64 = (1 << 24) - 1;
 pub const PITCH: u64 = PAN - 1;
 const GATE: u64 = PAN - 2;
 const VELOCITY: u64 = PAN - 3;
+/// Inner id of the cable from the dry point to the gain in dry mode.
+const DRY_CABLE: u64 = PAN - 4;
 const NOTE_JACKS: [(&str, u64); 3] = [("gate", GATE), ("pitch", PITCH), ("velocity", VELOCITY)];
 
 /// The id inner module or cable `inner` of reference `r` gets in the expanded patch.
@@ -104,6 +110,117 @@ fn linked(doc: &PatchState, linker: &Linker, r: ModuleId, fits: bool) -> Option<
         .filter(|_| fits && r < MAX_REF_ID)
         .and_then(|s| linker.link(&s.preset))
         .filter(|l| l.supported)
+}
+
+/// A Sound's FX partition that passes the rules of 5.1.1.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Partition {
+    /// The modules marked FX.
+    pub modules: BTreeSet<ModuleId>,
+    /// The output jack every audio cable into the partition comes from.
+    pub dry: (ModuleId, String),
+}
+
+/// Why a marked FX partition breaks the rules.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PartitionError {
+    /// The module is an `out`, `midi.in`, `sound`, an unknown kind, or not in the Sound.
+    Marked(ModuleId),
+    /// No audio cable enters the partition.
+    NoDryPoint,
+    /// Audio enters the partition from more than one output jack.
+    DryPoints(Vec<(ModuleId, String)>),
+    /// The cable goes from a partition module to a module outside it other than the out.
+    Leaves(CableId),
+    /// The cable takes audio from outside the partition into the out.
+    Bypasses(CableId),
+}
+
+/// Whether a cable into `to` carries audio: an input jack typed audio, or one the module does
+/// not list. Params and cable params are modulation.
+fn audio_into(state: &PatchState, to: &PortRef) -> bool {
+    let PortRef::Module { id, port } = to else {
+        return false;
+    };
+    state
+        .modules
+        .get(id)
+        .and_then(|m| registry::info_for(&m.kind))
+        .and_then(|i| {
+            i.ports
+                .iter()
+                .find(|p| p.direction == PortDirection::Input && p.name == port)
+        })
+        .is_none_or(|p| p.port_type == PortType::Audio)
+}
+
+/// The module a cable ends at: a jack's or param's module, or for a cable param the module the
+/// modulated cable ends at.
+fn target_module(state: &PatchState, to: &PortRef) -> Option<ModuleId> {
+    match to {
+        PortRef::Module { id, .. } | PortRef::Param { id, .. } => Some(*id),
+        PortRef::CableParam { cable, .. } => target_module(state, &state.cables.get(cable)?.to),
+    }
+}
+
+/// The FX partition `state` marks, checked: `Ok(None)` when nothing is marked.
+pub fn partition(state: &PatchState) -> Result<Option<Partition>, PartitionError> {
+    let modules = fx_modules(state);
+    if modules.is_empty() {
+        return Ok(None);
+    }
+    for &id in &modules {
+        let kind = state.modules.get(&id).map(|m| m.kind.as_str());
+        if !kind.is_some_and(|k| {
+            !matches!(k, "out" | "midi.in" | SOUND_KIND) && registry::KNOWN_KINDS.contains(&k)
+        }) {
+            return Err(PartitionError::Marked(id));
+        }
+    }
+    let inside = |id: Option<ModuleId>| id.is_some_and(|id| modules.contains(&id));
+    let is_out = |id: Option<ModuleId>| {
+        id.and_then(|id| state.modules.get(&id))
+            .is_some_and(|m| m.kind == "out")
+    };
+    let from_module = |c: &CableState| match &c.from {
+        PortRef::Module { id, port } => Some((*id, port.clone())),
+        _ => None,
+    };
+    let mut sources = BTreeSet::new();
+    for c in state.cables.values() {
+        let from = from_module(c);
+        if !inside(from.as_ref().map(|f| f.0))
+            && inside(target_module(state, &c.to))
+            && audio_into(state, &c.to)
+        {
+            sources.extend(from);
+        }
+    }
+    let dry = match sources.len() {
+        0 => return Err(PartitionError::NoDryPoint),
+        1 => sources.pop_first().expect("one source"),
+        _ => return Err(PartitionError::DryPoints(sources.into_iter().collect())),
+    };
+    for (&cid, c) in &state.cables {
+        let from = from_module(c).map(|f| f.0);
+        let to = target_module(state, &c.to);
+        if inside(from) && !inside(to) && !is_out(to) {
+            return Err(PartitionError::Leaves(cid));
+        }
+    }
+    for (&cid, c) in &state.cables {
+        let from = from_module(c).map(|f| f.0);
+        let to = target_module(state, &c.to);
+        if !inside(from) && is_out(to) && audio_into(state, &c.to) {
+            return Err(PartitionError::Bypasses(cid));
+        }
+    }
+    Ok(Some(Partition { modules, dry }))
+}
+
+/// Whether the Sound has an FX partition that passes [`partition`].
+pub fn has_partition(l: &Linked) -> bool {
+    matches!(partition(&l.state), Ok(Some(_)))
 }
 
 fn disconnect(p: &mut PatchState, ids: Vec<CableId>) {
@@ -192,6 +309,11 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked, k
     let sequenced = midi.is_some() && (keyless || NOTE_JACKS.iter().any(|(j, _)| cabled(j)));
     let velocity_cabled = cabled("velocity");
     let routed = |p: &str| out.cables.values().any(|c| c.to == param(r, p));
+    let dry = value(DRY)
+        .is_some_and(|v| v >= 0.5)
+        .then(|| partition(st).ok().flatten())
+        .flatten();
+    let fx = |id: &ModuleId| dry.as_ref().is_some_and(|d| d.modules.contains(id));
 
     let mut inner = st.modules.clone();
     for (key, &v) in &rm.params {
@@ -211,7 +333,7 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked, k
         .unwrap_or(0.0)
         .clamp(lo, hi);
     for (id, m) in inner {
-        if id != out_id && !(sequenced && Some(id) == midi) {
+        if id != out_id && !(sequenced && Some(id) == midi) && !fx(&id) {
             out.modules.insert(ns(id), m);
         }
     }
@@ -255,18 +377,27 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked, k
     }
 
     // The Sound's cables, with the dropped `midi.in` and the removed `out` rewired.
-    for (&cid, c) in &st.cables {
-        let from = match &c.from {
-            PortRef::Module { id, port } if Some(*id) == midi => {
-                match NOTE_JACKS.iter().find(|(j, _)| j == port) {
-                    Some(&(_, a)) if sequenced || port == "pitch" => Some(jack(ns(a), "out")),
-                    _ if sequenced => None,
-                    _ => Some(jack(ns(*id), port)),
-                }
+    let map_from = |from: &PortRef| match from {
+        PortRef::Module { id, port } if Some(*id) == midi => {
+            match NOTE_JACKS.iter().find(|(j, _)| j == port) {
+                Some(&(_, a)) if sequenced || port == "pitch" => Some(jack(ns(a), "out")),
+                _ if sequenced => None,
+                _ => Some(jack(ns(*id), port)),
             }
-            PortRef::Module { id, port } if *id != out_id => Some(jack(ns(*id), port)),
-            _ => None,
+        }
+        PortRef::Module { id, port } if *id != out_id => Some(jack(ns(*id), port)),
+        _ => None,
+    };
+    for (&cid, c) in &st.cables {
+        // A cable param target whose cable is dropped goes in the cleanup below.
+        let at_fx = |p: &PortRef| match p {
+            PortRef::Module { id, .. } | PortRef::Param { id, .. } => fx(id),
+            PortRef::CableParam { .. } => false,
         };
+        if at_fx(&c.from) || at_fx(&c.to) {
+            continue;
+        }
+        let from = map_from(&c.from);
         let to = match &c.to {
             PortRef::Module { id, port } if *id == out_id => {
                 (port == "in").then(|| jack(gain, "in"))
@@ -299,6 +430,10 @@ fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked, k
             rescale(&mut copy, level_info, gain_info);
         }
         out.cables.insert(ns(cid), copy);
+    }
+    if let Some(from) = dry.and_then(|d| map_from(&jack(d.dry.0, &d.dry.1))) {
+        out.cables
+            .insert(ns(DRY_CABLE), cable(from, jack(gain, "in")));
     }
 
     // The parent's cables at R move to the expansion.

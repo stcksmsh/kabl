@@ -24,6 +24,23 @@ pub const SOUND_KIND: &str = "sound";
 /// engine expands them into and leave room for the modules it inserts.
 pub const MAX_INNER_ID: u64 = (1 << 24) - 16;
 
+/// The label key that marks a module of a Sound as part of its FX partition (5.1.1).
+pub const FX_LABEL: &str = "fx";
+
+/// The param on a `sound` module that selects its FX mode: 1.0 plays the part dry (without the
+/// Sound's FX partition), absent or 0.0 plays it full.
+pub const DRY: &str = "dry";
+
+/// The modules `state` marks as its FX partition (an [`FX_LABEL`] label).
+pub fn fx_modules(state: &PatchState) -> BTreeSet<ModuleId> {
+    state
+        .labels
+        .iter()
+        .filter(|(_, labels)| labels.contains_key(FX_LABEL))
+        .map(|(&id, _)| id)
+        .collect()
+}
+
 /// What a `sound` module refers to: the library id (`factory:<rel>` or `user:<name>`), the
 /// content hash of the Sound when it was chosen, and its name then (shown when it is missing).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +61,8 @@ pub struct Linked {
     pub pins: BTreeSet<(ModuleId, String)>,
     /// Named macros (`name.mN` labels) by `mN`, with the module that holds each.
     pub macros: BTreeMap<String, ModuleId>,
+    /// The modules marked as the FX partition ([`fx_modules`]); the engine checks the rules.
+    pub fx: BTreeSet<ModuleId>,
     /// False when the Sound cannot be expanded: it has tables, embedded code, a nested `sound`
     /// module, not exactly one `out`, more than one `midi.in`, or an id past [`MAX_INNER_ID`].
     pub supported: bool,
@@ -175,12 +194,18 @@ impl Linked {
         }
         Linked {
             hash: content_hash(&state),
+            fx: fx_modules(&state),
             state,
             name,
             pins,
             macros,
             supported,
         }
+    }
+
+    /// Whether the Sound marks any module as FX.
+    pub fn marks_fx(&self) -> bool {
+        !self.fx.is_empty()
     }
 }
 
@@ -249,6 +274,37 @@ mod tests {
         assert!(l.supported);
         assert_eq!(l.macros.len(), 5);
         assert!(!l.pins.is_empty());
+    }
+
+    #[test]
+    fn linked_lists_the_modules_marked_fx() {
+        let mut state = PatchState::new();
+        for (id, kind) in [(1, "osc.va"), (2, "delay"), (3, "reverb"), (4, "out")] {
+            state.apply(&Op::AddModule {
+                id,
+                kind: kind.into(),
+                pos: Vec2::default(),
+            });
+        }
+        let none = Linked::new(state.clone(), "Plain".into(), false);
+        assert!(none.fx.is_empty());
+        assert!(!none.marks_fx());
+
+        for id in [2, 3] {
+            state.apply(&Op::SetLabel {
+                id,
+                key: FX_LABEL.into(),
+                text: Some("FX".into()),
+            });
+        }
+        state.apply(&Op::SetLabel {
+            id: 1,
+            key: "name.m1".into(),
+            text: Some("Tone".into()),
+        });
+        let marked = Linked::new(state, "Marked".into(), false);
+        assert_eq!(marked.fx, BTreeSet::from([2, 3]));
+        assert!(marked.marks_fx());
     }
 
     #[test]
