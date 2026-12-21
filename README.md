@@ -32,7 +32,7 @@ the package; a real DAW, real audio devices and ASIO drivers are not covered by 
   compressor, limiter; macros, cues, MIDI and audio in, output.
 - **Composites and faces:** wrap modules into a composite of your own, choose the controls on
   its face, and publish it to reuse in other patches. A set of factory composites (a voice, a
-  drum kit, a sequenced part, a bus compressor and more) is in the Sounds browser.
+  drum kit, a sequenced part, a bus compressor and more) is in the app's Sounds browser.
 - **Sounds as parts:** "Add as part" in the Sounds browser puts a sound into the open patch as
   a part that follows the library sound, with its pinned controls and named macros as knobs.
   The keyboard plays the selected part. A part is marked when its sound has changed, can be
@@ -56,12 +56,12 @@ the package; a real DAW, real audio devices and ASIO drivers are not covered by 
   (the "Pads" menu switches a bank to notes), and "KeyLab · show mapping" labels each control a
   hardware control drives. The picture above is an example: Acid Line with part groups added
   in the cues editor, not how that sound ships.
-- **Factory bank:** over 100 sounds in `patches/` (installed as `share/kabl/patches`): bass,
-  lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
+- **Factory bank:** over 100 sounds in the app, from `patches/` (installed as
+  `share/kabl/patches`): bass, lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
   Automaton have a built-in formant mouth and also take your own voice on `audio.in`), FX
   sounds (bowls, drones, risers, impacts), each played from a few named macros, and self-playing pieces
   with cues. The Sounds browser searches them and previews any sound at matched
-  loudness before you load it, in the app and in the plugin. Your own sounds are saved to
+  loudness before you load it. Your own sounds are saved to
   `~/.local/share/kabl/sounds` (Windows: `Documents\kabl\sounds`) and are never touched by an
   upgrade or an uninstall.
 - **Real-time safe audio path:** no allocation or locking in the callback; the tests enforce it
@@ -87,7 +87,8 @@ Wayland with OpenGL, and `libxkbcommon-x11`.
 Download `kabl-<version>-windows-x64-setup.exe` from the Releases page and run it. It is not
 code-signed, so SmartScreen may warn. It needs admin rights and installs:
 
-- the standalone to `C:\Program Files\kabl`, with a Start menu entry **kabl**;
+- the standalone, with its factory sounds and composites, to `C:\Program Files\kabl`, with a
+  Start menu entry **kabl**;
 - `kabl.vst3` to `C:\Program Files\Common Files\VST3`;
 - `kabl.clap` to `C:\Program Files\Common Files\CLAP`.
 

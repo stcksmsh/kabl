@@ -123,8 +123,8 @@ Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch
 
 ## 14. Language, tempo and parts
 - [ ] Language choice: while English is the only translated language, the settings menu has no Language row. With a build where another language is at least 95% translated, the row lists it; pick it: the translated texts change at once, and the choice is kept after relaunch.
-- [ ] Tempo sync: add a Tempo module, patch its bpm to a Delay's bpm input and its beat to an LFO's beat input, with sync on both set to a division, not Free. Change the Clock's tempo: the echoes and the LFO follow. In a DAW, in a patch with no Clock, they follow the host's tempo.
-- [ ] Tempo presets: play Pump House and Afterglow. The pumping stays on the beat, also after a tempo change.
+- [ ] Tempo sync: add a Tempo module, patch its bpm to a Delay's bpm input and its beat to an LFO's beat input, with sync on both set to a division, not Free. Change the Clock's tempo: the echoes and the LFO follow. In a DAW, in a patch with no Clock, tick "Host clock": they follow the host's tempo.
+- [ ] Tempo presets: in the standalone (120 bpm), hold a chord on Pump House: it ducks on every beat. On Afterglow raise the Chop knob and hold a note: it is gated in time. Save both with "Save As...", open them from Your Sounds in the plugin in a DAW, tick "Host clock", play the transport and change the DAW's tempo: the ducking and the chopping follow.
 - [ ] Add as part: in Sounds, select Afterglow and press "Add as part" in an open patch: one card appears with the sound's pinned controls and named macros as knobs and a "Keys" tag, and the keys play it. Turn a knob, then double-click it: the part follows the sound again.
 - [ ] Changed and Make local: add one of your own saved sounds as a part and save the patch; change that sound, save it, and reopen the patch: the part shows "Changed". Its menu offers "Use this version" (the mark goes away) and "Make local" (the part now follows a copy under Your Sounds).
 - [ ] Full / Dry: on a factory sound's part the switch is greyed and shows Full. Save the patch and reopen it: the parts and their knob values return.

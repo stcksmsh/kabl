@@ -12,8 +12,9 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
   vocoder, delay, reverb, compressor, limiter, mixer, macros, cues, MIDI and audio in.
 - Composite modules, functional cables (step patterns, pass probability, A/B morph, glide, all
   locked to the patch clock) and macros that drive cable parameters.
-- A read-only `tempo` module (the patch clock, else the host, else 120 bpm), tempo inputs on the
-  LFO and the delay, and a tempo-synced PUMP shape on the LFO.
+- A read-only `tempo` module (the host in a plugin with Host clock on, else the patch
+  clock, else 120 bpm), tempo inputs on the LFO and the delay, and a tempo-synced PUMP shape on
+  the LFO.
 - The vocoder is intelligible on a real voice.
 - The VA oscillator's triangle is band-limited (polyBLAMP), so it aliases much less at high notes, also
   with hard sync. Patches that use the triangle sound slightly cleaner.
@@ -21,7 +22,7 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
 ### Composites and faces
 - Wrap modules into a composite, choose the controls on its face (one control can move several
   parameters, each on its own scale), take snapshots, and publish versions to your library.
-- Factory composites, found and inserted from the Sounds browser.
+- Factory composites in the app, found and inserted from its Sounds browser.
 
 ### Sounds as parts
 - "Add as part" puts a sound into a patch as a reference that follows the library sound. Its card
@@ -58,16 +59,16 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
 - In Perform, only the cue you launched shows Playing (or Queued while it waits for the bar).
 - Cues: a click morphs the macros on the next bar, a double-click jumps. Up to four part groups,
   with sections that pick one cue per group.
-- KeyLab Essential mk3 pads launch cues, and common controllers have built-in macro knob maps.
-- Sounds browser with search and an audible preview at matched loudness, in the app and in the
-  plugin.
+- In the standalone app, KeyLab Essential mk3 pads launch cues, and common controllers have
+  built-in macro knob maps.
+- Sounds browser with search and an audible preview at matched loudness.
 - Patches are single `.kabl` files; your own sounds live in `~/.local/share/kabl/sounds` and are
   never touched by an upgrade.
 
 ### Factory bank
-- More than 100 factory sounds: bass, lead, keys, pad, pluck and groove sounds; vocoder and voice
-  sounds; FX (bowls, drones, risers, impacts); and Piece presets, self-playing pieces with cues.
-  Each sound is played from a few named macros, checked for clicks, limiter pinning and
+- In the app, more than 100 factory sounds: bass, lead, keys, pad, pluck and groove sounds;
+  vocoder and voice sounds; FX (bowls, drones, risers, impacts); and Piece presets,
+  self-playing pieces with cues. Each sound is played from a few named macros, checked for clicks, limiter pinning and
   NaN.
 
 ### Plugins
@@ -83,8 +84,8 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
 
 ### Packaging
 - Linux tarball with installer script (`install.sh`), desktop entry and icons, third-party notices.
-- Windows installer and portable zip with the standalone, VST3, CLAP, factory sounds and
-  composites. They are not code-signed.
+- Windows installer and portable zip with the standalone app (and its factory sounds and
+  composites), VST3 and CLAP. They are not code-signed.
 - The Windows standalone can play through ASIO drivers; that `kabl-ui.exe` is GPL-3.0-only.
 - Microsoft Store build of the standalone app (feature `store`): a one-time note on first launch and
   an "Install plugins..." item in the settings menu link to the kabl website for the VST3 and CLAP
