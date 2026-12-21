@@ -6,7 +6,7 @@
 3. Add an example that renders a patch offline into a record file and prints the cost of the feed.
 
 ## Branch
-claude/av-bus, from origin/master. The PR targets `claude/av-main`, never master.
+claude/av-bus, from origin/claude/av-main. The PR targets `claude/av-main`, never master.
 
 ## Requires
 Nothing. Runs beside av-visual. Laptop. No audio device and no GPU.
@@ -233,9 +233,10 @@ impl PatchEngine {
 - Scalars every 4 blocks, only while the ring is less than half full. A skipped scalar is not a drop.
 - `Step` records come at block accuracy, when step or bank changed; for `drum.grid`, only from its row-0 source.
 - Least code that works; no abstraction beyond the proof. Do not change the contract; if it cannot work, report BLOCKED.
-- Cargo only as `flock /tmp/heavy-build.lock systemd-run --user --scope --slice=kabl.slice -p MemoryMax=10G -p MemorySwapMax=2G cargo +1.100.0 ... -j 4`. Never set CARGO_TARGET_DIR, never `cargo clean`. Run tests per target. Send long output to a file.
+- Cargo only as `nonslop heavy --size 8G -- cargo +1.100.0 ... -j 4`. Never set CARGO_TARGET_DIR, never `cargo clean`. Run tests per target. Send long output to a file.
+- The shared target dir can hand you another checkout's compiled code (cargo decides by file time). Right before each local test, clippy or binary run you report, run `git ls-files -z '*.rs' | xargs -0 touch` in your worktree. CI builds from scratch and is the proof; say which items only a local run covers.
 - `git commit -s` with a blank line before Signed-off-by. No Claude attribution, no session link. PR body through `gh api`. Never `git add -A`.
-- Write nothing under /home or /tmp. Scratch is /secondary/Programming/Github/kabl/.claude/tmp/av-bus/, deleted at the end.
+- Write nothing under /home or /tmp. Scratch is /secondary/Programming/Github/kabl-av/.claude/tmp/av-bus/, deleted at the end.
 
 ## Edges
 - Graph swap: the new graph announces a new table. Its edge state starts from the first sample it sees, so a gate already high is not a new GateOn; count it in `held`.

@@ -36,10 +36,11 @@ Out: crates/telemetry, crates/engine, WGSL files, kabl UI controls, settings, CI
 - Replace `crates/visual/src/record.rs` by the `kabl-telemetry` dependency; `cmp` the two files first.
 - Any run that opens audio: check `pactl list short sinks | grep kabl_agents` first (missing = BLOCKED, never create it), run with `env PIPEWIRE_NODE=kabl_agents PULSE_SINK=kabl_agents`, confirm with `pactl list sink-inputs`. Never the default output, never the owner's display.
 - Work on a scratch copy of the patch. Stop only processes you started, by pid.
-- Hold `flock /tmp/heavy-build.lock` for each 10-minute run, one run at a time, so no build disturbs the numbers.
+- One 10-minute run at a time, on a quiet machine: `nonslop machine` must show `running 0` before and after each run, and the coordinator arranges the quiet window with the V1 session first. A run that another build overlapped is repeated.
 - Report the numbers as measured, bad ones too. Do not tune the engine.
 - Least code that works; no abstraction beyond the proof.
-- Cargo only as `flock /tmp/heavy-build.lock systemd-run --user --scope --slice=kabl.slice -p MemoryMax=10G -p MemorySwapMax=2G cargo +1.100.0 ... -j 4`. Never set CARGO_TARGET_DIR, never `cargo clean`. Run tests per target. Send long output to a file.
+- Cargo only as `nonslop heavy --size 8G -- cargo +1.100.0 ... -j 4`. Never set CARGO_TARGET_DIR, never `cargo clean`. Run tests per target. Send long output to a file.
+- The shared target dir can hand you another checkout's compiled code (cargo decides by file time). Right before each local test, clippy or binary run you report, run `git ls-files -z '*.rs' | xargs -0 touch` in your worktree. CI builds from scratch and is the proof; say which items only a local run covers.
 - `git commit -s` with a blank line before Signed-off-by. No Claude attribution, no session link. PR body through `gh api`. Never `git add -A`.
 - Write nothing under /home or /tmp. Scratch is /secondary/Programming/Github/kabl-av/.claude/tmp/av-live/, deleted at the end.
 

@@ -6,6 +6,6 @@ mkdir -p "$D/.chrome/tmp"
 export TMPDIR="$D/.chrome/tmp" XDG_CACHE_HOME="$D/.chrome/cache" XDG_CONFIG_HOME="$D/.chrome/config"
 for f in "$@"; do
   case $f in 4-*|6-*) s=1280,800;; *) s=1440,900;; esac
-  systemd-run --user --scope --slice=kabl.slice -p MemoryMax=2G -q /home/stcksmsh/.cache/ms-playwright/chromium_headless_shell-1243/chrome-headless-shell-linux64/chrome-headless-shell --no-sandbox --disable-gpu --hide-scrollbars \
+  systemd-run --user --scope --slice=kabl.slice -p MemoryMax=2G -q "${KABL_BROWSER:?set KABL_BROWSER to a headless Chrome binary}" --no-sandbox --disable-gpu --hide-scrollbars \
     --user-data-dir="$D/.chrome/profile" --window-size=$s --virtual-time-budget=2000 --screenshot="$D/$f.png" "file://$D/$f.html"
 done

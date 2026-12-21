@@ -6,14 +6,14 @@
 3. Measure event-to-present latency and frame pacing, and print them.
 
 ## Branch
-claude/av-visual, from origin/master. The PR targets `claude/av-main`, never master.
+claude/av-visual, from origin/claude/av-main. The PR targets `claude/av-main`, never master.
 
 ## Requires
 Nothing. Runs beside av-bus. **Suits the cloud container**: llvmpipe and xvfb are enough (`mesa-vulkan-drivers`, `xvfb`). It needs no audio.
 
 ## Scope
-In: crates/visual/Cargo.toml, crates/visual/src/main.rs, crates/visual/src/record.rs, crates/visual/src/source.rs, crates/visual/src/scene.rs, crates/visual/src/gpu.rs, crates/visual/src/lattice.wgsl, crates/visual/src/rings.wgsl, Cargo.lock
-Out: crates/telemetry, crates/engine, crates/ui, tools, THIRD-PARTY-NOTICES.md, CI files, spectrum or waveform drawing, text, presets, bindings
+In: crates/visual/Cargo.toml, crates/visual/src/main.rs, crates/visual/src/record.rs, crates/visual/src/source.rs, crates/visual/src/scene.rs, crates/visual/src/gpu.rs, crates/visual/src/lattice.wgsl, crates/visual/src/rings.wgsl, THIRD-PARTY-NOTICES.md, Cargo.lock, .github/workflows/ci.yml
+Out: crates/telemetry, crates/engine, crates/ui, tools, every other CI file, spectrum or waveform drawing, text, presets, bindings
 
 ## Facts
 - `record.rs` is the contract, verbatim, including its test. The crate that will own it lands in av-bus; av-live removes this copy. Needs `libc = "0.2"`.
@@ -224,7 +224,8 @@ impl PatchEngine {
 - Latency endpoint: the GPU has finished the first frame drawn with the event. Name it "event to GPU done" everywhere, never "event to photon".
 - Metrics, printed on exit and rewritten to `--metrics` each second: events, drops reported, latency p50/p99/max, frame interval p50/p99/max, missed frames (> 1.5x refresh period), adapter name.
 - Least code that works; no abstraction beyond the proof. No lint suppressions. Do not change the contract; report BLOCKED instead.
-- On the laptop, cargo only as `flock /tmp/heavy-build.lock systemd-run --user --scope --slice=kabl.slice -p MemoryMax=10G -p MemorySwapMax=2G cargo +1.100.0 ... -j 4`; in the cloud container plain `cargo +1.100.0`. Never set CARGO_TARGET_DIR, never `cargo clean`. Send long output to a file.
+- On the laptop, cargo only as `nonslop heavy --size 8G -- cargo +1.100.0 ... -j 4`; in the cloud container plain `cargo +1.100.0`. Never set CARGO_TARGET_DIR, never `cargo clean`. Send long output to a file.
+- The shared target dir can hand you another checkout's compiled code (cargo decides by file time). Right before each local test, clippy or binary run you report, run `git ls-files -z '*.rs' | xargs -0 touch` in your worktree. CI builds from scratch and is the proof; say which items only a local run covers.
 - `git commit -s` with a blank line before Signed-off-by. No Claude attribution, no session link. PR body through `gh api`. Never `git add -A`.
 - Write nothing under /home or /tmp. Scratch is `.claude/tmp/av-visual/` in the kabl checkout (/secondary/Programming/Github/kabl/ on the laptop), deleted at the end.
 
@@ -245,9 +246,10 @@ impl PatchEngine {
 ## Done means
 1. Both shaders validate without a GPU: `cargo test -p kabl-visual shaders_validate`.
 2. Records drive the scene: heat, playhead, `held`, bank change, table replacement, `pos` reset and unknown bytes: `cargo test -p kabl-visual scene_follows_records`.
-3. Both looks draw a non-black frame that changes when an event arrives, on llvmpipe: `cargo test -p kabl-visual -- --ignored looks_react`. It is `#[ignore]`d because it needs a Vulkan driver; run it and report the result.
+3. Both looks draw a non-black frame that changes when an event arrives, on llvmpipe: test `looks_react`, not ignored, run by the CI `test` job, which installs `mesa-vulkan-drivers`.
 4. `kabl-visual --synthetic --headless --secs 30 --metrics FILE` exits 0 with every metric present and more than 0 latency samples, for each look.
 5. `kabl-visual --synthetic --secs 10` opens a window and exits 0 under `xvfb-run`, and `--list-displays` lists at least one display.
 6. Closing stdin ends the process with exit 0: `cargo test -p kabl-visual ends_with_its_input`.
-7. The lock has one version each of wgpu, winit and naga, unchanged from master: `git diff origin/master -- Cargo.lock` changes no existing version line.
+7. The lock has one version each of wgpu, winit and naga, unchanged from the base: `git diff origin/claude/av-main -- Cargo.lock` changes no existing version line.
 8. `cargo clippy -p kabl-visual --all-targets -- -D warnings` is clean.
+9. The notices match the lock: `python3 -I packaging/gen-notices.py` prints exactly THIRD-PARTY-NOTICES.md, and `cargo deny check licenses` passes (locally or in the CI licenses job).
