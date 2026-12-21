@@ -2,7 +2,8 @@
 //! file or a synthetic player and shows them with one of two looks, in a window or without one.
 
 mod gpu;
-mod record;
+// Public because it is a copy of the record contract, which will be another crate's public API.
+pub mod record;
 mod scene;
 mod source;
 

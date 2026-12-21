@@ -674,8 +674,7 @@ mod tests {
         gpu.gpu.queue.submit([encoder.finish()]);
         copy.map_async(MapMode::Read, .., |r| r.unwrap());
         gpu.finish();
-        let bytes = copy.get_mapped_range(..).to_vec();
-        bytes
+        copy.get_mapped_range(..).to_vec()
     }
 
     #[test]
