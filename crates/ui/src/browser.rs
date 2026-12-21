@@ -264,6 +264,7 @@ struct IoTask {
     before: PatchState,
     origin: Option<DocOrigin>,
     request: IoRequest,
+    restamped: bool,
 }
 
 struct IoDone {
@@ -477,14 +478,20 @@ pub fn local_name(sound: &str, piece: &str, taken: impl Fn(&str) -> bool) -> Str
         p => p,
     };
     let mut base = sound.trim();
-    let suffix = format!(" ({piece})");
-    if let Some(i) = base.rfind(&suffix) {
-        let rest = &base[i + suffix.len()..];
-        let number = rest
-            .strip_prefix(' ')
-            .is_some_and(|n| !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()));
-        if rest.is_empty() || number {
+    // The piece part of an earlier copy may have been cut with "…" to fit, so a prefix of the
+    // piece followed by "…" counts as the piece too.
+    let is_piece =
+        |p: &str| p == piece || p.strip_suffix('…').is_some_and(|c| piece.starts_with(c));
+    for (i, _) in base.rmatch_indices(" (") {
+        let mut tail = &base[i + 2..];
+        if let Some((head, n)) = tail.rsplit_once(' ') {
+            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && head.ends_with(')') {
+                tail = head;
+            }
+        }
+        if tail.strip_suffix(')').is_some_and(is_piece) {
             base = &base[..i];
+            break;
         }
     }
     (1..)
@@ -589,11 +596,21 @@ pub fn restamp_ops(state: &PatchState) -> Vec<Op> {
         .collect()
 }
 
-/// Applies [`restamp_ops`] as one undo step, right before a save writes the piece.
-fn restamp(editor: &mut PatchEditor) {
+/// Applies [`restamp_ops`] as one undo step, right before a save writes the piece. Says
+/// whether a step was applied, so a failed save can take exactly that step back.
+fn restamp(editor: &mut PatchEditor) -> bool {
     let ops = restamp_ops(editor.state());
-    if !ops.is_empty() {
-        editor.edit(ops);
+    let stale = !ops.is_empty();
+    editor.edit(ops);
+    stale
+}
+
+/// Takes back the step [`restamp`] applied when the save it prepared failed, leaving the
+/// piece, its history and its Changed marks as they were. The step is still the newest one:
+/// edits are refused while a file operation runs.
+fn unstamp(editor: &mut PatchEditor, applied: bool) {
+    if applied {
+        editor.cancel_gesture();
     }
 }
 
@@ -627,7 +644,9 @@ pub fn io_busy(ui: &UiState) -> bool {
     ui.browser.io.is_some()
 }
 
-fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest) {
+/// `restamped`: the caller just applied a re-stamp step that [`poll_io`] takes back if the
+/// worker reports a failed save.
+fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest, restamped: bool) {
     if io_busy(ui) {
         message(ui, "finish the current file operation first".into());
         return;
@@ -715,6 +734,7 @@ fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest) {
         before,
         origin,
         request,
+        restamped,
     });
     message(
         ui,
@@ -735,9 +755,13 @@ pub fn poll_io(editor: &mut PatchEditor, ui: &mut UiState) {
     }
     let task = ui.browser.io.take().unwrap();
     let Ok(done) = task.handle.join() else {
+        unstamp(editor, task.restamped);
         message(ui, "file operation failed; working patch kept".into());
         return;
     };
+    if done.error.is_some() {
+        unstamp(editor, task.restamped);
+    }
     let same_doc = ui.doc.as_ref().map(|d| &d.origin) == task.origin.as_ref();
     match task.request {
         IoRequest::Perform(p) => {
@@ -909,7 +933,7 @@ fn message(ui: &mut UiState, text: String) {
 /// Does `p` without asking. A failure leaves the editor as it was and says why.
 pub fn perform(editor: &mut PatchEditor, ui: &mut UiState, p: Pending) {
     if ui.browser.async_io && p != Pending::Quit {
-        start_io(editor, ui, IoRequest::Perform(p));
+        start_io(editor, ui, IoRequest::Perform(p), false);
         return;
     }
     match p {
@@ -1056,12 +1080,10 @@ pub fn save(editor: &mut PatchEditor, ui: &mut UiState, then: Option<Pending>) -
             .is_some_and(|l| l.is_factory_path(std::path::Path::new(path))),
         DocOrigin::New => false,
     };
-    if writable && !io_busy(ui) {
-        restamp(editor);
-    }
+    let stamped = writable && !io_busy(ui) && restamp(editor);
     if ui.browser.async_io {
         if writable {
-            start_io(editor, ui, IoRequest::Save(then));
+            start_io(editor, ui, IoRequest::Save(then), stamped);
         } else {
             open_save_as(ui, then);
         }
@@ -1127,6 +1149,7 @@ pub fn save(editor: &mut PatchEditor, ui: &mut UiState, then: Option<Pending>) -
             None
         }
         Err(e) => {
+            unstamp(editor, stamped);
             log::warn!(target: "doc", "save failed origin={} error={}; edits kept", doc_kind(&doc.origin), e.log_text());
             let text = save_failed(&e);
             message(ui, text.clone());
@@ -1147,13 +1170,11 @@ fn save_to_folder(editor: &mut PatchEditor, ui_state: &mut UiState, p: String) {
     {
         "that folder is a factory sound: choose another folder, or Save As".into()
     } else if ui_state.browser.async_io {
-        if !io_busy(ui_state) {
-            restamp(editor);
-        }
-        start_io(editor, ui_state, IoRequest::SaveFolder(p.clone()));
+        let stamped = !io_busy(ui_state) && restamp(editor);
+        start_io(editor, ui_state, IoRequest::SaveFolder(p.clone()), stamped);
         "saving folder in background".into()
     } else {
-        restamp(editor);
+        let stamped = restamp(editor);
         match crate::library::save_patch(path, editor.log()) {
             Ok(target) => {
                 let t = target.to_string_lossy().into_owned();
@@ -1167,7 +1188,10 @@ fn save_to_folder(editor: &mut PatchEditor, ui_state: &mut UiState, p: String) {
                 }
                 format!("saved to {t}")
             }
-            Err(err) => save_failed(&err),
+            Err(err) => {
+                unstamp(editor, stamped);
+                save_failed(&err)
+            }
         }
     };
     message(ui_state, text);
@@ -1230,9 +1254,7 @@ fn save_as(
     then: Option<Pending>,
 ) -> Result<(), (Option<(String, String)>, String)> {
     if ui.browser.async_io {
-        if !io_busy(ui) {
-            restamp(editor);
-        }
+        let stamped = !io_busy(ui) && restamp(editor);
         start_io(
             editor,
             ui,
@@ -1243,13 +1265,14 @@ fn save_as(
                 replace,
                 then,
             },
+            stamped,
         );
         return Ok(());
     }
     let Some(lib) = ui.library.as_mut() else {
         return Err((None, "the sound library isn't available".into()));
     };
-    restamp(editor);
+    let stamped = restamp(editor);
     let meta = Meta {
         name: name.trim().to_string(),
         category: category.to_string(),
@@ -1287,11 +1310,15 @@ fn save_as(
             }
             Ok(())
         }
-        Err(LibError::NameTaken(id)) => Err((
-            Some((id, name.trim().to_string())),
-            format!("\"{}\" is already in Your Sounds.", name.trim()),
-        )),
+        Err(LibError::NameTaken(id)) => {
+            unstamp(editor, stamped);
+            Err((
+                Some((id, name.trim().to_string())),
+                format!("\"{}\" is already in Your Sounds.", name.trim()),
+            ))
+        }
         Err(e) => {
+            unstamp(editor, stamped);
             log::warn!(target: "doc", "save-as failed error={}; edits kept", e.log_text());
             let text = save_failed(&e);
             message(ui, text.clone());

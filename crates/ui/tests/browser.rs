@@ -1976,6 +1976,16 @@ fn the_local_copy_is_named_after_the_piece() {
         "Afterglow (Balcony) 3"
     );
     assert_eq!(local_name("Afterglow", "  ", none), "Afterglow (Untitled)");
+    // A copy whose piece part was cut with "…" is copied again without nesting the suffix.
+    let long = "An Equally Long Name For The Whole Piece Of Music";
+    let base = "A Very Long Sound Name For A Pad Of Some";
+    let first = local_name(base, long, none);
+    assert!(first.contains("…)"), "{first}");
+    let second = local_name(&first, long, |n| n == first);
+    assert_eq!(second.matches('(').count(), 1, "{second}");
+    assert!(second.ends_with(" 2"), "{second}");
+    assert!(second.starts_with(&format!("{base} (An")), "{second}");
+    assert!(second.chars().count() <= 60, "{second}");
     assert_eq!(
         local_name(
             "Afterglow (Balcony)",
@@ -2076,6 +2086,155 @@ fn saving_the_piece_restamps_changed_parts() {
         assert!(t.has("part-changed:2"));
         assert!(t.modified());
     }
+}
+
+/// A failed save puts the piece back exactly as it was: no re-stamp step, no undo or log
+/// change, the part still marked Changed, nothing modified.
+struct Snapshot {
+    can_undo: bool,
+    entries: usize,
+    state: PatchState,
+}
+
+impl Snapshot {
+    fn of(t: &H) -> Self {
+        Snapshot {
+            can_undo: t.editor.can_undo(),
+            entries: t.editor.log().entries().len(),
+            state: t.editor.state().clone(),
+        }
+    }
+
+    fn assert_kept(&self, t: &mut H, what: &str) {
+        t.ui.browser_open = false;
+        t.frame();
+        assert!(t.has("part-changed:2"), "{what}: the chip stays");
+        assert!(!t.modified(), "{what}: not modified");
+        assert_eq!(t.editor.can_undo(), self.can_undo, "{what}: can_undo");
+        assert_eq!(t.editor.log().entries().len(), self.entries, "{what}: log");
+        assert_eq!(t.editor.state(), &self.state, "{what}: state");
+    }
+}
+
+/// An unmodified piece with one stale part, as a document of `origin`.
+fn stale_piece(t: &mut H, origin: DocOrigin) {
+    let mut state = parts(&[(2, AFTERGLOW, "Afterglow")]);
+    stale(&mut state, 2, "Afterglow");
+    rack(t, &state);
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        "Piece",
+        origin,
+        t.editor.state(),
+    ));
+    assert!(t.has("part-changed:2"));
+}
+
+/// A path no file can be written to: its parent is a plain file.
+fn unwritable(dir: &Path) -> PathBuf {
+    let blocker = dir.join("blocker");
+    std::fs::write(&blocker, "not a folder").unwrap();
+    blocker.join("piece.kabl")
+}
+
+#[test]
+fn a_failed_save_keeps_the_changed_mark() {
+    for async_io in [false, true] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut t = H::new(1440.0, 900.0);
+        let target = unwritable(dir.path());
+        stale_piece(&mut t, DocOrigin::Folder(target.display().to_string()));
+        t.ui.browser.async_io = async_io;
+        t.ui.browser.io_delay_ms = 50;
+        let before = Snapshot::of(&t);
+        kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+        if async_io {
+            // Edits are refused while the worker runs, so the re-stamp is still on top.
+            assert!(kabl_ui::browser::io_busy(&t.ui));
+            assert!(t.editor.can_undo());
+        }
+        wait_for_io(&mut t);
+        assert!(
+            t.ui.last_message
+                .as_deref()
+                .is_some_and(|m| m.contains("save failed")),
+            "{:?}",
+            t.ui.last_message
+        );
+        before.assert_kept(&mut t, if async_io { "async save" } else { "save" });
+    }
+}
+
+#[test]
+fn a_failed_save_as_keeps_the_changed_mark() {
+    for async_io in [false, true] {
+        let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        std::fs::write(user.path().join("sounds"), "not a folder").unwrap();
+        let mut t = H::with_user(1440.0, 900.0, user);
+        stale_piece(&mut t, DocOrigin::New);
+        t.ui.browser.async_io = async_io;
+        let before = Snapshot::of(&t);
+        kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+        t.ui.browser_open = true;
+        t.frame();
+        t.frame();
+        t.save_as_named("Failing");
+        wait_for_io(&mut t);
+        t.frame();
+        assert!(
+            matches!(
+                &t.ui.browser.dialog,
+                Some(Dialog::SaveAs { error: Some(_), .. })
+            ),
+            "async {async_io}: {:?}",
+            t.ui.browser.dialog
+        );
+        before.assert_kept(&mut t, if async_io { "async save as" } else { "save as" });
+    }
+}
+
+#[test]
+fn a_failed_folder_save_keeps_the_changed_mark() {
+    for async_io in [false, true] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut t = H::new(1440.0, 900.0);
+        stale_piece(&mut t, DocOrigin::New);
+        t.ui.browser.async_io = async_io;
+        t.ui.browser.folder = unwritable(dir.path()).display().to_string();
+        t.ui.browser.folder_open = true;
+        t.ui.browser_open = true;
+        t.frame();
+        let before = Snapshot::of(&t);
+        scroll_into_view(&mut t, "save-folder");
+        t.click("save-folder");
+        wait_for_io(&mut t);
+        assert!(
+            t.ui.last_message
+                .as_deref()
+                .is_some_and(|m| m.contains("save failed")),
+            "{:?}",
+            t.ui.last_message
+        );
+        before.assert_kept(&mut t, if async_io { "async folder" } else { "folder" });
+    }
+}
+
+#[test]
+fn a_failed_save_of_a_current_piece_takes_no_undo_step() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, AFTERGLOW, "Afterglow")]));
+    t.editor.set_label(1, "note", Some("edited".into()));
+    let target = unwritable(dir.path());
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        "Piece",
+        DocOrigin::Folder(target.display().to_string()),
+        t.editor.state(),
+    ));
+    let before = Snapshot::of(&t);
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert_eq!(t.editor.can_undo(), before.can_undo);
+    assert_eq!(t.editor.log().entries().len(), before.entries);
+    assert_eq!(t.editor.state(), &before.state);
 }
 
 #[test]
