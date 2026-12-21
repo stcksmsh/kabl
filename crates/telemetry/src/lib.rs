@@ -17,7 +17,9 @@ pub enum Kind {
     GateOn,
     /// Gate fell at `pos`. `held` voices still high.
     GateOff,
-    /// A sequencer moved. `index` step now playing, `aux` bank or pattern now playing.
+    /// A sequencer moved; also sent once per sequencer right after each table, with where it
+    /// stands. `index` step now playing, `aux` bank or pattern now playing. A drum grid's `aux`
+    /// leaves out a cable on its pattern input, so with one it can differ from what plays.
     Step,
     /// `value` last value, `aux` maximum since the last scalar; both the maximum over voices.
     Scalar,
