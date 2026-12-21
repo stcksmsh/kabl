@@ -2241,6 +2241,7 @@ dependencies = [
  "kabl-cables",
  "kabl-core",
  "kabl-modules",
+ "kabl-telemetry",
  "rtrb",
  "serde_json",
  "tempfile",
@@ -2288,6 +2289,13 @@ dependencies = [
  "log",
  "rtrb",
  "tempfile",
+]
+
+[[package]]
+name = "kabl-telemetry"
+version = "1.0.0"
+dependencies = [
+ "libc",
 ]
 
 [[package]]
