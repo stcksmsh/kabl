@@ -91,6 +91,9 @@ pub struct PatchEngine {
     /// The outputs the face displays read, measured in the same graph as the probe.
     faces: Option<FaceTargets>,
     face_report: Option<FaceReport>,
+    /// The telemetry ring, fed by the same graph as the probe.
+    #[cfg(feature = "av")]
+    telemetry: crate::telemetry::Link,
     /// Samples rendered since this engine started (reports carry it as their time).
     rendered: u64,
     /// The outside audio for the next block (`set_audio_in`); silence until a host sets it.
@@ -230,6 +233,10 @@ impl PatchEngine {
             self.active = pending;
         }
         self.active.reset();
+        #[cfg(feature = "av")]
+        if self.telemetry.tx.is_some() {
+            self.active.telemetry.start(true);
+        }
         self.launches.fill(None);
         self.deferred_launches.fill(None);
         self.morphs.clear();
@@ -289,6 +296,8 @@ impl PatchEngine {
             probe_seq: 0,
             faces: None,
             face_report: None,
+            #[cfg(feature = "av")]
+            telemetry: Default::default(),
             rendered: 0,
             audio_in: [[0.0; BLOCK]; 2],
             synced: None,
@@ -326,6 +335,8 @@ impl PatchEngine {
             probe_seq: 0,
             faces: None,
             face_report: None,
+            #[cfg(feature = "av")]
+            telemetry: Default::default(),
             rendered: 0,
             audio_in: [[0.0; BLOCK]; 2],
             synced: None,
@@ -610,6 +621,46 @@ impl PatchEngine {
             new.continue_faces_from(&self.active);
             self.active.set_faces(None);
         }
+        #[cfg(feature = "av")]
+        if self.telemetry.tx.is_some() {
+            new.telemetry.start(false);
+            self.active.telemetry.on = false;
+        }
+    }
+
+    /// Sends telemetry to `tx` from the next block on, starting with the table of the playing
+    /// graph (`None`: stop). Replacing a ring whose consumer is gone frees it, so do that off
+    /// the audio thread.
+    #[cfg(feature = "av")]
+    pub fn telemetry(&mut self, tx: Option<rtrb::Producer<kabl_telemetry::Record>>) {
+        let attached = tx.is_some();
+        self.telemetry.tx = tx;
+        self.active.telemetry.on = false;
+        // A graph fading in carries the notes of the one before.
+        let silent = self.incoming.is_none() && !self.active.started();
+        let g: &mut CompiledPatch = match self.incoming.as_mut() {
+            Some((g, _)) => g,
+            None => &mut self.active,
+        };
+        if attached {
+            g.telemetry.start(silent);
+        } else {
+            g.telemetry.on = false;
+        }
+    }
+
+    /// Audio-thread call: the next block's first sample belongs to `mono_ns` (CLOCK_MONOTONIC).
+    /// No allocation.
+    #[cfg(feature = "av")]
+    pub fn telemetry_clock(&mut self, mono_ns: u64) {
+        let sample_rate = self.active.sample_rate();
+        self.telemetry.clock(self.rendered, mono_ns, sample_rate);
+    }
+
+    /// Telemetry events lost to a full ring since the engine started.
+    #[cfg(feature = "av")]
+    pub fn telemetry_dropped(&self) -> u64 {
+        self.telemetry.dropped
     }
 
     /// Audio-thread call: read `targets` for the face displays from now on (`None`: stop).
@@ -1097,6 +1148,16 @@ impl PatchEngine {
             }
         }
 
+        #[cfg(feature = "av")]
+        {
+            let g: &mut CompiledPatch = match self.incoming.as_mut() {
+                Some((g, _)) => g,
+                None => &mut self.active,
+            };
+            let generation = g.generation;
+            g.telemetry
+                .block_end(&mut self.telemetry, generation, self.rendered);
+        }
         self.rendered += BLOCK as u64;
         if self.probe.is_some() {
             let fading = self.incoming.is_some();

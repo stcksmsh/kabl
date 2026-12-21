@@ -4,12 +4,17 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+# Telemetry for a visual process (`telemetry.rs`).
+av = ["dep:kabl-telemetry"]
+
 [dependencies]
 rtrb = "0.4.0"
 basedrop = "0.1.3"
 kabl-modules = { path = "../modules" }
 kabl-core = { path = "../core" }
 kabl-cables = { path = "../cables" }
+kabl-telemetry = { path = "../telemetry", optional = true }
 
 [dev-dependencies]
 assert_no_alloc = { version = "1.1.2", default-features = false }
@@ -17,3 +22,11 @@ hound = "3.5.1"
 tempfile = "3.27.0"
 serde_json = "1.0.151"
 wat = "1"
+
+[[test]]
+name = "telemetry"
+required-features = ["av"]
+
+[[example]]
+name = "telemetry_dump"
+required-features = ["av"]
