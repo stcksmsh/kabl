@@ -1,7 +1,7 @@
 name: D05 graphical recovery evidence
 on:
   pull_request:
-    branches: [master]
+    branches: [master, claude/av-main]
   workflow_dispatch:
 jobs:
   recovery:
