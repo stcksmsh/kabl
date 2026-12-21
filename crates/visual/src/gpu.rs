@@ -23,7 +23,8 @@ pub enum Look {
 
 impl Look {
     /// Looks share the uniform block, the strokes, the core and the picture passes; each file
-    /// adds `vs_trail` for the feedback image and `vs_sharp`, `fs_sharp` for the layer above it.
+    /// adds `vs_trail` for the feedback image, how far that image moves (`DRIFT`), and `vs_sharp`
+    /// and `fs_sharp` for the layer above it.
     fn wgsl(self) -> String {
         let look = match self {
             Look::Lattice => include_str!("lattice.wgsl"),
@@ -179,8 +180,9 @@ fn vs_full(@builtin(vertex_index) v: u32) -> @builtin(position) vec4f {
 /// The last trail image: zoomed, turned and twisted around the core, hue moved, darker.
 @fragment
 fn fs_warp(@builtin(position) at: vec4f) -> @location(0) vec4f {
-    let d = (at.xy - core()) / scene.warp.x;
-    let angle = scene.warp.y + scene.warp.z * length(d) / (length(scene.size) * 0.5);
+    let d = (at.xy - core()) / mix(1.0, scene.warp.x, DRIFT);
+    let twist = scene.warp.z * length(d) / (length(scene.size) * 0.5);
+    let angle = (scene.warp.y + twist) * DRIFT;
     let c = cos(angle);
     let s = sin(angle);
     let source = (core() + vec2f(d.x * c - d.y * s, d.x * s + d.y * c)) / scene.size;

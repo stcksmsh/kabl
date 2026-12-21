@@ -1,6 +1,9 @@
 // Lattice: the pattern as a grid near the bottom. A hit heats its cell and sends a beam to the
 // core; hits at the same time are joined in gold.
 
+/// Trails hardly move, so that beams and arcs stay on their cells.
+const DRIFT = 0.2;
+
 fn row_height() -> f32 {
     return min(scene.size.y * 0.22 / max(scene.rows, 1.0), 30.0 * unit());
 }
