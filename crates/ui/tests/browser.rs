@@ -40,6 +40,7 @@ impl H {
     }
 
     fn with_user(w: f32, h: f32, user: tempfile::TempDir) -> Self {
+        test_sounds();
         let mut ui = UiState::default();
         ui.browser_open = true;
         ui.library = Some(Library::open(Some(factory()), user.path().to_path_buf()));
@@ -1604,4 +1605,145 @@ fn the_keys_tag_marks_only_the_keyed_part() {
     t.ui.keys_part = Some(3);
     t.frame();
     assert!(!t.has("part-keys:3"));
+}
+
+/// The Sounds the part-card tests reference as `user:`: written once per run under this test
+/// target's temp dir, which becomes the process's user library (`KABL_USER_DIR`) before any
+/// test links a Sound, so the shared linker finds them.
+fn test_sounds() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("browser-user");
+        let sounds = root.join("sounds");
+        std::fs::create_dir_all(&sounds).unwrap();
+        let svf = kabl_modules::registry::info_for("filter.svf").unwrap();
+        // One `filter.svf` pinned on `cutoff_hz` and a clock pinned on its transport buttons.
+        let pins = sound(&[(1, "out"), (2, "filter.svf"), (3, "clock")]);
+        let pins = pinned(pins, &[(2, "cutoff_hz"), (3, kabl_ui::perform::TRANSPORT)]);
+        // Nine filters with every param pinned: more knobs than the card has room for.
+        let mut kinds = vec![(1, "out")];
+        kinds.extend((2..=10).map(|id| (id, "filter.svf")));
+        let all: Vec<_> = (2..=10)
+            .flat_map(|id| svf.params.iter().map(move |p| (id, p.name)))
+            .collect();
+        let many = pinned(sound(&kinds), &all);
+        // No `out`: found, but not something a part can play.
+        let no_out = pinned(sound(&[(2, "filter.svf")]), &[(2, "cutoff_hz")]);
+        for (name, log) in [("pins", pins), ("many", many), ("no-out", no_out)] {
+            kabl_core::format::save_kabl(&sounds.join(format!("{name}.kabl")), &log).unwrap();
+        }
+        std::env::set_var("KABL_USER_DIR", &root);
+    });
+}
+
+/// A Sound's log holding a module per `(id, kind)`.
+fn sound(modules: &[(u64, &str)]) -> kabl_core::PatchLog {
+    let mut log = kabl_core::PatchLog::new();
+    for &(id, kind) in modules {
+        log.append_new(
+            Op::AddModule {
+                id,
+                kind: kind.into(),
+                pos: Vec2::default(),
+            },
+            0,
+            kabl_core::Source::User,
+        );
+    }
+    log
+}
+
+/// `log` with a performance pin on each `(module, param)`, in order.
+fn pinned(mut log: kabl_core::PatchLog, pins: &[(u64, &str)]) -> kabl_core::PatchLog {
+    for (order, &(id, param)) in pins.iter().enumerate() {
+        log.append_new(
+            Op::SetParam {
+                target: kabl_core::ParamTarget::Module {
+                    id,
+                    param: format!("pin.{param}"),
+                },
+                value: order as f32,
+            },
+            0,
+            kabl_core::Source::User,
+        );
+    }
+    log
+}
+
+#[test]
+fn a_pin_off_a_macro_is_a_knob_that_writes_its_inner_key() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:pins", "Pins")]));
+    let key = "k.2.cutoff_hz";
+    assert!(card_keys(&t, 2).contains(key), "{:?}", card_keys(&t, 2));
+    let before = t.editor.state().clone();
+    t.drag(&format!("part:2.{key}"), -60.0);
+    let after = t.editor.state().clone();
+    let value = after.modules[&2].params.get(key).copied();
+    assert!(value.is_some(), "the drag stored {key} on the part");
+    let mut expect = before;
+    expect
+        .modules
+        .get_mut(&2)
+        .unwrap()
+        .params
+        .insert(key.into(), value.unwrap());
+    assert_eq!(after, expect, "only the part's {key} changed");
+}
+
+#[test]
+fn a_button_pin_has_no_knob_on_the_card() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:pins", "Pins")]));
+    let linked = kabl_ui::library::link("user:pins").unwrap();
+    assert!(linked
+        .pins
+        .contains(&(3, kabl_ui::perform::TRANSPORT.to_string())));
+    assert_eq!(
+        card_keys(&t, 2),
+        std::collections::BTreeSet::from(["k.2.cutoff_hz".to_string()])
+    );
+}
+
+#[test]
+fn a_card_shows_sixteen_knobs_and_counts_the_rest() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:many", "Many")]));
+    let pins = kabl_ui::library::link("user:many").unwrap().pins.len();
+    assert!(pins > 16, "{pins} pins");
+    assert_eq!(card_keys(&t, 2).len(), 16);
+    let more = format!("+{}", pins - 16);
+    let texts = t.texts();
+    assert!(texts.contains(&more), "{more} in {texts:?}");
+}
+
+#[test]
+fn a_sound_a_part_cannot_play_says_so_and_shows_no_knobs() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:no-out", "No Out")]));
+    assert!(!kabl_ui::library::link("user:no-out").unwrap().supported);
+    assert!(card_keys(&t, 2).is_empty());
+    let texts = t.texts();
+    assert!(
+        texts.iter().any(|x| x == "Can't play this Sound as a part"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_zoomed_out_card_still_names_its_keys_tag_and_count() {
+    let mut t = H::new(1440.0, 900.0);
+    let state = parts(&[(2, AFTERGLOW, "Afterglow"), (3, "user:many", "Many")]);
+    rack(&mut t, &state);
+    t.ui.keys_part = Some(2);
+    // Below full zoom, where a compact-text style drops captions.
+    t.ui.auto_fit = false;
+    t.ui.zoom = 0.73;
+    t.frame();
+    assert!(t.has("part-keys:2"));
+    let texts = t.texts();
+    for s in ["Keys", "+2"] {
+        assert!(texts.iter().any(|x| x == s), "{s} in {texts:?}");
+    }
 }

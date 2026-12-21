@@ -147,7 +147,9 @@ pub fn draw(
     };
     let st = ui_state.style.clone();
     let z = xf.zoom;
-    let caption = kit::face::face_font(&st, style::Role::Caption, z);
+    // Label, not Caption: a compact-text style drops captions below full zoom, which would
+    // leave the Keys tag blank and the `+N` count missing on a rack zoomed out to fit.
+    let caption = kit::face::face_font(&st, style::Role::Label, z);
 
     if ui_state.keys_part == Some(id) && uncabled(editor.state(), id) {
         let tag = xf.r(Rect::from_min_size(
