@@ -576,6 +576,9 @@ pub struct CompiledPatch {
     tap: Tap,
     /// The face-display taps (`facetap.rs`); inactive unless `PatchEngine` sets targets.
     faces: FaceTaps,
+    /// The telemetry feed (`telemetry.rs`); off unless `PatchEngine` has a ring.
+    #[cfg(feature = "av")]
+    pub(crate) telemetry: crate::telemetry::Feed,
     /// Modules (with kinds) and cable endpoints of the source patch: equal between two
     /// graphs when only values changed. A measurement window only continues across a swap
     /// that keeps it.
@@ -2114,6 +2117,15 @@ fn compile_inner(
         let i = module_origin.iter().position(|&o| o == (cid, None))?;
         Some((i, cid))
     });
+    #[cfg(feature = "av")]
+    let telemetry = crate::telemetry::Feed::new(
+        module_origin
+            .iter()
+            .zip(&module_channel)
+            .zip(&modules)
+            .map(|((&origin, &channel), m)| (origin, channel, m.info().kind)),
+        voice_count,
+    );
     Ok(CompiledPatch {
         modules,
         midi_ins,
@@ -2132,6 +2144,8 @@ fn compile_inner(
         generation: 0,
         tap: Tap::default(),
         faces: FaceTaps::new(instances),
+        #[cfg(feature = "av")]
+        telemetry,
         topology: topology_of(patch),
         rev: 0,
         started: false,
@@ -2717,6 +2731,15 @@ impl CompiledPatch {
                                 self.faces.feed(slot, *module_index, &self.buffers[b]);
                             }
                         }
+                    }
+                    #[cfg(feature = "av")]
+                    if self.telemetry.on {
+                        self.telemetry.feed(
+                            *module_index,
+                            self.modules[*module_index].as_ref(),
+                            output_bufs,
+                            &self.buffers,
+                        );
                     }
                     if !launches.is_empty() {
                         arm_launches(
