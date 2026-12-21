@@ -1,0 +1,592 @@
+//! The telemetry feed (`telemetry.rs`): events on the exact sample, a table that fits the patch,
+//! honest drop counts, no effect on the sound and no allocation.
+
+use std::collections::BTreeMap;
+
+use assert_no_alloc::{assert_no_alloc, AllocDisabler};
+use basedrop::Collector;
+use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
+use kabl_engine::graph::BLOCK;
+use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
+use kabl_engine::patch_engine::PatchEngine;
+use kabl_modules::builtins::seq::param_index;
+use kabl_modules::builtins::{cell_index, make_code, with_code, DRUM_GRID_INFO, SEQ_INFO};
+use kabl_telemetry::{Kind, Record, Role};
+use rtrb::{Consumer, RingBuffer};
+
+#[global_allocator]
+static ALLOCATOR: AllocDisabler = AllocDisabler;
+
+const SR: f32 = 48000.0;
+
+fn module(kind: &str, params: &[(&str, f32)]) -> ModuleState {
+    ModuleState {
+        kind: kind.to_string(),
+        pos: Vec2 { x: 0.0, y: 0.0 },
+        params: params.iter().map(|&(k, v)| (k.to_string(), v)).collect(),
+    }
+}
+
+fn patch(modules: &[(u64, ModuleState)], cables: &[(u64, &str, u64, &str)]) -> PatchState {
+    let mut p = PatchState::new();
+    p.modules.extend(modules.iter().cloned());
+    let port = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    for (i, &(from, fp, to, tp)) in cables.iter().enumerate() {
+        p.cables.insert(
+            i as u64 + 1,
+            CableState {
+                from: port(from, fp),
+                to: port(to, tp),
+                params: BTreeMap::new(),
+                steps: Vec::new(),
+            },
+        );
+    }
+    p
+}
+
+const CLOCK: u64 = 11;
+const SEQ: u64 = 12;
+const GRID: u64 = 13;
+
+/// A clock that ticks off the block grid, a sequencer (step k plays pitch k + 3, steps 2 and 5
+/// rest) and a drum grid. Left out = sequencer gate, right = the grid's second row.
+fn beat() -> PatchState {
+    let mut seq = module("seq", &[("g3", 0.0), ("g6", 0.0)]);
+    for k in 0..8 {
+        let name = SEQ_INFO.params[param_index(0, k)].name;
+        seq.params.insert(name.into(), k as f32 + 3.0);
+    }
+    patch(
+        &[
+            (CLOCK, module("clock", &[("bpm", 293.0)])),
+            (SEQ, seq),
+            (GRID, module("drum.grid", &[])),
+            (14, module("join", &[])),
+            (15, module("out", &[])),
+        ],
+        &[
+            (CLOCK, "gate", SEQ, "clock"),
+            (CLOCK, "gate", GRID, "clock"),
+            (SEQ, "gate", 14, "left"),
+            (GRID, DRUM_GRID_INFO.ports[4].name, 14, "right"),
+            (14, "out", 15, "in"),
+        ],
+    )
+}
+
+const MIDI: u64 = 1;
+const ENV: u64 = 3;
+
+/// A keyboard voice, MIDI In → Osc → VCA ← ADSR, to Output.
+fn keys() -> PatchState {
+    let env = [("attack_ms", 10.0), ("decay_ms", 2.0), ("sustain", 0.5)];
+    patch(
+        &[
+            (MIDI, module("midi.in", &[])),
+            (2, module("osc.wt", &[])),
+            (ENV, module("env.adsr", &env)),
+            (4, module("vca", &[("gain", 0.0)])),
+            (5, module("out", &[])),
+        ],
+        &[
+            (MIDI, "pitch", 2, "pitch"),
+            (MIDI, "gate", ENV, "gate"),
+            (2, "out", 4, "in"),
+            (ENV, "out", 4, "cv"),
+            (4, "out", 5, "in"),
+        ],
+    )
+}
+
+struct Rig {
+    e: PatchEngine,
+    rx: Consumer<Record>,
+    c: Collector,
+    /// Output so far.
+    out: Vec<(f32, f32)>,
+}
+
+impl Rig {
+    fn new(p: &PatchState, voices: usize, ring: usize) -> Rig {
+        let c = Collector::new();
+        let mut e = PatchEngine::new(&c.handle(), p, SR, voices).unwrap();
+        let (tx, rx) = RingBuffer::new(ring);
+        e.telemetry(Some(tx));
+        Rig {
+            e,
+            rx,
+            c,
+            out: Vec::new(),
+        }
+    }
+
+    fn run(&mut self, blocks: usize) {
+        let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+        for _ in 0..blocks {
+            assert_no_alloc(|| self.e.process_block(&mut l, &mut r));
+            self.out.extend(l.into_iter().zip(r));
+        }
+    }
+
+    fn on(&mut self, note: u8, offset: usize) {
+        let e = KeyEvent::On {
+            note,
+            velocity: 100,
+        };
+        self.key(e, offset);
+    }
+
+    fn off(&mut self, note: u8, offset: usize) {
+        self.key(KeyEvent::Off { note }, offset);
+    }
+
+    fn key(&mut self, e: KeyEvent, offset: usize) {
+        assert_no_alloc(|| {
+            self.e
+                .key_at(MidiEvent::new(Source::Controller, 0, e), offset)
+        });
+    }
+
+    fn swap(&mut self, p: &PatchState, generation: u64) {
+        let mut g = self.e.build_swap(&self.c.handle(), p).unwrap();
+        g.generation = generation;
+        assert_no_alloc(|| self.e.receive_swap(g));
+    }
+
+    fn drain(&mut self) -> Vec<Record> {
+        std::iter::from_fn(|| self.rx.pop().ok()).collect()
+    }
+}
+
+fn of(records: &[Record], kind: Kind) -> Vec<Record> {
+    records.iter().copied().filter(|r| r.kind == kind).collect()
+}
+
+/// The slot of output `port` of `module` in the last table.
+fn slot(records: &[Record], module: u64, port: u16) -> u16 {
+    let s = records
+        .iter()
+        .rfind(|r| r.kind == Kind::Source && (r.data, r.index) == (module, port));
+    s.expect("a source").source
+}
+
+fn is_gate(r: &Record) -> bool {
+    matches!(r.kind, Kind::GateOn | Kind::GateOff)
+}
+
+fn is_event(r: &Record) -> bool {
+    is_gate(r) || matches!(r.kind, Kind::Step | Kind::Clock)
+}
+
+/// (position, rose, voice, held) of every gate edge of `source`.
+fn edges(records: &[Record], source: u16) -> Vec<(u64, bool, u8, u8)> {
+    records
+        .iter()
+        .filter(|r| is_gate(r) && r.source == source)
+        .map(|r| (r.pos, r.kind == Kind::GateOn, r.voice, r.held))
+        .collect()
+}
+
+#[test]
+fn edges_are_sample_accurate() {
+    let mut rig = Rig::new(&beat(), 4, 1 << 16);
+    rig.run(1500);
+    let got = rig.drain();
+    let heard = |side: fn(&(f32, f32)) -> f32| {
+        let mut high = false;
+        let mut edges = Vec::new();
+        for (i, x) in rig.out.iter().map(side).enumerate() {
+            if (x > 0.5) != high {
+                high = !high;
+                edges.push((i as u64, high, 0, high as u8));
+            }
+        }
+        edges
+    };
+    let seq = slot(&got, SEQ, 0);
+    let row = slot(&got, GRID, 1);
+    let (left, right) = (heard(|x| x.0), heard(|x| x.1));
+    assert!(left.len() > 40 && right.len() > 8);
+    assert!(left.iter().any(|e| e.0 % BLOCK as u64 != 0));
+    assert_eq!(edges(&got, seq), left);
+    assert_eq!(edges(&got, row), right);
+    // Steps 2 and 5 rest; the pitch and the level are those of the step on that sample.
+    let played: Vec<_> = of(&got, Kind::GateOn)
+        .into_iter()
+        .filter(|r| r.source == seq)
+        .map(|r| (r.index, r.aux, r.value))
+        .collect();
+    for (r, step) in played.iter().zip([0u16, 1, 3, 4, 6, 7].iter().cycle()) {
+        assert_eq!(*r, (*step, *step as f32 + 3.0, 1.0));
+    }
+    let hits = of(&got, Kind::GateOn).into_iter();
+    for r in hits.filter(|r| r.source == row) {
+        assert_eq!(r.value, rig.out[r.pos as usize].1);
+        assert_eq!((r.role, r.index % 4), (Role::Step, 0));
+    }
+    // One step record per move, for the sequencer and for the grid's first row only.
+    let grid = slot(&got, GRID, 0);
+    for source in [seq, grid] {
+        let steps: Vec<u16> = of(&got, Kind::Step)
+            .iter()
+            .filter(|r| r.source == source)
+            .map(|r| r.index)
+            .collect();
+        assert!(steps.len() > 25);
+        assert!(steps
+            .windows(2)
+            .all(|w| w[1] == w[0] + 1 || (w[1] == 0 && w[0] % 8 == 7)));
+    }
+    assert!(of(&got, Kind::Step)
+        .iter()
+        .all(|r| r.source == seq || r.source == grid));
+
+    // A played chord, on and off inside blocks, one key both in the same block.
+    let mut rig = Rig::new(&keys(), 4, 1 << 12);
+    rig.on(60, 0);
+    rig.on(64, 5);
+    rig.on(67, 63);
+    rig.run(1);
+    rig.on(72, 10);
+    rig.off(72, 40);
+    rig.run(1);
+    rig.off(64, 17);
+    rig.run(1);
+    let got = rig.drain();
+    let want = [
+        (0, true, 0, 1),
+        (5, true, 1, 2),
+        (63, true, 2, 3),
+        (74, true, 3, 4),
+        (104, false, 3, 3),
+        (145, false, 1, 2),
+    ];
+    assert_eq!(edges(&got, slot(&got, MIDI, 0)), want);
+}
+
+#[test]
+fn chords_keep_their_voices() {
+    let mut rig = Rig::new(&keys(), 4, 1 << 14);
+    rig.on(60, 7);
+    rig.run(100);
+    let one = rig.drain();
+    let env = slot(&one, ENV, 0);
+    let held = *of(&one, Kind::Scalar).last().unwrap();
+    assert_eq!((held.source, held.role), (env, Role::Env));
+    assert_eq!((held.value, held.aux), (0.5, 0.5));
+    // A second voice rises through the level the first one holds: the maximum follows
+    // whichever is higher.
+    rig.on(67, 9);
+    rig.run(100);
+    let two = rig.drain();
+    let levels: Vec<_> = of(&two, Kind::Scalar)
+        .iter()
+        .map(|r| (r.value, r.aux))
+        .collect();
+    assert!(levels.iter().all(|&(v, max)| v >= 0.5 && max >= v));
+    assert_eq!(levels[0], (0.5, 0.5), "the new voice is still below");
+    assert!(levels.iter().any(|l| l.0 > 0.9), "{levels:?}");
+    assert!(levels.iter().any(|l| l.1 > 0.99), "{levels:?}");
+    assert_eq!(*levels.last().unwrap(), (0.5, 0.5));
+    // One key replaces another on one sample: the chord never reads as released.
+    rig.off(60, 30);
+    rig.on(62, 30);
+    rig.run(1);
+    rig.off(67, 1);
+    rig.off(62, 2);
+    rig.run(1);
+    let three = rig.drain();
+    let all: Vec<Record> = [one, two, three].concat();
+    let notes: Vec<_> = all
+        .iter()
+        .filter(|r| is_gate(r))
+        .map(|r| (r.role, r.kind, r.voice, r.held, r.aux))
+        .collect();
+    let on = |voice, held, pitch| (Role::Key, Kind::GateOn, voice, held, pitch);
+    let off = |voice, held| (Role::Key, Kind::GateOff, voice, held, 0.0);
+    assert_eq!(
+        notes,
+        [
+            on(0, 1, 0.0),
+            on(1, 2, 7.0),
+            on(2, 3, 2.0),
+            off(0, 2),
+            off(1, 1),
+            off(2, 0)
+        ]
+    );
+}
+
+#[test]
+fn the_table_fits_the_patch() {
+    let mut full = module("drum.grid", &[]);
+    for row in 0..8 {
+        for chunk in 0..4 {
+            let hits = (0..4).fold(0.0, |c, step| with_code(c, step, make_code(3, 0)));
+            let name = DRUM_GRID_INFO.params[cell_index(0, row, chunk)].name;
+            full.params.insert(name.into(), hits);
+        }
+    }
+    let mut p = keys();
+    let knobs: Vec<(String, f32)> = (0..8)
+        .map(|k| (format!("m{}", k + 1), k as f32 / 10.0))
+        .collect();
+    let knobs: Vec<_> = knobs.iter().map(|(n, v)| (n.as_str(), *v)).collect();
+    p.modules.extend([
+        (CLOCK, module("clock", &[("bpm", 293.0)])),
+        (SEQ, module("seq", &[])),
+        (20, full.clone()),
+        (21, full),
+        (22, module("macro", &knobs)),
+        (23, module("lfo", &[("rate_hz", 5.0)])),
+    ]);
+    let clocked = patch(
+        &[],
+        &[
+            (CLOCK, "gate", SEQ, "clock"),
+            (CLOCK, "gate", 20, "clock"),
+            (CLOCK, "gate", 21, "clock"),
+        ],
+    );
+    let cables = clocked.cables.into_iter().map(|(id, c)| (id + 100, c));
+    p.cables.extend(cables);
+
+    let mut rig = Rig::new(&p, 8, 1 << 14);
+    for note in 60..68 {
+        rig.on(note, 3);
+    }
+    rig.run(200);
+    let got = rig.drain();
+    assert_eq!(rig.e.telemetry_dropped(), 0);
+    assert_eq!((got[0].kind, got[0].index), (Kind::Table, 29));
+    let sources = &got[1..30];
+    assert!(sources.iter().all(|r| r.kind == Kind::Source));
+    let mut announced: Vec<_> = sources.iter().map(|r| (r.data, r.index, r.role)).collect();
+    announced.sort_by_key(|a| (a.0, a.1));
+    let mut want = vec![
+        (MIDI, 0, Role::Key),
+        (ENV, 0, Role::Env),
+        (CLOCK, 0, Role::Clock),
+        (SEQ, 0, Role::Step),
+    ];
+    for grid in [20, 21] {
+        want.extend((0..8).map(|row| (grid, row, Role::Step)));
+    }
+    want.extend((0..8).map(|k| (22, k, Role::Macro)));
+    want.push((23, 0, Role::Lfo));
+    assert_eq!(announced, want);
+    for (i, s) in sources.iter().enumerate() {
+        assert_eq!(s.source as usize, i);
+        let voices = if matches!(s.role, Role::Key | Role::Env) {
+            8.0
+        } else {
+            1.0
+        };
+        assert_eq!(s.value, voices, "{s:?}");
+        let mine = |r: &&Record| r.source == s.source && r.role == s.role;
+        let reports = |kind| of(&got, kind).iter().filter(mine).copied().next_back();
+        match s.role {
+            Role::Env | Role::Lfo => assert!(reports(Kind::Scalar).is_some(), "{s:?}"),
+            Role::Macro => {
+                let level = reports(Kind::Scalar).expect("a level").value;
+                assert!((level - s.index as f32 / 10.0).abs() < 1e-3, "{s:?}");
+            }
+            _ => assert!(reports(Kind::GateOn).is_some(), "{s:?}"),
+        }
+    }
+    let chord = edges(&got, slot(&got, MIDI, 0));
+    let want: Vec<_> = (0..8).map(|v| (3, true, v, v + 1)).collect();
+    assert_eq!(chord, want);
+
+    let mut rig = Rig::new(&PatchState::new(), 4, 16);
+    rig.run(10);
+    let got = rig.drain();
+    assert_eq!((got.len(), got[0].kind, got[0].index), (1, Kind::Table, 0));
+}
+
+#[test]
+fn overflow_is_counted() {
+    let mut big = Rig::new(&keys(), 4, 1 << 14);
+    let mut small = Rig::new(&keys(), 4, 8);
+    let step = |rig: &mut Rig, i: usize| {
+        if i.is_multiple_of(4) {
+            rig.e.telemetry_clock(i as u64);
+        }
+        rig.on(60, 3);
+        rig.on(64, 3);
+        rig.off(60, 20);
+        rig.off(64, 21);
+        rig.run(1);
+    };
+    for i in 0..40 {
+        step(&mut big, i);
+        step(&mut small, i);
+    }
+    let first = small.drain();
+    assert_eq!(first.len(), 8);
+    let last_scalar = first.iter().rposition(|r| r.kind == Kind::Scalar);
+    assert!(last_scalar.is_none_or(|i| i < 4), "scalars leave room");
+    let lost = small.e.telemetry_dropped();
+    assert!(lost > 100);
+
+    let mut later = Vec::new();
+    for i in 40..60 {
+        step(&mut big, i);
+        step(&mut small, i);
+        later.extend(small.drain());
+    }
+    assert_eq!(small.e.telemetry_dropped(), lost, "a drained ring recovers");
+    let engine = later.iter().find(|r| r.kind != Kind::Clock).unwrap();
+    assert_eq!(engine.kind, Kind::Drops, "told before the next events");
+    let told: Vec<u64> = of(&later, Kind::Drops).iter().map(|r| r.data).collect();
+    assert_eq!(told, [lost], "told once per change");
+    let sent = big.drain();
+    let count = |records: &[Record]| records.iter().filter(|r| is_event(r)).count();
+    assert_eq!(big.e.telemetry_dropped(), 0);
+    assert!(of(&sent, Kind::Drops).is_empty());
+    assert_eq!(count(&sent), 60 * 4 + 15);
+    assert_eq!(count(&first) + count(&later) + lost as usize, count(&sent));
+
+    // The table waits for room for all of it; until then a block's events are lost.
+    let mut rig = Rig::new(&keys(), 4, 4);
+    rig.e.telemetry_clock(0);
+    rig.e.telemetry_clock(1);
+    rig.on(60, 0);
+    rig.run(1);
+    assert_eq!(rig.drain().len(), 2);
+    assert_eq!(rig.e.telemetry_dropped(), 1);
+    rig.on(64, 0);
+    rig.run(1);
+    let kinds: Vec<Kind> = rig.drain().iter().map(|r| r.kind).collect();
+    assert_eq!(
+        kinds,
+        [Kind::Table, Kind::Source, Kind::Source, Kind::Drops]
+    );
+    assert_eq!(rig.e.telemetry_dropped(), 2);
+    rig.off(60, 0);
+    rig.run(1);
+    let held: Vec<u8> = rig
+        .drain()
+        .iter()
+        .filter(|r| is_gate(r))
+        .map(|r| r.held)
+        .collect();
+    assert_eq!(held, [1], "lost events still count in `held`");
+}
+
+#[test]
+fn a_new_graph_and_a_reset_start_over() {
+    let mut rig = Rig::new(&keys(), 4, 1 << 12);
+    rig.on(60, 5);
+    rig.run(20);
+    rig.drain();
+    rig.swap(&keys(), 7);
+    rig.run(1);
+    rig.on(64, 9);
+    rig.run(100);
+    rig.off(60, 11);
+    rig.run(1);
+    let got = rig.drain();
+    let tables: Vec<_> = of(&got, Kind::Table)
+        .iter()
+        .map(|r| (r.data, r.pos))
+        .collect();
+    assert_eq!(tables, [(7, 20 * BLOCK as u64)]);
+    let at = |block: u64, offset: u64| block * BLOCK as u64 + offset;
+    // The held note is no new note, and nothing is reported twice while both graphs run.
+    assert_eq!(
+        edges(&got, slot(&got, MIDI, 0)),
+        [(at(21, 9), true, 1, 2), (at(121, 11), false, 0, 1)]
+    );
+
+    // A reset releases everything and starts at sample 0.
+    rig.e.reset();
+    rig.on(72, 0);
+    rig.run(1);
+    let got = rig.drain();
+    assert_eq!((got[0].kind, got[0].pos), (Kind::Table, 0));
+    assert_eq!(edges(&got, slot(&got, MIDI, 0)), [(0, true, 0, 1)]);
+
+    // A ring attached while a note sounds counts it, but it does not start there.
+    let (tx, rx) = RingBuffer::new(1 << 12);
+    rig.e.telemetry(Some(tx));
+    rig.rx = rx;
+    rig.run(1);
+    rig.off(72, 2);
+    rig.run(1);
+    let got = rig.drain();
+    assert_eq!(edges(&got, slot(&got, MIDI, 0)), [(130, false, 0, 0)]);
+}
+
+/// Keys and swaps against `rig`, its consumer gone half way if `leave`. Every audio-thread call
+/// runs under `assert_no_alloc`.
+fn play(rig: &mut Rig, p: &PatchState, leave: bool) {
+    for i in 0..600 {
+        if i % 100 == 50 {
+            rig.swap(p, i as u64);
+            rig.swap(p, i as u64 + 1);
+        }
+        match i % 40 {
+            0 => (60..66).for_each(|n| rig.on(n, 11)),
+            30 => (60..66).for_each(|n| rig.off(n, 50)),
+            _ => {}
+        }
+        assert_no_alloc(|| rig.e.telemetry_clock(i as u64));
+        rig.run(1);
+        if leave && i == 300 {
+            rig.rx = RingBuffer::new(1).1;
+        }
+    }
+}
+
+/// `keys()` with `beat()` beside it.
+fn band() -> PatchState {
+    let mut p = keys();
+    let mut b = beat();
+    b.modules.remove(&15);
+    p.modules.extend(b.modules);
+    b.cables.retain(|&id, _| id != 5);
+    p.cables
+        .extend(b.cables.into_iter().map(|(id, c)| (id + 100, c)));
+    p
+}
+
+#[test]
+fn nothing_allocates() {
+    let p = band();
+    for (ring, leave) in [(1 << 16, false), (40, false), (40, true), (2, false)] {
+        let mut rig = Rig::new(&p, 4, ring);
+        play(&mut rig, &p, leave);
+        assert_eq!(rig.e.telemetry_dropped() > 0, ring < 1 << 16, "ring {ring}");
+    }
+}
+
+#[test]
+fn the_sound_is_the_same() {
+    let p = band();
+    let render = |ring: Option<usize>, detach: bool| {
+        let mut rig = Rig::new(&p, 4, ring.unwrap_or(1));
+        if ring.is_none() {
+            rig.e.telemetry(None);
+        }
+        play(&mut rig, &p, false);
+        if detach {
+            rig.e.telemetry(None);
+        }
+        play(&mut rig, &p, false);
+        assert_eq!(rig.drain().is_empty(), ring.is_none());
+        rig.out
+            .iter()
+            .map(|x| (x.0.to_bits(), x.1.to_bits()))
+            .collect::<Vec<_>>()
+    };
+    let without = render(None, false);
+    assert!(without.iter().any(|&x| x.0 != 0));
+    assert!(without == render(Some(1 << 16), false), "attached");
+    assert!(without == render(Some(40), false), "overflowing");
+    assert!(without == render(Some(1 << 16), true), "detached half way");
+}
