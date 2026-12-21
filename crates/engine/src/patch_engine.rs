@@ -418,9 +418,11 @@ impl PatchEngine {
         }
         active.for_each_arp(|a| arp_key(a, e));
         active.for_each_midi_note(|d| note_key(d, e, offset));
+        active.for_each_drum_pad(|d| pad_key(d, e, offset));
         if let Some((g, _)) = incoming.as_mut() {
             g.for_each_arp(|a| arp_key(a, e));
             g.for_each_midi_note(|d| note_key(d, e, offset));
+            g.for_each_drum_pad(|d| pad_key(d, e, offset));
         }
     }
 
@@ -1188,6 +1190,16 @@ fn arp_key(a: &mut kabl_modules::builtins::Arp, e: MidiEvent) {
 fn note_key(d: &mut kabl_modules::builtins::MidiNote, e: MidiEvent, offset: usize) {
     if let KeyEvent::On { note, velocity } = e.event {
         d.note_on(offset, e.channel, note, velocity);
+    }
+}
+
+/// Every `drum.pad` hears every source on every channel.
+fn pad_key(d: &mut kabl_modules::builtins::DrumPad, e: MidiEvent, offset: usize) {
+    match e.event {
+        KeyEvent::On { note, velocity } => d.note_on(offset, note, velocity),
+        KeyEvent::Wheel(v) => d.set_wheel(v),
+        KeyEvent::ResetControllers => d.set_wheel(0),
+        _ => {}
     }
 }
 
