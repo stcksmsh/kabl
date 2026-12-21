@@ -64,7 +64,7 @@ use kabl_cables::{Carry, Node as CableNode, Settings as CableSettings};
 use kabl_core::{CableId, ModuleId, PatchState, PortRef};
 use kabl_modules::builtins::{
     Arp, AudioIn, Change, Clock, Delay, DelayLock, DrumGrid, EnvAdsr, KeySettings, Lfo, LfoSync,
-    MidiIn, MidiNote, Noise, OscWt, Random, Seq, Transport,
+    MidiIn, MidiNote, Noise, OscWt, Random, Seq, Tempo, Transport,
 };
 use kabl_modules::code::{CodeModule, CodeScope};
 use kabl_modules::module::{QualityConfig, QualityTier};
@@ -603,6 +603,12 @@ pub struct CompiledPatch {
     automated: Vec<u16>,
     /// Blocks a ramp takes (`RAMP_MS`).
     ramp_blocks: u16,
+    /// Module index of every `tempo` instance.
+    tempos: Vec<usize>,
+    /// `(module index, id)` of the reference clock the tempo modules read, if any.
+    tempo_clock: Option<(usize, ModuleId)>,
+    /// The host position of the last `host_clock` call.
+    host: Option<(f64, f64, bool)>,
 }
 
 /// `CompiledPatch::topology` of `patch`.
@@ -2101,6 +2107,13 @@ fn compile_inner(
             .len();
 
     let instances = modules.len();
+    let tempos = (0..instances)
+        .filter(|&i| modules[i].as_any().is::<Tempo>())
+        .collect();
+    let tempo_clock = reference_clock.and_then(|cid| {
+        let i = module_origin.iter().position(|&o| o == (cid, None))?;
+        Some((i, cid))
+    });
     Ok(CompiledPatch {
         modules,
         midi_ins,
@@ -2129,6 +2142,9 @@ fn compile_inner(
         automated: Vec::with_capacity(crate::patch_engine::AUTOMATION_SLOTS),
         ramps: Vec::with_capacity(rampable),
         ramp_blocks: ((RAMP_MS / 1000.0 * sample_rate / BLOCK as f32).round() as u16).max(1),
+        tempos,
+        tempo_clock,
+        host: None,
     })
 }
 
@@ -2155,6 +2171,7 @@ impl CompiledPatch {
 
     /// Host clock affects all clocks without changing document tempo or Free-mode state.
     pub fn host_clock(&mut self, position: Option<(f64, f64, bool)>) {
+        self.host = position;
         for module in &mut self.modules {
             if let Some(clock) = module.as_any_mut().downcast_mut::<Clock>() {
                 clock.host(position);
@@ -2318,6 +2335,41 @@ impl CompiledPatch {
         }
     }
 
+    /// What `tempo` modules read, at the start of a block: `(beats, bpm, running)` of the
+    /// reference clock, else of the host, else `None` (120 bpm). A clock in a host follows the
+    /// host, so the host's numbers are the clock's. Runs before any module, so the clock's
+    /// position is this block's start. No allocation.
+    ///
+    /// Hook for a Sound played in a Loop or Piece: this is where the playing patch's clock
+    /// replaces the Sound's own.
+    fn tempo_source(&self) -> Option<(f64, f64, bool)> {
+        if self.host.is_some() {
+            return self.host;
+        }
+        let (index, id) = self.tempo_clock?;
+        let clock = self.modules[index].as_any().downcast_ref::<Clock>()?;
+        // What the clock ran its last block at, modulation included.
+        let bpm = self.running_param(id, 0)? as f64;
+        let swing = self.running_param(id, 1).unwrap_or(0.0) as f64;
+        Some((unswung_beats(clock.position(), swing), bpm, clock.running()))
+    }
+
+    /// The value param `index` of module `id` has in its step's param table: what the module
+    /// last ran with, modulation included (`param_value` gives the knob). No allocation.
+    fn running_param(&self, id: ModuleId, index: usize) -> Option<f32> {
+        let slot = self
+            .param_slots
+            .iter()
+            .find(|s| s.id == id && s.index as usize == index)?;
+        let Step::Process { params, .. } = &self.steps[slot.step as usize] else {
+            return None;
+        };
+        Some(match params[index] {
+            Signal::Scalar(v) => v,
+            Signal::Buffer(b) => b[0],
+        })
+    }
+
     /// Calls `f(id, running, position in 16ths)` for every `clock` module. No allocation.
     pub fn clocks(&self, mut f: impl FnMut(ModuleId, bool, f64)) {
         for (m, &(id, _)) in self.modules.iter().zip(&self.module_origin) {
@@ -2464,6 +2516,14 @@ impl CompiledPatch {
     #[inline]
     pub fn process_block_with(&mut self, launches: &[PendingLaunch]) {
         self.started = true;
+        if !self.tempos.is_empty() {
+            let source = self.tempo_source();
+            for &i in &self.tempos {
+                if let Some(t) = self.modules[i].as_any_mut().downcast_mut::<Tempo>() {
+                    t.follow(source);
+                }
+            }
+        }
         if !self.ramps.is_empty() {
             self.run_ramps();
         }
@@ -3219,6 +3279,20 @@ impl CompiledPatch {
     pub fn right(&self) -> &[f32; BLOCK] {
         &self.buffers[self.out_right]
     }
+}
+
+/// Beats from a clock position in 16ths: swing stretches the first 16th of each pair to `1 + s`
+/// and shrinks the second to `1 - s` (see `clock`), so undo that to get even time.
+fn unswung_beats(position: f64, swing_pct: f64) -> f64 {
+    let s = (swing_pct / 200.0).clamp(0.0, 0.5);
+    let pair = (position / 2.0).floor() * 2.0;
+    let w = position - pair;
+    let t = if w < 1.0 {
+        w * (1.0 + s)
+    } else {
+        1.0 + s + (w - 1.0) * (1.0 - s)
+    };
+    (pair + t) / 4.0
 }
 
 /// A sequencer bank change waiting for a boundary of a reference clock: the pulse

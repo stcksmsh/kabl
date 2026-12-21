@@ -1068,7 +1068,7 @@ fn control(
             });
         }
         if let Ok(Some(path)) = path_to_output(editor.state(), id) {
-            if !matches!(kind.as_str(), "macro" | "clock" | "cues" | "out") {
+            if !matches!(kind.as_str(), "macro" | "clock" | "tempo" | "cues" | "out") {
                 ui.add_space(8.0);
                 crate::kit::label(
                     ui,
@@ -1160,7 +1160,18 @@ fn control(
 
 fn path_line(state: &PatchState, ui: &mut egui::Ui, id: ModuleId) {
     let kind = state.modules.get(&id).map_or("", |m| m.kind.as_str());
-    if matches!(kind, "macro" | "clock" | "cues" | "out") {
+    if matches!(kind, "macro" | "clock" | "tempo" | "cues" | "out") {
+        if kind == "tempo" {
+            let names: Vec<String> = tempo_followers(state, id)
+                .into_iter()
+                .map(|m| module_title(state, m))
+                .collect();
+            if names.is_empty() {
+                weak(ui, "Nothing in this patch follows it yet.");
+            } else {
+                weak(ui, format!("Gives the tempo to: {}.", names.join(", ")));
+            }
+        }
         return;
     }
     match path_to_output(state, id) {
@@ -1291,6 +1302,25 @@ pub fn clocked(state: &PatchState, clock: ModuleId) -> Vec<ModuleId> {
         }
     }
     out.sort();
+    out
+}
+
+/// LFOs and delays a `tempo` module syncs, by a direct cable into their tempo jack
+/// (`lfo.beat`, `delay.bpm`).
+pub fn tempo_followers(state: &PatchState, tempo: ModuleId) -> Vec<ModuleId> {
+    let mut out: Vec<ModuleId> = state
+        .cables
+        .values()
+        .filter_map(|c| match (&c.from, &c.to) {
+            (PortRef::Module { id: f, .. }, PortRef::Module { id: t, port }) if *f == tempo => {
+                let kind = state.modules.get(t).map_or("", |s| s.kind.as_str());
+                matches!((kind, port.as_str()), ("lfo", "beat") | ("delay", "bpm")).then_some(*t)
+            }
+            _ => None,
+        })
+        .collect();
+    out.sort();
+    out.dedup();
     out
 }
 
@@ -1509,5 +1539,58 @@ pub(crate) fn mark_target(
                 painter.rect_stroke(r, 8.0 * zoom, stroke, egui::StrokeKind::Outside);
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kabl_core::{CableState, ModuleState, Vec2};
+
+    fn module(kind: &str) -> ModuleState {
+        ModuleState {
+            kind: kind.to_string(),
+            pos: Vec2 { x: 0.0, y: 0.0 },
+            params: Default::default(),
+        }
+    }
+
+    fn cable(from: (ModuleId, &str), to: (ModuleId, &str)) -> CableState {
+        CableState {
+            from: PortRef::Module {
+                id: from.0,
+                port: from.1.into(),
+            },
+            to: PortRef::Module {
+                id: to.0,
+                port: to.1.into(),
+            },
+            params: Default::default(),
+            steps: Vec::new(),
+        }
+    }
+
+    /// Like a clock and its sequencers: a tempo module names the LFOs and delays on its
+    /// tempo jacks, and a synced LFO still traces its signal path to the output.
+    #[test]
+    fn tempo_lists_what_it_syncs_and_the_lfo_still_reaches_the_output() {
+        let mut s = PatchState::new();
+        for (id, kind) in [
+            (1, "tempo"),
+            (2, "lfo"),
+            (3, "delay"),
+            (4, "lfo"),
+            (5, "out"),
+        ] {
+            s.modules.insert(id, module(kind));
+        }
+        s.cables.insert(1, cable((1, "beat"), (2, "beat")));
+        s.cables.insert(2, cable((1, "bpm"), (3, "bpm")));
+        // Into another jack: not synced.
+        s.cables.insert(3, cable((1, "beat"), (4, "reset")));
+        s.cables.insert(4, cable((2, "out"), (5, "in")));
+        assert_eq!(tempo_followers(&s, 1), [2, 3]);
+        assert_eq!(path_to_output(&s, 2), Ok(Some(vec![2, 5])));
+        assert_eq!(path_to_output(&s, 1), Ok(Some(vec![1, 2, 5])));
     }
 }

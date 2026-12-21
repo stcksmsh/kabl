@@ -91,7 +91,7 @@ fn cue_cols(ui: &egui::Ui, st: &Style, all: &[crate::cues::Cue], grid_w: f32) ->
         .iter()
         .flat_map(|c| c.name.split_whitespace())
         .map(|w| width(w, Role::Label))
-        .chain(["Playing", "Queued"].map(|w| width(w, Role::Caption)))
+        .chain(PadState::WORDS.map(|w| width(w, Role::Caption)))
         .fold(0.0, f32::max);
     let need = word + st.sp(2) * 2.0 + 1.0;
     (1..=CUE_COLS)
@@ -1225,8 +1225,8 @@ fn cues_card(
     let id = pin.id;
     let state = editor.state().clone();
     let all = crate::cues::cues(&state, id);
-    // A lane per group, Sections first: its label, then its pads in an 8-column grid; only
-    // cues that exist.
+    // A lane per group, Sections first: its label, then its pads in a grid of up to 8
+    // columns; only cues that exist.
     let lanes = cue_lanes(&state, id, &all);
     let gap = CUE_GAP;
     let grid_w = cue_grid_w(st, size.x);

@@ -146,11 +146,11 @@ fn macros(r: &mut Rack, set: &[(&str, f32)]) -> ModuleId {
     knob
 }
 
-/// Pins (Perform panel order) and CC numbers: transport first when the patch has a clock, then
-/// the `n` macros on CC 20 upward.
+/// Pins (Perform panel order) and CC numbers: transport first when `clock` is a `clock` (a
+/// `tempo` has none), then the `n` macros on CC 20 upward.
 fn perform(r: &mut Rack, knob: ModuleId, n: usize, clock: Option<ModuleId>) {
     let mut pins = Vec::new();
-    if let Some(c) = clock {
+    if let Some(c) = clock.filter(|c| r.e.state().modules[c].kind == "clock") {
         pins.push((c, TRANSPORT.to_string()));
     }
     pins.extend((1..=n).map(|k| (knob, format!("m{k}"))));
@@ -171,8 +171,9 @@ fn perform(r: &mut Rack, knob: ModuleId, n: usize, clock: Option<ModuleId>) {
 // ---- shared stages ---------------------------------------------------------------------------
 
 /// The tail every preset shares: a short mono-in echo (a slapback, or a tempo-synced echo when
-/// `clock` is given) and a tight room, both at mix 0 until the space macro `mac` opens them. `src` is
-/// a stereo module (`left`/`right`); returns the room, whose outputs go on to the output.
+/// `clock`, a `clock` or `tempo` module, is given) and a tight room, both at mix 0 until the space
+/// macro `mac` opens them. `src` is a stereo module (`left`/`right`); returns the room, whose
+/// outputs go on to the output.
 #[allow(clippy::too_many_arguments)]
 fn space_tail(
     r: &mut Rack,
@@ -199,7 +200,11 @@ fn space_tail(
     let split = r.split(src);
     r.wire(split, "left", delay, "in");
     if let Some(c) = clock {
-        r.wire(c, "gate", delay, "clock");
+        if r.e.state().modules[&c].kind == "tempo" {
+            r.wire(c, "bpm", delay, "bpm");
+        } else {
+            r.wire(c, "gate", delay, "clock");
+        }
     }
     r.stereo(src, verb);
     r.wire(delay, "out", verb, "in");
@@ -302,7 +307,7 @@ fn tail_phrase() -> Vec<Hit> {
 }
 
 fn rail_phrase() -> Vec<Hit> {
-    // Off-beat notes over the duck, which Run starts at 0.5 s.
+    // Off-beat notes over the duck, from 0.5 s.
     let bar = [(2, 40, 1.5), (6, 40, 1.5), (10, 40, 1.5), (14, 43, 1.5)];
     later(0.5, steps(&bars(&bar, &[&[], &[(3, 45)], &[], &[(3, 47)]])))
 }
@@ -986,19 +991,21 @@ fn span_hi(
 
 // ---- group 1 --------------------------------------------------------------------------------
 
-/// A silent beat duck from the host clock: `clock.div` into a fast-decay `env.adsr` that pulls the
-/// voice's gain stage down, depth on macro 3. No drum is built in; it stays still until Run.
-fn clock_duck(v: &mut Voice, clock: ModuleId, decay_ms: f32, depth: f32, mac: &str) -> ModuleId {
-    let beat = v.r.add("clock.div", &[("div", 4.0)]);
-    v.r.wire(clock, "gate", beat, "clock");
-    v.r.wire(clock, "reset", beat, "reset");
-    let env = v.r.add("env.adsr", &adsr(3.0, decay_ms, 0.0, 50.0));
-    v.r.wire(beat, "gate", env, "gate");
-    v.r.depth_route(env, "out", v.mono, "gain_db", v.knob, mac, depth);
+/// A silent beat duck in time with the host: a PUMP LFO on `tempo`'s beat, one fast-decay
+/// envelope per beat, that pulls the voice's gain stage down, depth on macro `mac`. No drum is
+/// built in. The gate is held for half a swung 16th (`swing` in %), as the first pulse of a
+/// swung clock's pair was.
+fn beat_duck(v: &mut Voice, tempo: ModuleId, swing: f32, mac: &str) -> ModuleId {
+    let gate = 0.5 * (1.0 + swing / 200.0);
+    let mut p = vec![("waveform", 5.0), ("sync", 3.0), ("pump_gate", gate)];
+    p.extend(adsr(3.0, 200.0, 0.0, 50.0));
+    let env = v.r.add("lfo", &p);
+    v.r.wire(tempo, "beat", env, "beat");
+    v.r.depth_route(env, "out", v.mono, "gain_db", v.knob, mac, -0.60);
     env
 }
 
-/// Steel Toe: a blunt compressed bass that ducks on every beat of the host clock.
+/// Steel Toe: a blunt compressed bass that ducks on every beat of the host tempo.
 fn steel_toe() -> Rack {
     let mut v = Voice::new(Recipe {
         bass: true,
@@ -1054,15 +1061,15 @@ fn steel_toe() -> Rack {
     span(&mut v, 3, 0.5, comp, "compressor", "makeup_db", 6.0, 13.0);
     span(&mut v, 3, 0.5, comp, "compressor", "ratio", 2.0, 6.0);
     span(&mut v, 3, 0.5, comp, "compressor", "attack_ms", 25.0, 2.0);
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 25.0)]);
+    let tempo = v.r.add("tempo", &[]);
     // Pump: the beat ducks the bass, deeper, and the bass takes the whole beat to swell back (the
     // release of the duck envelope: the duck is a short gate, the breathing is its release).
-    let env = clock_duck(&mut v, clock, 200.0, -0.60, "m4");
-    span_hi(&mut v, 4, 0.30, env, "env.adsr", "release_ms", 50.0, 170.0);
+    let env = beat_duck(&mut v, tempo, 25.0, "m4");
+    span_hi(&mut v, 4, 0.30, env, "lfo", "release_ms", 50.0, 170.0);
     v.finish(
         "",
         &[
-            ("sync", 3.0),
+            ("sync", 0.0),
             ("time_ms", 360.0),
             ("feedback", 30.0),
             ("mix", 0.0),
@@ -1070,7 +1077,7 @@ fn steel_toe() -> Rack {
         ],
         0.3 * 0.22 * 100.0,
         (0.45, 0.3 * 0.16 * 100.0),
-        Some(clock),
+        None,
     )
 }
 
@@ -1847,7 +1854,7 @@ fn tail_light() -> Rack {
     v.finish("m4", &echo(352.0, 38.0, 4000.0), 0.3, (1.8, 0.3), None)
 }
 
-/// Rail Yard: a house bass that ducks on every beat of the host clock; press Run.
+/// Rail Yard: a house bass that ducks on every beat of the host tempo.
 fn rail_yard() -> Rack {
     let mut v = Voice::new(Recipe {
         bass: true,
@@ -1879,14 +1886,14 @@ fn rail_yard() -> Rack {
     let d = routed("drive", "drive_db", 8.0, 0.4, 0.3);
     span(&mut v, 3, 0.3, drive, "drive", "drive_db", 3.0, d);
     v.stage("compressor", &compressor(-24.0, 4.0, 3.0, 90.0, 6.0));
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 20.0)]);
+    let tempo = v.r.add("tempo", &[]);
     // Pump: the beat ducks the bass deeper, and it takes longer to swell back.
-    let env = clock_duck(&mut v, clock, 200.0, -0.60, "m1");
-    span_hi(&mut v, 1, 0.275, env, "env.adsr", "release_ms", 50.0, 110.0);
+    let env = beat_duck(&mut v, tempo, 20.0, "m1");
+    span_hi(&mut v, 1, 0.275, env, "lfo", "release_ms", 50.0, 110.0);
     v.finish(
         "m4",
         &[
-            ("sync", 3.0),
+            ("sync", 0.0),
             ("time_ms", 360.0),
             ("feedback", 30.0),
             ("mix", 0.0),
@@ -1894,7 +1901,7 @@ fn rail_yard() -> Rack {
         ],
         0.2,
         (0.5, 0.16),
-        Some(clock),
+        None,
     )
 }
 
@@ -2018,12 +2025,12 @@ fn loud_mouth() -> Rack {
     // Vowel: a to u (the mod wheel moves it too).
     v.r.route(v.knob, "m1", formant, "vowel", 1.0);
     v.r.route(v.m, "wheel", formant, "vowel", 0.5);
-    // Talk: on the host clock, the mouth jumps to a new vowel every eighth note (a talkbox), from
-    // still to chattering. Press Run.
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
+    // Talk: in time with the host, the mouth jumps to a new vowel every eighth note (a talkbox),
+    // from still to chattering.
+    let tempo = v.r.add("tempo", &[]);
     let talk =
         v.r.add("lfo", &[("waveform", 4.0), ("sync", 2.0), ("rate_hz", 4.0)]);
-    v.r.wire(clock, "gate", talk, "clock");
+    v.r.wire(tempo, "beat", talk, "beat");
     v.r.depth_route(talk, "out", formant, "vowel", v.knob, "m2", 0.5);
     // Shift: a smaller or a larger mouth.
     let shift = routed("filter.formant", "shift_st", -6.0, 0.5, 0.5);
@@ -2044,7 +2051,7 @@ fn loud_mouth() -> Rack {
     span(&mut v, 4, 0.5, formant, "filter.formant", "q", 0.7, 1.5);
     let comp = v.stage("compressor", &compressor(-26.0, 6.0, 2.0, 80.0, 6.0));
     span(&mut v, 4, 0.5, comp, "compressor", "makeup_db", 0.0, 6.0);
-    // The old Room stays at its stored level.
+    // The old Room stays at its stored level; the echo stays free-running.
     let mut e = echo(110.0, 20.0, 3000.0).to_vec();
     e.push(("sync", 0.0));
     v.finish(
@@ -2052,7 +2059,7 @@ fn loud_mouth() -> Rack {
         &e,
         0.25 * 0.25 * 100.0,
         (0.4, 0.25 * 0.15 * 100.0),
-        Some(clock),
+        None,
     )
 }
 
@@ -2163,18 +2170,20 @@ fn afterglow() -> Rack {
         &[("rate_hz", 0.4), ("depth", 40.0), ("mix", 35.0)],
     );
     v.stage("compressor", &compressor(-24.0, 2.0, 15.0, 150.0, 2.0));
-    // Chop: a gate on the host clock, off at 0, up to hard sixteenth-note chops at 1 (the echo and
-    // room still ring through the gaps). The edges are 3 ms and 12 ms envelopes: no clicks.
-    // Press Run; with Chop up and the clock stopped the gate stays shut.
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
-    let gate = v.r.add("env.adsr", &adsr(3.0, 100.0, 1.0, 12.0));
-    v.r.wire(clock, "gate", gate, "gate");
+    // Chop: a gate in time with the host, off at 0, up to hard sixteenth-note chops at 1 (the echo
+    // and room still ring through the gaps): a PUMP LFO, one cycle per 16th, its gate held for
+    // half a 16th. The edges are 3 ms and 12 ms: no clicks.
+    let tempo = v.r.add("tempo", &[]);
+    let mut p = vec![("waveform", 5.0), ("sync", 1.0), ("pump_gate", 0.5)];
+    p.extend(adsr(3.0, 100.0, 1.0, 12.0));
+    let gate = v.r.add("lfo", &p);
+    v.r.wire(tempo, "beat", gate, "beat");
     v.r.depth_route(gate, "out", v.mono, "gain_db", v.knob, "m5", 0.5);
     v.r.route(v.knob, "m5", v.mono, "gain_db", -0.5);
-    // The echo stays free-running (the clock is patched in for the gate only).
+    // The echo stays free-running (the tempo is patched in for the gate only).
     let mut e = echo(375.0, 42.0, 4500.0).to_vec();
     e.push(("sync", 0.0));
-    v.finish("m4", &e, 0.4, (3.2, 0.35), Some(clock))
+    v.finish("m4", &e, 0.4, (3.2, 0.35), Some(tempo))
 }
 
 /// Horn Section: a synth brass stab for funk and disco, a saw stack with a swelling filter.
@@ -2357,7 +2366,7 @@ fn later(t: f32, v: Vec<Hit>) -> Vec<Hit> {
 }
 
 fn steel_phrase() -> Vec<Hit> {
-    // Off-beat stabs over the duck, which Run starts at 0.5 s.
+    // Off-beat stabs over the duck, from 0.5 s.
     let bar = [
         (2, 40, 1.5),
         (5, 40, 1.0),
@@ -2495,8 +2504,8 @@ fn presets() -> Vec<Preset> {
             name: "Steel Toe",
             category: "Bass",
             tags: &["mono", "distorted", "compressed", "sidechain", "124bpm", "french touch", "signature"],
-            description: "A blunt mono bass for French touch: two saws over a square sub, 18 dB of drive and a compressor squeezing it flat, then ducked on every beat by a silent envelope on the host clock (no drum is built in). Press Run to start the clock, then play short off-beat notes; the mod wheel opens the filter. Bite opens the filter and sharpens the snap of every note, Weight trades the saw for the square sub, Squash clamps the compressor harder, Pump sets how deep the beat ducks the bass and how long it takes to swell back.",
-            listen: "The bass snapping shut on every beat and swelling back between beats; Pump at 0 plays the bass flat, at 1 it pumps hard. Weight up for a heavier sub, Squash up for a flatter, denser bass. Silent until Run.",
+            description: "A blunt mono bass for French touch: two saws over a square sub, 18 dB of drive and a compressor squeezing it flat, then ducked on every beat of the host tempo by a silent envelope (no drum is built in). Play short off-beat notes; the mod wheel opens the filter. Bite opens the filter and sharpens the snap of every note, Weight trades the saw for the square sub, Squash clamps the compressor harder, Pump sets how deep the beat ducks the bass and how long it takes to swell back.",
+            listen: "The bass snapping shut on every beat and swelling back between beats; Pump at 0 plays the bass flat, at 1 it pumps hard. Weight up for a heavier sub, Squash up for a flatter, denser bass.",
             build: steel_toe,
             group: 1,
             phrase: steel_phrase,
@@ -2663,8 +2672,8 @@ fn presets() -> Vec<Preset> {
             name: "Rail Yard",
             category: "Bass",
             tags: &["mono", "sidechain", "124bpm", "house"],
-            description: "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down by a silent envelope on the host clock (no drum is built in). Press Run for the pump, then play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds a synced echo and a room.",
-            listen: "The bass breathing on every beat; Pump at 0 plays flat, at 1 it pumps hard and swells back over the whole beat. Silent until Run.",
+            description: "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds an echo and a room.",
+            listen: "The bass breathing on every beat; Pump at 0 plays flat, at 1 it pumps hard and swells back over the whole beat.",
             build: rail_yard,
             group: 2,
             phrase: rail_phrase,
@@ -2723,8 +2732,8 @@ fn presets() -> Vec<Preset> {
             name: "Afterglow",
             category: "Lead",
             tags: &["mono", "legato", "unison", "chorus", "synthwave", "80s"],
-            description: "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead on the host clock from off to hard sixteenth-note chops (press Run).",
-            listen: "The wide stack and the long echo; Spread up for a bigger, looser sound, Rise up for a slow swell into each note, Chop up for a trance gate once Run is on.",
+            description: "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead in time with the host, from off to hard sixteenth-note chops.",
+            listen: "The wide stack and the long echo; Spread up for a bigger, looser sound, Rise up for a slow swell into each note, Chop up for a trance gate.",
             build: afterglow,
             group: 2,
             phrase: afterglow_phrase,

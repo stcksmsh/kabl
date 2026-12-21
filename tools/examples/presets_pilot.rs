@@ -546,7 +546,7 @@ fn parquet_loop() -> Rack {
         ["Loop", "Phase", "Squelch", "Glide"],
         [0.25, 0.50, 0.50, 0.80],
     );
-    let clock = r.add("clock", &[("bpm", 122.0), ("swing", 25.0)]);
+    let tempo = r.add("tempo", &[]);
     // Poly with glide on: each new note slides from the nearest tone of the chord before it, so
     // a chord change moves the chord tones into each other. The Glide macro sets the time; at 0
     // it is 5 ms.
@@ -584,7 +584,7 @@ fn parquet_loop() -> Rack {
     let aenv = r.add("env.adsr", &adsr(1.0, 400.0, 0.65, 90.0));
     let vca = r.add("vca", &[("gain", 0.0)]);
     r.next_row();
-    // The filter loop: a saw LFO locked to the clock closes the filter once a beat.
+    // The filter loop: a saw LFO on the host tempo's beat closes the filter once a beat.
     let chop = r.add("lfo", &[("waveform", 2.0), ("sync", 3.0), ("rate_hz", 2.0)]);
     let trim = r.add("gain", &[("gain_db", 5.0)]);
     let phaser = r.add(
@@ -608,8 +608,7 @@ fn parquet_loop() -> Rack {
         ],
     );
 
-    r.wire(clock, "gate", chop, "clock");
-    r.wire(clock, "reset", chop, "reset");
+    r.wire(tempo, "beat", chop, "beat");
     r.wire(m, "pitch", a, "pitch");
     r.wire(m, "pitch", b, "pitch");
     r.wire(a, "out", mix, "in1");
@@ -627,14 +626,16 @@ fn parquet_loop() -> Rack {
         &mut r,
         Space::Fixed(0.25),
         comp,
+        // FREE: on the old swung clock the 16ths never agreed within the delay's lock window,
+        // so the echo always played this time.
         &[
-            ("sync", 3.0),
+            ("sync", 0.0),
             ("time_ms", 370.0),
             ("feedback", 30.0),
             ("mix", 0.0),
             ("tone_hz", 4000.0),
         ],
-        Some(clock),
+        None,
         0.2,
         0.6,
         0.15,
@@ -678,7 +679,7 @@ fn parquet_loop() -> Rack {
     // Glide: how long a chord change takes to slide (5 ms to a slow 1.5 s).
     let old = routed("midi.in", "glide_ms", 5.0, 0.8, 0.9);
     span_lh(&mut r, knob, 4, m, "midi.in", "glide_ms", 5.0, old, 1500.0);
-    perform(&mut r, knob, Some(clock), None);
+    perform(&mut r, knob, None, None);
     r
 }
 
@@ -1820,7 +1821,7 @@ fn presets() -> Vec<Preset> {
             name: "Parquet Loop",
             category: "Keys",
             tags: &["poly", "filtered", "phased", "disco", "122bpm", "signature"],
-            description: "Hold a chord and it becomes a filtered disco loop: saws and pulse into crunch, a resonant filter that closes on every beat (locked to the clock), a four-stage phaser and a compressor, at 122 BPM with swing. Press Run for the filter loop. Notes slide into each other: change chords and the voices glide. Loop sets how hard the beat closes the filter (flat at 0), Phase brings in the phaser from nothing to a fast, deep, ringing one, Squelch sets how hard the filter rings (its resonance), Glide sets how long the slide takes (all the way down, notes just step).",
+            description: "Hold a chord and it becomes a filtered disco loop: saws and pulse into crunch, a resonant filter that closes on every beat in time with the host, a four-stage phaser and a compressor. Notes slide into each other: change chords and the voices glide. Loop sets how hard the beat closes the filter (flat at 0), Phase brings in the phaser from nothing to a fast, deep, ringing one, Squelch sets how hard the filter rings (its resonance), Glide sets how long the slide takes (all the way down, notes just step).",
             listen: "The filter closing on the beat under a held chord, and the chord tones sliding into the next chord; Glide down removes the slide.",
             build: parquet_loop,
             phrase: loop_phrase,

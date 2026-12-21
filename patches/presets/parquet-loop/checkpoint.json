@@ -15,23 +15,19 @@
         "m2": 0.5,
         "m3": 0.6103896,
         "m4": 0.8074973,
-        "pin.m1": 1.0,
-        "pin.m2": 2.0,
-        "pin.m3": 3.0,
-        "pin.m4": 4.0
+        "pin.m1": 0.0,
+        "pin.m2": 1.0,
+        "pin.m3": 2.0,
+        "pin.m4": 3.0
       }
     },
     "2": {
-      "kind": "clock",
+      "kind": "tempo",
       "pos": {
         "x": 214.0,
         "y": 20.0
       },
-      "params": {
-        "bpm": 122.0,
-        "pin.transport": 0.0,
-        "swing": 25.0
-      }
+      "params": {}
     },
     "3": {
       "kind": "midi.in",
@@ -196,7 +192,7 @@
       "params": {
         "feedback": 30.0,
         "mix": 5.0,
-        "sync": 3.0,
+        "sync": 0.0,
         "time_ms": 370.0,
         "tone_hz": 4000.0
       }
@@ -237,35 +233,19 @@
       "from": {
         "Module": {
           "id": 2,
-          "port": "gate"
+          "port": "beat"
         }
       },
       "to": {
         "Module": {
           "id": 12,
-          "port": "clock"
+          "port": "beat"
         }
       },
       "params": {},
       "steps": []
     },
     "2": {
-      "from": {
-        "Module": {
-          "id": 2,
-          "port": "reset"
-        }
-      },
-      "to": {
-        "Module": {
-          "id": 12,
-          "port": "reset"
-        }
-      },
-      "params": {},
-      "steps": []
-    },
-    "3": {
       "from": {
         "Module": {
           "id": 3,
@@ -281,7 +261,7 @@
       "params": {},
       "steps": []
     },
-    "4": {
+    "3": {
       "from": {
         "Module": {
           "id": 3,
@@ -297,7 +277,7 @@
       "params": {},
       "steps": []
     },
-    "5": {
+    "4": {
       "from": {
         "Module": {
           "id": 4,
@@ -313,7 +293,7 @@
       "params": {},
       "steps": []
     },
-    "6": {
+    "5": {
       "from": {
         "Module": {
           "id": 5,
@@ -329,7 +309,7 @@
       "params": {},
       "steps": []
     },
-    "7": {
+    "6": {
       "from": {
         "Module": {
           "id": 6,
@@ -345,7 +325,7 @@
       "params": {},
       "steps": []
     },
-    "8": {
+    "7": {
       "from": {
         "Module": {
           "id": 7,
@@ -361,7 +341,7 @@
       "params": {},
       "steps": []
     },
-    "9": {
+    "8": {
       "from": {
         "Module": {
           "id": 3,
@@ -377,7 +357,7 @@
       "params": {},
       "steps": []
     },
-    "10": {
+    "9": {
       "from": {
         "Module": {
           "id": 3,
@@ -393,7 +373,7 @@
       "params": {},
       "steps": []
     },
-    "11": {
+    "10": {
       "from": {
         "Module": {
           "id": 8,
@@ -409,7 +389,7 @@
       "params": {},
       "steps": []
     },
-    "12": {
+    "11": {
       "from": {
         "Module": {
           "id": 10,
@@ -425,7 +405,7 @@
       "params": {},
       "steps": []
     },
-    "13": {
+    "12": {
       "from": {
         "Module": {
           "id": 11,
@@ -441,7 +421,7 @@
       "params": {},
       "steps": []
     },
-    "14": {
+    "13": {
       "from": {
         "Module": {
           "id": 13,
@@ -457,7 +437,7 @@
       "params": {},
       "steps": []
     },
-    "15": {
+    "14": {
       "from": {
         "Module": {
           "id": 14,
@@ -473,7 +453,7 @@
       "params": {},
       "steps": []
     },
-    "16": {
+    "15": {
       "from": {
         "Module": {
           "id": 15,
@@ -489,7 +469,7 @@
       "params": {},
       "steps": []
     },
-    "17": {
+    "16": {
       "from": {
         "Module": {
           "id": 18,
@@ -508,22 +488,6 @@
     "18": {
       "from": {
         "Module": {
-          "id": 2,
-          "port": "gate"
-        }
-      },
-      "to": {
-        "Module": {
-          "id": 16,
-          "port": "clock"
-        }
-      },
-      "params": {},
-      "steps": []
-    },
-    "20": {
-      "from": {
-        "Module": {
           "id": 16,
           "port": "out"
         }
@@ -537,7 +501,7 @@
       "params": {},
       "steps": []
     },
-    "21": {
+    "19": {
       "from": {
         "Module": {
           "id": 17,
@@ -553,7 +517,7 @@
       "params": {},
       "steps": []
     },
-    "22": {
+    "20": {
       "from": {
         "Module": {
           "id": 9,
@@ -571,7 +535,7 @@
       },
       "steps": []
     },
-    "23": {
+    "21": {
       "from": {
         "Module": {
           "id": 3,
@@ -589,7 +553,7 @@
       },
       "steps": []
     },
-    "24": {
+    "22": {
       "from": {
         "Module": {
           "id": 12,
@@ -607,7 +571,7 @@
       },
       "steps": []
     },
-    "25": {
+    "23": {
       "from": {
         "Module": {
           "id": 1,
@@ -616,7 +580,7 @@
       },
       "to": {
         "CableParam": {
-          "cable": 24,
+          "cable": 22,
           "param": "amount"
         }
       },
@@ -625,7 +589,7 @@
       },
       "steps": []
     },
-    "26": {
+    "24": {
       "from": {
         "Module": {
           "id": 1,
@@ -643,7 +607,7 @@
       },
       "steps": []
     },
-    "27": {
+    "25": {
       "from": {
         "Module": {
           "id": 1,
@@ -661,7 +625,7 @@
       },
       "steps": []
     },
-    "28": {
+    "26": {
       "from": {
         "Module": {
           "id": 1,
@@ -679,7 +643,7 @@
       },
       "steps": []
     },
-    "29": {
+    "27": {
       "from": {
         "Module": {
           "id": 1,
@@ -697,7 +661,7 @@
       },
       "steps": []
     },
-    "30": {
+    "28": {
       "from": {
         "Module": {
           "id": 1,
@@ -715,7 +679,7 @@
       },
       "steps": []
     },
-    "31": {
+    "29": {
       "from": {
         "Module": {
           "id": 1,
@@ -733,7 +697,7 @@
       },
       "steps": []
     },
-    "32": {
+    "30": {
       "from": {
         "Module": {
           "id": 1,

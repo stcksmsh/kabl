@@ -30,11 +30,15 @@ use crate::op::Entry;
 ///
 /// v11 adds `Exposure::mapping`, a control's display range, unit and per-target scales, and
 /// with it controls with several targets. A file is written as v11 only when a control has one.
-pub const CURRENT_SCHEMA_VERSION: u32 = 11;
+///
+/// v12 adds `Op::SetSound`, a module that refers to a Sound (`sound_ref`). A file is written as
+/// v12 only when its log sets or clears a reference.
+pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 const OLDEST_SCHEMA_VERSION: u32 = 8;
 
 /// The lowest schema that can hold `log`, checked against every entry `save` writes (its op
-/// and its inverse): v11 when a control has a mapping; else v10 when a composite uses a face element or field v9 lacks (see
+/// and its inverse): v12 when it sets or clears a Sound reference; else v11 when a control has
+/// a mapping; else v10 when a composite uses a face element or field v9 lacks (see
 /// `composite::needs_faces`); else v9 when a composite port binds a cable parameter or feeds
 /// several targets; else v8.
 pub fn schema_for(log: &PatchLog) -> u32 {
@@ -45,13 +49,26 @@ pub fn schema_for(log: &PatchLog) -> u32 {
             _ => false,
         }
     }
+    fn sets_sound(op: &crate::Op) -> bool {
+        match op {
+            crate::Op::SetSound { .. } => true,
+            crate::Op::Group { ops } => ops.iter().any(sets_sound),
+            _ => false,
+        }
+    }
     let uses = |f: &dyn Fn(&crate::Composite) -> bool| {
         log.entries()
             .iter()
             .any(|e| any(&e.op, &f) || any(&e.inverse, &f))
     };
-    if uses(&crate::composite::maps_controls) {
+    if log
+        .entries()
+        .iter()
+        .any(|e| sets_sound(&e.op) || sets_sound(&e.inverse))
+    {
         CURRENT_SCHEMA_VERSION
+    } else if uses(&crate::composite::maps_controls) {
+        11
     } else if uses(&crate::composite::needs_faces) {
         10
     } else if uses(&|c| crate::composite::binds_cable_param(c) || crate::composite::fans_in(c)) {
@@ -134,7 +151,7 @@ pub fn load(dir: &Path) -> Result<PatchLog, FormatError> {
     replay(&fs::read_to_string(dir.join("log.jsonl"))?)
 }
 
-/// Accepts v8 to v11. Older development builds wrote other port names and are
+/// Accepts v8 to v12. Older development builds wrote other port names and are
 /// not supported (nothing is fixed before 1.0), so they get a clear refusal instead of a guess.
 fn check_schema(schema_version: u32) -> Result<(), FormatError> {
     if (OLDEST_SCHEMA_VERSION..=CURRENT_SCHEMA_VERSION).contains(&schema_version) {

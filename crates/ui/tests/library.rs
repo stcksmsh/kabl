@@ -108,7 +108,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Parquet Loop",
         "Keys",
         &["poly", "filtered", "phased", "disco", "122bpm", "signature"],
-        "Hold a chord and it becomes a filtered disco loop: saws and pulse into crunch, a resonant filter that closes on every beat (locked to the clock), a four-stage phaser and a compressor, at 122 BPM with swing. Press Run for the filter loop. Notes slide into each other: change chords and the voices glide. Cutoff opens the filter, Crunch adds grit, Space adds a dotted echo and a tight room, Glide sets how long the slide takes (all the way down, notes just step).",
+        "Hold a chord and it becomes a filtered disco loop: saws and pulse into crunch, a resonant filter that closes on every beat in time with the host, a four-stage phaser and a compressor. Notes slide into each other: change chords and the voices glide. Cutoff opens the filter, Crunch adds grit, Space adds a dotted echo and a tight room, Glide sets how long the slide takes (all the way down, notes just step).",
     ),
     (
         "presets/loading-dock",
@@ -220,8 +220,8 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "presets/turnstile",
         "Turnstile",
         "Keys",
-        &["poly", "sequenced", "pumping", "phased", "french touch", "123bpm", "signature"],
-        "Hold a chord and press Run: a driven, phased saw chord that ducks on every beat (a silent envelope on the host clock at 123 BPM with swing; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
+        &["poly", "pumping", "phased", "french touch", "123bpm", "signature"],
+        "Hold a chord: a driven, phased saw chord that ducks on every beat of the host tempo (a silent envelope; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
     ),
     (
         "presets/hand-bell",
@@ -385,7 +385,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Steel Toe",
         "Bass",
         &["mono", "distorted", "compressed", "sidechain", "124bpm", "french touch", "signature"],
-        "A blunt mono bass for French touch: two saws over a square sub, 18 dB of drive and a compressor squeezing it flat, then ducked on every beat by a silent envelope on the host clock (no drum is built in). Press Run to start the clock, then play short off-beat notes; the mod wheel opens the filter. Bite opens the filter and sharpens the snap of every note, Weight trades the saw for the square sub, Squash clamps the compressor harder, Pump sets how deep the beat ducks the bass and how long it takes to swell back.",
+        "A blunt mono bass for French touch: two saws over a square sub, 18 dB of drive and a compressor squeezing it flat, then ducked on every beat of the host tempo by a silent envelope (no drum is built in). Play short off-beat notes; the mod wheel opens the filter. Bite opens the filter and sharpens the snap of every note, Weight trades the saw for the square sub, Squash clamps the compressor harder, Pump sets how deep the beat ducks the bass and how long it takes to swell back.",
     ),
     (
         "presets/tar-pit",
@@ -483,7 +483,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Rail Yard",
         "Bass",
         &["mono", "sidechain", "124bpm", "house"],
-        "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down by a silent envelope on the host clock (no drum is built in). Press Run for the pump, then play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds a synced echo and a room.",
+        "A house bass that ducks on every beat: a saw and a square sub through a compressor, pulled down in time with the host by a silent envelope (no drum is built in). Play off-beat notes; the mod wheel opens the filter. Pump sets how deep the beat ducks the bass and how long it takes to swell back, Snap deepens and lengthens the filter bite of each note, Thick spreads the saw and adds drive, Room adds an echo and a room.",
     ),
     (
         "presets/oak-stave",
@@ -518,7 +518,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Afterglow",
         "Lead",
         &["mono", "legato", "unison", "chorus", "synthwave", "80s"],
-        "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead on the host clock from off to hard sixteenth-note chops (press Run).",
+        "A big synthwave lead: a seven-voice saw stack with an octave stack and a pulse, chorus, a long echo and a big room. Play slow, soaring lines; notes glide. Spread opens the saw stacks from tight to huge, Rise opens the filter slowly into each note, Octave brings in the stack an octave up, Space adds the echo and the room, Chop gates the lead in time with the host, from off to hard sixteenth-note chops.",
     ),
     (
         "presets/horn-section",
@@ -574,7 +574,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Waiting Room",
         "Pad",
         &["poly", "supersaw", "chorus", "dreamy", "liminal", "hazy"],
-        "A dreamy, liminal pad: soft detuned saws over a square, a slow breath of sway, a hazy wide chorus and a long, empty-room echo. Play slow minor chords and let them hang. Sway sets the depth of the slow pitch sway, Chorus brings in a wide, lush chorus, Weight brings the square an octave down forward, Pulse chops the pad into a tempo-synced gate (press Run).",
+        "A dreamy, liminal pad: soft detuned saws over a square, a slow breath of sway, a hazy wide chorus and a long, empty-room echo. Play slow minor chords and let them hang. Sway sets the depth of the slow pitch sway, Chorus brings in a wide, lush chorus, Weight brings the square an octave down forward, Pulse chops the pad into a gate in time with the host.",
     ),
     (
         "presets/dry-cleaner",
@@ -707,7 +707,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Pump House",
         "Pad",
         &["poly", "sidechain", "124bpm", "french touch", "signature"],
-        "A chord pad that pumps with the beat for French touch: saws and an octave down, ducked on every beat of the host tempo by a silent envelope, no drum. Press Run to start the clock, then hold chords. Cutoff opens the filter, Drive pushes the saturation, Pump sets how deep the duck goes, Room adds a tempo-synced echo and a tight room.",
+        "A chord pad that pumps with the beat for French touch: saws and an octave down, ducked on every beat of the host tempo by a silent envelope, no drum. Hold chords. Pump sets how deep and long the duck goes, Weight brings the octave down forward, Wide adds a wide chorus, Open opens the filter.",
     ),
     (
         "presets/tin-voice",
@@ -903,7 +903,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Sock Puppet",
         "Voice",
         &["mono", "vocoder", "talkbox", "124bpm", "french touch", "signature"],
-        "A talkbox for French touch: your lead plays through a vocoder whose voice is a formant mouth built into the patch, close and dry. Press Run to start the clock for Chatter, then play a line and move the mod wheel. Mouth sets the vowel from a to u, Chatter makes the mouth hop to a new vowel every eighth note, Weight brings in a saw an octave down, Bite drives and crushes the voice.",
+        "A talkbox for French touch: your lead plays through a vocoder whose voice is a formant mouth built into the patch, close and dry. Play a line and move the mod wheel. Mouth sets the vowel from a to u, Chatter makes the mouth hop to a new vowel every eighth note in time with the host, Weight brings in a saw an octave down, Bite drives and crushes the voice.",
     ),
     (
         "presets/temple-bowl",
@@ -938,7 +938,7 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Vox Chop",
         "Voice",
         &["poly", "formant", "chopped", "124bpm", "house"],
-        "House chord stabs that talk: saws through a formant filter whose vowel hops on every sixteenth of the host clock, with a breathing chop on the level. Press Run to start the clock, then play short chords. Chop goes from a steady level to a deep, breathing pulse, Vowels from one vowel to a mouth that jumps all over, Shift from a small bright mouth to a large dark one, Space adds the echo and the room.",
+        "House chord stabs that talk: saws through a formant filter whose vowel hops on every sixteenth of the host tempo, with a breathing chop on the level in time with the host. Play short chords. Chop goes from a steady level to a deep, breathing pulse, Vowels from one vowel to a mouth that jumps all over, Shift from a small bright mouth to a large dark one, Space adds the echo and the room.",
     ),
     (
         "presets/chandelier",

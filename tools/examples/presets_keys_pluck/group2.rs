@@ -74,19 +74,20 @@ fn tin_roof() -> Rack {
     r
 }
 
-/// A clock and a beat envelope (`clock.div` into a fast-decay `env.adsr`) that ducks the music
-/// silently; no drum is built in. Returns (clock, envelope).
-fn beat_duck(r: &mut Rack, bpm: f32) -> (ModuleId, ModuleId) {
-    let clock = r.add("clock", &[("bpm", bpm), ("swing", 25.0)]);
-    let beat = r.add("clock.div", &[("div", 4.0)]);
-    r.wire(clock, "gate", beat, "clock");
-    r.wire(clock, "reset", beat, "reset");
-    let env = r.add("env.adsr", &adsr(1.0, 230.0, 0.0, 50.0));
-    r.wire(beat, "gate", env, "gate");
-    (clock, env)
+/// The host tempo and a beat envelope (a PUMP LFO on the tempo's beat, one fast-decay envelope
+/// per beat) that ducks the music silently; no drum is built in. The gate is held for half a 16th
+/// swung by 25 %, as the first pulse of a swung clock's pair was. Returns the envelope.
+fn beat_duck(r: &mut Rack) -> ModuleId {
+    let tempo = r.add("tempo", &[]);
+    let gate = 0.5 * (1.0 + 25.0 / 200.0);
+    let mut p = vec![("waveform", 5.0), ("sync", 3.0), ("pump_gate", gate)];
+    p.extend(adsr(1.0, 230.0, 0.0, 50.0));
+    let env = r.add("lfo", &p);
+    r.wire(tempo, "beat", env, "beat");
+    env
 }
 
-/// Turnstile: a held chord that ducks on every beat of the host clock: a silent envelope, no drum.
+/// Turnstile: a held chord that ducks on every beat of the host tempo: a silent envelope, no drum.
 fn turnstile() -> Rack {
     let mut r = Rack::new();
     // Pump: the kick ducks the chord; Swirl: the phaser; Grit: the drive; Spread: the saw stack.
@@ -95,7 +96,7 @@ fn turnstile() -> Rack {
         &["Pump", "Swirl", "Grit", "Spread"],
         &[0.45, 0.60, 0.60, 0.35],
     );
-    let (clock, duck) = beat_duck(&mut r, 123.0);
+    let duck = beat_duck(&mut r);
     let m = r.add("midi.in", &[("bend", 2.0)]);
     let v = va(
         &mut r,
@@ -135,14 +136,14 @@ fn turnstile() -> Rack {
                 ("makeup_db", 4.0),
             ]),
             echo: &[
-                ("sync", 3.0),
+                ("sync", 0.0),
                 ("time_ms", 370.0),
                 ("feedback", 28.0),
                 ("mix", 0.0),
                 ("tone_hz", 3800.0),
             ],
             echo_max: 0.2,
-            clock: Some(clock),
+            clock: None,
             room_decay: 0.6,
             room_max: 0.15,
             fixed: true,
@@ -155,7 +156,7 @@ fn turnstile() -> Rack {
     r.route(m, "velocity", s.lad, "cutoff_hz", 0.1);
     // Pump: the chord ducks harder on every beat and takes longer to come back.
     r.depth_route(duck, "out", s.trim, "gain_db", k, "m1", -0.1625 / 0.45);
-    r.span(k, 1, duck, "env.adsr", "decay_ms", 140.0, 230.0);
+    r.span(k, 1, duck, "lfo", "decay_ms", 140.0, 230.0);
     // Swirl: a thin, slow phaser to a deep, fast, ringing one.
     let ph = s.phaser.unwrap();
     r.span(k, 2, ph, "phaser", "mix", 0.0, 40.0);
@@ -170,7 +171,7 @@ fn turnstile() -> Rack {
     // Spread: a tight chord to a wide one, the triangle drifting off the saws.
     r.span(k, 4, v.osc_a, "osc.va", "detune", 2.0, 14.0);
     r.span(k, 4, v.osc_b, "osc.va", "fine", -30.0, -6.0);
-    perform(&mut r, knob, Some(clock), 4);
+    perform(&mut r, knob, None, 4);
     r
 }
 
@@ -1422,8 +1423,8 @@ pub fn presets() -> Vec<Preset> {
             slug: "turnstile",
             name: "Turnstile",
             category: "Keys",
-            tags: &["poly", "sequenced", "pumping", "phased", "french touch", "123bpm", "signature"],
-            description: "Hold a chord and press Run: a driven, phased saw chord that ducks on every beat (a silent envelope on the host clock at 123 BPM with swing; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
+            tags: &["poly", "pumping", "phased", "french touch", "123bpm", "signature"],
+            description: "Hold a chord: a driven, phased saw chord that ducks on every beat of the host tempo (a silent envelope; no drum is built in). Pump sets how hard and how long the beat ducks the chord, Swirl runs the phaser from thin and slow to deep and fast, Grit pushes the drive, Spread widens the saw stack.",
             listen: "The chord ducking on every beat and swelling back between beats; Pump at 0 holds it steady",
             group: 2,
             build: turnstile,

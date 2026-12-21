@@ -18,7 +18,8 @@ use crate::sound_preview::ClipLook;
 use crate::style::{Role, Style};
 use crate::wheel::OwnedScroll;
 use egui::{pos2, vec2, Rect, Sense};
-use kabl_core::{PatchLog, PatchState};
+use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
+use kabl_core::{Op, PatchLog, PatchState, PortRef};
 use kabl_engine::patch_engine::{Command, MAX_PREVIEW_NOTES, MAX_PREVIEW_SECS};
 use kabl_modules::builtins::Transport;
 use std::collections::HashMap;
@@ -263,6 +264,8 @@ struct IoTask {
     before: PatchState,
     origin: Option<DocOrigin>,
     request: IoRequest,
+    /// The `seq` of the log entry of the re-stamp that preceded this task, if one was applied.
+    restamped: Option<u64>,
 }
 
 struct IoDone {
@@ -384,11 +387,284 @@ pub fn insert_composite(
     Ok(cid)
 }
 
+/// Why "Add as part" is unavailable for library entry `e`, if it is.
+pub fn part_blocked(ui: &UiState, e: &Entry) -> Option<&'static str> {
+    insert_blocked(ui).or(if ui.scope.is_some() {
+        Some("Leave the composite to add a part")
+    } else if e.meta.sequence {
+        Some("Loops and pieces can't be parts")
+    } else if !crate::library::link(&e.id).is_some_and(|l| l.supported) {
+        Some("This Sound uses code or tables, so it can't be a part yet")
+    } else {
+        None
+    })
+}
+
+/// Adds library Sound `id` to the open patch as a part: a `sound` module that refers to the
+/// Sound (not a copy), at the end of the first row, its Out cabled where it can be heard. One
+/// undo step. Then shows the rack with the part selected.
+pub fn add_part(
+    editor: &mut PatchEditor,
+    ui: &mut UiState,
+    id: &str,
+) -> Result<kabl_core::ModuleId, String> {
+    let entry = ui
+        .library
+        .as_ref()
+        .and_then(|l| l.get(id).cloned())
+        .ok_or_else(|| format!("{id} is no longer in the library"))?;
+    if let Some(why) = part_blocked(ui, &entry) {
+        return Err(why.into());
+    }
+    let linked = crate::library::link(id).ok_or_else(|| format!("{id} could not be read"))?;
+    let (part, cable) = editor.reserved_ids();
+    let to = part_output(editor.state());
+    let mut ops = vec![
+        Op::AddModule {
+            id: part,
+            kind: SOUND_KIND.into(),
+            pos: crate::end_of_first_row(editor, ui),
+        },
+        Op::SetSound {
+            id: part,
+            value: Some(SoundRef {
+                preset: id.into(),
+                hash: linked.hash.clone(),
+                name: linked.name.clone(),
+            }),
+        },
+    ];
+    if let Some(to) = to.clone() {
+        ops.push(Op::Connect {
+            id: cable,
+            from: PortRef::Module {
+                id: part,
+                port: "out".into(),
+            },
+            to,
+        });
+    }
+    editor.edit(ops);
+    ui.browser_open = false;
+    ui.perform_open = false;
+    ui.selected_composite = None;
+    ui.selected_module = Some(part);
+    ui.reveal = Some(part);
+    let name = crate::names::rack_title(editor.state(), part);
+    message(
+        ui,
+        match to {
+            Some(_) => {
+                format!("Added {name} as a part; the keyboard plays the selected part.")
+            }
+            None => format!("Added {name}; cable its Out to hear it."),
+        },
+    );
+    Ok(part)
+}
+
+/// Why Make local is unavailable, if it is: only while a file is read or saved. Unlike
+/// [`insert_blocked`] it needs no open document, so it works in the plugin (piece "Untitled").
+pub fn make_local_blocked(ui: &UiState) -> Option<&'static str> {
+    io_busy(ui).then_some("Wait for the sound being read or saved.")
+}
+
+/// The name of a local copy of Sound `sound` made in piece `piece`: "<Sound> (<Piece>)", then
+/// " 2", " 3" while `taken` says the name is in use. A copy's own suffix is dropped first, so a
+/// copy of "Afterglow (Balcony)" is "Afterglow (Balcony) 2", not nested. The piece is shortened
+/// with "…" to keep the name within [`crate::library::MAX_NAME`].
+pub fn local_name(sound: &str, piece: &str, taken: impl Fn(&str) -> bool) -> String {
+    let piece = match piece.trim() {
+        "" => "Untitled",
+        p => p,
+    };
+    let mut base = sound.trim();
+    // The piece part of an earlier copy may have been cut with "…" to fit, so a prefix of the
+    // piece followed by "…" counts as the piece too.
+    let is_piece = |p: &str| {
+        p == piece
+            || p.strip_suffix('…')
+                .is_some_and(|c| !c.is_empty() && piece.starts_with(c))
+    };
+    for (i, _) in base.rmatch_indices(" (") {
+        let mut tail = &base[i + 2..];
+        if let Some((head, n)) = tail.rsplit_once(' ') {
+            if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) && head.ends_with(')') {
+                tail = head;
+            }
+        }
+        if tail.strip_suffix(')').is_some_and(is_piece) {
+            base = &base[..i];
+            break;
+        }
+    }
+    (1..)
+        .map(|n| {
+            let tail = if n == 1 {
+                String::new()
+            } else {
+                format!(" {n}")
+            };
+            fit_local_name(base, piece, &tail)
+        })
+        .find(|name| !taken(name))
+        .expect("some number is free")
+}
+
+/// "<base> (<piece>)<tail>" in at most `MAX_NAME` characters: the piece is cut first, then the
+/// base, each ending in "…"; the parentheses and the tail stay.
+fn fit_local_name(base: &str, piece: &str, tail: &str) -> String {
+    let max = crate::library::MAX_NAME;
+    let len = |s: &str| s.chars().count();
+    let cut = |s: &str, n: usize| {
+        let kept: String = s.chars().take(n.saturating_sub(1)).collect();
+        format!("{}…", kept.trim_end())
+    };
+    if len(base) + len(piece) + 3 + len(tail) <= max {
+        return format!("{base} ({piece}){tail}");
+    }
+    let room = max.saturating_sub(len(base) + 3 + len(tail));
+    if room >= 2 {
+        return format!("{base} ({}){tail}", cut(piece, room));
+    }
+    let base = cut(base, max.saturating_sub(4 + len(tail)));
+    format!("{base} (…){tail}")
+}
+
+/// Copies part `id`'s Sound to a user Sound named by [`local_name`] after the open piece, and
+/// points the part at the copy in one undo step. Undo points it back at the library Sound and
+/// keeps the copy. A refusal or a failed copy changes nothing.
+pub fn make_local(
+    editor: &mut PatchEditor,
+    ui: &mut UiState,
+    id: kabl_core::ModuleId,
+) -> Result<String, String> {
+    if let Some(why) = make_local_blocked(ui) {
+        return Err(why.into());
+    }
+    let state = editor.state();
+    let r = state
+        .sounds
+        .get(&id)
+        .filter(|_| state.modules.get(&id).is_some_and(|m| m.kind == SOUND_KIND))
+        .cloned()
+        .ok_or("This module doesn't refer to a Sound")?;
+    let linked = crate::library::link(&r.preset)
+        .filter(|l| l.supported)
+        .ok_or_else(|| format!("\"{}\" can't be found or played as a part", r.name))?;
+    let piece = ui.doc.as_ref().map_or("", |d| d.name.as_str()).to_string();
+    let lib = ui
+        .library
+        .as_mut()
+        .ok_or("the sound library isn't available")?;
+    let failed = |e: String| format!("Couldn't make a local copy: {e}");
+    let path = crate::library::linker()
+        .path(&r.preset)
+        .ok_or_else(|| failed(format!("\"{}\" is no longer on disk", r.name)))?;
+    let log = if path.is_file() {
+        kabl_core::format::load_kabl_full(&path).map(|(log, _, _)| log)
+    } else {
+        kabl_core::format::load(&path)
+    }
+    .map_err(|e| failed(format!("{e:?}")))?;
+    let mut meta = lib
+        .get(&r.preset)
+        .map(|e| e.meta.clone())
+        .unwrap_or_default();
+    meta.name = local_name(&linked.name, &piece, |n| lib.user_named(n, None).is_some());
+    let name = meta.name.clone();
+    let copy = lib
+        .save(&log, meta, None)
+        .map_err(|e| failed(e.to_string()))?;
+    let found = crate::library::link(&copy)
+        .ok_or_else(|| format!("Saved \"{name}\" but this part can't find it"))?;
+    editor.edit(vec![Op::SetSound {
+        id,
+        value: Some(SoundRef {
+            preset: copy.clone(),
+            hash: found.hash.clone(),
+            name: found.name.clone(),
+        }),
+    }]);
+    message(ui, format!("Made \"{name}\"; this part follows it now."));
+    Ok(copy)
+}
+
+/// Re-stamps every part whose Sound changed ([`crate::part_card::changed`]), so the saved
+/// piece keeps the Sounds as they are now.
+pub fn restamp_ops(state: &PatchState) -> Vec<Op> {
+    state
+        .sounds
+        .keys()
+        .filter_map(|&id| crate::part_card::restamp(state, id))
+        .collect()
+}
+
+/// Applies [`restamp_ops`] as one undo step, right before a save writes the piece. Says
+/// whether a step was applied, so a failed save can take exactly that step back.
+fn restamp(editor: &mut PatchEditor) -> bool {
+    let ops = restamp_ops(editor.state());
+    let stale = !ops.is_empty();
+    editor.edit(ops);
+    stale
+}
+
+/// Takes back a re-stamp whose save failed at once (a synchronous save): it is still the
+/// newest step.
+fn unstamp_now(editor: &mut PatchEditor, applied: bool) {
+    if applied {
+        editor.cancel_gesture();
+    }
+}
+
+/// Takes back the step [`restamp`] applied when the save it prepared failed, leaving the
+/// piece, its history and its Changed marks as they were. `stamped` is the `seq` of the
+/// re-stamp's log entry: if an edit made while an async save ran (even after an undo of the
+/// re-stamp) is the newest step instead, the re-stamp stays (the piece is modified anyway and
+/// the next save re-stamps again).
+fn unstamp_async(editor: &mut PatchEditor, stamped: Option<u64>) {
+    let newest = editor.log().entries().last().map(|e| e.seq);
+    if stamped.is_some() && newest == stamped && !editor.can_redo() {
+        editor.cancel_gesture();
+    }
+}
+
+/// Where a new part's Out goes: the `in` of the lowest-id `out` module when it is free, else
+/// the first free input of a `mixer` that feeds that `in`, else nowhere.
+fn part_output(p: &PatchState) -> Option<PortRef> {
+    let jack = |id, port: &str| PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let free = |to: &PortRef| !p.cables.values().any(|c| &c.to == to);
+    let out = p.modules.iter().find(|(_, m)| m.kind == "out")?.0;
+    let main = jack(*out, "in");
+    if free(&main) {
+        return Some(main);
+    }
+    let feeder = &p.cables.values().find(|c| c.to == main)?.from;
+    let PortRef::Module { id: mixer, port } = feeder else {
+        return None;
+    };
+    if port != "out" || p.modules.get(mixer)?.kind != "mixer" {
+        return None;
+    }
+    ["in1", "in2", "in3", "in4"]
+        .into_iter()
+        .map(|j| jack(*mixer, j))
+        .find(free)
+}
+
 pub fn io_busy(ui: &UiState) -> bool {
     ui.browser.io.is_some()
 }
 
-fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest) {
+/// `restamped`: the caller just applied a re-stamp step that [`poll_io`] takes back if the
+/// worker reports a failed save.
+fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest, restamped: bool) {
+    let restamped = restamped
+        .then(|| editor.log().entries().last().map(|e| e.seq))
+        .flatten();
     if io_busy(ui) {
         message(ui, "finish the current file operation first".into());
         return;
@@ -476,6 +752,7 @@ fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest) {
         before,
         origin,
         request,
+        restamped,
     });
     message(
         ui,
@@ -496,9 +773,13 @@ pub fn poll_io(editor: &mut PatchEditor, ui: &mut UiState) {
     }
     let task = ui.browser.io.take().unwrap();
     let Ok(done) = task.handle.join() else {
+        unstamp_async(editor, task.restamped);
         message(ui, "file operation failed; working patch kept".into());
         return;
     };
+    if done.error.is_some() {
+        unstamp_async(editor, task.restamped);
+    }
     let same_doc = ui.doc.as_ref().map(|d| &d.origin) == task.origin.as_ref();
     match task.request {
         IoRequest::Perform(p) => {
@@ -670,7 +951,7 @@ fn message(ui: &mut UiState, text: String) {
 /// Does `p` without asking. A failure leaves the editor as it was and says why.
 pub fn perform(editor: &mut PatchEditor, ui: &mut UiState, p: Pending) {
     if ui.browser.async_io && p != Pending::Quit {
-        start_io(editor, ui, IoRequest::Perform(p));
+        start_io(editor, ui, IoRequest::Perform(p), false);
         return;
     }
     match p {
@@ -805,21 +1086,22 @@ pub fn perform(editor: &mut PatchEditor, ui: &mut UiState, p: Pending) {
 /// successful save. Returns an error message when the save failed (the dialog shows it).
 pub fn save(editor: &mut PatchEditor, ui: &mut UiState, then: Option<Pending>) -> Option<String> {
     let doc = ui.doc.clone()?;
+    let writable = match &doc.origin {
+        DocOrigin::Library(id) => ui
+            .library
+            .as_ref()
+            .and_then(|l| l.get(id))
+            .is_some_and(|e| e.origin == Origin::User),
+        DocOrigin::Folder(path) => !ui
+            .library
+            .as_ref()
+            .is_some_and(|l| l.is_factory_path(std::path::Path::new(path))),
+        DocOrigin::New => false,
+    };
+    let stamped = writable && !io_busy(ui) && restamp(editor);
     if ui.browser.async_io {
-        let writable = match &doc.origin {
-            DocOrigin::Library(id) => ui
-                .library
-                .as_ref()
-                .and_then(|l| l.get(id))
-                .is_some_and(|e| e.origin == Origin::User),
-            DocOrigin::Folder(path) => !ui
-                .library
-                .as_ref()
-                .is_some_and(|l| l.is_factory_path(std::path::Path::new(path))),
-            DocOrigin::New => false,
-        };
         if writable {
-            start_io(editor, ui, IoRequest::Save(then));
+            start_io(editor, ui, IoRequest::Save(then), stamped);
         } else {
             open_save_as(ui, then);
         }
@@ -885,6 +1167,7 @@ pub fn save(editor: &mut PatchEditor, ui: &mut UiState, then: Option<Pending>) -
             None
         }
         Err(e) => {
+            unstamp_now(editor, stamped);
             log::warn!(target: "doc", "save failed origin={} error={}; edits kept", doc_kind(&doc.origin), e.log_text());
             let text = save_failed(&e);
             message(ui, text.clone());
@@ -905,9 +1188,11 @@ fn save_to_folder(editor: &mut PatchEditor, ui_state: &mut UiState, p: String) {
     {
         "that folder is a factory sound: choose another folder, or Save As".into()
     } else if ui_state.browser.async_io {
-        start_io(editor, ui_state, IoRequest::SaveFolder(p.clone()));
+        let stamped = !io_busy(ui_state) && restamp(editor);
+        start_io(editor, ui_state, IoRequest::SaveFolder(p.clone()), stamped);
         "saving folder in background".into()
     } else {
+        let stamped = restamp(editor);
         match crate::library::save_patch(path, editor.log()) {
             Ok(target) => {
                 let t = target.to_string_lossy().into_owned();
@@ -921,7 +1206,10 @@ fn save_to_folder(editor: &mut PatchEditor, ui_state: &mut UiState, p: String) {
                 }
                 format!("saved to {t}")
             }
-            Err(err) => save_failed(&err),
+            Err(err) => {
+                unstamp_now(editor, stamped);
+                save_failed(&err)
+            }
         }
     };
     message(ui_state, text);
@@ -984,6 +1272,7 @@ fn save_as(
     then: Option<Pending>,
 ) -> Result<(), (Option<(String, String)>, String)> {
     if ui.browser.async_io {
+        let stamped = !io_busy(ui) && restamp(editor);
         start_io(
             editor,
             ui,
@@ -994,12 +1283,14 @@ fn save_as(
                 replace,
                 then,
             },
+            stamped,
         );
         return Ok(());
     }
     let Some(lib) = ui.library.as_mut() else {
         return Err((None, "the sound library isn't available".into()));
     };
+    let stamped = restamp(editor);
     let meta = Meta {
         name: name.trim().to_string(),
         category: category.to_string(),
@@ -1037,11 +1328,15 @@ fn save_as(
             }
             Ok(())
         }
-        Err(LibError::NameTaken(id)) => Err((
-            Some((id, name.trim().to_string())),
-            format!("\"{}\" is already in Your Sounds.", name.trim()),
-        )),
+        Err(LibError::NameTaken(id)) => {
+            unstamp_now(editor, stamped);
+            Err((
+                Some((id, name.trim().to_string())),
+                format!("\"{}\" is already in Your Sounds.", name.trim()),
+            ))
+        }
         Err(e) => {
+            unstamp_now(editor, stamped);
             log::warn!(target: "doc", "save-as failed error={}; edits kept", e.log_text());
             let text = save_failed(&e);
             message(ui, text.clone());
@@ -2393,6 +2688,25 @@ fn detail_column(
                         if r.clicked() {
                             *open = Some(e.id.clone());
                             ui_state.browser_open = false;
+                        }
+                        let blocked = part_blocked(ui_state, e);
+                        let r = ui
+                            .add_enabled(
+                                blocked.is_none(),
+                                kit::Button::new(st, "Add as part").min_width(ui.available_width()),
+                            )
+                            .tip(
+                                st,
+                                blocked.unwrap_or(
+                                    "Add this Sound to the open patch as a part that follows \
+                                     the library Sound",
+                                ),
+                            );
+                        hit(ui_state, "add-part", &r);
+                        if r.clicked() {
+                            if let Err(why) = add_part(editor, ui_state, &e.id) {
+                                message(ui_state, why);
+                            }
                         }
                         // Quiet facts below the buttons.
                         kit::gap(ui, st, 1);

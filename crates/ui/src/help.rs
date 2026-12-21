@@ -167,7 +167,21 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         }
         ("lfo", "rate_hz") => "Speed of the wave, in cycles per second (when not synced).",
         ("lfo", "waveform") => {
-            "Wave shape: smooth sine/triangle sweeps, saw ramps, square jumps, S&H random steps."
+            "Wave shape: smooth sine/triangle sweeps, saw ramps, square jumps, S&H random steps, \
+             or PUMP: an envelope that restarts every cycle, set by the pump controls, for a \
+             sidechain duck or chop on the beat."
+        }
+        ("lfo", "attack_ms") => "PUMP only: how fast the pump rises at the start of each cycle.",
+        ("lfo", "decay_ms") => {
+            "PUMP only: how long the pump takes to fall to Sustain while its gate is open."
+        }
+        ("lfo", "sustain") => "PUMP only: the level the pump holds while its gate is open.",
+        ("lfo", "release_ms") => {
+            "PUMP only: how long the pump takes to fade to nothing once its gate closes."
+        }
+        ("lfo", "pump_gate") => {
+            "PUMP only: how many 16ths of each cycle the gate stays open. 0.5 matches a clock \
+             pulse (longer on a swung clock's first pulse)."
         }
         ("lfo", "sync") => {
             "FREE uses Rate. A note length makes one cycle last that long, following the clock \
@@ -534,6 +548,16 @@ pub fn port_help(kind: &str, port: &str) -> Option<&'static str> {
         ("env.adsr", "gate") => "Starts the envelope while high, releases it when low.",
         ("lfo" | "delay", "clock") => "A clock for Sync to follow.",
         ("lfo", "reset") => "Restarts the wave at Phase.",
+        ("lfo", "beat") => {
+            "A tempo module's beat, for Sync to follow in place of a clock: locked from the start."
+        }
+        ("delay", "bpm") => {
+            "A tempo module's bpm, for Sync to follow in place of a clock: locked from the start."
+        }
+        ("tempo", "bpm") => {
+            "The tempo in beats per minute: the patch clock's, else the host's, else 120."
+        }
+        ("tempo", "beat") => "Rises from 0 to 1 over each beat and falls back on the beat.",
         ("arp", "clock") => "Each rising edge plays the next note of the held keys.",
         ("arp", "reset") => "A rising edge starts the pattern over on its first note.",
         ("arp", "gate") => "High while a note sounds: patch it to an envelope's gate.",
@@ -587,6 +611,11 @@ pub fn module_note(kind: &str) -> Option<&'static str> {
             "A macro's own value is only a position, 0–1. What it changes is listed under its \
              destinations: every route from its output, with its own depth and direction. \
              Four is plenty; m5 to m8 are there for a sound that needs more."
+        }
+        "tempo" => {
+            "Only reads the tempo: it has nothing to set. With no clock and no host it runs at \
+             120 bpm. While the clock or host is stopped the beat keeps running at the last \
+             tempo, and lands back on the position when it plays again."
         }
         "ringmod" => {
             "In several factory sounds a macro feeds one input and an LFO the other, so the \
@@ -698,6 +727,19 @@ mod tests {
         let lfo = registry::info_for("lfo").unwrap();
         let sync = lfo.params.iter().find(|p| p.name == "sync").unwrap();
         assert!(range_text("lfo", sync).starts_with("Choices: FREE, 1/16"));
+    }
+
+    #[test]
+    fn tempo_ports_have_help() {
+        for (kind, port) in [
+            ("tempo", "bpm"),
+            ("tempo", "beat"),
+            ("lfo", "beat"),
+            ("delay", "bpm"),
+        ] {
+            assert!(port_help(kind, port).is_some(), "{kind}.{port} has no help");
+        }
+        assert!(registry::info_for("tempo").unwrap().params.is_empty());
     }
 
     #[test]

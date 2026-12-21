@@ -55,6 +55,13 @@ pub struct PatchState {
         deserialize_with = "unique_labels"
     )]
     pub labels: BTreeMap<ModuleId, BTreeMap<String, String>>,
+    /// The Sound each `sound` module refers to (`Op::SetSound`). Absent before schema v12.
+    #[serde(
+        default,
+        skip_serializing_if = "BTreeMap::is_empty",
+        deserialize_with = "crate::composite::unique_map"
+    )]
+    pub sounds: BTreeMap<ModuleId, crate::SoundRef>,
 }
 
 fn unique_labels<'de, D: serde::Deserializer<'de>>(
@@ -92,6 +99,10 @@ impl PatchState {
                 slot: *slot,
                 value: self.tables.get(slot).cloned(),
             },
+            Op::SetSound { id, .. } => Op::SetSound {
+                id: *id,
+                value: self.sounds.get(id).cloned(),
+            },
             Op::AddModule { id, .. } => Op::RemoveModule { id: *id },
             Op::RemoveModule { id } => {
                 let Some(m) = self.modules.get(id) else {
@@ -102,6 +113,12 @@ impl PatchState {
                     kind: m.kind.clone(),
                     pos: m.pos,
                 }];
+                if let Some(r) = self.sounds.get(id) {
+                    ops.push(Op::SetSound {
+                        id: *id,
+                        value: Some(r.clone()),
+                    });
+                }
                 for (param, &value) in &m.params {
                     ops.push(Op::SetParam {
                         target: ParamTarget::Module {
@@ -201,13 +218,15 @@ impl PatchState {
         }
         #[cfg(test)]
         TRIALS.with(|n| n.set(n.get() + 1));
-        // Tables and labels never affect composites; leave them out of the trial copy.
+        // Tables, labels and sound references never affect composites; leave them out of the
+        // trial copy.
         let mut after = PatchState {
             composites: self.composites.clone(),
             tables: BTreeMap::new(),
             modules: self.modules.clone(),
             cables: self.cables.clone(),
             labels: BTreeMap::new(),
+            sounds: BTreeMap::new(),
         };
         after.apply(op);
         self.composites
@@ -321,6 +340,14 @@ impl PatchState {
                     self.tables.remove(slot);
                 }
             }
+            Op::SetSound { id, value } => match value {
+                Some(r) if self.modules.contains_key(id) => {
+                    self.sounds.insert(*id, r.clone());
+                }
+                _ => {
+                    self.sounds.remove(id);
+                }
+            },
             Op::AddModule { id, kind, pos } => {
                 self.modules.insert(
                     *id,
@@ -334,6 +361,7 @@ impl PatchState {
             Op::RemoveModule { id } => {
                 self.modules.remove(id);
                 self.labels.remove(id);
+                self.sounds.remove(id);
                 for c in self.composites.values_mut() {
                     c.members.remove(id);
                     let mut moved = Vec::new();

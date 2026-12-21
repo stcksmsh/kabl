@@ -5,10 +5,11 @@
 //! and every control reachable at both window sizes.
 
 use egui::{Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect};
-use kabl_core::PatchState;
+use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
+use kabl_core::{Op, PatchState, PortRef, Vec2};
 use kabl_engine::patch_engine::Command;
 use kabl_modules::builtins::Transport;
-use kabl_ui::browser::{is_modified, Dialog, DocOrigin, Pending};
+use kabl_ui::browser::{add_part, is_modified, part_blocked, Dialog, DocOrigin, Pending};
 use kabl_ui::library::Library;
 use kabl_ui::sound_preview;
 use kabl_ui::{show, PatchEditor, UiState};
@@ -34,14 +35,28 @@ struct H {
 
 impl H {
     fn new(w: f32, h: f32) -> Self {
-        let user = tempfile::tempdir().unwrap();
+        let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
         Self::with_user(w, h, user)
     }
 
     fn with_user(w: f32, h: f32, user: tempfile::TempDir) -> Self {
+        let root = user.path().to_path_buf();
+        Self::at_root(w, h, user, root)
+    }
+
+    /// A harness whose library is the process's user root (`test_sounds`), where the shared
+    /// linker finds `user:` Sounds, so a Sound saved through it can be referenced.
+    fn linked_user() -> Self {
+        test_sounds();
+        let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        Self::at_root(1440.0, 900.0, user, test_root())
+    }
+
+    fn at_root(w: f32, h: f32, user: tempfile::TempDir, root: PathBuf) -> Self {
+        test_sounds();
         let mut ui = UiState::default();
         ui.browser_open = true;
-        ui.library = Some(Library::open(Some(factory()), user.path().to_path_buf()));
+        ui.library = Some(Library::open(Some(factory()), root));
         let mut h = H {
             focused: true,
             ctx: egui::Context::default(),
@@ -60,6 +75,11 @@ impl H {
     }
 
     fn frame(&mut self) {
+        self.pass();
+    }
+
+    /// One frame, returning what it painted.
+    fn pass(&mut self) -> egui::FullOutput {
         let raw = RawInput {
             screen_rect: Some(Rect::from_min_size(Pos2::ZERO, self.size)),
             events: std::mem::take(&mut self.events),
@@ -78,7 +98,70 @@ impl H {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, self.size)),
         );
         show(&mut self.editor, &mut self.ui, &mut root);
-        let _ = self.ctx.end_pass();
+        self.ctx.end_pass()
+    }
+
+    /// Every text one frame paints.
+    fn texts(&mut self) -> Vec<String> {
+        fn walk(s: &egui::Shape, out: &mut Vec<String>) {
+            match s {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for c in self.pass().shapes {
+            walk(&c.shape, &mut out);
+        }
+        out
+    }
+
+    /// Presses on `key`, moves the pointer `dy` px down in ten steps, and lets go.
+    fn drag(&mut self, key: &str, dy: f32) {
+        let p = self
+            .ui
+            .hits
+            .get(key)
+            .unwrap_or_else(|| panic!("no hit target {key}"))
+            .center();
+        self.pointer = p;
+        self.events.push(Event::PointerMoved(p));
+        self.frame();
+        let button = |pos, pressed| Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed,
+            modifiers: Modifiers::NONE,
+        };
+        self.events.push(button(p, true));
+        self.frame();
+        for i in 1..=10 {
+            self.pointer = p + egui::vec2(0.0, dy * i as f32 / 10.0);
+            self.events.push(Event::PointerMoved(self.pointer));
+            self.frame();
+        }
+        self.events.push(button(self.pointer, false));
+        self.frame();
+        self.frame();
+    }
+
+    /// Right-clicks just inside the top-left corner of `key` (a module's title, clear of knobs).
+    fn right_click(&mut self, key: &str) {
+        let r = self.ui.hits[key];
+        self.pointer = r.left_top() + egui::vec2(8.0, 8.0);
+        self.events.push(Event::PointerMoved(self.pointer));
+        self.frame();
+        for pressed in [true, false] {
+            self.events.push(Event::PointerButton {
+                pos: self.pointer,
+                button: PointerButton::Secondary,
+                pressed,
+                modifiers: Modifiers::NONE,
+            });
+            self.frame();
+        }
+        self.frame();
     }
 
     fn has(&self, key: &str) -> bool {
@@ -1153,4 +1236,1252 @@ fn the_sounds_scene_replaces_the_rack_and_fits_the_plugin_window() {
     }
     t.click("browser");
     assert!(!t.ui.browser_open);
+}
+
+const AFTERGLOW: &str = "factory:presets/afterglow";
+
+/// The modules `t`'s patch holds that `before` did not.
+fn added(t: &H, before: &PatchState) -> Vec<u64> {
+    t.editor
+        .state()
+        .modules
+        .keys()
+        .copied()
+        .filter(|id| !before.modules.contains_key(id))
+        .collect()
+}
+
+#[test]
+fn add_as_part_adds_one_reference_in_one_undo_step() {
+    let mut t = H::new(1440.0, 900.0);
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    let new = added(&t, &before);
+    assert_eq!(new.len(), 1, "one module: {new:?}");
+    let part = new[0];
+    assert_eq!(t.editor.state().modules[&part].kind, SOUND_KIND);
+    let linked = kabl_ui::library::link(AFTERGLOW).unwrap();
+    assert_eq!(
+        t.editor.state().sounds[&part],
+        SoundRef {
+            preset: AFTERGLOW.into(),
+            hash: linked.hash.clone(),
+            name: "Afterglow".into(),
+        }
+    );
+    assert_eq!(t.ui.selected_module, Some(part));
+    assert!(!t.ui.browser_open, "back to the rack");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "one undo removes the part");
+}
+
+/// A patch with an encapsulated voice (every module but `out` and `midi.in`).
+fn voice() -> (PatchEditor, u64) {
+    let mut e = PatchEditor::seed_from(&kabl_standalone::default_patch());
+    let members = e
+        .state()
+        .modules
+        .iter()
+        .filter(|(_, m)| m.kind != "out" && m.kind != "midi.in")
+        .map(|(&id, _)| id)
+        .collect();
+    let id =
+        kabl_ui::composites::encapsulate(&mut e, members, Default::default(), "Voice").unwrap();
+    (e, id)
+}
+
+#[test]
+fn add_as_part_is_refused_for_loops_pieces_and_inside_a_composite() {
+    let mut t = H::new(1440.0, 900.0);
+    let piece = "factory:palette/bass";
+    let entry = t.ui.library.as_ref().unwrap().get(piece).unwrap().clone();
+    assert!(entry.meta.sequence, "{piece} is a piece");
+    assert_eq!(
+        part_blocked(&t.ui, &entry),
+        Some("Loops and pieces can't be parts")
+    );
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{piece}"));
+    t.click("add-part");
+    assert_eq!(t.editor.state(), &before);
+    assert!(t.ui.browser_open);
+
+    // Inside a composite, entered from its card in the rack.
+    let (e, cid) = voice();
+    t.editor = e;
+    t.ui.browser_open = false;
+    t.frame();
+    t.frame();
+    t.click(&format!("composite:{cid}:open"));
+    t.ui.browser_open = true;
+    t.frame();
+    t.frame();
+    let glow =
+        t.ui.library
+            .as_ref()
+            .unwrap()
+            .get(AFTERGLOW)
+            .unwrap()
+            .clone();
+    assert_eq!(
+        part_blocked(&t.ui, &glow),
+        Some("Leave the composite to add a part")
+    );
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    assert_eq!(t.editor.state(), &before);
+    assert!(add_part(&mut t.editor, &mut t.ui, AFTERGLOW).is_err());
+    assert_eq!(t.editor.state(), &before);
+}
+
+fn jack(id: u64, port: &str) -> PortRef {
+    PortRef::Module {
+        id,
+        port: port.into(),
+    }
+}
+
+/// A patch of `modules` and `cables` (`from`, `to`).
+fn patch(modules: &[(u64, &str)], cables: &[(PortRef, PortRef)]) -> PatchState {
+    let mut p = PatchState::new();
+    for &(id, kind) in modules {
+        p.apply(&Op::AddModule {
+            id,
+            kind: kind.into(),
+            pos: Vec2::default(),
+        });
+    }
+    for (i, (from, to)) in cables.iter().enumerate() {
+        p.apply(&Op::Connect {
+            id: i as u64 + 1,
+            from: from.clone(),
+            to: to.clone(),
+        });
+    }
+    p
+}
+
+#[test]
+fn a_new_part_is_cabled_to_the_first_free_output_jack() {
+    let mut t = H::new(1440.0, 900.0);
+    let out_of = |t: &H, part: u64| -> Option<PortRef> {
+        t.editor
+            .state()
+            .cables
+            .values()
+            .find(|c| c.from == jack(part, "out"))
+            .map(|c| c.to.clone())
+    };
+
+    // A free `in` on the lowest-id `out`.
+    t.editor = PatchEditor::seed_from(&patch(&[(5, "out"), (9, "out")], &[]));
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), Some(jack(5, "in")));
+
+    // That `in` is fed by a mixer: its first free input.
+    let mixed = patch(
+        &[(2, "out"), (3, "mixer"), (4, "osc.va")],
+        &[
+            (jack(3, "out"), jack(2, "in")),
+            (jack(4, "out"), jack(3, "in1")),
+        ],
+    );
+    t.editor = PatchEditor::seed_from(&mixed);
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), Some(jack(3, "in2")));
+    assert_eq!(t.editor.state().cables.len(), mixed.cables.len() + 1);
+
+    // Fed by something else: left unpatched, and the message says so.
+    let direct = patch(
+        &[(2, "out"), (4, "osc.va")],
+        &[(jack(4, "out"), jack(2, "in"))],
+    );
+    t.editor = PatchEditor::seed_from(&direct);
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), None);
+    assert_eq!(t.editor.state().cables, direct.cables);
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("Added Afterglow; cable its Out to hear it.")
+    );
+
+    // Fed by a mixer with every input taken: left unpatched too.
+    let full = patch(
+        &[(2, "out"), (3, "mixer"), (4, "osc.va")],
+        &[
+            (jack(3, "out"), jack(2, "in")),
+            (jack(4, "out"), jack(3, "in1")),
+            (jack(4, "out"), jack(3, "in2")),
+            (jack(4, "out"), jack(3, "in3")),
+            (jack(4, "out"), jack(3, "in4")),
+        ],
+    );
+    t.editor = PatchEditor::seed_from(&full);
+    let part = add_part(&mut t.editor, &mut t.ui, AFTERGLOW).unwrap();
+    assert_eq!(out_of(&t, part), None);
+    assert_eq!(t.editor.state().cables, full.cables);
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("Added Afterglow; cable its Out to hear it.")
+    );
+}
+
+#[test]
+fn a_part_saves_as_a_reference_without_the_sounds_modules() {
+    let mut t = H::new(1440.0, 900.0);
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    let part = added(&t, &before)[0];
+    t.ui.browser_open = true;
+    t.frame();
+    t.click("save");
+    t.save_as_named("With A Part");
+    assert!(!t.modified());
+    let saved = saved_state(&t, "user:with-a-part");
+    assert_eq!(saved.modules.len(), before.modules.len() + 1);
+    assert_eq!(saved.modules[&part].kind, SOUND_KIND);
+    assert_eq!(saved.sounds[&part].preset, AFTERGLOW);
+    assert!(saved
+        .modules
+        .iter()
+        .all(|(id, m)| *id == part || before.modules.get(id) == Some(m)));
+
+    // Reopened, the patch holds the same reference.
+    t.open("factory:palette/lead");
+    t.click("filter:user");
+    t.open("user:with-a-part");
+    assert_eq!(t.editor.state(), &saved);
+}
+
+/// The keys of part `part`'s card knobs this frame.
+fn card_keys(t: &H, part: u64) -> std::collections::BTreeSet<String> {
+    let prefix = format!("part:{part}.");
+    t.ui.hits
+        .keys()
+        .filter_map(|k| k.strip_prefix(&prefix))
+        .map(str::to_string)
+        .collect()
+}
+
+/// Adds Afterglow as a part through the browser and returns its id.
+fn add_afterglow(t: &mut H) -> u64 {
+    let before = t.editor.state().clone();
+    t.click(&format!("sound:{AFTERGLOW}"));
+    t.click("add-part");
+    // Let the rack's camera settle on the new part.
+    for _ in 0..120 {
+        t.frame();
+    }
+    added(t, &before)[0]
+}
+
+#[test]
+fn the_part_card_shows_only_pins_and_named_macros() {
+    let mut t = H::new(1440.0, 900.0);
+    let part = add_afterglow(&mut t);
+    let linked = kabl_ui::library::link(AFTERGLOW).unwrap();
+    // Every pin on a param its module has (a pin on a named macro is that macro), and every
+    // named macro.
+    let mut expected: std::collections::BTreeSet<String> = linked
+        .pins
+        .iter()
+        .filter(|(id, p)| {
+            kabl_modules::registry::info_for(&linked.state.modules[id].kind)
+                .is_some_and(|i| i.params.iter().any(|q| q.name == p))
+        })
+        .map(|(id, p)| match linked.macros.get(p) {
+            Some(m) if m == id => p.clone(),
+            _ => format!("k.{id}.{p}"),
+        })
+        .collect();
+    expected.extend(linked.macros.keys().cloned());
+    assert!(expected.contains("m1"), "Afterglow names its macros");
+    assert_eq!(card_keys(&t, part), expected);
+    for key in ["transpose", "level_db", "pan"] {
+        assert!(
+            !t.has(&format!("part:{part}.{key}")),
+            "{key} stays off the card"
+        );
+    }
+}
+
+#[test]
+fn a_part_knob_edits_the_reference_and_undoes_in_one_step() {
+    let mut t = H::new(1440.0, 900.0);
+    let part = add_afterglow(&mut t);
+    let key = format!("part:{part}.m1");
+    t.ui.selected_module = None;
+    let before = t.editor.state().clone();
+    t.drag(&key, -60.0);
+    let after = t.editor.state().clone();
+    let m1 = after.modules[&part].params.get("m1").copied();
+    assert!(m1.is_some(), "the drag stored m1 on the part");
+    // Only the part's m1 changed: no other module, and no namespaced id, was written.
+    let mut expect = before.clone();
+    expect
+        .modules
+        .get_mut(&part)
+        .unwrap()
+        .params
+        .insert("m1".into(), m1.unwrap());
+    assert_eq!(after, expect);
+    assert!(after.modules.keys().all(|&id| id < 1 << 24));
+    assert_eq!(t.ui.selected_module, Some(part), "a press selects the part");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "the drag undoes in one step");
+
+    // A double-click returns it to following the Sound.
+    t.drag(&key, -60.0);
+    assert!(t.editor.state().modules[&part].params.contains_key("m1"));
+    t.click(&key);
+    t.click(&key);
+    assert_eq!(t.editor.state(), &before, "the double-click unset m1");
+}
+
+/// A patch with an `out` and a reference per `(id, preset, name)`, side by side in row 0.
+fn parts(refs: &[(u64, &str, &str)]) -> PatchState {
+    test_sounds();
+    let mut p = patch(&[(1, "out")], &[]);
+    for (i, &(id, preset, name)) in refs.iter().enumerate() {
+        p.apply(&Op::AddModule {
+            id,
+            kind: SOUND_KIND.into(),
+            pos: Vec2 {
+                x: 300.0 + 300.0 * i as f32,
+                y: 10.0,
+            },
+        });
+        // Stamped with the Sound as it is, so the card is not marked Changed.
+        let hash = kabl_ui::library::link(preset).map_or(String::new(), |l| l.hash.clone());
+        p.apply(&Op::SetSound {
+            id,
+            value: Some(SoundRef {
+                preset: preset.into(),
+                hash,
+                name: name.into(),
+            }),
+        });
+    }
+    p
+}
+
+/// Shows `state` in the rack, the browser closed.
+fn rack(t: &mut H, state: &PatchState) {
+    t.editor = PatchEditor::seed_from(state);
+    t.ui.browser_open = false;
+    for _ in 0..3 {
+        t.frame();
+    }
+}
+
+#[test]
+fn a_missing_part_shows_its_stored_name_and_no_knobs() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[
+        (2, "factory:presets/no-such-sound", "Ghost"),
+        (3, AFTERGLOW, "Afterglow"),
+        (4, AFTERGLOW, "Afterglow"),
+    ]);
+    // A stored value the missing Sound no longer has a knob for is kept.
+    state.apply(&Op::SetParam {
+        target: kabl_core::ParamTarget::Module {
+            id: 2,
+            param: "m1".into(),
+        },
+        value: 0.25,
+    });
+    rack(&mut t, &state);
+    assert!(card_keys(&t, 2).is_empty(), "no knobs on a missing part");
+    assert!(!card_keys(&t, 3).is_empty());
+    let texts = t.texts();
+    // Condensed-caps titles paint one capital per glyph, so look in the joined text too.
+    let joined = texts.concat();
+    let painted = |s: &str| texts.iter().any(|x| x == s) || joined.contains(&s.to_uppercase());
+    for s in ["Ghost (missing)", "Afterglow (1)", "Afterglow (2)"] {
+        assert!(painted(s), "{s} in {texts:?}");
+    }
+    assert!(texts.iter().any(|x| x == "Sound not found"));
+    assert!(
+        !texts.iter().any(|x| x == "Sound") && !joined.contains("SOUND"),
+        "no part is titled Sound"
+    );
+    assert_eq!(t.editor.state().modules[&2].params.get("m1"), Some(&0.25));
+}
+
+#[test]
+fn the_keys_tag_marks_only_the_keyed_part() {
+    let mut t = H::new(1440.0, 900.0);
+    let state = parts(&[(2, AFTERGLOW, "Afterglow"), (3, AFTERGLOW, "Afterglow")]);
+    rack(&mut t, &state);
+    assert!(!t.has("part-keys:2") && !t.has("part-keys:3"));
+    for (keyed, other) in [(2, 3), (3, 2)] {
+        t.ui.keys_part = Some(keyed);
+        t.frame();
+        assert!(t.has(&format!("part-keys:{keyed}")));
+        assert!(!t.has(&format!("part-keys:{other}")));
+    }
+    // A sequenced part never shows it.
+    let mut cabled = state.clone();
+    cabled.apply(&Op::AddModule {
+        id: 9,
+        kind: "midi.in".into(),
+        pos: Vec2::default(),
+    });
+    cabled.apply(&Op::Connect {
+        id: 1,
+        from: jack(9, "gate"),
+        to: jack(3, "gate"),
+    });
+    rack(&mut t, &cabled);
+    t.ui.keys_part = Some(3);
+    t.frame();
+    assert!(!t.has("part-keys:3"));
+}
+
+/// The Sounds the part-card tests reference as `user:`: written once per run under this test
+/// target's temp dir, which becomes the process's user library (`KABL_USER_DIR`) before any
+/// test links a Sound, so the shared linker finds them.
+fn test_sounds() {
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let root = test_root();
+        let sounds = root.join("sounds");
+        std::fs::create_dir_all(&sounds).unwrap();
+        let svf = kabl_modules::registry::info_for("filter.svf").unwrap();
+        // One `filter.svf` pinned on `cutoff_hz` and a clock pinned on its transport buttons.
+        let pins = sound(&[(1, "out"), (2, "filter.svf"), (3, "clock")]);
+        let pins = pinned(pins, &[(2, "cutoff_hz"), (3, kabl_ui::perform::TRANSPORT)]);
+        // Nine filters with every param pinned: more knobs than the card has room for.
+        let mut kinds = vec![(1, "out")];
+        kinds.extend((2..=10).map(|id| (id, "filter.svf")));
+        let all: Vec<_> = (2..=10)
+            .flat_map(|id| svf.params.iter().map(move |p| (id, p.name)))
+            .collect();
+        let many = pinned(sound(&kinds), &all);
+        // No `out`: found, but not something a part can play.
+        let no_out = pinned(sound(&[(2, "filter.svf")]), &[(2, "cutoff_hz")]);
+        // A filter pinned on `cutoff_hz` into a delay marked FX, into the out: dry point `2.lp`.
+        let mut fx = pinned(
+            sound(&[(1, "out"), (2, "filter.svf"), (3, "delay")]),
+            &[(2, "cutoff_hz")],
+        );
+        for op in [
+            Op::SetLabel {
+                id: 3,
+                key: kabl_core::sound_ref::FX_LABEL.into(),
+                text: Some("FX".into()),
+            },
+            Op::Connect {
+                id: 1,
+                from: jack(2, "lp"),
+                to: jack(3, "in"),
+            },
+            Op::Connect {
+                id: 2,
+                from: jack(3, "out"),
+                to: jack(1, "in"),
+            },
+        ] {
+            fx.append_new(op, 0, kabl_core::Source::User);
+        }
+        for (name, log) in [
+            ("pins", pins),
+            ("many", many),
+            ("no-out", no_out),
+            ("fx", fx),
+        ] {
+            kabl_core::format::save_kabl(&sounds.join(format!("{name}.kabl")), &log).unwrap();
+        }
+        std::env::set_var("KABL_USER_DIR", &root);
+    });
+}
+
+/// The process's user library root, which `test_sounds` makes `KABL_USER_DIR`.
+fn test_root() -> PathBuf {
+    Path::new(env!("CARGO_TARGET_TMPDIR")).join("browser-user")
+}
+
+/// A Sound's log holding a module per `(id, kind)`.
+fn sound(modules: &[(u64, &str)]) -> kabl_core::PatchLog {
+    let mut log = kabl_core::PatchLog::new();
+    for &(id, kind) in modules {
+        log.append_new(
+            Op::AddModule {
+                id,
+                kind: kind.into(),
+                pos: Vec2::default(),
+            },
+            0,
+            kabl_core::Source::User,
+        );
+    }
+    log
+}
+
+/// `log` with a performance pin on each `(module, param)`, in order.
+fn pinned(mut log: kabl_core::PatchLog, pins: &[(u64, &str)]) -> kabl_core::PatchLog {
+    for (order, &(id, param)) in pins.iter().enumerate() {
+        log.append_new(
+            Op::SetParam {
+                target: kabl_core::ParamTarget::Module {
+                    id,
+                    param: format!("pin.{param}"),
+                },
+                value: order as f32,
+            },
+            0,
+            kabl_core::Source::User,
+        );
+    }
+    log
+}
+
+#[test]
+fn a_pin_off_a_macro_is_a_knob_that_writes_its_inner_key() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:pins", "Pins")]));
+    let key = "k.2.cutoff_hz";
+    assert!(card_keys(&t, 2).contains(key), "{:?}", card_keys(&t, 2));
+    let before = t.editor.state().clone();
+    t.drag(&format!("part:2.{key}"), -60.0);
+    let after = t.editor.state().clone();
+    let value = after.modules[&2].params.get(key).copied();
+    assert!(value.is_some(), "the drag stored {key} on the part");
+    let mut expect = before;
+    expect
+        .modules
+        .get_mut(&2)
+        .unwrap()
+        .params
+        .insert(key.into(), value.unwrap());
+    assert_eq!(after, expect, "only the part's {key} changed");
+}
+
+#[test]
+fn a_button_pin_has_no_knob_on_the_card() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:pins", "Pins")]));
+    let linked = kabl_ui::library::link("user:pins").unwrap();
+    assert!(linked
+        .pins
+        .contains(&(3, kabl_ui::perform::TRANSPORT.to_string())));
+    assert_eq!(
+        card_keys(&t, 2),
+        std::collections::BTreeSet::from(["k.2.cutoff_hz".to_string()])
+    );
+}
+
+#[test]
+fn a_card_shows_sixteen_knobs_and_counts_the_rest() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:many", "Many")]));
+    let pins = kabl_ui::library::link("user:many").unwrap().pins.len();
+    assert!(pins > 16, "{pins} pins");
+    assert_eq!(card_keys(&t, 2).len(), 16);
+    let more = format!("+{}", pins - 16);
+    let texts = t.texts();
+    assert!(texts.contains(&more), "{more} in {texts:?}");
+}
+
+#[test]
+fn a_sound_a_part_cannot_play_says_so_and_shows_no_knobs() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:no-out", "No Out")]));
+    assert!(!kabl_ui::library::link("user:no-out").unwrap().supported);
+    assert!(card_keys(&t, 2).is_empty());
+    let texts = t.texts();
+    assert!(
+        texts.iter().any(|x| x == "Can't play this Sound as a part"),
+        "{texts:?}"
+    );
+}
+
+#[test]
+fn a_zoomed_out_card_still_names_its_keys_tag_and_count() {
+    let mut t = H::new(1440.0, 900.0);
+    let state = parts(&[(2, AFTERGLOW, "Afterglow"), (3, "user:many", "Many")]);
+    rack(&mut t, &state);
+    t.ui.keys_part = Some(2);
+    // Below full zoom, where a compact-text style drops captions.
+    t.ui.auto_fit = false;
+    t.ui.zoom = 0.73;
+    t.frame();
+    assert!(t.has("part-keys:2"));
+    let texts = t.texts();
+    for s in ["Keys", "+2"] {
+        assert!(texts.iter().any(|x| x == s), "{s} in {texts:?}");
+    }
+}
+
+/// Stamps part `id` with a version of its Sound that never existed.
+fn stale(state: &mut PatchState, id: u64, name: &str) {
+    let preset = state.sounds[&id].preset.clone();
+    state.apply(&Op::SetSound {
+        id,
+        value: Some(SoundRef {
+            preset,
+            hash: "0".repeat(64),
+            name: name.into(),
+        }),
+    });
+}
+
+/// A name no other test run uses, for pieces and Sounds written to the shared user library.
+fn unique(prefix: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .subsec_nanos();
+    format!("{prefix}{}x{nanos}", std::process::id())
+}
+
+/// The shared user library's file for a new user Sound called `name`, removed first.
+fn fresh_user_file(name: &str) -> PathBuf {
+    let file = test_root()
+        .join("sounds")
+        .join(format!("{}.kabl", kabl_ui::library::slug(name)));
+    let _ = std::fs::remove_file(&file);
+    file
+}
+
+fn afterglow() -> std::sync::Arc<kabl_core::sound_ref::Linked> {
+    kabl_ui::library::link(AFTERGLOW).unwrap()
+}
+
+#[test]
+fn a_changed_sound_marks_its_part() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[
+        (2, AFTERGLOW, "Afterglow"),
+        (3, AFTERGLOW, "Afterglow"),
+        (4, "user:pins", "pins"),
+    ]);
+    stale(&mut state, 2, "Afterglow");
+    stale(&mut state, 4, "pins");
+    rack(&mut t, &state);
+    assert!(t.has("part-changed:2"));
+    assert!(!t.has("part-changed:3"), "a current part is not marked");
+    assert!(t.texts().iter().any(|x| x == "Changed"));
+    // On the narrowest card, beside the Keys tag, the chip stays clear of it.
+    t.ui.keys_part = Some(4);
+    t.frame();
+    let (chip, keys, face) = (
+        t.ui.hits["part-changed:4"],
+        t.ui.hits["part-keys:4"],
+        t.ui.hits["module:4"],
+    );
+    assert!(chip.right() <= keys.left(), "{chip:?} overlaps {keys:?}");
+    assert!(chip.left() >= face.left() && keys.right() <= face.right());
+}
+
+#[test]
+fn no_mark_or_make_local_on_a_missing_or_unsupported_part() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[
+        (2, "factory:presets/no-such-sound", "Ghost"),
+        (3, "user:no-out", "No out"),
+    ]);
+    stale(&mut state, 2, "Ghost");
+    stale(&mut state, 3, "No out");
+    rack(&mut t, &state);
+    let before = t.editor.state().clone();
+    let undo = (t.editor.can_undo(), t.editor.log().entries().len());
+    for id in [2, 3] {
+        assert!(!t.has(&format!("part-changed:{id}")));
+        t.right_click(&format!("module:{id}"));
+        assert!(t.has("menu:remove"), "the module menu is open");
+        assert!(!t.has("menu:part-accept") && !t.has("menu:part-make-local"));
+        t.key(Key::Escape, Modifiers::NONE);
+        assert!(kabl_ui::browser::make_local(&mut t.editor, &mut t.ui, id).is_err());
+        assert_eq!(t.editor.state(), &before);
+        assert_eq!((t.editor.can_undo(), t.editor.log().entries().len()), undo);
+    }
+}
+
+#[test]
+fn use_this_version_restamps_in_one_undo_step() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[(2, AFTERGLOW, "Afterglow")]);
+    stale(&mut state, 2, "Old name");
+    state.apply(&Op::SetParam {
+        target: kabl_core::ParamTarget::Module {
+            id: 2,
+            param: "m1".into(),
+        },
+        value: 0.25,
+    });
+    rack(&mut t, &state);
+    let before = t.editor.state().clone();
+    t.click("part-changed:2");
+    t.click("menu:part-accept");
+    let r = &t.editor.state().sounds[&2];
+    assert_eq!((&r.hash, &r.name), (&afterglow().hash, &afterglow().name));
+    assert_eq!(r.preset, AFTERGLOW);
+    assert_eq!(
+        t.editor.state().modules[&2].params,
+        before.modules[&2].params
+    );
+    t.frame();
+    assert!(!t.has("part-changed:2"));
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "one undo restores hash and name");
+    t.frame();
+    assert!(t.has("part-changed:2"));
+}
+
+#[test]
+fn make_local_copies_and_repoints_in_one_undo_step() {
+    let mut t = H::linked_user();
+    let piece = unique("Balcony");
+    let name = format!("Afterglow ({piece})");
+    let file = fresh_user_file(&name);
+    let mut state = parts(&[(2, AFTERGLOW, "Afterglow")]);
+    state.apply(&Op::SetParam {
+        target: kabl_core::ParamTarget::Module {
+            id: 2,
+            param: "m1".into(),
+        },
+        value: 0.25,
+    });
+    rack(&mut t, &state);
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        &piece,
+        DocOrigin::New,
+        t.editor.state(),
+    ));
+    let before = t.editor.state().clone();
+    t.right_click("module:2");
+    t.click("menu:part-make-local");
+    let lib = t.ui.library.as_ref().unwrap();
+    let copy = lib
+        .user_named(&name, None)
+        .expect("the copy is a user Sound");
+    assert_eq!(copy.dir, file);
+    let id = copy.id.clone();
+    let r = &t.editor.state().sounds[&2];
+    assert_eq!((&r.preset, &r.hash), (&id, &afterglow().hash));
+    assert_eq!(
+        t.editor.state().modules[&2].params,
+        before.modules[&2].params
+    );
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some(format!("Made \"{name}\"; this part follows it now.").as_str())
+    );
+    t.frame();
+    assert!(!t.has("part-changed:2"));
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "one undo points back");
+    assert!(file.is_file(), "undo keeps the copy");
+    assert!(t.editor.redo());
+    assert_eq!(t.editor.state().sounds[&2].preset, id);
+    let _ = std::fs::remove_file(&file);
+}
+
+#[test]
+fn the_local_copy_is_named_after_the_piece() {
+    use kabl_ui::browser::local_name;
+    let none = |_: &str| false;
+    assert_eq!(
+        local_name("Afterglow", "Balcony", none),
+        "Afterglow (Balcony)"
+    );
+    let taken = |names: &'static [&'static str]| {
+        move |n: &str| names.iter().any(|t| t.eq_ignore_ascii_case(n))
+    };
+    assert_eq!(
+        local_name("Afterglow", "Balcony", taken(&["afterglow (balcony)"])),
+        "Afterglow (Balcony) 2"
+    );
+    assert_eq!(
+        local_name(
+            "Afterglow",
+            "Balcony",
+            taken(&["Afterglow (Balcony)", "Afterglow (Balcony) 2"])
+        ),
+        "Afterglow (Balcony) 3"
+    );
+    assert_eq!(local_name("Afterglow", "  ", none), "Afterglow (Untitled)");
+    // A Sound whose own name ends in "(…)" is not a cut copy.
+    assert_eq!(local_name("X (…)", "Balcony", none), "X (…) (Balcony)");
+    // A copy whose piece part was cut with "…" is copied again without nesting the suffix.
+    let long = "An Equally Long Name For The Whole Piece Of Music";
+    let base = "A Very Long Sound Name For A Pad Of Some";
+    let first = local_name(base, long, none);
+    assert!(first.contains("…)"), "{first}");
+    let second = local_name(&first, long, |n| n == first);
+    assert_eq!(second.matches('(').count(), 1, "{second}");
+    assert!(second.ends_with(" 2"), "{second}");
+    assert!(second.starts_with(&format!("{base} (An")), "{second}");
+    assert!(second.chars().count() <= 60, "{second}");
+    assert_eq!(
+        local_name(
+            "Afterglow (Balcony)",
+            "Balcony",
+            taken(&["Afterglow (Balcony)"])
+        ),
+        "Afterglow (Balcony) 2"
+    );
+    let sound = "A Very Long Sound Name For A Pad Of Some";
+    let piece = "An Equally Long Name For The Whole Piece";
+    for name in [
+        local_name(sound, piece, none),
+        local_name(sound, piece, |n| !n.ends_with(" 2")),
+    ] {
+        assert!(name.chars().count() <= 60, "{name}");
+        assert!(name.starts_with(&format!("{sound} (An")), "{name}");
+        assert!(name.contains("…)"), "{name}");
+    }
+}
+
+#[test]
+fn make_local_into_an_unwritable_library_changes_nothing() {
+    let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    std::fs::write(user.path().join("sounds"), "not a folder").unwrap();
+    let mut t = H::with_user(1440.0, 900.0, user);
+    rack(&mut t, &parts(&[(2, AFTERGLOW, "Afterglow")]));
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        "Unwritable",
+        DocOrigin::New,
+        t.editor.state(),
+    ));
+    let before = t.editor.state().clone();
+    let entries = user_ids(&t);
+    let undo = (t.editor.can_undo(), t.editor.log().entries().len());
+    let err = kabl_ui::browser::make_local(&mut t.editor, &mut t.ui, 2).unwrap_err();
+    assert!(err.starts_with("Couldn't make a local copy"), "{err}");
+    assert_eq!(t.editor.state(), &before);
+    assert_eq!((t.editor.can_undo(), t.editor.log().entries().len()), undo);
+    assert_eq!(user_ids(&t), entries);
+}
+
+#[test]
+fn make_local_waits_for_file_io() {
+    let mut t = H::linked_user();
+    let piece = unique("Waiting");
+    let file = fresh_user_file(&format!("Afterglow ({piece})"));
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let doc = dir.path().join("piece.kabl");
+    rack(&mut t, &parts(&[(2, AFTERGLOW, "Afterglow")]));
+    kabl_core::format::save_kabl(&doc, t.editor.log()).unwrap();
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        &piece,
+        DocOrigin::Folder(doc.display().to_string()),
+        t.editor.state(),
+    ));
+    t.ui.browser.async_io = true;
+    t.ui.browser.io_delay_ms = 500;
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert!(kabl_ui::browser::io_busy(&t.ui));
+    let err = kabl_ui::browser::make_local(&mut t.editor, &mut t.ui, 2).unwrap_err();
+    assert_eq!(err, "Wait for the sound being read or saved.");
+    assert_eq!(t.editor.state().sounds[&2].preset, AFTERGLOW);
+    wait_for_io(&mut t);
+    assert!(!file.exists(), "nothing was copied");
+}
+
+fn wait_for_io(t: &mut H) {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+    while kabl_ui::browser::io_busy(&t.ui) && std::time::Instant::now() < deadline {
+        kabl_ui::browser::poll_io(&mut t.editor, &mut t.ui);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    assert!(!kabl_ui::browser::io_busy(&t.ui));
+}
+
+#[test]
+fn saving_the_piece_restamps_changed_parts() {
+    for async_io in [false, true] {
+        let mut t = H::new(1440.0, 900.0);
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let file = dir.path().join("piece.kabl");
+        let mut state = parts(&[(2, AFTERGLOW, "Afterglow")]);
+        stale(&mut state, 2, "Afterglow");
+        rack(&mut t, &state);
+        kabl_core::format::save_kabl(&file, t.editor.log()).unwrap();
+        folder_doc(&mut t, &file);
+        assert!(t.has("part-changed:2"));
+        t.ui.browser.async_io = async_io;
+        kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+        wait_for_io(&mut t);
+        t.frame();
+        assert!(!t.has("part-changed:2"), "async {async_io}");
+        assert!(!t.modified(), "async {async_io}");
+        let back = kabl_core::format::load_kabl(&file).unwrap();
+        assert_eq!(back.state().sounds[&2].hash, afterglow().hash);
+        assert!(t.editor.undo());
+        t.frame();
+        assert!(t.has("part-changed:2"));
+        assert!(t.modified());
+    }
+}
+
+/// A failed save puts the piece back exactly as it was: no re-stamp step, no undo or log
+/// change, the part still marked Changed, nothing modified.
+struct Snapshot {
+    can_undo: bool,
+    entries: usize,
+    state: PatchState,
+}
+
+impl Snapshot {
+    fn of(t: &H) -> Self {
+        Snapshot {
+            can_undo: t.editor.can_undo(),
+            entries: t.editor.log().entries().len(),
+            state: t.editor.state().clone(),
+        }
+    }
+
+    fn assert_kept(&self, t: &mut H, what: &str) {
+        t.ui.browser_open = false;
+        t.frame();
+        assert!(t.has("part-changed:2"), "{what}: the chip stays");
+        assert!(!t.modified(), "{what}: not modified");
+        assert_eq!(t.editor.can_undo(), self.can_undo, "{what}: can_undo");
+        assert_eq!(t.editor.log().entries().len(), self.entries, "{what}: log");
+        assert_eq!(t.editor.state(), &self.state, "{what}: state");
+    }
+}
+
+/// An unmodified piece with one stale part, as a document of `origin`.
+fn stale_piece(t: &mut H, origin: DocOrigin) {
+    let mut state = parts(&[(2, AFTERGLOW, "Afterglow")]);
+    stale(&mut state, 2, "Afterglow");
+    rack(t, &state);
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        "Piece",
+        origin,
+        t.editor.state(),
+    ));
+    assert!(t.has("part-changed:2"));
+}
+
+/// A path no file can be written to: its parent is a plain file.
+fn unwritable(dir: &Path) -> PathBuf {
+    let blocker = dir.join("blocker");
+    std::fs::write(&blocker, "not a folder").unwrap();
+    blocker.join("piece.kabl")
+}
+
+#[test]
+fn a_failed_save_keeps_the_changed_mark() {
+    for async_io in [false, true] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut t = H::new(1440.0, 900.0);
+        let target = unwritable(dir.path());
+        stale_piece(&mut t, DocOrigin::Folder(target.display().to_string()));
+        t.ui.browser.async_io = async_io;
+        t.ui.browser.io_delay_ms = 50;
+        let before = Snapshot::of(&t);
+        kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+        assert_eq!(kabl_ui::browser::io_busy(&t.ui), async_io);
+        wait_for_io(&mut t);
+        assert!(
+            t.ui.last_message
+                .as_deref()
+                .is_some_and(|m| m.contains("save failed")),
+            "{:?}",
+            t.ui.last_message
+        );
+        before.assert_kept(&mut t, if async_io { "async save" } else { "save" });
+    }
+}
+
+/// An edit made while the async save runs is the user's: the failed save leaves it, and the
+/// re-stamp under it, in place.
+#[test]
+fn a_failed_async_save_keeps_an_edit_made_meanwhile() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut t = H::new(1440.0, 900.0);
+    let target = unwritable(dir.path());
+    stale_piece(&mut t, DocOrigin::Folder(target.display().to_string()));
+    t.ui.browser.async_io = true;
+    t.ui.browser.io_delay_ms = 100;
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert!(kabl_ui::browser::io_busy(&t.ui));
+    let stamped = t.editor.log().entries().len();
+    t.editor.set_label(1, "note", Some("meanwhile".into()));
+    wait_for_io(&mut t);
+    assert_eq!(t.editor.log().entries().len(), stamped + 1);
+    assert_eq!(t.editor.state().label(1, "note"), Some("meanwhile"));
+    assert!(t.modified());
+    assert!(t.editor.undo(), "the user's edit is the newest step");
+    assert_eq!(t.editor.state().label(1, "note"), None);
+}
+
+/// Undoing the re-stamp and editing again leaves the log as long as it was; the edit is
+/// still not the re-stamp.
+#[test]
+fn a_failed_async_save_keeps_an_edit_made_after_undo() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut t = H::new(1440.0, 900.0);
+    let target = unwritable(dir.path());
+    stale_piece(&mut t, DocOrigin::Folder(target.display().to_string()));
+    t.ui.browser.async_io = true;
+    t.ui.browser.io_delay_ms = 100;
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert!(kabl_ui::browser::io_busy(&t.ui));
+    let stamped = t.editor.log().entries().len();
+    assert!(t.editor.undo());
+    t.editor.set_label(1, "note", Some("after undo".into()));
+    assert_eq!(t.editor.log().entries().len(), stamped);
+    wait_for_io(&mut t);
+    assert_eq!(t.editor.log().entries().len(), stamped);
+    assert_eq!(t.editor.state().label(1, "note"), Some("after undo"));
+    assert!(t.editor.undo(), "the user's edit is the newest step");
+    assert_eq!(t.editor.state().label(1, "note"), None);
+}
+
+#[test]
+fn a_failed_save_as_keeps_the_changed_mark() {
+    for async_io in [false, true] {
+        let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        std::fs::write(user.path().join("sounds"), "not a folder").unwrap();
+        let mut t = H::with_user(1440.0, 900.0, user);
+        stale_piece(&mut t, DocOrigin::New);
+        t.ui.browser.async_io = async_io;
+        let before = Snapshot::of(&t);
+        kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+        t.ui.browser_open = true;
+        t.frame();
+        t.frame();
+        t.save_as_named("Failing");
+        wait_for_io(&mut t);
+        t.frame();
+        assert!(
+            matches!(
+                &t.ui.browser.dialog,
+                Some(Dialog::SaveAs { error: Some(_), .. })
+            ),
+            "async {async_io}: {:?}",
+            t.ui.browser.dialog
+        );
+        before.assert_kept(&mut t, if async_io { "async save as" } else { "save as" });
+    }
+}
+
+#[test]
+fn a_failed_folder_save_keeps_the_changed_mark() {
+    for async_io in [false, true] {
+        let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+        let mut t = H::new(1440.0, 900.0);
+        stale_piece(&mut t, DocOrigin::New);
+        t.ui.browser.async_io = async_io;
+        t.ui.browser.folder = unwritable(dir.path()).display().to_string();
+        t.ui.browser.folder_open = true;
+        t.ui.browser_open = true;
+        t.frame();
+        let before = Snapshot::of(&t);
+        scroll_into_view(&mut t, "save-folder");
+        t.click("save-folder");
+        wait_for_io(&mut t);
+        assert!(
+            t.ui.last_message
+                .as_deref()
+                .is_some_and(|m| m.contains("save failed")),
+            "{:?}",
+            t.ui.last_message
+        );
+        before.assert_kept(&mut t, if async_io { "async folder" } else { "folder" });
+    }
+}
+
+#[test]
+fn a_failed_save_of_a_current_piece_takes_no_undo_step() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, AFTERGLOW, "Afterglow")]));
+    t.editor.set_label(1, "note", Some("edited".into()));
+    let target = unwritable(dir.path());
+    t.ui.doc = Some(kabl_ui::browser::Doc::new(
+        "Piece",
+        DocOrigin::Folder(target.display().to_string()),
+        t.editor.state(),
+    ));
+    let before = Snapshot::of(&t);
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert_eq!(t.editor.can_undo(), before.can_undo);
+    assert_eq!(t.editor.log().entries().len(), before.entries);
+    assert_eq!(t.editor.state(), &before.state);
+}
+
+#[test]
+fn a_user_sound_saved_again_is_linked_anew() {
+    let mut t = H::linked_user();
+    let name = unique("Resaved");
+    let file = fresh_user_file(&name);
+    let meta = || kabl_ui::library::Meta {
+        name: name.clone(),
+        ..Default::default()
+    };
+    let first = sound(&[(1, "out"), (2, "filter.svf")]);
+    let second = sound(&[(1, "out"), (2, "filter.svf"), (3, "filter.svf")]);
+    let lib = t.ui.library.as_mut().unwrap();
+    let id = lib.save(&first, meta(), None).unwrap();
+    let old = kabl_ui::library::link(&id).expect("the new Sound links");
+    lib.save(&second, meta(), Some(&id)).unwrap();
+    let new = kabl_ui::library::link(&id).unwrap();
+    assert_eq!(new.hash, kabl_core::sound_ref::content_hash(second.state()));
+    assert_ne!(new.hash, old.hash);
+    let mut state = parts(&[(2, id.as_str(), name.as_str())]);
+    state.apply(&Op::SetSound {
+        id: 2,
+        value: Some(SoundRef {
+            preset: id.clone(),
+            hash: old.hash.clone(),
+            name: name.clone(),
+        }),
+    });
+    rack(&mut t, &state);
+    assert!(t.has("part-changed:2"));
+    let _ = std::fs::remove_file(&file);
+}
+
+/// Part `id`'s stored `dry`, if any.
+fn dry(t: &H, id: u64) -> Option<f32> {
+    t.editor.state().modules[&id]
+        .params
+        .get(kabl_core::sound_ref::DRY)
+        .copied()
+}
+
+/// `state` with part `id`'s `dry` set to 1.
+fn with_dry(state: &PatchState, id: u64) -> PatchState {
+    let mut s = state.clone();
+    s.apply(&Op::SetParam {
+        target: kabl_core::ParamTarget::Module {
+            id,
+            param: kabl_core::sound_ref::DRY.into(),
+        },
+        value: 1.0,
+    });
+    s
+}
+
+#[test]
+fn the_fx_toggle_switches_a_part_to_dry_and_back_in_one_undo_step_each() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:fx", "FX")]));
+    t.ui.selected_module = None;
+    let before = t.editor.state().clone();
+    let entries = t.editor.log().entries().len();
+    t.click("part-fx:2");
+    assert_eq!(t.editor.state(), &with_dry(&before, 2), "only dry was set");
+    assert_eq!(t.editor.log().entries().len(), entries + 1);
+    assert_eq!(t.ui.selected_module, Some(2), "a press selects the part");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "one undo restores the state");
+    assert!(t.editor.redo());
+    assert_eq!(dry(&t, 2), Some(1.0));
+    t.click("part-fx:2");
+    assert_eq!(t.editor.state(), &before, "the second click unset dry");
+    assert_eq!(t.editor.log().entries().len(), entries + 2);
+    assert!(t.editor.undo());
+    assert_eq!(dry(&t, 2), Some(1.0), "each click is its own undo step");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before);
+}
+
+#[test]
+fn the_fx_toggle_reaches_the_expansion() {
+    use kabl_engine::sound_ref::{expand, namespaced};
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:fx", "FX")]));
+    let linker = kabl_ui::library::linker();
+    let full = expand(t.editor.state(), &linker);
+    assert!(
+        full.modules.contains_key(&namespaced(2, 3)),
+        "full plays the delay"
+    );
+    t.click("part-fx:2");
+    let dry = expand(t.editor.state(), &linker);
+    assert!(
+        !dry.modules.contains_key(&namespaced(2, 3)),
+        "dry leaves it out"
+    );
+    assert!(kabl_engine::runtime::runtime_changes(&full, &dry).is_none());
+}
+
+#[test]
+fn the_fx_toggle_is_greyed_for_a_sound_with_no_partition() {
+    let mut t = H::new(1440.0, 900.0);
+    // The user:pins part is stored dry: greyed, it keeps the value.
+    let state = with_dry(
+        &parts(&[(2, AFTERGLOW, "Afterglow"), (3, "user:pins", "Pins")]),
+        3,
+    );
+    rack(&mut t, &state);
+    for preset in [AFTERGLOW, "user:pins"] {
+        let l = kabl_ui::library::link(preset).unwrap();
+        assert!(!kabl_engine::sound_ref::has_partition(&l), "{preset}");
+    }
+    let before = t.editor.state().clone();
+    let undo = (t.editor.can_undo(), t.editor.log().entries().len());
+    for id in [2, 3] {
+        assert!(t.has(&format!("part-fx:{id}")));
+        t.click(&format!("part-fx:{id}"));
+        assert_eq!(t.editor.state(), &before);
+        assert_eq!((t.editor.can_undo(), t.editor.log().entries().len()), undo);
+    }
+    assert_eq!(dry(&t, 3), Some(1.0));
+}
+
+#[test]
+fn no_fx_toggle_on_a_missing_or_unsupported_part() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(
+        &mut t,
+        &parts(&[
+            (2, "factory:presets/no-such-sound", "Ghost"),
+            (3, "user:no-out", "No out"),
+            (4, "user:fx", "FX"),
+        ]),
+    );
+    assert!(!t.has("part-fx:2") && !t.has("part-fx:3"));
+    assert!(t.has("part-fx:4"));
+}
+
+#[test]
+fn the_fx_toggle_stays_clear_of_the_changed_chip_and_keys_tag() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[(2, "user:fx", "FX")]);
+    stale(&mut state, 2, "FX");
+    rack(&mut t, &state);
+    t.ui.keys_part = Some(2);
+    t.frame();
+    let check = |t: &mut H| {
+        let (fx, chip, keys, face) = (
+            t.ui.hits["part-fx:2"],
+            t.ui.hits["part-changed:2"],
+            t.ui.hits["part-keys:2"],
+            t.ui.hits["module:2"],
+        );
+        assert!(face.contains_rect(fx), "{fx:?} outside {face:?}");
+        assert!(fx.right() < chip.left(), "{fx:?} overlaps {chip:?}");
+        assert!(chip.right() < keys.left(), "{chip:?} overlaps {keys:?}");
+    };
+    check(&mut t);
+    t.ui.auto_fit = false;
+    t.ui.zoom = 0.73;
+    t.frame();
+    check(&mut t);
+}
+
+#[test]
+fn use_this_version_keeps_the_fx_mode() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[(2, "user:fx", "FX")]);
+    stale(&mut state, 2, "FX");
+    rack(&mut t, &state);
+    t.click("part-fx:2");
+    assert_eq!(dry(&t, 2), Some(1.0));
+    t.click("part-changed:2");
+    t.click("menu:part-accept");
+    t.frame();
+    assert!(!t.has("part-changed:2"), "the part was re-stamped");
+    assert_eq!(dry(&t, 2), Some(1.0));
 }

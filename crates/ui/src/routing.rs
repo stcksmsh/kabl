@@ -229,7 +229,7 @@ pub fn step_labels(kind: &str, param: &str) -> Option<&'static [&'static str]> {
     };
     Some(match (kind, param) {
         ("env.adsr", "timing") => &["CONT", "KEY"],
-        ("lfo", "waveform") => &["SIN", "TRI", "SAW", "SQR", "S&H"],
+        ("lfo", "waveform") => &["SIN", "TRI", "SAW", "SQR", "S&H", "PMP"],
         ("osc.va", "waveform") => &["SIN", "TRI", "SAW", "SQR"],
         ("noise", "color") => &["WHITE", "PINK"],
         ("osc.fm", "ratio") => &kabl_modules::builtins::RATIO_LABELS,

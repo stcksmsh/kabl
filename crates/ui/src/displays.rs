@@ -748,20 +748,31 @@ fn envelope(
 /// The LFO's sample-and-hold picture: eight held levels.
 const STEPS: [f32; 8] = [0.3, -0.6, 0.8, -0.2, 0.55, -0.85, 0.1, 0.65];
 
+/// The LFO's PUMP picture, unipolar like the shape (0 at the bottom of the plot): a fast rise,
+/// a decay to the sustain while the gate (half the cycle) is high, then the release to 0.
+fn pump(x: f32) -> f32 {
+    let v = if x < 0.04 {
+        x / 0.04
+    } else if x < 0.5 {
+        0.4 + 0.6 * (-(x - 0.04) / 0.08).exp()
+    } else {
+        0.4 * (-(x - 0.5) / 0.06).exp()
+    };
+    2.0 * v - 1.0
+}
+
 /// Whether `kind`'s `param` has a built-in icon glyph per option: the waveform selectors.
 pub(crate) fn has_glyphs(kind: &str, param: &str) -> bool {
     matches!((kind, param), ("osc.va" | "lfo", "waveform"))
 }
 
-/// Waveform option `k`'s icon glyph (sine, triangle, saw, square, sample-and-hold steps), one
-/// cycle across `r`.
+/// Waveform option `k`'s icon glyph (sine, triangle, saw, square, sample-and-hold steps, the
+/// LFO's PUMP), one cycle across `r`.
 pub(crate) fn glyph(p: &egui::Painter, r: Rect, k: usize, stroke: Stroke) {
-    let pts = plot(r, 64, |x| {
-        if k == 4 {
-            STEPS[((x * 8.0) as usize).min(7)]
-        } else {
-            wave(k as i32, 0.5, x)
-        }
+    let pts = plot(r, 64, |x| match k {
+        4 => STEPS[((x * 8.0) as usize).min(7)],
+        5 => pump(x),
+        _ => wave(k as i32, 0.5, x),
     });
     p.add(egui::Shape::line(pts, stroke));
 }
@@ -779,7 +790,8 @@ fn lfo(
     d: Detail,
 ) {
     let kind = param(state, m, "waveform").round() as i32;
-    // The module's own shapes: sine, triangle, saw, square; sample-and-hold as steps.
+    // The module's own shapes: sine, triangle, saw, square; sample-and-hold as steps; PUMP as
+    // its envelope.
     let f = |x: f32| match kind {
         1 => 1.0 - 4.0 * ((x + 0.25).fract() - 0.5).abs(),
         2 => 2.0 * x - 1.0,
@@ -791,6 +803,7 @@ fn lfo(
             }
         }
         4 => STEPS[((x * 8.0) as usize).min(7)],
+        5 => pump(x),
         _ => (std::f32::consts::TAU * x).sin(),
     };
     paint(p, st, plot(r, 96, f), z, d, None);
@@ -853,5 +866,82 @@ mod tests {
         // One second after the hold ends: 20 dB down.
         assert!((h.level(12.0) - 0.08).abs() < 1e-4);
         assert!(h.level(20.0) < 1e-6);
+    }
+
+    /// The points of every line `draw` paints.
+    fn lines(draw: impl FnOnce(&egui::Painter)) -> Vec<Vec<Pos2>> {
+        let ctx = egui::Context::default();
+        let mut draw = Some(draw);
+        let out = ctx.run_ui(Default::default(), |ui| {
+            let p = ui.ctx().layer_painter(egui::LayerId::background());
+            (draw.take().unwrap())(&p);
+        });
+        out.shapes
+            .into_iter()
+            .filter_map(|c| match c.shape {
+                egui::Shape::Path(p) => Some(p.points),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_lfo_pump_glyph_and_face_differ_from_sine_and_square() {
+        let r = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(96.0, 40.0));
+        let glyph_of = |k| lines(|p| glyph(p, r, k, Stroke::new(1.0, egui::Color32::WHITE)));
+        let info = registry::info_for("lfo").unwrap();
+        let face_of = |w: f32| {
+            let mut state = PatchState::default();
+            let mut m = kabl_core::ModuleState {
+                kind: "lfo".into(),
+                pos: Default::default(),
+                params: Default::default(),
+            };
+            m.params.insert("waveform".into(), w);
+            state.modules.insert(1, m);
+            let shown = Shown { id: 1, info };
+            let st = crate::style::line_solid_default(true);
+            lines(|p| {
+                lfo(
+                    &state,
+                    &st,
+                    &Live::default(),
+                    0.0,
+                    p,
+                    &shown,
+                    r,
+                    1.0,
+                    Detail::Trace,
+                )
+            })
+        };
+        let differ = |a: &[Vec<Pos2>], b: &[Vec<Pos2>]| {
+            a.len() != b.len()
+                || a.iter().zip(b).any(|(a, b)| {
+                    a.len() != b.len() || a.iter().zip(b).any(|(p, q)| (p.y - q.y).abs() > 1.0)
+                })
+        };
+        let (pump, sine, square) = (glyph_of(5), glyph_of(0), glyph_of(3));
+        assert!(!pump.is_empty());
+        assert!(differ(&pump, &sine), "the PUMP glyph is not a sine");
+        assert!(differ(&pump, &square), "the PUMP glyph is not a square");
+        let (pump, sine, square) = (face_of(5.0), face_of(0.0), face_of(3.0));
+        assert!(!pump.is_empty());
+        assert!(differ(&pump, &sine), "the PUMP face is not a sine");
+        assert!(differ(&pump, &square), "the PUMP face is not a square");
+        // Unipolar and decaying: it peaks early, ends at its floor (the plot's bottom), and
+        // sits between the two before the gate falls at half the cycle.
+        let ys: Vec<f32> = pump[0].iter().map(|p| p.y).collect();
+        let (top, bottom) = (r.top(), r.bottom());
+        let peak = (0..ys.len())
+            .min_by(|&i, &j| ys[i].total_cmp(&ys[j]))
+            .unwrap();
+        assert!(
+            peak < ys.len() / 10 && ys[peak] < top + 2.0,
+            "a fast rise to the top"
+        );
+        assert!((ys[ys.len() - 1] - bottom).abs() < 0.5, "released to 0");
+        let held = ys[ys.len() * 2 / 5];
+        assert!(held > top + 1.0 && held < bottom - 1.0, "the sustain");
     }
 }

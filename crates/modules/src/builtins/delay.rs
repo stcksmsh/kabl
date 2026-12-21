@@ -12,6 +12,9 @@
 //! interval (and whenever `sync` is FREE) the delay plays the free `time`. Without new pulses
 //! the last accepted interval is kept.
 //!
+//! `bpm` patched from a `tempo` module replaces the clock: a 16th is `60 / (4 × bpm)` seconds,
+//! from the first sample, with no pulses to measure. Unpatched, it changes nothing.
+//!
 //! The audio history (up to 4 s per line) is too big for `StateBuf`; `carry_from` copies it
 //! across graph swaps. `prepare` (control thread) allocates it.
 
@@ -31,6 +34,12 @@ const PORTS: &[PortInfo] = &[
     PortInfo {
         name: "clock",
         port_type: PortType::Gate,
+        direction: PortDirection::Input,
+        width: 1,
+    },
+    PortInfo {
+        name: "bpm",
+        port_type: PortType::Cv,
         direction: PortDirection::Input,
         width: 1,
     },
@@ -83,7 +92,7 @@ pub static DELAY_INFO: ModuleInfo = ModuleInfo {
     name: "Delay",
     category: Category::Effect,
     rate: Rate::Global,
-    explain: "Echoes its input. Sync follows a clock cable; feedback repeats, tone darkens the repeats, ping-pong bounces them left and right.",
+    explain: "Echoes its input. Sync follows a clock cable or a tempo module's bpm; feedback repeats, tone darkens the repeats, ping-pong bounces them left and right.",
     lesson: None,
     requires: &[],
     ports: PORTS,
@@ -120,6 +129,7 @@ const CTRL_TAU_S: f32 = 0.02;
 const MAX_GLIDE: f64 = 0.5;
 /// Interval agreement needed to accept a clock interval.
 const AGREE: f32 = 0.1;
+const BPM_IN: usize = 2;
 
 /// Everything but the audio history. `Copy`, so a swap carries it whole.
 #[derive(Debug, Clone, Copy)]
@@ -251,6 +261,9 @@ impl Module for Delay {
     fn process(&mut self, io: &mut ProcessIo) {
         let n = io.block_len();
         let (input, clock) = (io.input(0), io.input(1));
+        let bpm = (io.input_count() > BPM_IN)
+            .then(|| io.input(BPM_IN))
+            .filter(|b| !b.is_scalar());
         let c = &mut self.c;
         let sr = c.sample_rate;
         let free_ms = io.param(0).at(0).clamp(MIN_MS, MAX_MS);
@@ -287,8 +300,11 @@ impl Module for Delay {
             }
             c.clock_high = high;
 
+            let tempo = bpm.map(|b| b.at(i)).filter(|&b| b > 0.0);
             let (target, lock) = if pulses == 0.0 {
                 (free_ms / 1000.0 * sr, DelayLock::Free)
+            } else if let Some(b) = tempo {
+                (60.0 * sr / (4.0 * b) * pulses, DelayLock::Locked)
             } else if c.period == 0.0 {
                 (free_ms / 1000.0 * sr, DelayLock::Unlocked)
             } else if c.since as f32 > 2.0 * c.period {

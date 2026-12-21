@@ -3,6 +3,32 @@
 //! - `osc.va`: saw waveform only, no hard sync.
 //! - `lfo`: all 5 waveforms, no sync (brief itself defers "sync" — no clock exists yet, v3).
 
+/// The `Module` methods that are the same for every module that keeps its sample rate in a
+/// `sample_rate` field: `as_any`, `as_any_mut`, `info` and a `prepare` that stores the rate.
+macro_rules! module_sample_rate_basics {
+    ($info:expr) => {
+        fn as_any(&self) -> &dyn std::any::Any {
+            self
+        }
+        fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+            self
+        }
+
+        fn info(&self) -> &'static $crate::info::ModuleInfo {
+            &$info
+        }
+
+        fn prepare(
+            &mut self,
+            sample_rate: f32,
+            _max_block: usize,
+            _quality: &$crate::module::QualityConfig,
+        ) {
+            self.sample_rate = sample_rate;
+        }
+    };
+}
+
 mod arp;
 mod attenuverter;
 mod audio_in;
@@ -47,6 +73,8 @@ mod ringmod;
 mod sample_hold;
 pub mod seq;
 mod slew;
+mod sound;
+mod tempo;
 mod vca;
 mod vocoder;
 mod wiring;
@@ -101,6 +129,8 @@ pub use ringmod::{RingMod, RINGMOD_INFO};
 pub use sample_hold::{SampleHold, MODE_LABELS as HOLD_MODE_LABELS, SAMPLE_HOLD_INFO};
 pub use seq::{Direction, Seq, SEQ_INFO};
 pub use slew::{Slew, MODE_LABELS as SLEW_MODE_LABELS, SLEW_INFO};
+pub use sound::{SoundPitch, SoundStub, SOUND_INFO, SOUND_PITCH_INFO};
+pub use tempo::{Tempo, DEFAULT_BPM as TEMPO_DEFAULT_BPM, TEMPO_INFO};
 pub use vca::{Vca, VCA_INFO};
 pub use vocoder::{band_centers, Vocoder, MAX_BANDS, VOCODER_INFO};
 pub use wiring::{Join, Split, JOIN_INFO, SPLIT_INFO};

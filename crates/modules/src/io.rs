@@ -75,6 +75,12 @@ impl<'a> ProcessIo<'a> {
         self.params[index]
     }
 
+    /// Inputs the caller supplied (a hand-wired caller may pass fewer than the module has).
+    #[inline]
+    pub fn input_count(&self) -> usize {
+        self.inputs.len()
+    }
+
     /// Params the caller supplied (a hand-wired caller may pass fewer than the module has).
     #[inline]
     pub fn param_count(&self) -> usize {

@@ -247,6 +247,8 @@ pub enum Decor {
     Cues(Rect),
     /// The drum grid's step editor.
     Grid(Rect),
+    /// A part's card: its Sound's pins and named macros (`part_card`).
+    Part(Rect),
 }
 
 #[derive(Debug, Clone)]
@@ -342,6 +344,7 @@ impl Placed {
             Decor::Banks(r) => Decor::Banks(r.translate(d)),
             Decor::Cues(r) => Decor::Cues(r.translate(d)),
             Decor::Grid(r) => Decor::Grid(r.translate(d)),
+            Decor::Part(r) => Decor::Part(r.translate(d)),
             Decor::Operators(r) => Decor::Operators(r.translate(d)),
         };
     }
@@ -454,7 +457,13 @@ pub fn layout(state: &PatchState, v: &View) -> Layout {
                 _ => None,
             })
             .collect();
-        let mut pl = place_local(info, &primary, &shown, &wired, expanded, choosing, skin);
+        // A part's card is as wide as its knobs need.
+        let panel = if m.kind == kabl_core::sound_ref::SOUND_KIND {
+            Some(Panel::Part(crate::part_card::count(state, id)))
+        } else {
+            skin.map(Panel::Skin)
+        };
+        let mut pl = place_local(info, &primary, &shown, &wired, expanded, choosing, panel);
         pl.id = id;
         let order = control_order(m, info);
         // Reassign existing same-kind face slots; no parameter identity or jack position changes.
@@ -528,6 +537,15 @@ fn options(info: &ModuleInfo, p: &ParamInfo) -> (usize, usize) {
     (n, longest)
 }
 
+/// What a face is drawn from besides its module's params.
+#[derive(Clone, Copy)]
+enum Panel {
+    /// A drawn panel.
+    Skin(&'static ModuleSkin),
+    /// A part's card, with this many knobs.
+    Part(usize),
+}
+
 /// One module's geometry at the origin, with id 0 (the caller sets it). `wired` names the
 /// output ports that carry a cable.
 fn place_local(
@@ -537,8 +555,16 @@ fn place_local(
     wired: &[&str],
     expanded: bool,
     choosing: bool,
-    skin: Option<&'static ModuleSkin>,
+    panel: Option<Panel>,
 ) -> Placed {
+    let skin = match panel {
+        Some(Panel::Skin(s)) => Some(s),
+        _ => None,
+    };
+    let part = match panel {
+        Some(Panel::Part(n)) => Some(n),
+        _ => None,
+    };
     // A step's ratchet count is a four-position knob: eight selectors would not fit the drawer.
     let knob = |p: &ParamInfo| {
         p.taper != Taper::Stepped
@@ -584,12 +610,17 @@ fn place_local(
     } else {
         info.width_units as f32 * UNIT
     };
-    let fw = match skin {
-        Some(s) => ((s.panel_size.0 / UNIT).round() * UNIT).max(base_w),
-        None if face_knobs.len() >= 3 && !matches!(info.kind, "osc.fm6" | "seq") => {
+    let fw = match (skin, part) {
+        // Two rows of knobs at the card's pitch.
+        (_, Some(n)) => {
+            let need = 2.0 * SIDE + n.div_ceil(2) as f32 * crate::part_card::PITCH;
+            ((need / UNIT).ceil() * UNIT).max(6.0 * UNIT)
+        }
+        (Some(s), None) => ((s.panel_size.0 / UNIT).round() * UNIT).max(base_w),
+        (None, None) if face_knobs.len() >= 3 && !matches!(info.kind, "osc.fm6" | "seq") => {
             base_w.max(((72.0 + 56.0 * (face_knobs.len() as f32 - 1.0)) / UNIT).ceil() * UNIT)
         }
-        None => base_w,
+        (None, None) => base_w,
     };
     let mut ctls: Vec<Ctl> = Vec::new();
     let mut jacks: Vec<Jack> = Vec::new();
@@ -747,7 +778,12 @@ fn place_local(
                 _ => {}
             }
         }
-        if info.kind == "midi.in" {
+        if part.is_some() {
+            decor = Decor::Part(Rect::from_min_max(
+                pos2(SIDE, ZONE_TOP),
+                pos2(fw - SIDE, zone_bottom),
+            ));
+        } else if info.kind == "midi.in" {
             decor = midi_in_face(info, &face_knobs, &face_sels, fw, &mut ctls, &mut off_face);
         } else if info.kind == "osc.fm6" {
             let all: Vec<usize> = (0..info.params.len())
@@ -1335,7 +1371,7 @@ mod tests {
             &[],
             false,
             false,
-            Some(&SKIN),
+            Some(Panel::Skin(&SKIN)),
         );
         assert_eq!(p.face.width(), 210.0);
         assert_eq!(
@@ -1363,7 +1399,7 @@ mod tests {
             &[],
             true,
             false,
-            Some(&SKIN),
+            Some(Panel::Skin(&SKIN)),
         );
         assert!(p.adv.is_some_and(|a| p
             .ctl("waveform")

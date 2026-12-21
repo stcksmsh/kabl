@@ -23,7 +23,7 @@ use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::PatchEngine;
 use kabl_modules::builtins::Transport;
 use kabl_ui::library::Meta;
-use kabl_ui::perform::{CC_PREFIX, PIN_PREFIX, TRANSPORT};
+use kabl_ui::perform::{CC_PREFIX, PIN_PREFIX};
 use kabl_ui::PatchEditor;
 
 const SR_DEFAULT: f32 = 48000.0;
@@ -135,6 +135,16 @@ fn adsr(a: f32, d: f32, s: f32, r: f32) -> [(&'static str, f32); 4] {
     ]
 }
 
+/// A unipolar PUMP LFO on `tempo`'s beat, one cycle per `sync` step (1 = 1/16, 3 = 1/4), with the
+/// envelope `env` retriggered every cycle and its gate held for half a 16th, as a clock's pulse is.
+fn pump(v: &mut Voice, tempo: ModuleId, sync: f32, env: [(&'static str, f32); 4]) -> ModuleId {
+    let mut p = vec![("waveform", 5.0), ("sync", sync), ("pump_gate", 0.5)];
+    p.extend(env);
+    let lfo = v.r.add("lfo", &p);
+    v.r.wire(tempo, "beat", lfo, "beat");
+    lfo
+}
+
 /// A preset's macros: the names it gives them and their stored values, on CC 20 upward.
 fn macros(r: &mut Rack, set: &[(&str, f32)]) -> ModuleId {
     let knob = r.add("macro", &[]);
@@ -146,14 +156,9 @@ fn macros(r: &mut Rack, set: &[(&str, f32)]) -> ModuleId {
     knob
 }
 
-/// Pins (Perform panel order) and CC numbers: transport first when the patch has a clock, then
-/// the `n` macros on CC 20 upward.
-fn perform(r: &mut Rack, knob: ModuleId, n: usize, clock: Option<ModuleId>) {
-    let mut pins = Vec::new();
-    if let Some(c) = clock {
-        pins.push((c, TRANSPORT.to_string()));
-    }
-    pins.extend((1..=n).map(|k| (knob, format!("m{k}"))));
+/// Pins (Perform panel order) and CC numbers: the `n` macros on CC 20 upward.
+fn perform(r: &mut Rack, knob: ModuleId, n: usize) {
+    let pins: Vec<_> = (1..=n).map(|k| (knob, format!("m{k}"))).collect();
     let mut changes = Vec::new();
     for (i, (id, key)) in pins.iter().enumerate() {
         changes.push((*id, format!("{PIN_PREFIX}{key}"), Some(i as f32)));
@@ -171,15 +176,16 @@ fn perform(r: &mut Rack, knob: ModuleId, n: usize, clock: Option<ModuleId>) {
 // ---- shared stages ---------------------------------------------------------------------------
 
 /// The tail every preset shares: a short mono-in echo (a slapback, or a tempo-synced echo when
-/// `clock` is given) and a tight room, both at mix 0 until the space macro `mac` opens them. `src` is
-/// a stereo module (`left`/`right`); returns the room, whose outputs go on to the output.
+/// `tempo`, a `tempo` module, is given) and a tight room, both at mix 0 until the space macro `mac`
+/// opens them. `src` is a stereo module (`left`/`right`); returns the room, whose outputs go on to
+/// the output.
 #[allow(clippy::too_many_arguments)]
 fn space_tail(
     r: &mut Rack,
     knob: ModuleId,
     src: ModuleId,
     echo: &[(&str, f32)],
-    clock: Option<ModuleId>,
+    tempo: Option<ModuleId>,
     echo_max: f32,
     room_decay_s: f32,
     room_max: f32,
@@ -198,8 +204,8 @@ fn space_tail(
     );
     let split = r.split(src);
     r.wire(split, "left", delay, "in");
-    if let Some(c) = clock {
-        r.wire(c, "gate", delay, "clock");
+    if let Some(t) = tempo {
+        r.wire(t, "bpm", delay, "bpm");
     }
     r.stereo(src, verb);
     r.wire(delay, "out", verb, "in");
@@ -583,7 +589,7 @@ impl Voice {
         echo: &[(&str, f32)],
         echo_max: f32,
         room: (f32, f32),
-        clock: Option<ModuleId>,
+        tempo: Option<ModuleId>,
     ) -> Rack {
         let src = self.cur.expect("a stereo stage");
         let tail = space_tail(
@@ -591,14 +597,14 @@ impl Voice {
             self.knob,
             src,
             echo,
-            clock,
+            tempo,
             echo_max,
             room.0,
             room.1,
             mac,
         );
         self.r.out_stereo(tail);
-        perform(&mut self.r, self.knob, self.n, clock);
+        perform(&mut self.r, self.knob, self.n);
         self.r
     }
 
@@ -1130,18 +1136,16 @@ fn waiting_room() -> Rack {
     let mix = v.mix;
     let s = span_lh(&mut v, 3, mix, "mixer", "level3", 0.0, 0.15, 0.75);
     comp(&mut v, 3, s, 10.0);
-    // Pulse: a trance gate on the host clock, off at 0, up to hard sixteenth-note chops at 1 (the
-    // echo and room ring through the gaps). Edges of 3 ms and 12 ms: no clicks. Press Run; with
-    // Pulse up and the clock stopped the gate stays shut.
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
-    let gate = v.r.add("env.adsr", &adsr(3.0, 100.0, 1.0, 12.0));
-    v.r.wire(clock, "gate", gate, "gate");
+    // Pulse: a trance gate in time with the host, off at 0, up to hard sixteenth-note chops at 1
+    // (the echo and room ring through the gaps). Edges of 3 ms and 12 ms: no clicks.
+    let tempo = v.r.add("tempo", &[]);
+    let gate = pump(&mut v, tempo, 1.0, adsr(3.0, 100.0, 1.0, 12.0));
     v.r.depth_route(gate, "out", v.mono, "gain_db", v.knob, "m4", 0.5);
     v.r.route(v.knob, "m4", v.mono, "gain_db", -0.5);
-    // The echo stays free-running (the clock is patched in for the gate only).
+    // The echo stays free-running (the tempo is patched in for the gate only).
     let mut e = echo(520.0, 48.0, 2400.0).to_vec();
     e.push(("sync", 0.0));
-    v.finish("=0.6", &e, 0.45, (8.0, 0.65), Some(clock))
+    v.finish("=0.6", &e, 0.45, (8.0, 0.65), Some(tempo))
 }
 
 /// Dry Cleaner: phased chords through a compressor, close and dry, a filter sweep on macro 1.
@@ -1508,8 +1512,8 @@ fn tidepool() -> Rack {
     v.finish("m4", &echo(540.0, 42.0, 3000.0), 0.35, (6.5, 0.55), None)
 }
 
-/// Pump House: a chord pad that ducks on every beat of the host clock: a silent envelope, no drum,
-/// dips the pad's gain like a sidechain would. Depth on macro 1; inert until Run starts the clock.
+/// Pump House: a chord pad that ducks on every beat of the host tempo: a silent LFO pump, no drum,
+/// dips the pad's gain like a sidechain would. Depth on macro 1.
 fn pump_house() -> Rack {
     let mut v = Voice::new(pad_recipe(
         &[
@@ -1525,16 +1529,12 @@ fn pump_house() -> Rack {
         [60.0, 400.0, 0.9, 400.0],
         9.0,
     ));
-    let clock = v.r.add("clock", &[("bpm", 124.0), ("swing", 0.0)]);
-    let beat = v.r.add("clock.div", &[("div", 4.0)]);
-    v.r.wire(clock, "gate", beat, "clock");
-    v.r.wire(clock, "reset", beat, "reset");
-    let duck = v.r.add("env.adsr", &adsr(1.0, 280.0, 0.0, 50.0));
-    v.r.wire(beat, "gate", duck, "gate");
-    // The envelope pulls the voice's gain stage down (84 dB travel: 0.30 is about 25 dB).
+    let tempo = v.r.add("tempo", &[]);
+    let duck = pump(&mut v, tempo, 3.0, adsr(1.0, 280.0, 0.0, 50.0));
+    // The pump pulls the voice's gain stage down (84 dB travel: 0.30 is about 25 dB).
     let gain = v.mono;
     v.r.depth_route(duck, "out", gain, "gain_db", v.knob, "m1", -0.60);
-    span_hi(&mut v, 1, 0.35, duck, "env.adsr", "decay_ms", 280.0, 800.0);
+    span_hi(&mut v, 1, 0.35, duck, "lfo", "decay_ms", 280.0, 800.0);
     let ch = v.stage(
         "chorus",
         &[("rate_hz", 0.3), ("depth", 40.0), ("mix", 14.0)],
@@ -1574,7 +1574,7 @@ fn pump_house() -> Rack {
         ],
         0.2,
         (3.0, 0.35),
-        Some(clock),
+        Some(tempo),
     )
 }
 
@@ -1714,7 +1714,7 @@ fn presets() -> Vec<Preset> {
             name: "Waiting Room",
             category: "Pad",
             tags: &["poly", "supersaw", "chorus", "dreamy", "liminal", "hazy"],
-            description: "A dreamy, liminal pad: soft detuned saws over a square, a slow breath of sway, a hazy wide chorus and a long, empty-room echo. Play slow minor chords and let them hang. Sway sets the depth of the slow pitch sway, Chorus brings in a wide, lush chorus, Weight brings the square an octave down forward, Pulse chops the pad into a tempo-synced gate (press Run).",
+            description: "A dreamy, liminal pad: soft detuned saws over a square, a slow breath of sway, a hazy wide chorus and a long, empty-room echo. Play slow minor chords and let them hang. Sway sets the depth of the slow pitch sway, Chorus brings in a wide, lush chorus, Weight brings the square an octave down forward, Pulse chops the pad into a gate in time with the host.",
             listen: "The wide chorused saws with a slow pitch sway; Chorus at 0 is a plain stack, at 1 a wide wash.",
             build: waiting_room,
             group: 1,
@@ -1774,7 +1774,7 @@ fn presets() -> Vec<Preset> {
             name: "Pump House",
             category: "Pad",
             tags: &["poly", "sidechain", "124bpm", "french touch", "signature"],
-            description: "A chord pad that pumps with the beat for French touch: saws and an octave down, ducked on every beat of the host tempo by a silent envelope, no drum. Press Run to start the clock, then hold chords. Pump sets how deep and long the duck goes, Weight brings the octave down forward, Wide adds a wide chorus, Open opens the filter.",
+            description: "A chord pad that pumps with the beat for French touch: saws and an octave down, ducked on every beat of the host tempo by a silent envelope, no drum. Hold chords. Pump sets how deep and long the duck goes, Weight brings the octave down forward, Wide adds a wide chorus, Open opens the filter.",
             listen: "The chord breathing on every beat (silent, no drum); Pump at 0 is a steady pad, at 1 it ducks deep on every beat.",
             build: pump_house,
             group: 2,

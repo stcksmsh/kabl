@@ -546,8 +546,8 @@ fn strip(ui_state: &mut UiState, ui: &mut Ui, st: &Style) {
     }
 }
 
-/// The status bar's "Keys" button: shows or hides the strip.
-pub fn toggle(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
+/// The status bar's "Keys" button: shows or hides the strip. Its response, for the bar's fit.
+pub fn toggle(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) -> egui::Response {
     let r = ui
         .add(
             kit::Button::new(st, "Keys")
@@ -560,6 +560,7 @@ pub fn toggle(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style) {
     if r.clicked() {
         ui_state.keys.strip_open = !ui_state.keys.strip_open;
     }
+    r
 }
 
 /// The strip's panel under the rack and the Perform view; Sounds has its own audition.

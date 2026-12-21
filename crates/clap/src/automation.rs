@@ -1,6 +1,7 @@
 //! Stable lanes name document identities, never panel positions or compiled indices.
 use kabl_core::PatchState;
 use kabl_engine::runtime::{param_class, ParamClass, RuntimeTarget};
+use kabl_modules::code::CodeScope;
 use kabl_modules::{registry, ParamInfo, Taper};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -128,12 +129,20 @@ pub enum Category {
 }
 /// Modules whose controls are "sequencer and cue controls".
 const SEQUENCER_KINDS: [&str; 3] = ["seq", "drum.grid", "cues"];
+/// [`category_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn category(patch: &PatchState, t: &Target) -> Category {
+    category_in(patch, &CodeScope::default(), t)
+}
+/// The category of `t`, with custom modules as the song's `scope` names them.
+pub fn category_in(patch: &PatchState, scope: &CodeScope, t: &Target) -> Category {
     if t.kind == "macro" || kabl_ui::perform::is_pinned(patch, t.module, &t.param) {
         Category::Pinned
     } else if SEQUENCER_KINDS.contains(&t.kind.as_str()) {
         Category::Sequencer
-    } else if registry::info_for(&t.kind).is_some_and(|i| i.advanced.contains(&t.param.as_str())) {
+    } else if registry::info_for_in(scope, &t.kind)
+        .is_some_and(|i| i.advanced.contains(&t.param.as_str()))
+    {
         Category::Advanced
     } else {
         Category::Face
@@ -169,10 +178,10 @@ impl Expose {
     }
     /// The default setting, with every category a bound lane has turned on: a state from
     /// before the setting keeps all its lanes playing.
-    pub fn covering(patch: &PatchState, lanes: &Lanes) -> Self {
+    pub fn covering(patch: &PatchState, scope: &CodeScope, lanes: &Lanes) -> Self {
         let mut expose = Self::default();
         for t in lanes.iter().filter_map(|l| l.target.as_ref()) {
-            match category(patch, t) {
+            match category_in(patch, scope, t) {
                 Category::Pinned => expose.pinned = true,
                 Category::Face => expose.face = true,
                 Category::Advanced => expose.advanced = true,
@@ -182,17 +191,22 @@ impl Expose {
         expose
     }
     /// Whether the target on `lane`, if any, is exposed to the host.
-    pub fn exposes(&self, patch: &PatchState, lane: &Lane) -> bool {
+    pub fn exposes(&self, patch: &PatchState, scope: &CodeScope, lane: &Lane) -> bool {
         lane.target
             .as_ref()
-            .is_some_and(|t| self.shows(category(patch, t)))
+            .is_some_and(|t| self.shows(category_in(patch, scope, t)))
     }
 }
-/// The slots the host should not list: no target, or a target of a category not exposed.
+/// [`hidden_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn hidden(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Mask {
+    hidden_in(patch, &CodeScope::default(), lanes, expose)
+}
+/// The slots the host should not list: no target, or a target of a category not exposed.
+pub fn hidden_in(patch: &PatchState, scope: &CodeScope, lanes: &Lanes, expose: &Expose) -> Mask {
     let mut mask = Mask::default();
     for (i, lane) in lanes.iter().enumerate() {
-        if !expose.exposes(patch, lane) {
+        if !expose.exposes(patch, scope, lane) {
             mask.set(i);
         }
     }
@@ -204,11 +218,12 @@ pub fn hidden(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Mask {
 /// [`unexposed`].
 pub fn fill(
     patch: &PatchState,
+    scope: &CodeScope,
     lanes: &mut Lanes,
     expose: &Expose,
     keep: impl Fn(&Target) -> bool,
 ) -> Vec<usize> {
-    let waiting = unexposed(patch, lanes, expose);
+    let waiting = unexposed(patch, scope, lanes, expose);
     let free = lanes
         .iter()
         .enumerate()
@@ -228,26 +243,32 @@ pub fn fill(
 }
 /// The targets of exposed categories that have no slot, in [`targets`] order, including
 /// those no slot may take.
-pub fn unexposed(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Vec<Target> {
+pub fn unexposed(
+    patch: &PatchState,
+    scope: &CodeScope,
+    lanes: &Lanes,
+    expose: &Expose,
+) -> Vec<Target> {
     let bound: std::collections::HashSet<(u64, &str)> = lanes
         .iter()
         .filter_map(|l| l.target.as_ref().map(|t| (t.module, t.param.as_str())))
         .collect();
-    targets(patch)
+    targets(patch, scope)
         .into_iter()
         .filter(|t| {
-            expose.shows(category(patch, t)) && !bound.contains(&(t.module, t.param.as_str()))
+            expose.shows(category_in(patch, scope, t))
+                && !bound.contains(&(t.module, t.param.as_str()))
         })
         .collect()
 }
 /// How many of the targets waiting for a slot "Free hidden slots" would give one: those whose
 /// name fits the state, at most one per slot it would leave never-used.
-pub fn freeable(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> usize {
-    let waiting = unexposed(patch, lanes, expose)
+pub fn freeable(patch: &PatchState, scope: &CodeScope, lanes: &Lanes, expose: &Expose) -> usize {
+    let waiting = unexposed(patch, scope, lanes, expose)
         .into_iter()
         .filter(assignable)
         .count();
-    waiting.min(hidden(patch, lanes, expose).ones().count())
+    waiting.min(hidden_in(patch, scope, lanes, expose).ones().count())
 }
 /// Why a control the host could automate is not shown to it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -272,10 +293,22 @@ impl Unexposed {
         }
     }
 }
-/// Why control `param` of module `module` is not shown to the host; `None` when it is, or when
-/// it is no target at all (the host could never automate it).
+/// [`why_unexposed_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn why_unexposed(
     patch: &PatchState,
+    lanes: &Lanes,
+    expose: &Expose,
+    module: u64,
+    param: &str,
+) -> Option<Unexposed> {
+    why_unexposed_in(patch, &CodeScope::default(), lanes, expose, module, param)
+}
+/// Why control `param` of module `module` is not shown to the host; `None` when it is, or when
+/// it is no target at all (the host could never automate it).
+pub fn why_unexposed_in(
+    patch: &PatchState,
+    scope: &CodeScope,
     lanes: &Lanes,
     expose: &Expose,
     module: u64,
@@ -286,8 +319,8 @@ pub fn why_unexposed(
         kind: patch.modules.get(&module)?.kind.clone(),
         param: param.into(),
     };
-    resolve(patch, &target)?;
-    let category = category(patch, &target);
+    resolve_in(patch, scope, &target)?;
+    let category = category_in(patch, scope, &target);
     if !expose.shows(category) {
         return Some(Unexposed::Off(category));
     }
@@ -302,9 +335,14 @@ pub fn why_unexposed(
 }
 /// "Free hidden slots": every hidden slot becomes never-used, so new targets may take it.
 /// Returns how many slots were freed.
-pub fn free_hidden(patch: &PatchState, lanes: &mut Lanes, expose: &Expose) -> usize {
+pub fn free_hidden(
+    patch: &PatchState,
+    scope: &CodeScope,
+    lanes: &mut Lanes,
+    expose: &Expose,
+) -> usize {
     let mut freed = 0;
-    for i in hidden(patch, lanes, expose).ones() {
+    for i in hidden_in(patch, scope, lanes, expose).ones() {
         if lanes[i] != Lane::default() {
             lanes[i] = Lane::default();
             freed += 1;
@@ -335,12 +373,19 @@ pub struct Resolved {
 }
 pub type Bank = PerSlot<Option<Resolved>>;
 pub type Lanes = PerSlot<Lane>;
+/// [`resolve_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn resolve(patch: &PatchState, target: &Target) -> Option<Resolved> {
+    resolve_in(patch, &CodeScope::default(), target)
+}
+/// `target` in `patch`, with custom modules as the song's `scope` names them: another song in
+/// the process may have registered the same kind with other params.
+pub fn resolve_in(patch: &PatchState, scope: &CodeScope, target: &Target) -> Option<Resolved> {
     let module = patch.modules.get(&target.module)?;
     if module.kind != target.kind {
         return None;
     }
-    let info = registry::info_for(&target.kind)?;
+    let info = registry::info_for_in(scope, &target.kind)?;
     let (index, param) = info
         .params
         .iter()
@@ -365,16 +410,26 @@ pub fn resolve(patch: &PatchState, target: &Target) -> Option<Resolved> {
 /// [`slot_name_in`] over `patch`'s rack names.
 #[cfg(test)]
 pub fn slot_name(patch: &PatchState, i: usize, target: Option<&Target>) -> String {
-    slot_name_in(&kabl_ui::names::rack_names(patch), i, target)
+    slot_name_in(
+        &kabl_ui::names::rack_names(patch),
+        &CodeScope::default(),
+        i,
+        target,
+    )
 }
 /// The host's name for slot `i` (0-based): `Slot 3`, or with a target `Slot 3: Ladder Filter
 /// Cutoff`, the module named as `rack` (the patch's rack names) has it (`VCA (2)` when several
 /// share the name) and the param as its face labels it.
-fn slot_name_in(rack: &kabl_ui::names::Names, i: usize, target: Option<&Target>) -> String {
+fn slot_name_in(
+    rack: &kabl_ui::names::Names,
+    scope: &CodeScope,
+    i: usize,
+    target: Option<&Target>,
+) -> String {
     let Some(t) = target else {
         return format!("Slot {}", i + 1);
     };
-    let info = registry::info_for(&t.kind);
+    let info = registry::info_for_in(scope, &t.kind);
     let module = rack
         .get(&t.module)
         .map_or_else(|| info.map_or("Module", |i| i.name), String::as_str);
@@ -391,19 +446,26 @@ pub fn host_name(
     target: Option<&Target>,
     custom: Option<&str>,
 ) -> String {
-    host_name_in(&kabl_ui::names::rack_names(patch), i, target, custom)
+    host_name_in(
+        &kabl_ui::names::rack_names(patch),
+        &CodeScope::default(),
+        i,
+        target,
+        custom,
+    )
 }
 /// The host's name for slot `i` (0-based) with `custom`, the control's own name ("Rename for
 /// DAW…"): `Slot 3: Bass cut`, or the automatic [`slot_name_in`] when there is none.
 fn host_name_in(
     rack: &kabl_ui::names::Names,
+    scope: &CodeScope,
     i: usize,
     target: Option<&Target>,
     custom: Option<&str>,
 ) -> String {
     match custom.filter(|c| !c.is_empty() && target.is_some()) {
         Some(c) => format!("Slot {}: {c}", i + 1),
-        None => slot_name_in(rack, i, target),
+        None => slot_name_in(rack, scope, i, target),
     }
 }
 /// Slot `i`'s custom name as stored, before [`custom_names`] tells repeats apart.
@@ -485,7 +547,8 @@ impl SlotNames {
         hidden: Mask,
     ) -> bool {
         let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
-        self.publish(&mut named, patch, lanes, custom, hidden)
+        let scope = CodeScope::default();
+        self.publish(&mut named, patch, &scope, lanes, custom, hidden)
     }
     /// Publishes the lanes' names (module names as `patch`'s rack shows them) and hidden slots
     /// into the locked `named` when they changed. True when the host must be asked for a
@@ -495,13 +558,16 @@ impl SlotNames {
         &self,
         named: &mut Published,
         patch: &PatchState,
+        scope: &CodeScope,
         lanes: &Lanes,
         custom: &PerSlot<Option<String>>,
         hidden: Mask,
     ) -> bool {
         let rack = kabl_ui::names::rack_names(patch);
-        let names =
-            per_slot(|i| host_name_in(&rack, i, lanes[i].target.as_ref(), custom[i].as_deref()));
+        let names = per_slot(|i| {
+            let target = lanes[i].target.as_ref();
+            host_name_in(&rack, scope, i, target, custom[i].as_deref())
+        });
         named.targets = per_slot(|i| lanes[i].target.clone());
         named.custom = per_slot(|i| raw_custom(patch, lanes, hidden, i).map(str::to_string));
         named.rack = (patch.modules.iter())
@@ -517,17 +583,29 @@ impl SlotNames {
     }
     /// The names and hidden slots of a new instance's lanes. The host has read nothing yet, so
     /// it is not asked to rescan.
-    pub fn new(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Self {
+    pub fn new(patch: &PatchState, scope: &CodeScope, lanes: &Lanes, expose: &Expose) -> Self {
         let names = Self::default();
-        names.sync_all(patch, lanes, expose);
+        names.sync_all_in(patch, scope, lanes, expose);
         names.changed.store(false, Ordering::Relaxed);
         names
     }
-    /// Publishes the names with the custom names and hidden slots of `lanes` under `expose`,
-    /// checking and publishing under one lock. Builds nothing when the targets, custom names,
-    /// hidden slots and modules are as last published: the control worker calls it every pass.
+    /// [`sync_all_in`](Self::sync_all_in) with each kind's latest registered code, for tests.
+    #[cfg(test)]
     pub fn sync_all(&self, patch: &PatchState, lanes: &Lanes, expose: &Expose) -> bool {
-        let hidden = hidden(patch, lanes, expose);
+        self.sync_all_in(patch, &CodeScope::default(), lanes, expose)
+    }
+    /// Publishes the names with the custom names and hidden slots of `lanes` under `expose`,
+    /// custom modules as the song's `scope` names them, checking and publishing under one lock.
+    /// Builds nothing when the targets, custom names, hidden slots and modules are as last
+    /// published: the control worker calls it every pass.
+    pub fn sync_all_in(
+        &self,
+        patch: &PatchState,
+        scope: &CodeScope,
+        lanes: &Lanes,
+        expose: &Expose,
+    ) -> bool {
+        let hidden = hidden_in(patch, scope, lanes, expose);
         let mut named = self.targets.lock().unwrap_or_else(|e| e.into_inner());
         if named.current(patch, lanes, hidden) {
             return false;
@@ -535,6 +613,7 @@ impl SlotNames {
         self.publish(
             &mut named,
             patch,
+            scope,
             lanes,
             &custom_names(patch, lanes, hidden),
             hidden,
@@ -551,36 +630,50 @@ impl SlotNames {
             .has(slot)
     }
 }
-/// What the audio thread plays: exposed lanes only.
+/// [`bank_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn bank(patch: &PatchState, lanes: &Lanes, expose: &Expose) -> Bank {
+    bank_in(patch, &CodeScope::default(), lanes, expose)
+}
+/// What the audio thread plays: exposed lanes only, custom modules as the song's `scope` names
+/// them.
+pub fn bank_in(patch: &PatchState, scope: &CodeScope, lanes: &Lanes, expose: &Expose) -> Bank {
     per_slot(|i| {
         let lane = &lanes[i];
         lane.target
             .as_ref()
-            .filter(|_| expose.exposes(patch, lane))
-            .and_then(|t| resolve(patch, t))
+            .filter(|_| expose.exposes(patch, scope, lane))
+            .and_then(|t| resolve_in(patch, scope, t))
     })
 }
-/// The targets a slot may take: [`targets`] whose param name fits the saved state.
+/// [`candidates_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn candidates(patch: &PatchState) -> Vec<Target> {
-    targets(patch).into_iter().filter(assignable).collect()
+    candidates_in(patch, &CodeScope::default())
+}
+/// The targets a slot may take: [`targets`] whose param name fits the saved state.
+pub fn candidates_in(patch: &PatchState, scope: &CodeScope) -> Vec<Target> {
+    targets(patch, scope)
+        .into_iter()
+        .filter(assignable)
+        .collect()
 }
 /// A target whose param name is over the state's cap would make the state unsavable.
 fn assignable(target: &Target) -> bool {
     target.param.len() <= crate::sound_state::MAX_TARGET_PARAM
 }
 /// Every automatable target of the patch, in fill order.
-fn targets(patch: &PatchState) -> Vec<Target> {
+fn targets(patch: &PatchState, scope: &CodeScope) -> Vec<Target> {
     let mut targets = Vec::new();
     for (&id, module) in &patch.modules {
-        if let Some(info) = registry::info_for(&module.kind) {
+        if let Some(info) = registry::info_for_in(scope, &module.kind) {
             for param in info.params {
                 let target = Target {
                     module: id,
                     kind: module.kind.clone(),
                     param: param.name.into(),
                 };
-                if resolve(patch, &target).is_some() {
+                if resolve_in(patch, scope, &target).is_some() {
                     targets.push(target);
                 }
             }
@@ -589,10 +682,10 @@ fn targets(patch: &PatchState) -> Vec<Target> {
     // By category (pins and macros, face, advanced, sequencer), pins before macros, face
     // controls before advanced ones; deterministic module/name ordering breaks ties.
     targets.sort_by_key(|t| {
-        let advanced =
-            registry::info_for(&t.kind).is_some_and(|i| i.advanced.contains(&t.param.as_str()));
+        let advanced = registry::info_for_in(scope, &t.kind)
+            .is_some_and(|i| i.advanced.contains(&t.param.as_str()));
         (
-            category(patch, t),
+            category_in(patch, scope, t),
             !kabl_ui::perform::is_pinned(patch, t.module, &t.param),
             t.kind != "macro",
             advanced,
@@ -622,13 +715,13 @@ pub fn lesson_lanes(
         })
         .collect()
 }
-pub fn retire_missing(patch: &PatchState, lanes: &mut Lanes) -> bool {
+pub fn retire_missing(patch: &PatchState, scope: &CodeScope, lanes: &mut Lanes) -> bool {
     let mut changed = false;
     for lane in lanes.iter_mut() {
         if lane
             .target
             .as_ref()
-            .is_some_and(|t| resolve(patch, t).is_none())
+            .is_some_and(|t| resolve_in(patch, scope, t).is_none())
         {
             lane.target = None;
             lane.retired = true;
@@ -637,8 +730,13 @@ pub fn retire_missing(patch: &PatchState, lanes: &mut Lanes) -> bool {
     }
     changed
 }
+/// [`normalized_in`] with each kind's latest registered code, for tests.
+#[cfg(test)]
 pub fn normalized(patch: &PatchState, target: &Target) -> f32 {
-    resolve(patch, target).map_or(0.0, |r| {
+    normalized_in(patch, &CodeScope::default(), target)
+}
+pub fn normalized_in(patch: &PatchState, scope: &CodeScope, target: &Target) -> f32 {
+    resolve_in(patch, scope, target).map_or(0.0, |r| {
         r.param
             .to_norm(kabl_ui::routing::base_value(patch, target.module, r.param))
     })

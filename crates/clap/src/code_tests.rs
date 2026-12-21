@@ -93,12 +93,18 @@ fn song() -> PatchLog {
 
 /// A project state whose song uses `KIND` and embeds `bytes` for it.
 fn state_with(bytes: Vec<u8>, version: u32) -> SoundState {
+    state_of(KIND, bytes, version)
+}
+
+/// [`state_with`] with the song's code module of kind `kind`.
+fn state_of(kind: &str, bytes: Vec<u8>, version: u32) -> SoundState {
     let host = tests::instrument();
     let mut state = host.shared.snapshot();
     state.patch = song().state().clone();
+    state.patch.modules.get_mut(&3).unwrap().kind = kind.into();
     state.lanes = crate::automation::per_slot_serde::empty();
     let mut code = Embedded::new();
-    let hash = code.add_blob(KIND, version, bytes).unwrap();
+    let hash = code.add_blob(kind, version, bytes).unwrap();
     code.bind(3, hash).unwrap();
     state.version = 6;
     state.code = Some(sound_state::encode_code(&code));
@@ -268,6 +274,37 @@ fn a_state_refused_for_another_reason_registers_none_of_its_code() {
 }
 
 #[test]
+fn a_state_with_a_lane_on_a_missing_module_registers_none_of_its_code() {
+    let p = tests::instrument();
+    let kind = "test.badlane";
+    let mut state = state_of(kind, module(kind, 1, 0.25), 1);
+    state.lanes[0].target = Some(crate::automation::Target {
+        module: 999,
+        kind: "vca".into(),
+        param: "gain".into(),
+    });
+    assert!(p.shared.load(state).is_err());
+    assert!(kabl_modules::code::host::blob_for(kind).is_none());
+}
+
+#[test]
+fn a_lane_on_a_param_the_state_code_lacks_is_dropped_and_the_rest_loads() {
+    let p = tests::instrument();
+    let kind = "test.lanegone";
+    let mut state = state_of(kind, module_with(kind, 1, 0.25, "gain"), 1);
+    let gone = crate::automation::Target {
+        module: 3,
+        kind: kind.into(),
+        param: "level".into(),
+    };
+    state.lanes[0].target = Some(gone);
+    p.shared.load(state).unwrap();
+    let c = p.shared.control.lock().unwrap();
+    assert_eq!(c.lanes[0].target, None);
+    assert!(c.lanes[0].retired, "the slot never takes another target");
+}
+
+#[test]
 fn a_state_whose_code_exceeds_the_load_cap_does_not_validate() {
     let mut state = state_with(module(KIND, 1, 0.25), 1);
     state.code = Some("0".repeat(2 * sound_state::MAX_CODE_BYTES + 2));
@@ -297,6 +334,34 @@ fn a_code_module_with_a_param_named_over_the_cap_is_a_stand_in_and_the_state_sti
     let (saved, scope) = p.shared.snapshot_for_save();
     assert!(saved.validate_in(&scope).is_ok());
     assert!(serde_json::to_vec(&saved).unwrap().len() <= sound_state::MAX_STATE_BYTES);
+}
+
+#[test]
+fn another_song_registering_the_kind_with_other_params_moves_no_lane_and_the_save_still_validates()
+{
+    // A kind of its own: other tests register `KIND` in parallel.
+    let kind = "test.rescope";
+    let register = kabl_modules::code::host::register_blob_as;
+    // This song's version has only a param named over the cap: it runs as a stand-in.
+    let mut state = state_of(kind, module_with(kind, 2, 0.25, &long_param()), 2);
+    state.patch.modules.get_mut(&3).unwrap().params.clear();
+    let p = tests::instrument();
+    p.shared.load(state).unwrap();
+    // Another song in the process then runs the kind, with a param `gain`.
+    register(&module_with(kind, 1, 0.25, "gain"), kind, 1).unwrap();
+    let mut c = p.shared.control.lock().unwrap();
+    c.fill_with(|_| true);
+    assert!(
+        c.lanes
+            .iter()
+            .all(|l| l.target.as_ref().is_none_or(|t| t.module != 3)),
+        "no lane on a param of the other song's version"
+    );
+    drop(c);
+    // A third song registers the kind with yet another param before this one saves.
+    register(&module_with(kind, 3, 0.25, "level"), kind, 3).unwrap();
+    let (saved, scope) = p.shared.snapshot_for_save();
+    assert_eq!(saved.validate_in(&scope), Ok(()));
 }
 
 #[test]
