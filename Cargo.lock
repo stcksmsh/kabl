@@ -2236,6 +2236,7 @@ name = "kabl-tools"
 version = "1.0.0"
 dependencies = [
  "basedrop",
+ "cpal",
  "eframe",
  "egui",
  "hound",
