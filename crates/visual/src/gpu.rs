@@ -24,7 +24,7 @@ pub enum Look {
 impl Look {
     /// Looks share the uniform block, the strokes, the core and the picture passes; each file
     /// adds `vs_trail` for the feedback image, how far that image moves (`DRIFT`), and `vs_sharp`
-    /// and `fs_sharp` for the layer above it.
+    /// for the layer above it.
     fn wgsl(self) -> String {
         let look = match self {
             Look::Lattice => include_str!("lattice.wgsl"),
@@ -43,11 +43,11 @@ impl Look {
         }
     }
 
-    /// Vertices and instances of the sharp layer.
-    fn sharp(self) -> (u32, u32) {
+    /// Fragment shader, vertices and instances of the sharp layer.
+    fn sharp(self) -> (&'static str, u32, u32) {
         match self {
-            Look::Lattice => (4, (ROWS * CELLS) as u32),
-            Look::Rings => (STROKE, RINGS as u32),
+            Look::Lattice => ("fs_cell", 4, (ROWS * CELLS) as u32),
+            Look::Rings => ("fs_stroke", STROKE, RINGS as u32),
         }
     }
 }
@@ -163,13 +163,9 @@ fn vs_core(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> St
     return circle(v, base * (1.0 + bend * wave), 3.0 * unit(), color);
 }
 
-fn soft(s: Stroke) -> vec4f {
-    return vec4f(s.color * max(exp(-4.0 * dot(s.at, s.at)) - 0.018, 0.0), 1.0);
-}
-
 @fragment
 fn fs_stroke(s: Stroke) -> @location(0) vec4f {
-    return soft(s);
+    return vec4f(s.color * max(exp(-4.0 * dot(s.at, s.at)) - 0.018, 0.0), 1.0);
 }
 
 @vertex
@@ -196,8 +192,9 @@ fn fs_warp(@builtin(position) at: vec4f) -> @location(0) vec4f {
     return vec4f(clamp(turned * scene.warp.w, vec3f(0.0), vec3f(32.0)), 1.0);
 }
 
+/// The trail image as it is, under the sharp layer.
 @fragment
-fn fs_copy(@builtin(position) at: vec4f) -> @location(0) vec4f {
+fn fs_trail(@builtin(position) at: vec4f) -> @location(0) vec4f {
     return textureLoad(image, vec2u(at.xy), 0);
 }
 
@@ -485,8 +482,8 @@ impl Gpu {
             warp: pipeline("vs_full", "fs_warp", HDR),
             trail: pipeline("vs_trail", "fs_stroke", HDR),
             core: pipeline("vs_core", "fs_stroke", HDR),
-            copy: pipeline("vs_full", "fs_copy", HDR),
-            sharp: pipeline("vs_sharp", "fs_sharp", HDR),
+            copy: pipeline("vs_full", "fs_trail", HDR),
+            sharp: pipeline("vs_sharp", look.sharp().0, HDR),
             bright: pipeline("vs_full", "fs_bright", HDR),
             blur_x: pipeline("vs_full", "fs_blur_x", HDR),
             blur_y: pipeline("vs_full", "fs_blur_y", HDR),
@@ -556,7 +553,7 @@ impl Gpu {
         };
         let old = self.last;
         let new = 1 - old;
-        let (vertices, instances) = self.look.sharp();
+        let (_, vertices, instances) = self.look.sharp();
         pass(
             &images.trail[new],
             &images.from_trail[old],
@@ -606,7 +603,7 @@ mod tests {
             Validator::new(ValidationFlags::all(), Capabilities::empty())
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{look:?}: {}", e.emit_to_string(&source)));
-            for name in ["vs_trail", "vs_sharp", "fs_sharp"] {
+            for name in ["vs_trail", "vs_sharp", look.sharp().0] {
                 assert!(module.entry_points.iter().any(|e| e.name == name));
             }
             // The block the shader declares is the one `Scene::input` packs.

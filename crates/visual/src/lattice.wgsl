@@ -84,7 +84,7 @@ fn vs_sharp(@builtin(vertex_index) v: u32, @builtin(instance_index) i: u32) -> S
 }
 
 @fragment
-fn fs_sharp(s: Stroke) -> @location(0) vec4f {
+fn fs_cell(s: Stroke) -> @location(0) vec4f {
     let outside = length(max(abs(s.at) - cell_half(), vec2f(0.0)));
     return vec4f(s.color * clamp(1.0 - outside / 2.0, 0.0, 1.0), 1.0);
 }
