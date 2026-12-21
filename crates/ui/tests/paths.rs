@@ -176,6 +176,18 @@ fn a_plugin_finds_the_home_install() {
             let got = factory_search_in(Os::Unix, &e, daw, sub, p("/src"));
             assert_eq!(got.last(), Some(&p(want).join(sub)), "{pairs:?}");
         }
+        // install.sh ignores XDG_DATA_HOME, so both are searched; the same folder once.
+        for (xdg, want) in [
+            ("/d", &["/d", "/h/.local/share"][..]),
+            ("/h/.local/share", &["/h/.local/share"][..]),
+        ] {
+            let e = env(&[("HOME", "/h"), ("XDG_DATA_HOME", xdg)]);
+            let got = factory_search_in(Os::Unix, &e, None, sub, p("/src"));
+            let after_dev: Vec<_> = got.into_iter().skip_while(|d| d != &p("/src")).collect();
+            let mut expected = vec![p("/src")];
+            expected.extend(want.iter().map(|d| p(d).join("kabl").join(sub)));
+            assert_eq!(after_dev, expected, "{xdg}");
+        }
     }
 }
 

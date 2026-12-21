@@ -61,7 +61,7 @@ Factory sounds: share/kabl/patches (read-only; Save As makes your own copy).
 Factory composites: share/kabl/factory-composites (read-only; inserting one embeds a copy in the patch).
 Search order:   the override variable, then ../share/kabl from the running program (for a plugin,
                 the DAW), then \$XDG_DATA_DIRS (default /usr/local/share and /usr/share), then
-                \$XDG_DATA_HOME/kabl, else ~/.local/share/kabl.
+                \$XDG_DATA_HOME/kabl, then ~/.local/share/kabl.
 Your sounds:    \$XDG_DATA_HOME/kabl/sounds, usually ~/.local/share/kabl/sounds
                 (favorites and recents: ~/.local/share/kabl/library.json).
 Logs:           ~/.local/state/kabl/logs/kabl.log (INFO and above; up to 4 MiB rotated).

@@ -7,8 +7,8 @@ All directories are resolved in `crates/ui/src/paths.rs`. An environment variabl
 | User library (`sounds/`, `composites/`, `library.json`, installed modules) | `KABL_USER_DIR` | `$XDG_DATA_HOME/kabl`, else `~/.local/share/kabl` | `<Documents>\kabl` |
 | Config and themes (`settings.toml`, `themes/`) | `KABL_CONFIG_DIR` | `$XDG_CONFIG_HOME/kabl`, else `~/.config/kabl` | `<Documents>\kabl` |
 | Logs (`kabl.log`) | `KABL_LOG_DIR`, else `KABL_USER_DIR\logs` | `$XDG_STATE_HOME/kabl/logs`, else `~/.local/state/kabl/logs` | `%LOCALAPPDATA%\kabl\logs` |
-| Factory sounds | `KABL_FACTORY_DIR` | `<exe>/../share/kabl/patches`, then each `$XDG_DATA_DIRS/kabl/patches` (default `/usr/local/share:/usr/share`), then the checkout's packed `patches/` (development builds), then `$XDG_DATA_HOME/kabl/patches`, else `~/.local/share/kabl/patches` | `<exe dir>\share\kabl\patches`, then the checkout's packed `patches/`, then `<Program Files>\kabl\share\kabl\patches` |
-| Factory composites | `KABL_FACTORY_COMPOSITES_DIR` | `<exe>/../share/kabl/factory-composites`, then each `$XDG_DATA_DIRS/kabl/factory-composites`, then the checkout's `composites/`, then `$XDG_DATA_HOME/kabl/factory-composites`, else `~/.local/share/kabl/factory-composites` | `<exe dir>\share\kabl\factory-composites`, then the checkout's `composites/`, then `<Program Files>\kabl\share\kabl\factory-composites` |
+| Factory sounds | `KABL_FACTORY_DIR` | `<exe>/../share/kabl/patches`, then each `$XDG_DATA_DIRS/kabl/patches` (default `/usr/local/share:/usr/share`), then the checkout's packed `patches/` (development builds), then `$XDG_DATA_HOME/kabl/patches`, then `~/.local/share/kabl/patches` | `<exe dir>\share\kabl\patches`, then the checkout's packed `patches/`, then `<Program Files>\kabl\share\kabl\patches` |
+| Factory composites | `KABL_FACTORY_COMPOSITES_DIR` | `<exe>/../share/kabl/factory-composites`, then each `$XDG_DATA_DIRS/kabl/factory-composites`, then the checkout's `composites/`, then `$XDG_DATA_HOME/kabl/factory-composites`, then `~/.local/share/kabl/factory-composites` | `<exe dir>\share\kabl\factory-composites`, then the checkout's `composites/`, then `<Program Files>\kabl\share\kabl\factory-composites` |
 
 The first factory candidate that is a directory wins, so with both a system copy (`/usr/share/kabl`) and a home copy, the system copy wins. `<Program Files>` is `%ProgramW6432%`, else `%ProgramFiles%`. A variable that is unset adds no candidate.
 
@@ -40,7 +40,7 @@ Builds before this kept both folders in `%APPDATA%\kabl`. The first `user_dir()`
 
 In a plugin, `current_exe()` is the host's binary (the DAW), not kabl, so nothing is found next to the executable. A plugin finds the factory content where kabl's own installs put it:
 
-- Linux: under `/usr/local/share` or `/usr/share` (`$XDG_DATA_DIRS`), or in `$XDG_DATA_HOME/kabl`, else `~/.local/share/kabl`, where `install.sh` puts it by default. `install.sh` does not read `XDG_DATA_HOME`: with that variable pointing elsewhere, or with another `--prefix`, only the overrides find it.
+- Linux: under `/usr/local/share` or `/usr/share` (`$XDG_DATA_DIRS`), or in `$XDG_DATA_HOME/kabl`, then `~/.local/share/kabl`, where `install.sh` puts it by default (it does not read `XDG_DATA_HOME`, so both are searched). With another `--prefix`, only the overrides find it.
 - Windows: `<Program Files>\kabl\share\kabl`. The installer always installs there (`DisableDirPage=yes`); plugins copied by hand from the portable zip need `share\kabl` copied there too.
 
 Elsewhere, set `KABL_FACTORY_DIR` and `KABL_FACTORY_COMPOSITES_DIR`. The checkout's copy comes before the install locations, so a development build on a machine with kabl installed keeps using the checkout.

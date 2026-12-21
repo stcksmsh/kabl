@@ -64,11 +64,6 @@ pub fn home_dir() -> Option<PathBuf> {
     home_dir_in(HOST, &real)
 }
 
-/// `$XDG_DATA_HOME`, else `$HOME/.local/share`. `None` when neither is set.
-fn data_home(vars: Vars) -> Option<PathBuf> {
-    var(vars, "XDG_DATA_HOME").or_else(|| var(vars, "HOME").map(|h| h.join(".local/share")))
-}
-
 /// `%APPDATA%`, else `%USERPROFILE%\AppData\Roaming`.
 fn roaming(vars: Vars) -> Result<PathBuf, PathsError> {
     var(vars, "APPDATA")
@@ -98,9 +93,9 @@ pub fn user_dir_in(os: Os, vars: Vars, documents: Option<&Path>) -> Result<PathB
         return Ok(d);
     }
     match os {
-        Os::Unix => Ok(data_home(vars)
-            .unwrap_or_else(|| PathBuf::from("./.local/share"))
-            .join("kabl")),
+        Os::Unix => Ok(var(vars, "XDG_DATA_HOME")
+            .map(|d| d.join("kabl"))
+            .unwrap_or_else(|| home(vars).join(".local/share/kabl"))),
         Os::Windows => Ok(documents_in(vars, documents)?.join("kabl")),
     }
 }
@@ -172,10 +167,10 @@ pub fn factory_candidates_in(
 
 /// Every factory directory tried after the override, best first: [`factory_candidates_in`],
 /// then `dev` (the source checkout's copy), then where kabl's installers put `sub`: Unix
-/// `$XDG_DATA_HOME/kabl/<sub>`, else `~/.local/share/kabl/<sub>`; Windows
-/// `<ProgramW6432, else ProgramFiles>\kabl\share\kabl\<sub>`. A plugin needs the last, since
-/// its executable is the host's; it comes after `dev` so a development build on a machine with
-/// kabl installed keeps using the checkout.
+/// `$XDG_DATA_HOME/kabl/<sub>`, then `$HOME/.local/share/kabl/<sub>` (`install.sh` ignores
+/// `XDG_DATA_HOME`); Windows `<ProgramW6432, else ProgramFiles>\kabl\share\kabl\<sub>`. A
+/// plugin needs these, since its executable is the host's; they come after `dev` so a development
+/// build on a machine with kabl installed keeps using the checkout.
 pub fn factory_search_in(
     os: Os,
     vars: Vars,
@@ -186,11 +181,21 @@ pub fn factory_search_in(
     let mut out = factory_candidates_in(os, vars, exe_dir, sub);
     out.push(dev);
     let installed = match os {
-        Os::Unix => data_home(vars),
-        Os::Windows => var(vars, "ProgramW6432")
-            .or_else(|| var(vars, "ProgramFiles"))
-            .map(|d| d.join("kabl").join("share")),
+        Os::Unix => {
+            let xdg = var(vars, "XDG_DATA_HOME");
+            let home = var(vars, "HOME")
+                .map(|h| h.join(".local/share"))
+                .filter(|h| xdg.as_ref() != Some(h));
+            [xdg, home]
+        }
+        Os::Windows => [
+            var(vars, "ProgramW6432")
+                .or_else(|| var(vars, "ProgramFiles"))
+                .map(|d| d.join("kabl").join("share")),
+            None,
+        ],
     };
+    let installed = installed.into_iter().flatten();
     out.extend(installed.map(|d| d.join("kabl").join(sub)));
     out
 }
