@@ -19,7 +19,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use kabl_core::sound_ref::{Linked, Linker};
+use kabl_core::sound_ref::{Linked, Linker, SoundRef};
 use kabl_core::{PatchLog, PatchState};
 use serde::{Deserialize, Serialize};
 
@@ -106,6 +106,15 @@ impl Meta {
         })
     }
 
+    /// "Loop" or "Piece" for a sequence, until presets carry their own kind.
+    pub fn kind(&self) -> Option<&'static str> {
+        self.sequence.then_some(if self.category == "Piece" {
+            "Piece"
+        } else {
+            "Loop"
+        })
+    }
+
     pub fn in_category(&self, category: &str) -> bool {
         self.category == category || self.content_type() == category
     }
@@ -123,6 +132,8 @@ pub struct Entry {
     pub origin: Origin,
     pub dir: PathBuf,
     pub meta: Meta,
+    /// The Sounds this patch's parts refer to; empty when the file is unreadable.
+    pub refs: Vec<SoundRef>,
 }
 
 impl Entry {
@@ -322,8 +333,8 @@ fn is_patch_file(p: &Path) -> bool {
 }
 
 /// Reads a sound file: the metadata frame (`sound.toml` text) or the defaults, with the play
-/// flags taken from the patch itself.
-fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> Meta {
+/// flags taken from the patch itself, and the Sounds it refers to.
+fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> (Meta, Vec<SoundRef>) {
     let by_default = Meta {
         name: fallback_name.to_string(),
         ..Meta::default()
@@ -332,7 +343,7 @@ fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> Meta 
         Ok(v) => v,
         Err(e) => {
             notes.push(format!("{}: unreadable ({e:?})", file.display()));
-            return by_default;
+            return (by_default, Vec::new());
         }
     };
     let mut meta = match text {
@@ -346,7 +357,7 @@ fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> Meta 
         meta.name = by_default.name;
     }
     (meta.keys, meta.sequence) = Meta::play_of(log.state());
-    meta
+    (meta, log.state().sounds.values().cloned().collect())
 }
 
 /// Directory name for a new sound called `name`: lower-case letters, digits and dashes.
@@ -566,12 +577,13 @@ impl Library {
                     let fallback = file
                         .file_stem()
                         .map_or(rel.clone(), |n| n.to_string_lossy().to_string());
-                    let meta = read_meta(&file, &fallback, &mut notes);
+                    let (meta, refs) = read_meta(&file, &fallback, &mut notes);
                     entries.push(Entry {
                         id: format!("factory:{rel}"),
                         origin: Origin::Factory,
                         dir: file,
                         meta,
+                        refs,
                     });
                 }
             }
@@ -590,12 +602,13 @@ impl Library {
             if e.file_name().to_string_lossy().starts_with('.') || !is_patch_file(&e.path()) {
                 continue;
             }
-            let meta = read_meta(&e.path(), &name, &mut notes);
+            let (meta, refs) = read_meta(&e.path(), &name, &mut notes);
             entries.push(Entry {
                 id: format!("user:{name}"),
                 origin: Origin::User,
                 dir: e.path(),
                 meta,
+                refs,
             });
         }
         entries.sort_by(|a, b| {
@@ -604,6 +617,14 @@ impl Library {
         });
         self.entries = entries;
         self.notes = notes;
+    }
+
+    /// The patches with a part that refers to Sound `id`, in `entries` order. Direct
+    /// dependants only, and as of the last [`Library::rescan`].
+    pub fn used_by<'a>(&'a self, id: &'a str) -> impl Iterator<Item = &'a Entry> {
+        self.entries
+            .iter()
+            .filter(move |e| e.refs.iter().any(|r| r.preset == id))
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {
