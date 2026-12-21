@@ -32,7 +32,8 @@ the package; a real DAW, real audio devices and ASIO drivers are not covered by 
   compressor, limiter; macros, cues, MIDI and audio in, output.
 - **Composites and faces:** wrap modules into a composite of your own, choose the controls on
   its face, and publish it to reuse in other patches. A set of factory composites (a voice, a
-  drum kit, a sequenced part, a bus compressor and more) is in the app's Sounds browser.
+  drum kit, a sequenced part, a bus compressor and more) is in the Sounds browser, in the app and
+  the plugins.
 - **Sounds as parts:** "Add as part" in the Sounds browser puts a sound into the open patch as
   a part that follows the library sound, with its pinned controls and named macros as knobs.
   The keyboard plays the selected part. A part is marked when its sound has changed, can be
@@ -52,11 +53,11 @@ the package; a real DAW, real audio devices and ASIO drivers are not covered by 
   card and the Cues card are on the right. A cue pad launches on the next bar and morphs the
   macros to its values; double-click jumps. A patch can keep one flat row of cues (Sections), or
   add up to four part groups (lanes of cues that replace each other) with sections that pick one
-  cue per group. An Arturia KeyLab Essential mk3 launches the cues from its pad banks A and B
-  (the "Pads" menu switches a bank to notes), and "KeyLab · show mapping" labels each control a
+  cue per group. In the standalone app, an Arturia KeyLab Essential mk3 launches the cues from
+  its pad banks A and B (the "Pads" menu switches a bank to notes), and "KeyLab · show mapping" labels each control a
   hardware control drives. The picture above is an example: Acid Line with part groups added
   in the cues editor, not how that sound ships.
-- **Factory bank:** over 100 sounds in the app, from `patches/` (installed as
+- **Factory bank:** over 100 sounds in the app and the plugins, from `patches/` (installed as
   `share/kabl/patches`): bass, lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
   Automaton have a built-in formant mouth and also take your own voice on `audio.in`), FX
   sounds (bowls, drones, risers, impacts), each played from a few named macros, and self-playing pieces
@@ -78,8 +79,10 @@ cd kabl-*-linux-*
 ./install.sh --uninstall
 ```
 
-`./install.sh --prefix DIR --clap-dir DIR2` installs elsewhere. You can also run `bin/kabl-ui`
-straight from the extracted folder without installing. Needs ALSA (`libasound2`), X11 or
+`./install.sh --prefix DIR --clap-dir DIR2` installs elsewhere. The plugin finds the factory
+sounds and composites only under `~/.local`, `/usr/local` or `/usr`; with another `--prefix`,
+set `KABL_FACTORY_DIR` and `KABL_FACTORY_COMPOSITES_DIR` for your host. You can also run
+`bin/kabl-ui` straight from the extracted folder without installing. Needs ALSA (`libasound2`), X11 or
 Wayland with OpenGL, and `libxkbcommon-x11`.
 
 ## Install (Windows)
@@ -92,11 +95,15 @@ code-signed, so SmartScreen may warn. It needs admin rights and installs:
 - `kabl.vst3` to `C:\Program Files\Common Files\VST3`;
 - `kabl.clap` to `C:\Program Files\Common Files\CLAP`.
 
+The plugins use the factory sounds and composites installed in `C:\Program Files\kabl`.
+
 Uninstall from Settings > Apps; your sounds in `Documents\kabl` stay.
 
 Without installing, extract `kabl-<version>-windows-x64.zip` and run `kabl-ui.exe`. For the
 plugins, copy `VST3\kabl.vst3` (the whole folder) and `CLAP\kabl.clap` to the two folders
-above, then rescan plugins in your host.
+above, then rescan plugins in your host. For the plugins to find the factory sounds and
+composites, also copy `share\kabl` to `C:\Program Files\kabl\share\kabl`, or set
+`KABL_FACTORY_DIR` and `KABL_FACTORY_COMPOSITES_DIR`.
 
 The repository also builds a Microsoft Store package (MSIX) of the standalone app alone; the
 plugins come from the installer. Details: [`packaging/windows/README.md`](packaging/windows/README.md).
