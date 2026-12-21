@@ -2147,11 +2147,7 @@ fn a_failed_save_keeps_the_changed_mark() {
         t.ui.browser.io_delay_ms = 50;
         let before = Snapshot::of(&t);
         kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
-        if async_io {
-            // Edits are refused while the worker runs, so the re-stamp is still on top.
-            assert!(kabl_ui::browser::io_busy(&t.ui));
-            assert!(t.editor.can_undo());
-        }
+        assert_eq!(kabl_ui::browser::io_busy(&t.ui), async_io);
         wait_for_io(&mut t);
         assert!(
             t.ui.last_message
@@ -2162,6 +2158,28 @@ fn a_failed_save_keeps_the_changed_mark() {
         );
         before.assert_kept(&mut t, if async_io { "async save" } else { "save" });
     }
+}
+
+/// An edit made while the async save runs is the user's: the failed save leaves it, and the
+/// re-stamp under it, in place.
+#[test]
+fn a_failed_async_save_keeps_an_edit_made_meanwhile() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut t = H::new(1440.0, 900.0);
+    let target = unwritable(dir.path());
+    stale_piece(&mut t, DocOrigin::Folder(target.display().to_string()));
+    t.ui.browser.async_io = true;
+    t.ui.browser.io_delay_ms = 100;
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert!(kabl_ui::browser::io_busy(&t.ui));
+    let stamped = t.editor.log().entries().len();
+    t.editor.set_label(1, "note", Some("meanwhile".into()));
+    wait_for_io(&mut t);
+    assert_eq!(t.editor.log().entries().len(), stamped + 1);
+    assert_eq!(t.editor.state().label(1, "note"), Some("meanwhile"));
+    assert!(t.modified());
+    assert!(t.editor.undo(), "the user's edit is the newest step");
+    assert_eq!(t.editor.state().label(1, "note"), None);
 }
 
 #[test]

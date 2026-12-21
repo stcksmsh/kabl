@@ -264,7 +264,8 @@ struct IoTask {
     before: PatchState,
     origin: Option<DocOrigin>,
     request: IoRequest,
-    restamped: bool,
+    /// The log length right after the re-stamp that preceded this task, if one was applied.
+    restamped: Option<usize>,
 }
 
 struct IoDone {
@@ -605,11 +606,20 @@ fn restamp(editor: &mut PatchEditor) -> bool {
     stale
 }
 
-/// Takes back the step [`restamp`] applied when the save it prepared failed, leaving the
-/// piece, its history and its Changed marks as they were. The step is still the newest one:
-/// edits are refused while a file operation runs.
-fn unstamp(editor: &mut PatchEditor, applied: bool) {
+/// Takes back a re-stamp whose save failed at once (a synchronous save): it is still the
+/// newest step.
+fn unstamp_now(editor: &mut PatchEditor, applied: bool) {
     if applied {
+        editor.cancel_gesture();
+    }
+}
+
+/// Takes back the step [`restamp`] applied when the save it prepared failed, leaving the
+/// piece, its history and its Changed marks as they were. `stamped_len` is the log length
+/// right after the re-stamp: an edit made while an async save ran moved it, and then the
+/// re-stamp stays (the piece is modified anyway and the next save re-stamps again).
+fn unstamp_async(editor: &mut PatchEditor, stamped_len: Option<usize>) {
+    if stamped_len == Some(editor.log().entries().len()) && !editor.can_redo() {
         editor.cancel_gesture();
     }
 }
@@ -647,6 +657,7 @@ pub fn io_busy(ui: &UiState) -> bool {
 /// `restamped`: the caller just applied a re-stamp step that [`poll_io`] takes back if the
 /// worker reports a failed save.
 fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest, restamped: bool) {
+    let restamped = restamped.then(|| editor.log().entries().len());
     if io_busy(ui) {
         message(ui, "finish the current file operation first".into());
         return;
@@ -755,12 +766,12 @@ pub fn poll_io(editor: &mut PatchEditor, ui: &mut UiState) {
     }
     let task = ui.browser.io.take().unwrap();
     let Ok(done) = task.handle.join() else {
-        unstamp(editor, task.restamped);
+        unstamp_async(editor, task.restamped);
         message(ui, "file operation failed; working patch kept".into());
         return;
     };
     if done.error.is_some() {
-        unstamp(editor, task.restamped);
+        unstamp_async(editor, task.restamped);
     }
     let same_doc = ui.doc.as_ref().map(|d| &d.origin) == task.origin.as_ref();
     match task.request {
@@ -1149,7 +1160,7 @@ pub fn save(editor: &mut PatchEditor, ui: &mut UiState, then: Option<Pending>) -
             None
         }
         Err(e) => {
-            unstamp(editor, stamped);
+            unstamp_now(editor, stamped);
             log::warn!(target: "doc", "save failed origin={} error={}; edits kept", doc_kind(&doc.origin), e.log_text());
             let text = save_failed(&e);
             message(ui, text.clone());
@@ -1189,7 +1200,7 @@ fn save_to_folder(editor: &mut PatchEditor, ui_state: &mut UiState, p: String) {
                 format!("saved to {t}")
             }
             Err(err) => {
-                unstamp(editor, stamped);
+                unstamp_now(editor, stamped);
                 save_failed(&err)
             }
         }
@@ -1311,14 +1322,14 @@ fn save_as(
             Ok(())
         }
         Err(LibError::NameTaken(id)) => {
-            unstamp(editor, stamped);
+            unstamp_now(editor, stamped);
             Err((
                 Some((id, name.trim().to_string())),
                 format!("\"{}\" is already in Your Sounds.", name.trim()),
             ))
         }
         Err(e) => {
-            unstamp(editor, stamped);
+            unstamp_now(editor, stamped);
             log::warn!(target: "doc", "save-as failed error={}; edits kept", e.log_text());
             let text = save_failed(&e);
             message(ui, text.clone());
