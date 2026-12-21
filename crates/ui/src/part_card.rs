@@ -4,13 +4,16 @@
 //! reference, never the Sound's modules); a double-click removes it, so the part follows the
 //! Sound again. A "Keys" tag marks the part the keyboard plays, and a "Changed" chip a part
 //! whose Sound changed since the part was stamped; its menu re-stamps the part or makes it local.
+//! A Full / Dry toggle (5.1.1) plays the part with or without its Sound's FX section; it is
+//! greyed when the Sound has no FX section that passes the check.
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, CornerRadius, Id, Painter, Rect, Sense, Ui};
-use kabl_core::sound_ref::{Linked, SoundRef, SOUND_KIND};
+use kabl_core::sound_ref::{Linked, SoundRef, DRY, SOUND_KIND};
 use kabl_core::{ModuleId, Op, ParamTarget, PatchState, PortRef};
+use kabl_engine::sound_ref::has_partition;
 use kabl_modules::builtins::MACRO_INFO;
 use kabl_modules::ParamInfo;
 
@@ -23,11 +26,14 @@ pub const MAX: usize = 16;
 /// Knob radius and pitch on the card (the rack's small knob).
 const KNOB_R: f32 = 16.0;
 pub const PITCH: f32 = 56.0;
-/// The caption line above the knobs: `+N` on the left, the Keys tag on the right.
+/// The caption line above the knobs: the Full / Dry toggle and `+N` on the left, the Keys tag
+/// on the right.
 const TAG_H: f32 = 16.0;
 /// The Keys tag's width, and the Changed chip's, which sits left of it with a gap.
 const KEYS_W: f32 = 40.0;
 const CHANGED_W: f32 = 58.0;
+/// The Full / Dry toggle's width: what the narrowest card leaves beside Changed and Keys.
+const FX_W: f32 = 50.0;
 const TAG_GAP: f32 = 4.0;
 const ROW_GAP: f32 = 8.0;
 /// Pixels of vertical drag for the whole knob travel, as on every rack knob.
@@ -260,6 +266,8 @@ pub fn draw(
         return;
     }
 
+    fx_toggle(editor, ui_state, ui, painter, th, xf, m);
+
     if changed(editor.state(), id).is_some() {
         let right = if keys {
             r.right() - KEYS_W - TAG_GAP
@@ -299,7 +307,7 @@ pub fn draw(
     let more = every.len().saturating_sub(MAX);
     if more > 0 {
         if let Some(font) = caption {
-            let at = xf.p(pos2(r.left(), r.top() + TAG_H / 2.0));
+            let at = xf.p(pos2(r.left() + FX_W + TAG_GAP, r.top() + TAG_H / 2.0));
             let t = painter.text(at, Align2::LEFT_CENTER, format!("+{more}"), font, th.ink2);
             ui.interact(t, Id::new(("kabl-part-more", id)), Sense::hover())
                 .on_hover_text(format!(
@@ -404,5 +412,101 @@ pub fn draw(
                 th.ink2,
             );
         }
+    }
+}
+
+/// Part `m`'s Full / Dry toggle at the left of the caption row. A click sets or unsets the
+/// part's `dry` param in one undo step. Greyed, inert and showing Full when the Sound has no FX
+/// section that passes the check; a stored `dry` is kept then.
+fn fx_toggle(
+    editor: &mut PatchEditor,
+    ui_state: &mut UiState,
+    ui: &mut Ui,
+    painter: &Painter,
+    th: &Theme,
+    xf: Xf,
+    m: &Placed,
+) {
+    let (id, Decor::Part(r)) = (m.id, m.decor) else {
+        return;
+    };
+    let Some(l) = linked(editor.state(), id) else {
+        return;
+    };
+    let z = xf.zoom;
+    let st = &ui_state.style;
+    let (accent, on_accent) = (st.roles.accent, st.roles.on_accent);
+    let font = kit::face::face_font(st, style::Role::Label, z);
+    let enabled = has_partition(&l);
+    let dry = enabled
+        && editor
+            .state()
+            .modules
+            .get(&id)
+            .and_then(|m| m.params.get(DRY))
+            .is_some_and(|&v| v >= 0.5);
+    let chip = xf.r(Rect::from_min_size(r.left_top(), vec2(FX_W, TAG_H)));
+    let round = CornerRadius::same((3.0 * z) as u8);
+    let (full, dry_half) = chip.split_left_right_at_fraction(0.5);
+    let active = if dry { dry_half } else { full };
+    painter.rect_stroke(
+        chip,
+        round,
+        egui::Stroke::new(z, th.ink2),
+        egui::StrokeKind::Inside,
+    );
+    let on_ink = if enabled {
+        painter.rect_filled(active, round, accent);
+        on_accent
+    } else {
+        painter.rect_stroke(
+            active,
+            round,
+            egui::Stroke::new(z, th.ink2),
+            egui::StrokeKind::Inside,
+        );
+        th.ink2
+    };
+    if let Some(font) = font {
+        for (half, text) in [(full, "Full"), (dry_half, "Dry")] {
+            let ink = if half == active { on_ink } else { th.ink2 };
+            painter.text(
+                half.center(),
+                Align2::CENTER_CENTER,
+                text,
+                font.clone(),
+                ink,
+            );
+        }
+    }
+    ui_state.record(format!("part-fx:{id}"), chip);
+    let sense = if enabled {
+        Sense::click()
+    } else {
+        Sense::hover()
+    };
+    let resp = ui
+        .interact(chip, Id::new(("kabl-part-fx", id)), sense)
+        .on_hover_text(if enabled {
+            "Full plays the Sound's own effects; Dry leaves them out."
+        } else {
+            "This Sound has no FX section to leave out."
+        });
+    if !enabled {
+        return;
+    }
+    if resp.is_pointer_button_down_on() || resp.clicked() {
+        ui_state.selected_module = Some(id);
+    }
+    if resp.clicked() {
+        let target = ParamTarget::Module {
+            id,
+            param: DRY.into(),
+        };
+        editor.edit(vec![if dry {
+            Op::UnsetParam { target }
+        } else {
+            Op::SetParam { target, value: 1.0 }
+        }]);
     }
 }

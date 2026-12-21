@@ -1663,7 +1663,36 @@ fn test_sounds() {
         let many = pinned(sound(&kinds), &all);
         // No `out`: found, but not something a part can play.
         let no_out = pinned(sound(&[(2, "filter.svf")]), &[(2, "cutoff_hz")]);
-        for (name, log) in [("pins", pins), ("many", many), ("no-out", no_out)] {
+        // A filter pinned on `cutoff_hz` into a delay marked FX, into the out: dry point `2.lp`.
+        let mut fx = pinned(
+            sound(&[(1, "out"), (2, "filter.svf"), (3, "delay")]),
+            &[(2, "cutoff_hz")],
+        );
+        for op in [
+            Op::SetLabel {
+                id: 3,
+                key: kabl_core::sound_ref::FX_LABEL.into(),
+                text: Some("FX".into()),
+            },
+            Op::Connect {
+                id: 1,
+                from: jack(2, "lp"),
+                to: jack(3, "in"),
+            },
+            Op::Connect {
+                id: 2,
+                from: jack(3, "out"),
+                to: jack(1, "in"),
+            },
+        ] {
+            fx.append_new(op, 0, kabl_core::Source::User);
+        }
+        for (name, log) in [
+            ("pins", pins),
+            ("many", many),
+            ("no-out", no_out),
+            ("fx", fx),
+        ] {
             kabl_core::format::save_kabl(&sounds.join(format!("{name}.kabl")), &log).unwrap();
         }
         std::env::set_var("KABL_USER_DIR", &root);
@@ -2310,4 +2339,149 @@ fn a_user_sound_saved_again_is_linked_anew() {
     rack(&mut t, &state);
     assert!(t.has("part-changed:2"));
     let _ = std::fs::remove_file(&file);
+}
+
+/// Part `id`'s stored `dry`, if any.
+fn dry(t: &H, id: u64) -> Option<f32> {
+    t.editor.state().modules[&id]
+        .params
+        .get(kabl_core::sound_ref::DRY)
+        .copied()
+}
+
+/// `state` with part `id`'s `dry` set to 1.
+fn with_dry(state: &PatchState, id: u64) -> PatchState {
+    let mut s = state.clone();
+    s.apply(&Op::SetParam {
+        target: kabl_core::ParamTarget::Module {
+            id,
+            param: kabl_core::sound_ref::DRY.into(),
+        },
+        value: 1.0,
+    });
+    s
+}
+
+#[test]
+fn the_fx_toggle_switches_a_part_to_dry_and_back_in_one_undo_step_each() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:fx", "FX")]));
+    t.ui.selected_module = None;
+    let before = t.editor.state().clone();
+    let entries = t.editor.log().entries().len();
+    t.click("part-fx:2");
+    assert_eq!(t.editor.state(), &with_dry(&before, 2), "only dry was set");
+    assert_eq!(t.editor.log().entries().len(), entries + 1);
+    assert_eq!(t.ui.selected_module, Some(2), "a press selects the part");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before, "one undo restores the state");
+    assert!(t.editor.redo());
+    assert_eq!(dry(&t, 2), Some(1.0));
+    t.click("part-fx:2");
+    assert_eq!(t.editor.state(), &before, "the second click unset dry");
+    assert_eq!(t.editor.log().entries().len(), entries + 2);
+    assert!(t.editor.undo());
+    assert_eq!(dry(&t, 2), Some(1.0), "each click is its own undo step");
+    assert!(t.editor.undo());
+    assert_eq!(t.editor.state(), &before);
+}
+
+#[test]
+fn the_fx_toggle_reaches_the_expansion() {
+    use kabl_engine::sound_ref::{expand, namespaced};
+    let mut t = H::new(1440.0, 900.0);
+    rack(&mut t, &parts(&[(2, "user:fx", "FX")]));
+    let linker = kabl_ui::library::linker();
+    let full = expand(t.editor.state(), &linker);
+    assert!(
+        full.modules.contains_key(&namespaced(2, 3)),
+        "full plays the delay"
+    );
+    t.click("part-fx:2");
+    let dry = expand(t.editor.state(), &linker);
+    assert!(
+        !dry.modules.contains_key(&namespaced(2, 3)),
+        "dry leaves it out"
+    );
+    assert!(kabl_engine::runtime::runtime_changes(&full, &dry).is_none());
+}
+
+#[test]
+fn the_fx_toggle_is_greyed_for_a_sound_with_no_partition() {
+    let mut t = H::new(1440.0, 900.0);
+    // The user:pins part is stored dry: greyed, it keeps the value.
+    let state = with_dry(
+        &parts(&[(2, AFTERGLOW, "Afterglow"), (3, "user:pins", "Pins")]),
+        3,
+    );
+    rack(&mut t, &state);
+    for preset in [AFTERGLOW, "user:pins"] {
+        let l = kabl_ui::library::link(preset).unwrap();
+        assert!(!kabl_engine::sound_ref::has_partition(&l), "{preset}");
+    }
+    let before = t.editor.state().clone();
+    let undo = (t.editor.can_undo(), t.editor.log().entries().len());
+    for id in [2, 3] {
+        assert!(t.has(&format!("part-fx:{id}")));
+        t.click(&format!("part-fx:{id}"));
+        assert_eq!(t.editor.state(), &before);
+        assert_eq!((t.editor.can_undo(), t.editor.log().entries().len()), undo);
+    }
+    assert_eq!(dry(&t, 3), Some(1.0));
+}
+
+#[test]
+fn no_fx_toggle_on_a_missing_or_unsupported_part() {
+    let mut t = H::new(1440.0, 900.0);
+    rack(
+        &mut t,
+        &parts(&[
+            (2, "factory:presets/no-such-sound", "Ghost"),
+            (3, "user:no-out", "No out"),
+            (4, "user:fx", "FX"),
+        ]),
+    );
+    assert!(!t.has("part-fx:2") && !t.has("part-fx:3"));
+    assert!(t.has("part-fx:4"));
+}
+
+#[test]
+fn the_fx_toggle_stays_clear_of_the_changed_chip_and_keys_tag() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[(2, "user:fx", "FX")]);
+    stale(&mut state, 2, "FX");
+    rack(&mut t, &state);
+    t.ui.keys_part = Some(2);
+    t.frame();
+    let check = |t: &mut H| {
+        let (fx, chip, keys, face) = (
+            t.ui.hits["part-fx:2"],
+            t.ui.hits["part-changed:2"],
+            t.ui.hits["part-keys:2"],
+            t.ui.hits["module:2"],
+        );
+        assert!(face.contains_rect(fx), "{fx:?} outside {face:?}");
+        assert!(fx.right() < chip.left(), "{fx:?} overlaps {chip:?}");
+        assert!(chip.right() < keys.left(), "{chip:?} overlaps {keys:?}");
+    };
+    check(&mut t);
+    t.ui.auto_fit = false;
+    t.ui.zoom = 0.73;
+    t.frame();
+    check(&mut t);
+}
+
+#[test]
+fn use_this_version_keeps_the_fx_mode() {
+    let mut t = H::new(1440.0, 900.0);
+    let mut state = parts(&[(2, "user:fx", "FX")]);
+    stale(&mut state, 2, "FX");
+    rack(&mut t, &state);
+    t.click("part-fx:2");
+    assert_eq!(dry(&t, 2), Some(1.0));
+    t.click("part-changed:2");
+    t.click("menu:part-accept");
+    t.frame();
+    assert!(!t.has("part-changed:2"), "the part was re-stamped");
+    assert_eq!(dry(&t, 2), Some(1.0));
 }

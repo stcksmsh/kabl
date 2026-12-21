@@ -8,7 +8,9 @@ use kabl_core::sound_ref::{Linker, SoundRef, DRY, FX_LABEL, SOUND_KIND};
 use kabl_core::{Op, ParamTarget, PatchLog, PatchState, PortRef, Source, Vec2};
 use kabl_engine::compile::compile;
 use kabl_engine::graph::BLOCK;
-use kabl_engine::sound_ref::{expand, namespaced, partition, Partition, PartitionError};
+use kabl_engine::sound_ref::{
+    expand, has_partition, namespaced, partition, Partition, PartitionError,
+};
 
 fn factory() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches")
@@ -382,4 +384,55 @@ fn a_route_into_a_partition_knob_is_dropped_in_dry_mode() {
         |c| !matches!(&c.to, PortRef::Param { id, .. } if *id == 1 || *id == namespaced(1, 6))
     ));
     compile(&dry, 48000.0, 8).unwrap();
+}
+
+#[test]
+fn a_modulation_cable_leaving_the_partition_is_refused() {
+    let mut p = tone_with_fx();
+    add(&mut p, 8, "lfo", &[("rate_hz", 2.0)]);
+    mark_fx(&mut p, 8);
+    connect(&mut p, 8, jack(8, "out"), param(2, "base_hz"));
+    assert_eq!(partition(p.state()), Err(PartitionError::Leaves(8)));
+}
+
+#[test]
+fn an_unlisted_input_port_counts_as_audio() {
+    let mut p = tone_with_fx();
+    edit(&mut p, Op::Disconnect { id: 5 });
+    connect(&mut p, 5, jack(4, "out"), jack(6, "unlisted"));
+    assert_eq!(
+        partition(p.state()),
+        Ok(Some(Partition {
+            modules: BTreeSet::from([6]),
+            dry: (4, "out".into()),
+        }))
+    );
+}
+
+#[test]
+fn marking_a_non_fx_kind_is_refused() {
+    let mut midi = tone_with_fx();
+    mark_fx(&mut midi, 1);
+    assert_eq!(partition(midi.state()), Err(PartitionError::Marked(1)));
+
+    let mut sound = tone_with_fx();
+    add(&mut sound, 8, SOUND_KIND, &[]);
+    mark_fx(&mut sound, 8);
+    assert_eq!(partition(sound.state()), Err(PartitionError::Marked(8)));
+
+    let mut unknown = tone_with_fx();
+    add(&mut unknown, 8, "no.such.kind", &[]);
+    mark_fx(&mut unknown, 8);
+    assert_eq!(partition(unknown.state()), Err(PartitionError::Marked(8)));
+}
+
+#[test]
+fn has_partition_matches_the_check() {
+    let mut invalid = tone_with_fx();
+    edit(&mut invalid, Op::Disconnect { id: 5 });
+    let (_dir, linker) = linker(&[("fx", tone_with_fx()), ("tone", tone()), ("bad", invalid)]);
+    let has = |name: &str| has_partition(&linker.link(&format!("user:{name}")).unwrap());
+    assert!(has("fx"));
+    assert!(!has("tone"));
+    assert!(!has("bad"));
 }
