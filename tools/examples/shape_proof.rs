@@ -707,7 +707,8 @@ impl eframe::App for App {
                     repeat: false,
                     ..
                 } => self.key(physical_key.unwrap_or(key), pressed),
-                egui::Event::WindowFocused(false) => {
+                // `--secs` holds its own notes, whoever has the focus.
+                egui::Event::WindowFocused(false) if self.until.is_none() => {
                     self.held.clear();
                     self.grabbed = None;
                     self.send(Act::AllOff);
@@ -777,7 +778,11 @@ impl eframe::App for App {
         }
         if self.until.is_some_and(|t| Instant::now() > t) {
             self.until = None;
-            report(&mut self.measured);
+            let heard = self
+                .history
+                .back()
+                .map_or(0, |f| f.lines.iter().filter(|l| l.env > 0.5).count());
+            report(&mut self.measured, heard);
             let (n, t) = self.drawn;
             println!("{n} pictures, {:.1?} each", t / n.max(1));
             ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
@@ -786,7 +791,7 @@ impl eframe::App for App {
     }
 }
 
-fn report(measured: &mut [(u32, u32)]) {
+fn report(measured: &mut [(u32, u32)], heard: usize) {
     let (Some(&(size, _)), n) = (measured.last(), measured.len()) else {
         eprintln!("no callback ran");
         return;
@@ -794,7 +799,7 @@ fn report(measured: &mut [(u32, u32)]) {
     measured.sort_by_key(|m| m.1);
     let us = |q: f64| measured[((n - 1) as f64 * q) as usize].1 as f64 / 1000.0;
     println!(
-        "{n} callbacks, last of {size} frames, {VOICES} voices: median {:.1} us, p99.9 {:.1} us, max {:.1} us",
+        "{n} callbacks, last of {size} frames, {heard} voices still held: median {:.1} us, p99.9 {:.1} us, max {:.1} us",
         us(0.5),
         us(0.999),
         us(1.0)
@@ -873,8 +878,11 @@ fn live(secs: Option<f32>) -> Result<(), String> {
         viewport: egui::ViewportBuilder::default().with_inner_size([W as f32, H as f32]),
         ..Default::default()
     };
-    eframe::run_native("Shape", opts, Box::new(|_| Ok(Box::new(app))))
-        .map_err(|e| format!("cannot open the window: {e}"))
+    let create: eframe::AppCreator = Box::new(|cc| {
+        kabl_ui::theme::install_fonts(&cc.egui_ctx);
+        Ok(Box::new(app))
+    });
+    eframe::run_native("Shape", opts, create).map_err(|e| format!("cannot open the window: {e}"))
 }
 
 // ---- offline clip ------------------------------------------------------------------------------
