@@ -1,7 +1,8 @@
 //! The state both looks draw from. Records change it, time calms it down, and `input` packs it
 //! into the one uniform block the shaders read.
 
-use std::collections::VecDeque;
+use std::collections::btree_map::Entry;
+use std::collections::{BTreeMap, VecDeque};
 
 use crate::record::{Kind, Record, Role};
 use crate::source::Bytes;
@@ -49,7 +50,6 @@ const PALETTES: [[[f32; 3]; 4]; 5] = [
     ],
 ];
 
-#[derive(Clone)]
 struct Source {
     role: Role,
     port: u16,
@@ -90,7 +90,10 @@ struct Ring {
 }
 
 pub struct Scene {
-    sources: Vec<Option<Source>>,
+    /// Number of slots in the current table.
+    slots: u16,
+    /// Only the slots in use: a table that claims 65535 of them costs nothing by itself.
+    sources: BTreeMap<u16, Source>,
     rows: Vec<Row>,
     hits: VecDeque<Hit>,
     rings: VecDeque<Ring>,
@@ -126,7 +129,8 @@ fn bounded(x: f32, lo: f32, hi: f32) -> f32 {
 impl Scene {
     pub fn new() -> Self {
         Scene {
-            sources: Vec::new(),
+            slots: 0,
+            sources: BTreeMap::new(),
             rows: Vec::new(),
             hits: VecDeque::new(),
             rings: VecDeque::new(),
@@ -154,7 +158,8 @@ impl Scene {
         };
         match rec.kind {
             Kind::Table => {
-                self.sources = vec![None; rec.index as usize];
+                self.slots = rec.index;
+                self.sources.clear();
                 self.rows.clear();
                 self.hits.clear();
             }
@@ -166,7 +171,7 @@ impl Scene {
             }
             Kind::Drops => self.drops = rec.data,
             Kind::Scalar => {
-                if let Some(Some(s)) = self.sources.get_mut(rec.source as usize) {
+                if let Some(s) = self.sources.get_mut(&rec.source) {
                     // The maximum keeps an attack that is shorter than the scalar interval.
                     let level = if s.role == Role::Env {
                         rec.aux
@@ -181,11 +186,14 @@ impl Scene {
     }
 
     fn add_source(&mut self, rec: &Record) {
-        let Some(slot @ None) = self.sources.get_mut(rec.source as usize) else {
+        if rec.source >= self.slots {
+            return;
+        }
+        let Entry::Vacant(slot) = self.sources.entry(rec.source) else {
             return;
         };
         let row = (rec.role == Role::Step && self.rows.len() < ROWS).then_some(self.rows.len());
-        *slot = Some(Source {
+        slot.insert(Source {
             role: rec.role,
             port: rec.index,
             row,
@@ -203,7 +211,7 @@ impl Scene {
     }
 
     fn event(&mut self, rec: &Record) {
-        let Some(Some(source)) = self.sources.get_mut(rec.source as usize) else {
+        let Some(source) = self.sources.get_mut(&rec.source) else {
             return;
         };
         self.events += 1;
@@ -326,15 +334,14 @@ impl Scene {
         }
         let notes: u32 = self
             .sources
-            .iter()
-            .flatten()
+            .values()
             .filter(|s| s.role == Role::Key)
             .map(|s| s.held as u32)
             .sum();
         self.hold += (notes as f32 - self.hold) * (1.0 - (-8.0 * dt).exp());
         self.spin += dt * (0.12 + 0.5 * self.macro_level(1) + 0.4 * self.lfo());
         // Without new scalars the picture calms down.
-        for s in self.sources.iter_mut().flatten() {
+        for s in self.sources.values_mut() {
             if matches!(s.role, Role::Env | Role::Lfo) {
                 s.level *= (-dt).exp();
             }
@@ -342,7 +349,7 @@ impl Scene {
     }
 
     fn levels(&self, role: Role) -> impl Iterator<Item = f32> + '_ {
-        let sources = self.sources.iter().flatten();
+        let sources = self.sources.values();
         sources.filter(move |s| s.role == role).map(|s| s.level)
     }
 

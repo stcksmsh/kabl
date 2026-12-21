@@ -10,6 +10,7 @@ mod source;
 use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs::File;
+use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
@@ -17,7 +18,9 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
-use wgpu::{CurrentSurfaceTexture, PresentMode, Surface, SurfaceConfiguration, TextureFormat};
+use wgpu::{
+    CurrentSurfaceTexture, Instance, PresentMode, Surface, SurfaceConfiguration, TextureFormat,
+};
 use winit::application::ApplicationHandler;
 use winit::dpi::PhysicalSize;
 use winit::event::WindowEvent;
@@ -26,6 +29,7 @@ use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window, WindowId};
 
 use gpu::{Device, Gpu, Look};
+#[cfg(unix)]
 use record::monotonic_ns;
 use scene::Scene;
 use source::{next_record, spawn, synthetic, Bytes, Paced};
@@ -34,6 +38,12 @@ const USAGE: &str = "usage: kabl-visual [--look lattice|rings] [--synthetic | --
     [--list-displays] [--display N] [--fullscreen] [--headless]
     [--secs N] [--metrics FILE] [--crash-after SECS]
 Records come from stdin unless --synthetic or --replay is given.";
+
+/// The records use a clock that only Unix has; elsewhere `main` ends before anything asks for it.
+#[cfg(not(unix))]
+fn monotonic_ns() -> u64 {
+    0
+}
 
 const HEADLESS_SIZE: (u32, u32) = (1920, 1200);
 const HEADLESS_PERIOD: Duration = Duration::from_nanos(1_000_000_000 / 60);
@@ -145,11 +155,13 @@ impl Times {
 /// both call `frame`, draw, then `drawn`.
 struct Player {
     scene: Scene,
-    input: Receiver<Bytes>,
+    input: Receiver<io::Result<Bytes>>,
     input_ended: bool,
     adapter: String,
     /// Refresh period of the display in seconds.
     period: f64,
+    /// Nothing could be drawn since the last finished frame.
+    hidden: bool,
     latency: Times,
     interval: Times,
     missed: u64,
@@ -162,7 +174,12 @@ struct Player {
 }
 
 impl Player {
-    fn new(args: &Args, input: Receiver<Bytes>, adapter: String, period: f64) -> Player {
+    fn new(
+        args: &Args,
+        input: Receiver<io::Result<Bytes>>,
+        adapter: String,
+        period: f64,
+    ) -> Player {
         let now = Instant::now();
         Player {
             scene: Scene::new(),
@@ -170,6 +187,7 @@ impl Player {
             input_ended: false,
             adapter,
             period,
+            hidden: false,
             latency: Times::default(),
             interval: Times::default(),
             missed: 0,
@@ -183,14 +201,14 @@ impl Player {
     }
 
     /// Moves the scene to now with the records that have arrived. `false` when the run is over.
-    fn frame(&mut self) -> bool {
+    fn frame(&mut self) -> Result<bool, String> {
         let now = Instant::now();
         let elapsed = (now - self.start).as_secs_f64();
         if self.crash_after.is_some_and(|s| elapsed >= s) {
             panic!("--crash-after");
         }
         if self.input_ended || self.secs.is_some_and(|s| elapsed >= s) {
-            return false;
+            return Ok(false);
         }
         if let Some(last) = self.last.replace(now) {
             let dt = (now - last).as_secs_f64();
@@ -198,10 +216,11 @@ impl Player {
             self.missed += (dt > 1.5 * self.period) as u64;
             self.scene.advance(dt.min(0.1) as f32);
         }
-        // Bounded, so that a flood of records cannot hold up the frame.
+        // Bounded, and cheap for every record, so that a flood cannot hold up the frame.
         for _ in 0..1 << 16 {
             match self.input.try_recv() {
-                Ok(bytes) => self.scene.apply(&bytes),
+                Ok(Ok(bytes)) => self.scene.apply(&bytes),
+                Ok(Err(e)) => return Err(format!("cannot read the records: {e}")),
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.input_ended = true;
@@ -209,11 +228,22 @@ impl Player {
                 }
             }
         }
-        true
+        Ok(true)
+    }
+
+    /// The frame could not be drawn. Its events get no latency: how long they waited says
+    /// nothing about this program.
+    fn not_drawn(&mut self) {
+        self.hidden = true;
+        self.scene.undrawn.clear();
     }
 
     /// The GPU has finished the frame.
     fn drawn(&mut self) {
+        // The first frame after a hidden time also holds events that came during it.
+        if std::mem::take(&mut self.hidden) {
+            self.scene.undrawn.clear();
+        }
         let now = monotonic_ns() as f64;
         for event in self.scene.undrawn.drain(..) {
             self.latency.add((now - event) / 1e6);
@@ -253,39 +283,56 @@ impl Player {
         result.is_ok()
     }
 
-    fn finish(&self) -> u8 {
+    /// Reports how the run went; `end` is why it is over. Returns the exit code.
+    fn finish(&self, end: Result<(), String>) -> u8 {
         print!("{}", self.report());
-        !self.write_metrics() as u8
+        let written = self.write_metrics();
+        match end {
+            Ok(()) => !written as u8,
+            Err(e) => fail(&e),
+        }
     }
 }
 
 fn headless(mut player: Player, mut draw: impl FnMut(&Scene)) -> u8 {
     let mut next = Instant::now();
-    while player.frame() {
+    let end = loop {
+        match player.frame() {
+            Ok(true) => {}
+            Ok(false) => break Ok(()),
+            Err(e) => break Err(e),
+        }
         draw(&player.scene);
         player.drawn();
         next = (next + HEADLESS_PERIOD).max(Instant::now());
         std::thread::sleep(next - Instant::now());
-    }
-    player.finish()
+    };
+    player.finish(end)
 }
 
-fn open_input(input: &Input) -> Result<Receiver<Bytes>, String> {
+fn open_input(input: &Input) -> Result<Receiver<io::Result<Bytes>>, String> {
     Ok(match input {
-        Input::Stdin => spawn(std::io::stdin()),
-        Input::Synthetic => spawn(Paced::new(synthetic())),
+        Input::Stdin => spawn(io::stdin()),
+        Input::Synthetic => spawn(Paced::new(synthetic().map(Ok))),
         Input::Replay(path) => {
             let file = File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
-            let mut file = std::io::BufReader::new(file);
+            let mut file = io::BufReader::new(file);
             spawn(Paced::new(std::iter::from_fn(move || {
-                next_record(&mut file)
+                next_record(&mut file).transpose()
             })))
         }
     })
 }
 
+fn create_surface(instance: &Instance, window: &Arc<Window>) -> Result<Surface<'static>, String> {
+    instance
+        .create_surface(window.clone())
+        .map_err(|e| format!("cannot draw to the window with Vulkan: {e}"))
+}
+
 struct View {
     window: Arc<Window>,
+    instance: Instance,
     surface: Surface<'static>,
     config: SurfaceConfiguration,
     gpu: Gpu,
@@ -317,10 +364,9 @@ impl App {
             .create_window(attributes)
             .map_err(|e| format!("cannot open a window: {e}"))?;
         let window = Arc::new(window);
+        window.set_cursor_visible(!self.args.fullscreen);
         let instance = gpu::instance();
-        let surface = instance
-            .create_surface(window.clone())
-            .map_err(|e| format!("cannot draw to the window with Vulkan: {e}"))?;
+        let surface = create_surface(&instance, &window)?;
         let device = Device::open(&instance, Some(&surface))?;
 
         let size = window.inner_size();
@@ -352,6 +398,7 @@ impl App {
         window.request_redraw();
         Ok(View {
             window,
+            instance,
             surface,
             config,
             gpu,
@@ -366,11 +413,11 @@ impl View {
     }
 
     /// `false` when the run is over.
-    fn redraw(&mut self) -> bool {
+    fn redraw(&mut self) -> Result<bool, String> {
         // This waits for the display, so the input is taken after it, as fresh as can be.
         let texture = self.surface.get_current_texture();
-        if !self.player.frame() {
-            return false;
+        if !self.player.frame()? {
+            return Ok(false);
         }
         match texture {
             CurrentSurfaceTexture::Success(t) | CurrentSurfaceTexture::Suboptimal(t) => {
@@ -380,18 +427,25 @@ impl View {
                 self.gpu.finish();
                 self.player.drawn();
             }
-            CurrentSurfaceTexture::Outdated
-            | CurrentSurfaceTexture::Lost
-            | CurrentSurfaceTexture::Validation => {
+            CurrentSurfaceTexture::Outdated | CurrentSurfaceTexture::Validation => {
+                // A lost device also ends up here, and this call notices it.
+                self.gpu.finish();
+                self.player.not_drawn();
+                self.configure();
+            }
+            CurrentSurfaceTexture::Lost => {
+                self.player.not_drawn();
+                self.surface = create_surface(&self.instance, &self.window)?;
                 self.configure();
             }
             // Nobody sees the window: look again a frame later.
             CurrentSurfaceTexture::Timeout | CurrentSurfaceTexture::Occluded => {
+                self.player.not_drawn();
                 std::thread::sleep(HEADLESS_PERIOD);
             }
         }
         self.window.request_redraw();
-        true
+        Ok(true)
     }
 }
 
@@ -440,20 +494,23 @@ impl ApplicationHandler for App {
         };
         let running = match event {
             WindowEvent::RedrawRequested => view.redraw(),
-            WindowEvent::CloseRequested => false,
+            WindowEvent::CloseRequested => Ok(false),
             WindowEvent::Resized(size) if size.width > 0 && size.height > 0 => {
                 (view.config.width, view.config.height) = (size.width, size.height);
                 view.configure();
                 view.gpu.resize((size.width, size.height));
-                true
+                Ok(true)
             }
-            _ => true,
+            _ => Ok(true),
         };
-        if !running {
-            self.code = view.player.finish();
-            self.view = None;
-            event_loop.exit();
-        }
+        let end = match running {
+            Ok(true) => return,
+            Ok(false) => Ok(()),
+            Err(e) => Err(e),
+        };
+        self.code = view.player.finish(end);
+        self.view = None;
+        event_loop.exit();
     }
 }
 
@@ -491,6 +548,9 @@ fn run_window(args: Args) -> Result<u8, String> {
 }
 
 fn main() -> ExitCode {
+    if cfg!(not(unix)) {
+        return ExitCode::from(fail("this program runs on Linux only"));
+    }
     let args = match parse(std::env::args().skip(1)) {
         Ok(args) => args,
         Err(e) => {
@@ -570,6 +630,87 @@ mod tests {
             text.contains("drops reported: 41\nunknown records: 1\n"),
             "{text}"
         );
+    }
+
+    fn player(input: Receiver<io::Result<Bytes>>) -> Player {
+        let args = parse(std::iter::empty()).unwrap();
+        Player::new(&args, input, "none".into(), 1.0 / 60.0)
+    }
+
+    fn step(kind: Kind, source: u16, index: u16) -> Bytes {
+        let rec = Record {
+            pos: 0,
+            data: monotonic_ns(),
+            value: 48000.0,
+            aux: 0.0,
+            source,
+            index,
+            kind,
+            role: Role::Step,
+            voice: 0,
+            held: 1,
+        };
+        rec.to_bytes()
+    }
+
+    #[test]
+    fn hidden_events_have_no_latency() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut p = player(rx);
+        let send = |bytes| tx.send(Ok(bytes)).unwrap();
+        send(step(Kind::Table, 0, 1));
+        send(step(Kind::Source, 0, 0));
+        send(step(Kind::Clock, 0, 0));
+        for _ in 0..3 {
+            send(step(Kind::GateOn, 0, 0));
+            assert!(p.frame().unwrap());
+            p.not_drawn();
+            assert!(p.scene.undrawn.is_empty());
+        }
+        // This one may have come while the window was still hidden.
+        send(step(Kind::GateOn, 0, 0));
+        assert!(p.frame().unwrap());
+        p.drawn();
+        assert_eq!((p.scene.events, p.latency.samples), (4, 0));
+        send(step(Kind::GateOn, 0, 0));
+        assert!(p.frame().unwrap());
+        p.drawn();
+        assert_eq!((p.scene.events, p.latency.samples), (5, 1));
+    }
+
+    /// Tables that claim every slot, each with a source in the last one.
+    #[test]
+    fn flood_of_tables_does_not_hold_up_the_frame() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for n in 0..1 << 16 {
+            let kind = [Kind::Table, Kind::Source][n % 2];
+            tx.send(Ok(step(kind, u16::MAX - 1, u16::MAX))).unwrap();
+        }
+        let mut p = player(rx);
+        let start = Instant::now();
+        assert!(p.frame().unwrap());
+        let took = start.elapsed();
+        assert!(matches!(p.input.try_recv(), Err(TryRecvError::Empty)));
+        // Milliseconds; it was seconds when each table allocated its slots.
+        assert!(took < Duration::from_secs(1), "{took:?}");
+    }
+
+    /// A directory opens but cannot be read.
+    #[test]
+    fn read_error_ends_the_run_with_a_message() {
+        let input = open_input(&Input::Replay(env!("CARGO_MANIFEST_DIR").into())).unwrap();
+        let mut p = player(input);
+        let start = Instant::now();
+        let error = loop {
+            match p.frame() {
+                Ok(running) => assert!(running, "a clean end"),
+                Err(e) => break e,
+            }
+            assert!(start.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        };
+        assert!(error.starts_with("cannot read the records: "), "{error}");
+        assert_eq!(p.finish(Err(error)), 1);
     }
 
     #[test]

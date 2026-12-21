@@ -5,17 +5,19 @@ use std::io::{self, Read};
 use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::{Duration, Instant};
 
-use crate::record::{monotonic_ns, Kind, Record, Role, RECORD_BYTES};
+use crate::monotonic_ns;
+use crate::record::{Kind, Record, Role, RECORD_BYTES};
 
 pub type Bytes = [u8; RECORD_BYTES];
 
-/// Reads whole records on a thread until the input ends, which closes the channel. The bound
-/// keeps a flooding writer from filling the memory.
-pub fn spawn(mut input: impl Read + Send + 'static) -> Receiver<Bytes> {
+/// Reads whole records on a thread until the input ends, which closes the channel, or fails,
+/// which sends the error first. The bound keeps a flooding writer from filling the memory.
+pub fn spawn(mut input: impl Read + Send + 'static) -> Receiver<io::Result<Bytes>> {
     let (tx, rx) = sync_channel(1 << 16);
     std::thread::spawn(move || {
-        while let Some(record) = next_record(&mut input) {
-            if tx.send(record).is_err() {
+        while let Some(record) = next_record(&mut input).transpose() {
+            let failed = record.is_err();
+            if tx.send(record).is_err() || failed {
                 break;
             }
         }
@@ -24,9 +26,13 @@ pub fn spawn(mut input: impl Read + Send + 'static) -> Receiver<Bytes> {
 }
 
 /// `None` at the end of the input; a partial last record is dropped.
-pub fn next_record(input: &mut impl Read) -> Option<Bytes> {
+pub fn next_record(input: &mut impl Read) -> io::Result<Option<Bytes>> {
     let mut b = [0; RECORD_BYTES];
-    input.read_exact(&mut b).ok().map(|()| b)
+    match input.read_exact(&mut b) {
+        Ok(()) => Ok(Some(b)),
+        Err(e) if e.kind() == io::ErrorKind::UnexpectedEof => Ok(None),
+        Err(e) => Err(e),
+    }
 }
 
 /// Plays records in real time by their `pos` and stamps each Clock with the current time.
@@ -37,7 +43,7 @@ pub struct Paced<I> {
     rate: f32,
 }
 
-impl<I: Iterator<Item = Bytes>> Paced<I> {
+impl<I: Iterator<Item = io::Result<Bytes>>> Paced<I> {
     pub fn new(records: I) -> Self {
         Paced {
             records,
@@ -47,10 +53,10 @@ impl<I: Iterator<Item = Bytes>> Paced<I> {
     }
 }
 
-impl<I: Iterator<Item = Bytes>> Read for Paced<I> {
+impl<I: Iterator<Item = io::Result<Bytes>>> Read for Paced<I> {
     /// `buf` is always one whole record: `next_record` is the only reader.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        let Some(mut bytes) = self.records.next() else {
+        let Some(mut bytes) = self.records.next().transpose()? else {
             return Ok(0);
         };
         if let Some(mut rec) = Record::from_bytes(&bytes) {
@@ -197,4 +203,56 @@ fn tick(n: u64) -> Vec<Record> {
         });
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn paced_plays_in_real_time() {
+        let rec = |kind, pos| Record {
+            pos,
+            data: 7,
+            value: 1000.0,
+            aux: 0.0,
+            source: 0,
+            index: 0,
+            kind,
+            role: Role::None,
+            voice: 0,
+            held: 0,
+        };
+        // 1000 samples a second. The input starts late, and its engine starts again once.
+        let records = [
+            (rec(Kind::Clock, 5000), 0),
+            (rec(Kind::GateOn, 5100), 100),
+            (rec(Kind::Clock, 5150), 150),
+            (rec(Kind::GateOn, 20), 150),
+            (rec(Kind::Clock, 120), 250),
+        ];
+        let mut unknown = records[0].0.to_bytes();
+        unknown[28] = 99;
+        let bytes = records.map(|(r, _)| Ok(r.to_bytes()));
+        let mut paced = Paced::new(bytes.into_iter().chain([Ok(unknown)]));
+
+        let start = Instant::now();
+        for (sent, due) in records {
+            let before = monotonic_ns();
+            let bytes = next_record(&mut paced).unwrap().unwrap();
+            let after = monotonic_ns();
+            // Never early. Late is up to the machine, so that bound is wide.
+            let at = start.elapsed();
+            assert!(at >= Duration::from_millis(due), "{sent:?} after {at:?}");
+            assert!(at < Duration::from_secs(4), "{sent:?} after {at:?}");
+            let got = Record::from_bytes(&bytes).unwrap();
+            if sent.kind == Kind::Clock {
+                assert!((before..=after).contains(&got.data), "{got:?}");
+            }
+            assert_eq!(Record { data: 7, ..got }, sent);
+            assert!(sent.kind == Kind::Clock || got.data == 7);
+        }
+        assert_eq!(next_record(&mut paced).unwrap(), Some(unknown));
+        assert_eq!(next_record(&mut paced).unwrap(), None);
+    }
 }

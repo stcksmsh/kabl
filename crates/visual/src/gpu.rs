@@ -8,6 +8,7 @@ use std::task::{Context, Poll, Waker};
 
 use wgpu::*;
 
+use crate::fail;
 use crate::scene::{Scene, CELLS, HITS, RINGS, ROWS};
 
 /// Segments of a stroke, and vertices of its triangle strip.
@@ -290,6 +291,11 @@ impl Device {
             ..Default::default()
         }))
         .map_err(|e| format!("cannot open the Vulkan device: {e}"))?;
+        // This is the only place that hears of every loss: wgpu drops the error of the call that
+        // failed, or panics after this callback if that call was a `poll`. So the run ends here.
+        device.set_device_lost_callback(|_, message| {
+            std::process::exit(fail(&format!("lost the GPU: {message}")).into())
+        });
         Ok(Device {
             adapter,
             device,
@@ -583,8 +589,8 @@ impl Gpu {
 
     /// Waits until the GPU has finished what was submitted.
     pub fn finish(&self) {
-        // An error here is a lost device, which wgpu reports itself.
-        let _ = self.gpu.device.poll(PollType::wait_indefinitely());
+        let done = self.gpu.device.poll(PollType::wait_indefinitely());
+        done.expect("there is no time limit");
     }
 }
 
@@ -592,6 +598,8 @@ impl Gpu {
 mod tests {
     use super::*;
     use crate::record::{Kind, Record, Role};
+    use crate::{headless, open_input, parse, Player};
+    use std::process::Command;
 
     #[test]
     fn shaders_validate() {
@@ -617,10 +625,60 @@ mod tests {
         }
     }
 
+    fn device() -> Device {
+        Device::open(&instance(), None).unwrap_or_else(|e| {
+            panic!("{e}; install a Vulkan driver, for example the package mesa-vulkan-drivers")
+        })
+    }
+
+    /// Set in the child that `ends_when_the_gpu_is_lost` starts.
+    const CHILD: &str = "KABL_VISUAL_TEST_LOST";
+
+    /// The child plays the real headless loop and loses its device in the third frame.
+    #[test]
+    fn ends_when_the_gpu_is_lost() {
+        if std::env::var_os(CHILD).is_some() {
+            let args = ["--synthetic", "--secs", "5"].map(String::from);
+            let args = parse(args.into_iter()).unwrap();
+            let format = TextureFormat::Rgba8Unorm;
+            let mut gpu = Gpu::new(device(), args.look, format, (64, 40));
+            let target = gpu.offscreen().create_view(&Default::default());
+            let input = open_input(&args.input).unwrap();
+            let player = Player::new(&args, input, "none".into(), 1.0 / 60.0);
+            let mut frame = 0;
+            let code = headless(player, |scene| {
+                frame += 1;
+                if frame == 3 {
+                    gpu.device().destroy();
+                }
+                gpu.draw(scene, &target);
+                gpu.finish();
+                println!("frame {frame} counted");
+            });
+            std::process::exit(code.into());
+        }
+        let out = Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "gpu::tests::ends_when_the_gpu_is_lost"])
+            .arg("--nocapture")
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        let said = String::from_utf8_lossy(&out.stderr);
+        assert_eq!(out.status.code(), Some(1), "{said}");
+        let lines: Vec<_> = said.lines().filter(|l| l.contains("kabl-visual")).collect();
+        assert!(
+            matches!(lines[..], [line] if line.starts_with("kabl-visual: lost the GPU")),
+            "{said}"
+        );
+        let counted = String::from_utf8_lossy(&out.stdout);
+        assert!(counted.contains("frame 2 counted"), "{counted}");
+        assert!(!counted.contains("frame 3 counted"), "{counted}");
+    }
+
     /// Draws ten frames; with `hit`, a gate arrives before the last one.
     fn frames(look: Look, hit: bool) -> Vec<u8> {
         let size = (640, 400);
-        let device = Device::open(&instance(), None).unwrap();
+        let device = device();
         let mut gpu = Gpu::new(device, look, TextureFormat::Rgba8Unorm, size);
         let target = gpu.offscreen();
         let view = target.create_view(&Default::default());
@@ -675,7 +733,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "needs a Vulkan driver"]
     fn looks_react() {
         for look in [Look::Lattice, Look::Rings] {
             let quiet = frames(look, false);
