@@ -28,39 +28,52 @@ fn param(id: u64, param: &str) -> PortRef {
     }
 }
 
-fn add(p: &mut PatchState, id: u64, kind: &str, params: &[(&str, f32)]) {
-    p.apply(&Op::AddModule {
-        id,
-        kind: kind.into(),
-        pos: Vec2::default(),
-    });
+fn edit(p: &mut PatchLog, op: Op) {
+    p.append_new(op, 0, Source::User);
+}
+
+fn add(p: &mut PatchLog, id: u64, kind: &str, params: &[(&str, f32)]) {
+    edit(
+        p,
+        Op::AddModule {
+            id,
+            kind: kind.into(),
+            pos: Vec2::default(),
+        },
+    );
     for &(param, value) in params {
-        p.apply(&Op::SetParam {
-            target: ParamTarget::Module {
-                id,
-                param: param.into(),
+        edit(
+            p,
+            Op::SetParam {
+                target: ParamTarget::Module {
+                    id,
+                    param: param.into(),
+                },
+                value,
             },
-            value,
-        });
+        );
     }
 }
 
-fn connect(p: &mut PatchState, id: u64, from: PortRef, to: PortRef) {
-    p.apply(&Op::Connect { id, from, to });
+fn connect(p: &mut PatchLog, id: u64, from: PortRef, to: PortRef) {
+    edit(p, Op::Connect { id, from, to });
 }
 
-fn mark_fx(p: &mut PatchState, id: u64) {
-    p.apply(&Op::SetLabel {
-        id,
-        key: FX_LABEL.into(),
-        text: Some("FX".into()),
-    });
+fn mark_fx(p: &mut PatchLog, id: u64) {
+    edit(
+        p,
+        Op::SetLabel {
+            id,
+            key: FX_LABEL.into(),
+            text: Some("FX".into()),
+        },
+    );
 }
 
 /// A Sound: a sine at 220 Hz behind `midi.in`, gated by a short-release envelope through a vca
 /// (4) into `out` (5) by cable 5.
-fn tone() -> PatchState {
-    let mut p = PatchState::new();
+fn tone() -> PatchLog {
+    let mut p = PatchLog::new();
     add(&mut p, 1, "midi.in", &[]);
     add(
         &mut p,
@@ -87,9 +100,9 @@ fn tone() -> PatchState {
 /// `tone` with the vca into a delay (6, marked FX, `feedback` pinned) by cable 5, the delay
 /// into the out by cable 6, and an lfo (7) outside the partition routed into the delay's tone
 /// by cable 7.
-fn tone_with_fx() -> PatchState {
+fn tone_with_fx() -> PatchLog {
     let mut p = tone();
-    p.apply(&Op::Disconnect { id: 5 });
+    edit(&mut p, Op::Disconnect { id: 5 });
     add(
         &mut p,
         6,
@@ -110,78 +123,33 @@ fn tone_with_fx() -> PatchState {
     p
 }
 
-/// A doc holding reference 1 to `preset` with `params`, cabled to output 2.
-fn reference(preset: &str, params: &[(&str, f32)]) -> PatchState {
-    let mut p = PatchState::new();
+/// The doc state: reference 1 to the user Sound `name` with `params`, cabled to output 2, plus
+/// whatever `extra` adds.
+fn reference(name: &str, params: &[(&str, f32)], extra: impl FnOnce(&mut PatchLog)) -> PatchState {
+    let mut p = PatchLog::new();
     add(&mut p, 1, SOUND_KIND, params);
-    p.apply(&Op::SetSound {
-        id: 1,
-        value: Some(SoundRef {
-            preset: preset.into(),
-            hash: String::new(),
-            name: String::new(),
-        }),
-    });
+    edit(
+        &mut p,
+        Op::SetSound {
+            id: 1,
+            value: Some(SoundRef {
+                preset: format!("user:{name}"),
+                hash: String::new(),
+                name: String::new(),
+            }),
+        },
+    );
     add(&mut p, 2, "out", &[]);
     connect(&mut p, 1, jack(1, "out"), jack(2, "in"));
-    p
-}
-
-/// Saves `p` as the user Sound `root/name`.
-fn save_sound(root: &Path, name: &str, p: &PatchState) {
-    let mut ops = Vec::new();
-    for (&id, m) in &p.modules {
-        ops.push(Op::AddModule {
-            id,
-            kind: m.kind.clone(),
-            pos: m.pos,
-        });
-        for (param, &value) in &m.params {
-            ops.push(Op::SetParam {
-                target: ParamTarget::Module {
-                    id,
-                    param: param.clone(),
-                },
-                value,
-            });
-        }
-    }
-    for (&id, labels) in &p.labels {
-        for (key, text) in labels {
-            ops.push(Op::SetLabel {
-                id,
-                key: key.clone(),
-                text: Some(text.clone()),
-            });
-        }
-    }
-    for (&id, c) in &p.cables {
-        ops.push(Op::Connect {
-            id,
-            from: c.from.clone(),
-            to: c.to.clone(),
-        });
-        for (param, &value) in &c.params {
-            ops.push(Op::SetParam {
-                target: ParamTarget::Cable {
-                    id,
-                    param: param.clone(),
-                },
-                value,
-            });
-        }
-    }
-    let mut log = PatchLog::new();
-    log.append_new(Op::Group { ops }, 0, Source::User);
-    kabl_core::save(&root.join(name), &log).unwrap();
-    assert_eq!(kabl_core::load(&root.join(name)).unwrap().state(), p);
+    extra(&mut p);
+    p.state().clone()
 }
 
 /// A linker whose user root holds `sounds`, in a temp dir that lives as long as the result.
-fn linker(sounds: &[(&str, PatchState)]) -> (tempfile::TempDir, Linker) {
+fn linker(sounds: &[(&str, PatchLog)]) -> (tempfile::TempDir, Linker) {
     let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
     for (name, p) in sounds {
-        save_sound(dir.path(), name, p);
+        kabl_core::save(&dir.path().join(name), p).unwrap();
     }
     let linker = Linker::new(None, Some(dir.path().to_path_buf()));
     (dir, linker)
@@ -230,13 +198,13 @@ fn sides(v: &[f32]) -> (Vec<f32>, Vec<f32>) {
 #[test]
 fn a_marked_partition_finds_its_dry_point() {
     assert_eq!(
-        partition(&tone_with_fx()),
+        partition(tone_with_fx().state()),
         Ok(Some(Partition {
             modules: BTreeSet::from([6]),
             dry: (4, "out".into()),
         }))
     );
-    assert_eq!(partition(&tone()), Ok(None));
+    assert_eq!(partition(tone().state()), Ok(None));
 }
 
 #[test]
@@ -244,7 +212,7 @@ fn the_check_refuses_a_partition_that_breaks_the_rules() {
     let mut two = tone_with_fx();
     connect(&mut two, 8, jack(2, "out"), jack(6, "in"));
     assert_eq!(
-        partition(&two),
+        partition(two.state()),
         Err(PartitionError::DryPoints(vec![
             (2, "out".into()),
             (4, "out".into())
@@ -254,19 +222,22 @@ fn the_check_refuses_a_partition_that_breaks_the_rules() {
     let mut leaves = tone_with_fx();
     add(&mut leaves, 8, "filter.svf", &[]);
     connect(&mut leaves, 8, jack(6, "out"), jack(8, "in"));
-    assert_eq!(partition(&leaves), Err(PartitionError::Leaves(8)));
+    assert_eq!(partition(leaves.state()), Err(PartitionError::Leaves(8)));
 
     let mut bypass = tone_with_fx();
     connect(&mut bypass, 8, jack(4, "out"), jack(5, "in"));
-    assert_eq!(partition(&bypass), Err(PartitionError::Bypasses(8)));
+    assert_eq!(partition(bypass.state()), Err(PartitionError::Bypasses(8)));
 
     let mut out_marked = tone_with_fx();
     mark_fx(&mut out_marked, 5);
-    assert_eq!(partition(&out_marked), Err(PartitionError::Marked(5)));
+    assert_eq!(
+        partition(out_marked.state()),
+        Err(PartitionError::Marked(5))
+    );
 
     let mut nothing = tone_with_fx();
-    nothing.apply(&Op::Disconnect { id: 5 });
-    assert_eq!(partition(&nothing), Err(PartitionError::NoDryPoint));
+    edit(&mut nothing, Op::Disconnect { id: 5 });
+    assert_eq!(partition(nothing.state()), Err(PartitionError::NoDryPoint));
 
     // Parallel sends from one jack: one dry point.
     let mut parallel = tone_with_fx();
@@ -275,7 +246,7 @@ fn the_check_refuses_a_partition_that_breaks_the_rules() {
     connect(&mut parallel, 8, jack(4, "out"), jack(8, "in"));
     connect(&mut parallel, 9, jack(8, "out"), jack(5, "in"));
     assert_eq!(
-        partition(&parallel),
+        partition(parallel.state()),
         Ok(Some(Partition {
             modules: BTreeSet::from([6, 8]),
             dry: (4, "out".into()),
@@ -317,15 +288,15 @@ fn every_factory_sound_with_a_partition_passes_the_check() {
 #[test]
 fn full_mode_plays_the_sound_as_it_is() {
     let (_dir, linker) = linker(&[("fx", tone_with_fx())]);
-    let want = render(&tone_with_fx(), 400, 100);
+    let want = render(tone_with_fx().state(), 400, 100);
     assert!(
         peak(after(&want, 200)) > 0.01,
         "the fixture has a delay tail"
     );
-    let full = render(&expand(&reference("user:fx", &[]), &linker), 400, 100);
+    let full = render(&expand(&reference("fx", &[], |_| {}), &linker), 400, 100);
     assert_eq!(bits(&full), bits(&want));
     let zero = render(
-        &expand(&reference("user:fx", &[(DRY, 0.0)]), &linker),
+        &expand(&reference("fx", &[(DRY, 0.0)], |_| {}), &linker),
         400,
         100,
     );
@@ -335,7 +306,7 @@ fn full_mode_plays_the_sound_as_it_is() {
 #[test]
 fn dry_mode_sends_the_dry_point_to_the_out_on_both_sides() {
     let (_dir, linker) = linker(&[("fx", tone_with_fx())]);
-    let doc = expand(&reference("user:fx", &[(DRY, 1.0)]), &linker);
+    let doc = expand(&reference("fx", &[(DRY, 1.0)], |_| {}), &linker);
     let delay = namespaced(1, 6);
     assert!(!doc.modules.contains_key(&delay));
     let at_delay = |p: &PortRef| matches!(p, PortRef::Module { id, .. } | PortRef::Param { id, .. } if *id == delay);
@@ -347,9 +318,9 @@ fn dry_mode_sends_the_dry_point_to_the_out_on_both_sides() {
     );
 
     let mut want = tone_with_fx();
-    want.apply(&Op::RemoveModule { id: 6 });
+    edit(&mut want, Op::RemoveModule { id: 6 });
     connect(&mut want, 8, jack(4, "out"), jack(5, "in"));
-    let want = render(&want, 400, 100);
+    let want = render(want.state(), 400, 100);
     assert!(peak(&want) > 0.01);
     let got = render(&doc, 400, 100);
     assert_eq!(bits(&got), bits(&want));
@@ -360,9 +331,9 @@ fn dry_mode_sends_the_dry_point_to_the_out_on_both_sides() {
 #[test]
 fn dry_mode_has_no_fx_tail() {
     let (_dir, linker) = linker(&[("fx", tone_with_fx())]);
-    let full = render(&expand(&reference("user:fx", &[]), &linker), 500, 100);
+    let full = render(&expand(&reference("fx", &[], |_| {}), &linker), 500, 100);
     let dry = render(
-        &expand(&reference("user:fx", &[(DRY, 1.0)]), &linker),
+        &expand(&reference("fx", &[(DRY, 1.0)], |_| {}), &linker),
         500,
         100,
     );
@@ -378,11 +349,10 @@ fn dry_mode_without_a_valid_partition_plays_full() {
     connect(&mut bypass, 8, jack(4, "out"), jack(5, "in"));
     let (_dir, linker) = linker(&[("tone", tone()), ("bypass", bypass)]);
     for name in ["tone", "bypass"] {
-        let preset = format!("user:{name}");
-        let full = render(&expand(&reference(&preset, &[]), &linker), 300, 100);
+        let full = render(&expand(&reference(name, &[], |_| {}), &linker), 300, 100);
         assert!(peak(&full) > 0.01, "{name} is silent");
         let dry = render(
-            &expand(&reference(&preset, &[(DRY, 1.0)]), &linker),
+            &expand(&reference(name, &[(DRY, 1.0)], |_| {}), &linker),
             300,
             100,
         );
@@ -394,9 +364,10 @@ fn dry_mode_without_a_valid_partition_plays_full() {
 fn a_route_into_a_partition_knob_is_dropped_in_dry_mode() {
     let (_dir, linker) = linker(&[("fx", tone_with_fx())]);
     let doc = |dry: f32| {
-        let mut p = reference("user:fx", &[(DRY, dry)]);
-        add(&mut p, 3, "lfo", &[]);
-        connect(&mut p, 2, jack(3, "out"), param(1, "k.6.feedback"));
+        let p = reference("fx", &[(DRY, dry)], |p| {
+            add(p, 3, "lfo", &[]);
+            connect(p, 2, jack(3, "out"), param(1, "k.6.feedback"));
+        });
         expand(&p, &linker)
     };
     let full = doc(0.0);
