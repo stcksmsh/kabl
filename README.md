@@ -5,9 +5,16 @@
 A legible modular synthesizer, written in Rust. Cables are instruments, patches explain
 themselves, and the sound you hear can be traced back through the patch.
 
-kabl runs as a **standalone synthesizer** (`kabl-ui`: a rack, a Perform view and a Sounds
-browser) and as a **CLAP instrument plugin** (`kabl.clap`, tested in REAPER and with the CLAP
-validator). Linux is the supported platform for 1.0.
+kabl 1.0 is for **Linux** and **Windows** (x64). It runs as:
+
+- a **standalone synthesizer** (`kabl-ui`: a rack, a Perform view and a Sounds browser), on
+  both;
+- a **CLAP instrument plugin** (`kabl.clap`), on both; on Linux it is tested in REAPER and with
+  the CLAP validator;
+- a **VST3 instrument plugin** (`kabl.vst3`), on Windows.
+
+On Windows, CI builds and tests the app, runs the VST3 validator and a test host, and installs
+the package; a real DAW, real audio devices and ASIO drivers are not covered by it.
 
 <p align="center"><img src="docs/readme-v1/rack-dark-1280x800.webp" alt="The kabl rack: a sequenced acid bass, its cables listed in the Routing panel" width="800"></p>
 
@@ -17,19 +24,28 @@ validator). Linux is the supported platform for 1.0.
 
 ## What is in it
 
-- **Modules (53 built-in kinds):** analog-style, FM (two- and six-operator) and wavetable
+- **Modules (over 50 built-in kinds):** analog-style, FM (two- and six-operator) and wavetable
   oscillators; state-variable, ladder, comb and formant filters, a vocoder; ADSR, LFO, noise,
-  random, sample and hold, slew; clock, clock divider, step sequencer, arpeggiator, quantizer,
+  random, sample and hold, slew; clock, a read-only tempo module, clock divider, step sequencer, arpeggiator, quantizer,
   logic and comparator; kick, snare, clap, hat and tom voices and a drum grid; VCA, gain, mixer,
   pan, crossfade, ring modulator; drive, bitcrusher, chorus, phaser, flanger, delay, reverb, EQ,
-  compressor, limiter; macros, cues, MIDI and audio in, output. Composite modules can be built
-  from these and saved.
+  compressor, limiter; macros, cues, MIDI and audio in, output.
+- **Composites and faces:** wrap modules into a composite of your own, choose the controls on
+  its face, and publish it to reuse in other patches. A set of factory composites (a voice, a
+  drum kit, a sequenced part, a bus compressor and more) is in the app's Sounds browser.
+- **Sounds as parts:** "Add as part" in the Sounds browser puts a sound into the open patch as
+  a part that follows the library sound, with its pinned controls and named macros as knobs.
+  The keyboard plays the selected part. A part is marked when its sound has changed, can be
+  made local, and has a Full / Dry switch for sounds that mark their own effects section (no
+  factory sound does yet). Sequenced sounds and sounds that use code or tables cannot be parts.
+- **Learning:** lessons in the Learn tab, each in its own patch, with a Start card on the first
+  run, and short recipes.
 - **Code modules:** add your own module kinds, written in Rust (or C) with the creator SDK in
   [`sdk/`](sdk/README.md) and built with `cargo kabl`. A module is a `.kablmod` file: drop it on
   the kabl window to install it. Code runs as sandboxed WebAssembly with a CPU budget; a module
   that fails or overruns fades out alone while the rest of the synth keeps playing. A song that
   uses a code module carries its code, so it opens anywhere. The SDK is a preview: its interface
-  may change before 1.0.
+  may still change.
 - **Functional cables:** a cable can carry a step pattern, a pass probability, an A/B morph
   and glide, all locked to the patch clock, and macros can drive cable parameters.
 - **Perform:** a page for playing a piece. Transport and Sequences are on the left; the Macros
@@ -40,13 +56,14 @@ validator). Linux is the supported platform for 1.0.
   (the "Pads" menu switches a bank to notes), and "KeyLab · show mapping" labels each control a
   hardware control drives. The picture above is an example: Acid Line with part groups added
   in the cues editor, not how that sound ships.
-- **Factory bank:** over 100 sounds in `patches/` (installed as `share/kabl/patches`): bass,
-  lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
+- **Factory bank:** over 100 sounds in the app, from `patches/` (installed as
+  `share/kabl/patches`): bass, lead, keys, pad, pluck and groove sounds, vocoder and chopped-voice sounds (Sock Puppet and
   Automaton have a built-in formant mouth and also take your own voice on `audio.in`), FX
   sounds (bowls, drones, risers, impacts), each played from a few named macros, and self-playing pieces
   with cues. The Sounds browser searches them and previews any sound at matched
-  loudness before you load it, in the app and in the plugin. Your own sounds are saved to
-  `~/.local/share/kabl/sounds` and are never touched by an upgrade or an uninstall.
+  loudness before you load it. Your own sounds are saved to
+  `~/.local/share/kabl/sounds` (Windows: `Documents\kabl\sounds`) and are never touched by an
+  upgrade or an uninstall.
 - **Real-time safe audio path:** no allocation or locking in the callback; the tests enforce it
   (`assert_no_alloc`).
 
@@ -65,6 +82,25 @@ cd kabl-*-linux-*
 straight from the extracted folder without installing. Needs ALSA (`libasound2`), X11 or
 Wayland with OpenGL, and `libxkbcommon-x11`.
 
+## Install (Windows)
+
+Download `kabl-<version>-windows-x64-setup.exe` from the Releases page and run it. It is not
+code-signed, so SmartScreen may warn. It needs admin rights and installs:
+
+- the standalone, with its factory sounds and composites, to `C:\Program Files\kabl`, with a
+  Start menu entry **kabl**;
+- `kabl.vst3` to `C:\Program Files\Common Files\VST3`;
+- `kabl.clap` to `C:\Program Files\Common Files\CLAP`.
+
+Uninstall from Settings > Apps; your sounds in `Documents\kabl` stay.
+
+Without installing, extract `kabl-<version>-windows-x64.zip` and run `kabl-ui.exe`. For the
+plugins, copy `VST3\kabl.vst3` (the whole folder) and `CLAP\kabl.clap` to the two folders
+above, then rescan plugins in your host.
+
+The repository also builds a Microsoft Store package (MSIX) of the standalone app alone; the
+plugins come from the installer. Details: [`packaging/windows/README.md`](packaging/windows/README.md).
+
 ## Run
 
 ```
@@ -72,9 +108,11 @@ kabl-ui                    # opens the sound browser
 kabl-ui --size 1280x800    # smaller window
 ```
 
-In a DAW, scan `~/.clap` (or the folder you chose) and load **kabl** as an instrument.
-Logs are written to `~/.local/state/kabl/logs/kabl.log`; the full list of options and
-environment overrides is in the tarball's `README.txt` and
+In a DAW, scan your plugin folders (Linux: `~/.clap` or the folder you chose; Windows: the VST3
+or CLAP folder above) and load **kabl** as an instrument.
+Logs are written to `~/.local/state/kabl/logs/kabl.log` (Windows:
+`%LOCALAPPDATA%\kabl\logs\kabl.log`); the full list of options and environment overrides is in
+the package's `README.txt` and
 [`docs/find-play-save/README.md`](docs/find-play-save/README.md).
 
 ## Build from source
@@ -101,12 +139,14 @@ framework (ISC), see `vendor/nice-plug/STRICT-PROFILE.md`.
 ## Translations
 
 kabl is translated on [Hosted Weblate](https://hosted.weblate.org/projects/kabl/), which hosts
-libre projects for free. Anyone can help translate it there, no Git needed. How the catalogs
-work: [`docs/TRANSLATING.md`](docs/TRANSLATING.md).
+libre projects for free. Anyone can help translate it there, no Git needed. So far only a few
+texts can be translated; the rest of the interface is English. How the catalogs work:
+[`docs/TRANSLATING.md`](docs/TRANSLATING.md).
 
 ## Documentation
 
-- [`docs/STATUS.md`](docs/STATUS.md): current state and what is next.
+- [`CHANGELOG.md`](CHANGELOG.md): what each release contains.
+- [`docs/ROADMAP.md`](docs/ROADMAP.md): the plan; [`docs/STATE.md`](docs/STATE.md): the latest working state.
 - [`docs/PRODUCT-PLAN.md`](docs/PRODUCT-PLAN.md): intent and delivery order.
 - [`docs/decisions.md`](docs/decisions.md): every non-trivial choice and the alternative rejected.
 - [`docs/functional-cables/README.md`](docs/functional-cables/README.md), [`docs/find-play-save/README.md`](docs/find-play-save/README.md): feature guides.
