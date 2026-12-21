@@ -1976,6 +1976,8 @@ fn the_local_copy_is_named_after_the_piece() {
         "Afterglow (Balcony) 3"
     );
     assert_eq!(local_name("Afterglow", "  ", none), "Afterglow (Untitled)");
+    // A Sound whose own name ends in "(…)" is not a cut copy.
+    assert_eq!(local_name("X (…)", "Balcony", none), "X (…) (Balcony)");
     // A copy whose piece part was cut with "…" is copied again without nesting the suffix.
     let long = "An Equally Long Name For The Whole Piece Of Music";
     let base = "A Very Long Sound Name For A Pad Of Some";
@@ -2178,6 +2180,29 @@ fn a_failed_async_save_keeps_an_edit_made_meanwhile() {
     assert_eq!(t.editor.log().entries().len(), stamped + 1);
     assert_eq!(t.editor.state().label(1, "note"), Some("meanwhile"));
     assert!(t.modified());
+    assert!(t.editor.undo(), "the user's edit is the newest step");
+    assert_eq!(t.editor.state().label(1, "note"), None);
+}
+
+/// Undoing the re-stamp and editing again leaves the log as long as it was; the edit is
+/// still not the re-stamp.
+#[test]
+fn a_failed_async_save_keeps_an_edit_made_after_undo() {
+    let dir = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let mut t = H::new(1440.0, 900.0);
+    let target = unwritable(dir.path());
+    stale_piece(&mut t, DocOrigin::Folder(target.display().to_string()));
+    t.ui.browser.async_io = true;
+    t.ui.browser.io_delay_ms = 100;
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    assert!(kabl_ui::browser::io_busy(&t.ui));
+    let stamped = t.editor.log().entries().len();
+    assert!(t.editor.undo());
+    t.editor.set_label(1, "note", Some("after undo".into()));
+    assert_eq!(t.editor.log().entries().len(), stamped);
+    wait_for_io(&mut t);
+    assert_eq!(t.editor.log().entries().len(), stamped);
+    assert_eq!(t.editor.state().label(1, "note"), Some("after undo"));
     assert!(t.editor.undo(), "the user's edit is the newest step");
     assert_eq!(t.editor.state().label(1, "note"), None);
 }

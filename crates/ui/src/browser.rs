@@ -264,8 +264,8 @@ struct IoTask {
     before: PatchState,
     origin: Option<DocOrigin>,
     request: IoRequest,
-    /// The log length right after the re-stamp that preceded this task, if one was applied.
-    restamped: Option<usize>,
+    /// The `seq` of the log entry of the re-stamp that preceded this task, if one was applied.
+    restamped: Option<u64>,
 }
 
 struct IoDone {
@@ -481,8 +481,11 @@ pub fn local_name(sound: &str, piece: &str, taken: impl Fn(&str) -> bool) -> Str
     let mut base = sound.trim();
     // The piece part of an earlier copy may have been cut with "…" to fit, so a prefix of the
     // piece followed by "…" counts as the piece too.
-    let is_piece =
-        |p: &str| p == piece || p.strip_suffix('…').is_some_and(|c| piece.starts_with(c));
+    let is_piece = |p: &str| {
+        p == piece
+            || p.strip_suffix('…')
+                .is_some_and(|c| !c.is_empty() && piece.starts_with(c))
+    };
     for (i, _) in base.rmatch_indices(" (") {
         let mut tail = &base[i + 2..];
         if let Some((head, n)) = tail.rsplit_once(' ') {
@@ -615,11 +618,13 @@ fn unstamp_now(editor: &mut PatchEditor, applied: bool) {
 }
 
 /// Takes back the step [`restamp`] applied when the save it prepared failed, leaving the
-/// piece, its history and its Changed marks as they were. `stamped_len` is the log length
-/// right after the re-stamp: an edit made while an async save ran moved it, and then the
-/// re-stamp stays (the piece is modified anyway and the next save re-stamps again).
-fn unstamp_async(editor: &mut PatchEditor, stamped_len: Option<usize>) {
-    if stamped_len == Some(editor.log().entries().len()) && !editor.can_redo() {
+/// piece, its history and its Changed marks as they were. `stamped` is the `seq` of the
+/// re-stamp's log entry: if an edit made while an async save ran (even after an undo of the
+/// re-stamp) is the newest step instead, the re-stamp stays (the piece is modified anyway and
+/// the next save re-stamps again).
+fn unstamp_async(editor: &mut PatchEditor, stamped: Option<u64>) {
+    let newest = editor.log().entries().last().map(|e| e.seq);
+    if stamped.is_some() && newest == stamped && !editor.can_redo() {
         editor.cancel_gesture();
     }
 }
@@ -657,7 +662,9 @@ pub fn io_busy(ui: &UiState) -> bool {
 /// `restamped`: the caller just applied a re-stamp step that [`poll_io`] takes back if the
 /// worker reports a failed save.
 fn start_io(editor: &PatchEditor, ui: &mut UiState, request: IoRequest, restamped: bool) {
-    let restamped = restamped.then(|| editor.log().entries().len());
+    let restamped = restamped
+        .then(|| editor.log().entries().last().map(|e| e.seq))
+        .flatten();
     if io_busy(ui) {
         message(ui, "finish the current file operation first".into());
         return;
