@@ -227,7 +227,7 @@ impl PatchEngine {
 - On the laptop, cargo only as `nonslop heavy --size 8G -- cargo +1.100.0 ... -j 4`; in the cloud container plain `cargo +1.100.0`. Never set CARGO_TARGET_DIR, never `cargo clean`. Send long output to a file.
 - The shared target dir can hand you another checkout's compiled code (cargo decides by file time). Right before each local test, clippy or binary run you report, run `git ls-files -z '*.rs' | xargs -0 touch` in your worktree. CI builds from scratch and is the proof; say which items only a local run covers.
 - `git commit -s` with a blank line before Signed-off-by. No Claude attribution, no session link. PR body through `gh api`. Never `git add -A`.
-- Write nothing under /home or /tmp. Scratch is `.claude/tmp/av-visual/` in the kabl checkout (/secondary/Programming/Github/kabl/ on the laptop), deleted at the end.
+- Write nothing under /home or /tmp. Scratch is /secondary/Programming/Github/kabl-av/.claude/tmp/av-visual/ on the laptop, deleted at the end.
 
 ## Edges
 - stdin closes: exit 0. A partial last record is ignored. An unknown record is skipped and counted.

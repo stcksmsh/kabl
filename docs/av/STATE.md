@@ -15,18 +15,19 @@ You are the coordinator for V2 only. The V1 coordinator works in `/secondary/Pro
 
 ## In flight
 - `claude/av-visual` (first visuals window, separate process `kabl-visual`): PR #419 @59296275, review 1 must-fix (lost GPU device swallowed). Fresh builder of this session on it since 12-21, list in `.claude/tmp/av-visual/findings-1.md`. The V1 session's builder is stopped. After its report: merge `claude/av-main` in, verify, diff-only review since 59296275. Clips of both looks are in `.claude/tmp/av-visual/`.
-- `claude/av-docs-2` (this folder): PR #418 @a1cf8294, verify ok, review minor, CI running. The minors are fixed in the local files and go in with the next state PR (left: `shoot.sh` hardcodes a browser path).
-- V1 holds its master merges until #416 is in, at the latest until 23:00 UTC on 12-21. Tell the "Kabl" session the moment it merges. #418 then needs `claude/av-main` merged in and new CI; add the later docs/av edits, PILLARS.md, SPEC-D.md and d-planes to it at the same time (re-verify, re-review).
-- `claude/av-bus` (engine to visuals data feed): PR #416 @b5ef33e9 (`claude/av-main` merged in), verify ok, review minor (all items run and passed), CI running. The three minors are `docs/av/briefs/av-bus-start.md`, a slice to run after this merges and before av-live. Its builder is gone: send findings to a fresh builder with the brief and the branch name. From its report:
-  - The ring adds 10.33 us to the composition patch's median block (limit 27), measured on a busy machine; the p99.9 numbers are less certain.
-  - `telemetry()` can free an old ring whose consumer is gone, so av-live must call it off the audio thread.
-  - An engine reset sends a new Table; the first step after a new table sends no Step record; a gate already high when a graph is swapped in counts in `held` and is not a GateOn.
+- `claude/av-docs-2`: PR #418 carries this folder up to concept D and the learning layer. Edits made after it merges go in a new state PR.
+- V1's merge hold is lifted (12-21 22:20 UTC). V1 now merges #412 to #415 to master: before each V2 merge check `git log origin/claude/av-main..origin/master`, and if it lists anything, sync first (Hard-won facts).
 - `claude/shape-proof`: builder dispatched 12-21, brief `docs/av/briefs/shape-proof.md`. Proves the smallest pillar (one curve heard and seen). Its clip goes to Kosta: he judges A, B, C blind. If he cannot tell or does not care, pillars shrink to through-wires.
-- Concept D (`docs/av/concepts/d-planes/`, 9 PNGs) and its learning layer (`d-planes/learn/learning.md`, 5 PNGs: lessons 09 to 14 on today's engine, Explain on a wire, "Why is it black?") were sent to Kosta 12-21. Designers' own verdict: tilted Both is a teaching and turning view, not a workspace; the dimmed other plane misleads on a full rack (show only what is connected to the selection); shared positions are the unsolved part. planes-proof got both ideas as switches.
+- Concept D (`docs/av/concepts/d-planes/`, 9 PNGs) and its learning layer (`d-planes/learn/learning.md`, 5 PNGs: lessons 09 to 14 on today's engine, Explain on a wire, "Why is it black?") were sent to Kosta 12-21. The learning designer's verdict (`learn/learning.md` section 4; `concept.md` still treats the tilted view as a place to connect): tilted Both is a teaching and turning view, not a workspace; the dimmed other plane misleads on a full rack (show only what is connected to the selection); shared positions are the unsolved part. planes-proof got both ideas as switches.
 - `docs/av/PILLARS.md`: the two-way study. Advice: audio thread owns a pillar's state, the picture reads a copy and pushes latched values; pixels stay on the picture side; keep the separate process and let it also paint previews; section 3 lists six changes for av-live; order of work in section 6. Its latencies are estimates.
 - The two looks (lattice, rings) test the renderer, they are not the V2 design: say so when showing them. V1 gives a quiet machine for av-live with 30 minutes' notice.
-- av-bus merges first; av-visual then merges `claude/av-main` and regenerates THIRD-PARTY-NOTICES.md.
+- `claude/planes-proof`: builder dispatched 12-21, brief `docs/av/briefs/planes-proof.md`. Its PR and captures go to Kosta with the exact run command; he tries it by hand.
+- Running without a slice: V1 UI audit agent (writes `docs/av/V1-UI-AUDIT.md`, top captures in `.claude/tmp/v1-audit/top/`). Leftover scratch to delete: `.claude/tmp/av-learn/`.
+- av-visual merges `claude/av-main` (now with av-bus) before its verify; no notices change is expected from av-bus (it adds only `kabl-telemetry`), but run the generator.
 - CI never builds or tests `--features av`; av-bus-start adds that step. Timing runs need `taskset` to one core, or the numbers are noise.
+
+## Done
+- av-bus, PR #416, merged 12-21 as 388a830d: telemetry ring behind the engine feature `av`. Review minor, all items run. Adds 5 to 8 us per block pinned to one core (limit 27). Open minors are the slice av-bus-start. Facts for av-live: `telemetry()` can free a ring, so call it off the audio thread; an engine reset sends a new Table.
 
 ## Next
 0. `docs/av/` goes to `claude/av-main` through `claude/av-docs-2`. The concept PNGs are git-ignored and stay on this disk only.

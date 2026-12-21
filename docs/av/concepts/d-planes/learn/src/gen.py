@@ -1,4 +1,5 @@
-"""Writes the five learning mockups of concept D. Run in this folder: python3 gen.py"""
+"""Writes the five learning mockups of concept D. Run in this folder: python3 gen.py
+The JPEG stills it embeds are git-ignored: make them here first with `python3 <path to d-planes/src>/picture.py`."""
 import parts
 from parts import *
 

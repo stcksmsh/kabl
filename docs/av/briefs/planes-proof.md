@@ -48,13 +48,14 @@ Read on 2026-12-21. The concept is not in your branch: read it at these absolute
 - PR to `claude/av-main` with the captures listed, the exact command for the owner's run, and an honest paragraph per Both variant: what your own use of it showed (hit sizes in pixels at 100 % zoom, what could not be done).
 
 ## Done means
-1. A pillar is at the same screen position in the Sound and Picture front views and through the whole flip: `cargo test -p kabl-tools --example planes_proof pillars_stand_still` checks every pillar and eyelet of both patches at the start, middle and end of the flip, and fails if one moves by more than half a pixel.
+1. A pillar stands still across a flip: `cargo test -p kabl-tools --example planes_proof pillars_stand_still` checks every pillar and eyelet of both patches. Each is at the same screen position, within half a pixel, in the Sound and the Picture front view (the start and the end of the flip). While the flip passes through the tilted view, none jumps: between two frames of the animation at 60 fps, none moves more than 40 px.
 2. Pointing works in the tilted view: test `tilted_hits_what_it_shows` maps every socket of both patches to the screen and back and gets the same socket.
 3. A wire can be made across the planes in each of the three Both variants and in the front views with a flip in the hand: test `a_wire_crosses_in_every_view` drives the same pointer events the window gets and finds the new through-wire in the patch.
 4. Moving a pillar moves it on both planes and moves no other module: test `a_pillar_moves_as_one`.
 5. `planes_proof --capture DIR` under `xvfb-run` writes all captures (count stated in the PR), none blank: each has more than 50 distinct colours.
 6. `cargo clippy -p kabl-tools --example planes_proof -- -D warnings` is clean.
+7. The Behind switch does what it says: test `behind_shows_what_is_connected` checks that All draws every module of the other plane, Connected draws only those wired to the selection plus pillars and eyelets (nothing selected: pillars and eyelets only), and Off draws none.
 
 ## Added 2026-12-21 (sent to the builder)
-- The see-through layer has a three-way switch beside the "Behind" amount: All, Connected (only what is wired to the selection, plus pillars and eyelets) and Off.
-- The flip animation passes through the tilted view. Both are in the captures and judged in the PR.
+- The see-through layer has a three-way switch beside the "Behind" amount: All, Connected and Off (Done means 7).
+- The flip animation passes through the tilted view (Done means 1 as reworded). Both are in the captures and judged in the PR.
