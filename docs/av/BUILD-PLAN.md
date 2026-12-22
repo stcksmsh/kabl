@@ -168,7 +168,7 @@ Nothing on the screen is a mock-up. It is incomplete, not faked.
 | Risk | Earliest sign | Then |
 |---|---|---|
 | **It looks right and sounds dull.** Shape or Path is a nice picture and no instrument | S1's clip, then S3: he stops bending the line after a few minutes. For Path, P3 | Fix the sound before S6. If it stays dull, build good crossing wires and fewer pillars |
-| **The link feels loose in the real program.** The proof was a small tool; the editor and a second process add delay | S2's number. Aim below 50 ms; he noticed 100 ms, and broadcast tests put the point where viewers notice sound leading picture at about 45 ms (figure from the project's private research notes, not checked again here) | Shorten the reports first. If the editor is the brake, bend the line in the picture window |
+| **The link feels loose in the real program.** The proof was a small tool; the editor and a second process add delay | S2's number. Aim below 50 ms; he noticed 100 ms, and Recommendation ITU-R BT.1359-1 (1998, tests with newsreader pictures) puts the point where viewers notice sound leading picture at 45 ms and sound trailing it at 125 ms | Shorten the reports first. If the editor is the brake, bend the line in the picture window |
 | **Two layouts fight.** Columns keep moving as a patch grows | P1: more than three column drags, or he avoids adding a pillar | Go back to P3 against P1 of `positions.md`. S1 to S10 are not lost, because none depends on the column rule |
 
 Also watch the V1 line. S3, S5, S7 and S10 touch files it edits. Sync before each, and merge each soon after.

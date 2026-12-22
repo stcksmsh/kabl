@@ -1,6 +1,6 @@
 # Colour study: three systems on one patch
 
-The PNG pictures are not in the repository; make them from this folder with `KABL_BROWSER=/path/to/chrome SCRATCH=/some/dir sh src/shoot.sh C2c-sound c2-compare` (name the sheets you want).
+The PNG pictures are not in the repository; make them from this folder with `KABL_BROWSER=/path/to/chrome SCRATCH=/some/dir sh src/shoot.sh C2c-sound c2-compare` (name the sheets you want). Rebuilding the HTML itself does not work on a fresh clone: first run `python3 picture.py` in `../src/` (needs numpy, SciPy and Pillow), because the generators in `src/` read JPEG stills from there that git ignores; `shoot.sh` works on the committed HTML as it is.
 
 Proposal, not built. **You chose C2, and of its three ways C2c (wires wear their side).** The second round, C2 drawn in three ways, is at the end of this file; start there with `c2-compare.png`. Two things you settled hold for all of it: module families have no colour, and kabl has no users yet. So what a change would cost them is no argument, and I took every such line out.
 
