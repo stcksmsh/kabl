@@ -99,7 +99,7 @@
         <div class="graph" id="graph"></div>
         <button type="button" class="mini mono" id="graph-reset">Reset layout</button>
         <p class="readout mono" id="readout" aria-live="polite">Click, or tab to a crate and press Enter, to pin it. Drag to move.</p>
-        <p class="note mono">Real-time safe audio path: no allocation or locking in the callback, enforced by the tests (<code>assert_no_alloc</code>).</p>
+        <p class="note mono">Real-time safe audio path: no allocation in the callback, enforced by the tests (<code>assert_no_alloc</code>).</p>
       </section>
 
       <section class="panel" id="get" aria-labelledby="get-h">
@@ -108,10 +108,14 @@
           <div>
             <h3>From source</h3>
             <p>Needs a current stable Rust toolchain and, on Debian or Ubuntu, <code>libasound2-dev libxkbcommon-dev libdbus-1-dev</code>.</p>
-<pre><code>cargo run --release -p kabl-ui          # run from the checkout
-cargo build --release -p kabl-clap      # target/release/libkabl_clap.so, the plugin
-packaging/linux/package.sh              # the release tarball, in target/dist
-cargo install --path crates/cargo-kabl  # `cargo kabl`, to build code modules
+<pre><code># run from the checkout
+cargo run --release -p kabl-ui
+# target/release/libkabl_clap.so, the plugin
+cargo build --release -p kabl-clap
+# the release tarball, in target/dist
+packaging/linux/package.sh
+# `cargo kabl`, to build code modules
+cargo install --path crates/cargo-kabl
 cargo test --workspace
 cargo fmt --all -- --check</code></pre>
           </div>
@@ -120,7 +124,9 @@ cargo fmt --all -- --check</code></pre>
             <p>Download <a href="https://github.com/stcksmsh/kabl/releases/download/v1.0.0-rc.2/kabl-1.0.0-rc.2-linux-x86_64.tar.gz"><code>kabl-1.0.0-rc.2-linux-x86_64.tar.gz</code></a> from the <a href="https://github.com/stcksmsh/kabl/releases/tag/v1.0.0-rc.2">release page</a> (a release candidate), then:</p>
 <pre><code>tar -xzf kabl-*-linux-*.tar.gz
 cd kabl-*-linux-*
-./install.sh            # standalone + desktop entry + icons under ~/.local, plugin as ~/.clap/kabl.clap
+# standalone + desktop entry + icons under ~/.local,
+# plugin as ~/.clap/kabl.clap
+./install.sh
 ./install.sh --uninstall</code></pre>
             <p><code>./install.sh --prefix DIR --clap-dir DIR2</code> installs elsewhere. You can also run <code>bin/kabl-ui</code> straight from the extracted folder without installing.</p>
           </div>
