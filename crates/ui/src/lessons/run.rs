@@ -589,9 +589,8 @@ fn drop_opened_toast(ui: &mut UiState) {
     else {
         return;
     };
-    // With `async_io` off the toast is already up; a toast's title ends at the first colon.
-    let title = msg.split_once(": ").map_or(msg.as_str(), |(t, _)| t);
-    ui.toasts.retain(|t| t.title != title);
+    // With `async_io` off the toast is already up; an "opened" message is its toast's whole title.
+    ui.toasts.retain(|t| t.title != *msg);
     ui.toast_seen.clone_from(&ui.last_message);
 }
 
