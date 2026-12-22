@@ -597,6 +597,7 @@ fn insert(n: &mut Patch, at: usize, t: Thing, i: usize) -> Room {
 fn settle(n: &mut Patch, order: &[u32]) -> Room {
     let mut room = Room::default();
     let mut lo = 0;
+    let mut front: Option<usize> = None;
     let mut slide: Vec<usize> = vec![];
     let find = |n: &Patch, id| n.things.iter().position(|t| t.id == id).unwrap();
     for id in order.iter().map(Some).chain([None]) {
@@ -611,7 +612,13 @@ fn settle(n: &mut Patch, order: &[u32]) -> Room {
             let need: i32 = slide.iter().map(|&s| n.things[s].is().w).sum();
             let missing = need - (hi - lo);
             if missing > 0 {
+                // The pillar before this one may be new here and stand on this very column: the
+                // room is made for it, so it does not move along.
+                let stays = front.map(|f| (f, n.things[f].x));
                 *n = make_room(n, hi, missing);
+                if let Some((f, x)) = stays {
+                    n.things[f].x = x;
+                }
                 room.by += missing;
                 room.at.get_or_insert(n.things[i].name.clone());
                 hi += missing;
@@ -627,6 +634,7 @@ fn settle(n: &mut Patch, order: &[u32]) -> Room {
             hi = n.things[s].x;
         }
         slide.clear();
+        front = stop;
         lo = stop.map_or(0, |i| n.things[i].right());
     }
     room
@@ -1000,8 +1008,10 @@ enum Need {
     Left(&'static str, &'static str),
     /// Socket to socket, by their full names.
     Wire(&'static str, &'static str),
+    /// From a socket to any input of a thing.
+    Into(&'static str, &'static str),
 }
-use Need::{Has, Left, Wire};
+use Need::{Has, Into, Left, Wire};
 
 impl Need {
     fn met(self, p: &Patch) -> bool {
@@ -1012,6 +1022,10 @@ impl Need {
                 .wires
                 .iter()
                 .any(|w| p.label(w.0) == a && p.label(w.1) == b),
+            Into(a, b) => p.named(b).is_some_and(|b| {
+                let mut all = p.wires.iter();
+                all.any(|w| p.label(w.0) == a && w.1 .0 == b.id)
+            }),
         }
     }
     fn say(self) -> String {
@@ -1019,14 +1033,17 @@ impl Need {
             Has(a) => a.into(),
             Left(a, b) => format!("{a} left of {b}"),
             Wire(a, b) => format!("{a} to {b}"),
+            Into(a, b) => format!("{a} into {b}"),
         }
     }
 }
 
+/// What a player wants next, never where to click. Steps 21 to 23 go against what already stands
+/// there; any layout with the right wires ticks them, so a wire may also run backwards.
 const STEPS: &[(&str, &[Need])] = &[
     (
         "Add a second Shape left of Mixer and mix it in",
-        &[Left("Shape 2", "Mixer"), Wire("Shape 2 Out", "Mixer 3")],
+        &[Left("Shape 2", "Mixer"), Into("Shape 2 Out", "Mixer")],
     ),
     (
         "Wire LFO to the Scale of Field",
@@ -1039,14 +1056,13 @@ const STEPS: &[(&str, &[Need])] = &[
     (
         "Add drums: a Drum grid, a Kick and a Snare",
         &[
-            Has("Drum grid"),
             Wire("Drum grid Kick", "Kick Gate"),
             Wire("Drum grid Snare", "Snare Gate"),
         ],
     ),
     (
         "Add a Ring that every hit spawns",
-        &[Has("Ring"), Wire("Drum grid Hit", "Ring Spawn")],
+        &[Wire("Drum grid Hit", "Ring Spawn")],
     ),
     (
         "Put a Canyon between VCA and Reverb",
@@ -1066,10 +1082,7 @@ const STEPS: &[(&str, &[Need])] = &[
     ),
     (
         "Start a second voice: Osc 2 and Osc 3 into Mixer 2",
-        &[
-            Wire("Osc 2 Out", "Mixer 2 1"),
-            Wire("Osc 3 Out", "Mixer 2 2"),
-        ],
+        &[Into("Osc 2 Out", "Mixer 2"), Into("Osc 3 Out", "Mixer 2")],
     ),
     (
         "Add a Path left of Osc 2 that plays it",
@@ -1087,7 +1100,7 @@ const STEPS: &[(&str, &[Need])] = &[
         ],
     ),
     (
-        "Add ADSR 2 and LFO 2; the LFO sizes the Ring",
+        "Open VCA 2 with an ADSR 2 and size the Ring with an LFO 2",
         &[
             Wire("ADSR 2 Out", "VCA 2 CV"),
             Wire("LFO 2 Out", "Ring Size"),
@@ -1101,18 +1114,17 @@ const STEPS: &[(&str, &[Need])] = &[
         ],
     ),
     (
-        "Add a Gradient left of Tint and a Composite right of Mask",
+        "Tint with a Gradient, and send Mask into a Composite",
         &[
-            Left("Gradient", "Tint"),
-            Left("Mask", "Composite"),
-            Wire("Mask Picture", "Composite A"),
+            Wire("Gradient Picture", "Tint Map"),
+            Into("Mask Picture", "Composite"),
         ],
     ),
     (
         "Put a Chorus between VCA and Canyon, moved by LFO",
         &[
-            Left("VCA", "Chorus"),
-            Left("Chorus", "Canyon"),
+            Wire("VCA Out", "Chorus In"),
+            Wire("Chorus Out", "Canyon In"),
             Wire("LFO Out", "Chorus Depth"),
         ],
     ),
@@ -1120,36 +1132,57 @@ const STEPS: &[(&str, &[Need])] = &[
         "Add Shape 3 right of VCA 2 and show it in the Composite",
         &[
             Left("VCA 2", "Shape 3"),
-            Left("Shape 3", "Composite"),
-            Wire("Shape 3 Picture", "Composite B"),
+            Into("Shape 3 Picture", "Composite"),
         ],
     ),
     (
-        "Add a Warp and a Mirror between Field and Tint",
+        "Run Field through a Warp and a Mirror before Tint",
         &[
             Wire("Field Picture", "Warp Picture"),
-            Left("Warp", "Tint"),
-            Left("Mirror", "Tint"),
+            Wire("Warp Picture", "Mirror Picture"),
+            Wire("Mirror Picture", "Tint Picture"),
         ],
     ),
     (
-        "Send the Snare through a Canyon 2 of its own",
-        &[Left("Snare", "Canyon 2"), Wire("Snare Out", "Canyon 2 In")],
+        "Send Shape 3 straight into a Canyon 2 beside it",
+        &[
+            Left("Shape 3", "Canyon 2"),
+            Wire("Shape 3 Out", "Canyon 2 In"),
+        ],
     ),
     (
-        "Add Layers and a Feedback at the end of the picture",
+        "End the picture with Layers and a Feedback",
         &[
-            Left("Composite", "Layers"),
+            Into("Composite Picture", "Layers"),
             Wire("Layers Picture", "Feedback Picture"),
             Wire("Feedback Picture", "Output Picture"),
         ],
     ),
     (
-        "Add Path 2 between Canyon 2 and Layers",
+        "Let a new Path 2 play Osc 3",
+        &[Wire("Path 2 Note", "Osc 3 Pitch")],
+    ),
+    (
+        "Shape 3 is too bright: a Filter 3 before it reaches Canyon 2",
         &[
-            Left("Canyon 2", "Path 2"),
-            Left("Path 2", "Layers"),
-            Wire("Path 2 Picture", "Layers B"),
+            Wire("Shape 3 Out", "Filter 3 In"),
+            Wire("Filter 3 Out", "Canyon 2 In"),
+        ],
+    ),
+    (
+        "Feed Canyon from the Reverb instead, and end the sound with it",
+        &[
+            Wire("Chorus Out", "Reverb In"),
+            Wire("Reverb Out", "Canyon In"),
+            Wire("Canyon Out", "Output In"),
+        ],
+    ),
+    (
+        "Make Path 2 the last thing in the picture; it still plays Osc 3",
+        &[
+            Wire("Feedback Picture", "Path 2 Picture"),
+            Wire("Path 2 Picture", "Output Picture"),
+            Wire("Path 2 Note", "Osc 3 Pitch"),
         ],
     ),
     (
@@ -1157,17 +1190,10 @@ const STEPS: &[(&str, &[Need])] = &[
         &[Has("Delay"), Has("Drive"), Has("Wavetable")],
     ),
     (
-        "Add Seq 2, ADSR 3, LFO 3 and Filter 3",
-        &[Has("Seq 2"), Has("ADSR 3"), Has("LFO 3"), Has("Filter 3")],
+        "Add Seq 2, ADSR 3 and LFO 3",
+        &[Has("Seq 2"), Has("ADSR 3"), Has("LFO 3")],
     ),
 ];
-
-/// The first step that the patch does not satisfy yet.
-fn step(p: &Patch) -> Option<usize> {
-    STEPS
-        .iter()
-        .position(|(_, needs)| !needs.iter().all(|n| n.met(p)))
-}
 
 // ================================================================ colours and the screen
 
@@ -1232,7 +1258,7 @@ const FADE: f64 = 0.15;
 const TAP: f64 = 0.3;
 
 const KEYS: &str = "A add   Drag a pillar: up/down this side, left/right its column on both (Shift: both)   V turn (hold: look)   \
-Space peek   Del remove   Ctrl+Z undo   G close gaps   M List/Free   F fit   +/- zoom   H help";
+Space peek   Del remove   Ctrl+Z undo   G close gaps   M List/Free   F fit   +/- zoom   H help   Undone trials still count";
 
 fn say(p: &Painter, at: Pos2, to: Align2, s: &str, px: f32, c: Color32, f: FontFamily) -> Rect {
     p.text(at, to, s, FontId::new(px, f), c)
@@ -1274,17 +1300,25 @@ enum Cmd {
 #[derive(Clone, Default, Debug, PartialEq)]
 struct Counts {
     columns: u32,
+    /// Sideways drags of Output, the one pillar with a rule of its own.
+    outputs: u32,
     rooms: u32,
     width: i32,
     gaps: u32,
+    /// Pillars deleted: with a new one elsewhere, that moves a column without a drag.
+    removed: u32,
     undos: u32,
 }
 
 /// One of the two modes, with its own patch and its own numbers.
 struct Session {
     patch: Patch,
-    past: Vec<(Patch, String)>,
+    /// What undo goes back to: the patch, the ticks, and the name of what came after.
+    past: Vec<(Patch, usize, String)>,
     counts: Counts,
+    /// The steps of the list that are done. A tick stays when a later step takes its wire away;
+    /// only undo takes one back.
+    ticked: usize,
 }
 
 impl Session {
@@ -1293,17 +1327,24 @@ impl Session {
             patch,
             past: vec![],
             counts: Counts::default(),
+            ticked: 0,
         }
     }
+    fn tick(&mut self) {
+        let met = |(_, needs): &(&str, &[Need])| needs.iter().all(|n| n.met(&self.patch));
+        self.ticked += STEPS[self.ticked..].iter().take_while(|s| met(s)).count();
+    }
     /// The panel's numbers, which are also the log's.
-    fn stats(&self) -> [(&'static str, i32); 6] {
+    fn stats(&self) -> [(&'static str, i32); 8] {
         let c = &self.counts;
         [
             ("pillars", self.patch.pillars() as i32),
             ("column drags", c.columns as i32),
+            ("output drags", c.outputs as i32),
             ("make room", c.rooms as i32),
             ("width added", c.width),
             ("close gaps", c.gaps as i32),
+            ("pillars removed", c.removed as i32),
             ("undos", c.undos as i32),
         ]
     }
@@ -1606,18 +1647,30 @@ impl App {
             let t = hand.and_then(|id| p.get(id));
             t.filter(|t| t.pillar()).map(|t| t.x)
         };
-        s.counts.columns += (x(&s.patch) != x(&done.patch)) as u32;
+        if x(&s.patch) != x(&done.patch) {
+            if hand
+                .and_then(|id| s.patch.get(id))
+                .is_some_and(Thing::output)
+            {
+                s.counts.outputs += 1;
+            } else {
+                s.counts.columns += 1;
+            }
+        }
+        s.counts.removed += (done.patch.pillars() < s.patch.pillars()) as u32;
         s.counts.rooms += (done.room > 0) as u32;
         s.counts.width += done.room;
-        s.past.push((s.patch.clone(), what.clone()));
+        s.past.push((s.patch.clone(), s.ticked, what.clone()));
         s.patch = done.patch;
+        s.tick();
         self.note = what.clone();
         self.write(&what);
     }
 
+    /// Takes back the patch and the ticks, but no number: a trial that was undone was still made.
     fn undo(&mut self) {
         let s = &mut self.sessions[self.mode];
-        let Some((before, what)) = s.past.pop() else {
+        let Some((before, ticked, what)) = s.past.pop() else {
             self.note = "Nothing to undo".into();
             return;
         };
@@ -1631,23 +1684,24 @@ impl App {
         } else {
             format!("Undone: {what}")
         };
-        s.patch = before;
+        (s.patch, s.ticked) = (before, ticked);
         s.counts.undos += 1;
         self.write(&format!("undo {what}"));
     }
 
-    /// One line per action, with the numbers of both modes: the last line tells all.
+    /// One line per action, with its mode and that mode's numbers. The other mode's stand in its
+    /// own last line, also after a restart.
     fn write(&mut self, what: &str) {
         self.actions += 1;
-        let mut line = format!("{} {}: {what}", self.actions, MODES[self.mode]);
-        for (name, s) in MODES.iter().zip(&self.sessions) {
-            line += &format!(" | {name}");
-            for (label, n) in s.stats() {
-                line += &format!(" {}={n}", label.replace(' ', "_"));
-            }
+        let s = &self.sessions[self.mode];
+        let mut line = format!("{} {}: {what} |", MODES[self.mode], self.actions);
+        for (label, n) in s.stats() {
+            line += &format!(" {}={n}", label.replace(' ', "_"));
         }
-        let at = step(&self.sessions[0].patch).unwrap_or(STEPS.len());
-        line += &format!(" | List steps done={at}/{}\n", STEPS.len());
+        if self.mode == 0 {
+            line += &format!(" steps_done={}/{}", s.ticked, STEPS.len());
+        }
+        line += "\n";
         let Some(path) = &self.log else { return };
         let file = std::fs::OpenOptions::new()
             .create(true)
@@ -2397,8 +2451,12 @@ impl App {
         let foot = Rect::from_min_max(pos2(full.left(), self.canvas.bottom()), full.max);
         p.rect_filled(foot, 0.0, rgb(0x141517));
         p.hline(full.x_range(), foot.top(), under);
-        for (i, (label, n)) in self.sessions[self.mode].stats().iter().rev().enumerate() {
-            let at = pos2(right - 46.0 - 84.0 * i as f32, foot.top() + 22.0);
+        let mut x = right - 14.0;
+        for (label, n) in self.sessions[self.mode].stats().iter().rev() {
+            let under = pos2(x, foot.top() + 46.0);
+            let r = say(p, under, Align2::RIGHT_CENTER, label, 12.0, TX2, sans());
+            let at = pos2(r.center().x, foot.top() + 22.0);
+            x = r.left() - 18.0;
             let c = if *label == "column drags" { AMBER } else { TX };
             say(
                 p,
@@ -2409,20 +2467,19 @@ impl App {
                 c,
                 cond(),
             );
-            let under = at + vec2(0.0, 24.0);
-            say(p, under, Align2::CENTER_CENTER, label, 12.0, TX2, sans());
             self.panel.insert(0, format!("{label}={n}"));
         }
         let mut at = foot.min + vec2(12.0, 6.0);
         if self.mode == 0 {
-            let on = step(self.patch());
-            let head = match on {
-                Some(i) => format!("Step {} of {}: {}", i + 1, STEPS.len(), STEPS[i].0),
+            let on = self.sessions[0].ticked;
+            let step = STEPS.get(on);
+            let head = match step {
+                Some(s) => format!("Step {} of {}: {}", on + 1, STEPS.len(), s.0),
                 None => "The list is done. Press M for Free mode.".into(),
             };
             say(p, at, Align2::LEFT_TOP, &head, 15.0, TX, sans());
             at.y += 22.0;
-            for need in on.map_or(&[][..], |i| STEPS[i].1) {
+            for need in step.map_or(&[][..], |s| s.1) {
                 let met = need.met(self.patch());
                 let dot = pos2(at.x + 4.0, at.y + 8.0);
                 p.circle(
@@ -2435,12 +2492,11 @@ impl App {
                 let to = pos2(at.x + 12.0, at.y);
                 at.x = say(p, to, Align2::LEFT_TOP, &need.say(), 12.0, c, sans()).right() + 14.0;
             }
-            for (i, (_, needs)) in STEPS.iter().enumerate() {
-                let met = needs.iter().all(|n| n.met(self.patch()));
+            for i in 0..STEPS.len() {
                 let at = foot.min + vec2(12.0 + 13.0 * i as f32, 48.0);
                 let r = Rect::from_min_size(at, vec2(10.0, 6.0));
-                let edge = if on == Some(i) { TX } else { LINE };
-                let fill = if met { GOOD } else { INSET };
+                let edge = if on == i { TX } else { LINE };
+                let fill = if i < on { GOOD } else { INSET };
                 p.rect(r, 1.0, fill, Stroke::new(1.0, edge), StrokeKind::Inside);
             }
         } else {
@@ -2940,83 +2996,151 @@ mod tests {
         }
     }
 
+    /// Around fifty things in few rows, and most drops aimed at a pillar in a row that is there,
+    /// so that the rows are full and the drops have to make room.
     #[test]
     fn columns_are_shared_and_nothing_overlaps_or_changes_places() {
+        const OPS: [usize; 20] = [0, 0, 0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 3, 4, 4, 5, 6, 6, 7, 8];
         for (which, start) in built_in().into_iter().enumerate() {
-            let mut dice = Dice(0x9E37_79B9 + which as u64);
-            check(&start, "built in");
-            let mut p = start;
-            let mut past: Vec<Patch> = vec![];
-            let (mut done, mut seen, mut passed) = (0, [0; 9], 0);
-            while done < 2000 {
-                let x = dice.roll(p.end() + 12);
-                let plane = [Sound, Picture][dice.roll(2) as usize];
-                let to = match plane {
-                    Sound => dice.roll(p.rows() + 1),
-                    Picture => 10 * dice.roll(180),
-                };
-                // Around fifty things: grow below, shrink above.
-                let mut op = dice.roll(11) as usize;
-                if op > 8 {
-                    op = if p.things.len() < 50 { 0 } else { 7 };
-                }
-                let mut moved = None;
-                let step = match op {
-                    0 => {
-                        let kind = dice.roll(KINDS.len() as i32) as usize;
-                        add(&p, kind, x, plane, to)
+            // Per patch, over all seeds: the operations of each kind, those that made room, and
+            // among these the ones with a pillar in the hand.
+            let (mut seen, mut rooms, mut pillars) = ([0; 9], [0; 9], [0; 9]);
+            let mut passed = 0;
+            for seed in 1..=16 {
+                let mut dice = Dice(0x9E37_79B9 * seed + which as u64);
+                check(&start, "built in");
+                let mut p = start.clone();
+                let mut past: Vec<Patch> = vec![];
+                let mut done = 0;
+                while done < 2000 {
+                    let plane = [Sound, Sound, Picture][dice.roll(3) as usize];
+                    let near = dice.pick(&p, Thing::pillar).unwrap();
+                    let (mut x, mut to) = (near.x + dice.roll(20) - 10, near.row);
+                    if dice.roll(6) == 0 {
+                        (x, to) = (dice.roll(p.end() + 12), dice.roll(4));
                     }
-                    1 | 3 => {
-                        let id = dice.pick(&p, Thing::pillar).unwrap().id;
-                        moved = Some(id);
-                        match op {
-                            1 => move_column(&p, id, x),
-                            _ => move_both(&p, id, x, plane, to),
+                    if plane == Picture {
+                        to = 10 * dice.roll(180);
+                    }
+                    let mut op = OPS[dice.roll(OPS.len() as i32) as usize];
+                    if op == 0 && p.things.len() > 55 {
+                        op = 7;
+                    }
+                    let mut moved = None;
+                    let step = match op {
+                        0 => {
+                            let all = KINDS.len() as i32;
+                            // Every third is a pillar: they stand last.
+                            let few = if dice.roll(3) == 0 { 5 } else { all };
+                            let kind = all - 1 - dice.roll(few);
+                            add(&p, kind as usize, x, plane, to)
                         }
-                    }
-                    2 => {
-                        let id = dice.pick(&p, Thing::pillar).unwrap().id;
-                        move_height(&p, id, plane, to)
-                    }
-                    4 => match dice.pick(&p, |t| t.is().home == Some(plane)) {
-                        Some(t) => {
-                            moved = Some(t.id);
-                            move_plain(&p, t.id, x, to)
+                        1 | 3 => {
+                            let id = dice.pick(&p, Thing::pillar).unwrap().id;
+                            moved = Some(id);
+                            match op {
+                                1 => move_column(&p, id, x),
+                                _ => move_both(&p, id, x, plane, to),
+                            }
                         }
-                        None => continue,
-                    },
-                    5 => {
-                        let col = dice.pick(&p, Thing::pillar).unwrap().x;
-                        Ok(plain(make_room(&p, col, 1 + dice.roll(9))))
-                    }
-                    6 => close_gaps(&p),
-                    7 => {
-                        let id = dice.pick(&p, |_| true).unwrap().id;
-                        remove(&p, id)
-                    }
-                    _ => {
-                        let Some(before) = past.pop() else {
+                        2 => {
+                            let id = dice.pick(&p, Thing::pillar).unwrap().id;
+                            move_height(&p, id, plane, to)
+                        }
+                        4 => match dice.pick(&p, |t| t.is().home == Some(plane)) {
+                            Some(t) => {
+                                moved = Some(t.id);
+                                move_plain(&p, t.id, x, to)
+                            }
+                            None => continue,
+                        },
+                        5 => {
+                            let col = dice.pick(&p, Thing::pillar).unwrap().x;
+                            Ok(plain(make_room(&p, col, 1 + dice.roll(3))))
+                        }
+                        6 => close_gaps(&p),
+                        7 => {
+                            let id = dice.pick(&p, |_| true).unwrap().id;
+                            remove(&p, id)
+                        }
+                        _ => {
+                            let Some(before) = past.pop() else {
+                                continue;
+                            };
+                            check(&before, "undo");
+                            p = before;
+                            (done, seen[op]) = (done + 1, seen[op] + 1);
                             continue;
-                        };
-                        check(&before, "undo");
-                        p = before;
-                        (done, seen[op]) = (done + 1, seen[op] + 1);
+                        }
+                    };
+                    let Ok(next) = step else {
                         continue;
+                    };
+                    let what = format!("patch {which}, seed {seed}, operation {done}, kind {op}");
+                    check(&next.patch, &what);
+                    let slides = !(5..=7).contains(&op);
+                    passed += check_order(&p, &next.patch, moved, slides, &what);
+                    if next.room > 0 {
+                        let new = next.patch.things.last().filter(|_| op == 0).map(|t| t.id);
+                        let hand = moved.or(new).and_then(|id| next.patch.get(id));
+                        rooms[op] += 1;
+                        pillars[op] += hand.is_some_and(Thing::pillar) as u32;
                     }
-                };
-                let Ok(next) = step else {
-                    continue;
-                };
-                let what = format!("patch {which}, operation {done}, kind {op}");
-                check(&next.patch, &what);
-                let slides = !(5..=7).contains(&op);
-                passed += check_order(&p, &next.patch, moved, slides, &what);
-                past.push(std::mem::replace(&mut p, next.patch));
-                (done, seen[op]) = (done + 1, seen[op] + 1);
+                    past.push(std::mem::replace(&mut p, next.patch));
+                    (done, seen[op]) = (done + 1, seen[op] + 1);
+                }
             }
-            assert!(seen.iter().all(|n| *n > 50), "{seen:?}");
             println!("patch {which}: {seen:?}, {passed} pairs passed in different rows");
+            println!("  made room: {rooms:?}, for a pillar: {pillars:?}");
+            assert!(seen.iter().all(|n| *n > 400), "{seen:?}");
+            // Adds; then column, height, free and module drags.
+            let least = |of: &[u32; 9], least: [u32; 5]| of.iter().zip(least).all(|(n, l)| *n >= l);
+            assert!(least(&rooms, [1000, 300, 100, 600, 900]), "{rooms:?}");
+            assert!(least(&pillars, [300, 300, 0, 600, 0]), "{pillars:?}");
         }
+    }
+
+    /// The new pillar takes the freed place; the one that stood there moves, once.
+    #[test]
+    fn a_pillar_in_a_full_row_takes_the_freed_place() {
+        let start = build(START);
+        let macros = kind("Macros");
+        let below = add(&start, macros, 60, Sound, 3).unwrap().patch;
+        let id = below.named("Macros").unwrap().id;
+        for x in 1..=9 {
+            // Osc fills the row in front of Shape.
+            let new = add(&start, macros, x, Sound, 1).unwrap();
+            let drag = move_both(&below, id, x, Sound, 1).unwrap();
+            for (before, done) in [(&start, new), (&below, drag)] {
+                let what = format!("Macros at {x}");
+                check(&done.patch, &what);
+                assert_eq!(
+                    (done.room, done.at.as_deref()),
+                    (5, Some("Shape")),
+                    "{what}"
+                );
+                let at = |name: &str| done.patch.named(name).unwrap().x;
+                assert_eq!((at("Osc"), at("Macros"), at("Shape")), (0, 7, 12), "{what}");
+                for t in before.things.iter().filter(|t| t.id != id && !t.output()) {
+                    let far = if t.x >= 7 { 5 } else { 0 };
+                    assert_eq!(done.patch.get(t.id).unwrap().x, t.x + far, "{}", t.name);
+                }
+            }
+        }
+        // The same with every pillar at every column of the dense patch, row by row.
+        let p = build(STRESS);
+        let mut full = 0;
+        for name in ["Macros", "Shape", "Path", "Canyon"] {
+            for row in 0..p.rows() {
+                for x in 0..p.end() {
+                    let done = add(&p, kind(name), x, Sound, row).unwrap();
+                    check(&done.patch, &format!("{name} at {x} in row {row}"));
+                    full += (done.room > 0) as u32;
+                }
+            }
+        }
+        println!("{full} pillars made room in the dense patch");
+        assert!(full >= 200, "{full}");
     }
 
     #[test]
@@ -3203,7 +3327,8 @@ mod tests {
         let panel = |r: &Rig| r.app.panel.join(" ");
         assert_eq!(
             panel(&rig),
-            "pillars=2 column drags=0 make room=0 width added=0 close gaps=0 undos=0"
+            "pillars=2 column drags=0 output drags=0 make room=0 width added=0 close gaps=0 \
+             pillars removed=0 undos=0"
         );
         // One column drag, one make room, one undo. Neither a height drag nor `Esc` counts.
         rig.column("Shape", 10);
@@ -3218,31 +3343,88 @@ mod tests {
         let from = rig.grip("Shape", Picture);
         rig.drag(from, from + vec2(0.0, 60.0));
         rig.undo();
-        let now = "pillars=2 column drags=1 make room=1 width added=0 close gaps=0 undos=1";
-        let width = rig.app.sessions[0].counts.width;
-        assert_eq!(width, 4);
-        let now = now.replace("added=0", &format!("added={width}"));
-        assert_eq!(panel(&rig), now);
+        assert_eq!(
+            panel(&rig),
+            "pillars=2 column drags=1 output drags=0 make room=1 width added=4 close gaps=0 \
+             pillars removed=0 undos=1"
+        );
+        // Output has a number of its own, and so has a pillar that is deleted and comes back
+        // elsewhere: undo gives back the pillar and lowers nothing.
+        rig.column("Output", 60);
+        let at = rig.grip("Shape", Picture);
+        rig.drag(at, at);
+        rig.tap(Key::Delete);
+        rig.undo();
+        let list = "pillars=2 column drags=1 output drags=1 make room=1 width added=4 \
+                    close gaps=0 pillars removed=1 undos=2";
+        assert_eq!(panel(&rig), list);
+        // The other mode counts for itself.
+        rig.tap(Key::M);
+        rig.rest();
+        rig.column("Shape", 12);
+        let free = "pillars=2 column drags=1 output drags=0 make room=0 width added=0 \
+                    close gaps=0 pillars removed=0 undos=0";
+        assert_eq!(panel(&rig), free);
 
         let text = std::fs::read_to_string(&log).unwrap();
         std::fs::remove_file(&log).unwrap();
-        let lines: Vec<&str> = text.lines().collect();
-        assert_eq!(lines.len(), 4, "{text}");
-        assert!(lines[0].starts_with("1 List: column of Shape | List pillars=2 column_drags=1"));
-        let words = ["column drags", "make room", "width added", "close gaps"];
-        let same = words
-            .iter()
-            .fold(now, |s, w| s.replace(w, &w.replace(' ', "_")));
-        assert!(
-            lines[3].contains(&format!("| List {same} |")),
-            "{}",
-            lines[3]
-        );
-        assert!(
-            lines[3].contains("| Free pillars=2 column_drags=0 "),
-            "{}",
-            lines[3]
-        );
+        assert_eq!(text.lines().count(), 8, "{text}");
+        let first = text.lines().next().unwrap();
+        assert!(first.starts_with("List 1: column of Shape | pillars=2 column_drags=1 "));
+        // The last line of each mode has that mode's numbers.
+        let words = ["column drags", "output drags", "make room", "width added"];
+        let more = ["close gaps", "pillars removed"];
+        let last = |mode: &str| text.lines().rfind(|l| l.starts_with(mode)).unwrap();
+        let ends = |now: &str| {
+            let all = words.iter().chain(&more);
+            all.fold(now.to_string(), |s, w| s.replace(w, &w.replace(' ', "_")))
+        };
+        let steps = format!(" steps_done=0/{}", STEPS.len());
+        let (l, f) = (last("List 7: undo"), last("Free 8: column of Shape"));
+        assert!(l.ends_with(&(ends(list) + &steps)), "{l}");
+        assert!(f.ends_with(&ends(free)), "{f}");
+    }
+
+    #[test]
+    fn a_drag_in_the_bar_and_a_height_drag_count_as_what_they_are() {
+        let mut rig = Rig::new(false);
+        let counts = |r: &Rig| {
+            let c = &r.app.sessions[0].counts;
+            (c.columns, c.outputs, c.rooms)
+        };
+        for (name, to, want) in [("Shape", 12, (1, 0, 0)), ("Output", 60, (1, 1, 0))] {
+            let plates = rig.app.plates();
+            let plate = plates.iter().find(|p| p.label == name).unwrap();
+            let by = (to - rig.thing(name).x) as f32 * UNIT * rig.app.zoom;
+            let from = plate.rect.center();
+            rig.drag(from, from + vec2(by, 40.0));
+            assert_eq!(rig.thing(name).x, to, "{name}: {}", rig.app.note);
+            assert_eq!(counts(&rig), want, "{name}");
+        }
+        // Up into the row of Seq, Shape's column stays and everything from it on makes room.
+        let mut rig = Rig::new(false);
+        let from = rig.grip("Shape", Sound);
+        rig.drag(from, from - vec2(0.0, PITCH as f32 * rig.app.zoom));
+        assert_eq!(rig.thing("Shape").row, 0, "{}", rig.app.note);
+        assert_eq!(counts(&rig), (0, 0, 1));
+        assert_eq!(rig.thing("Shape").x, 7 + rig.app.sessions[0].counts.width);
+        check(rig.app.patch(), "a height drag");
+    }
+
+    #[test]
+    fn a_tick_stays() {
+        let mut rig = Rig::new(false);
+        rig.add("Shape", Sound, 14, 1);
+        rig.wire("Shape 2 Out", "Mixer 3", false);
+        assert_eq!(rig.app.sessions[0].ticked, 1);
+        // What a later act takes away does not open the step again.
+        rig.wire("Osc Out", "Mixer 3", false);
+        assert!(!STEPS[0].1.iter().all(|n| n.met(rig.app.patch())));
+        assert_eq!(rig.app.sessions[0].ticked, 1);
+        rig.undo();
+        assert_eq!(rig.app.sessions[0].ticked, 1);
+        rig.undo();
+        assert_eq!(rig.app.sessions[0].ticked, 0);
     }
 
     #[test]
@@ -3312,13 +3494,14 @@ mod tests {
         assert_eq!(rig.app.shown(), Picture);
     }
 
-    /// List mode, driven as a hand would do it, each thing put where the patch reads best.
+    /// List mode, driven as a hand would do it: each step as its text reads, and each thing put
+    /// where the patch reads best.
     #[test]
     fn the_list_can_be_done() {
         let mut rig = Rig::new(false);
         let r = &mut rig;
         type Do = fn(&mut Rig);
-        let acts: [Do; 22] = [
+        let acts: [Do; 25] = [
             |r| {
                 r.add("Shape", Sound, 14, 1);
                 r.wire("Shape 2 Out", "Mixer 3", false);
@@ -3382,11 +3565,14 @@ mod tests {
             },
             |r| {
                 r.add("Gradient", Picture, 18, 0);
+                r.wire("Gradient Picture", "Tint Map", false);
                 r.add("Composite", Picture, 48, 420);
                 r.wire("Mask Picture", "Composite A", false);
             },
             |r| {
                 r.add("Chorus", Sound, 46, 1);
+                r.wire("VCA Out", "Chorus In", false);
+                r.wire("Chorus Out", "Canyon In", false);
                 r.wire("LFO Out", "Chorus Depth", false);
             },
             |r| {
@@ -3400,10 +3586,12 @@ mod tests {
                 r.add("Warp", Picture, 10, 100);
                 r.add("Mirror", Picture, 14, 400);
                 r.wire("Field Picture", "Warp Picture", false);
+                r.wire("Warp Picture", "Mirror Picture", false);
+                r.wire("Mirror Picture", "Tint Picture", false);
             },
             |r| {
-                r.add("Canyon", Sound, 10, 3);
-                r.wire("Snare Out", "Canyon 2 In", false);
+                r.add("Canyon", Sound, 66, 2);
+                r.wire("Shape 3 Out", "Canyon 2 In", false);
             },
             |r| {
                 r.add("Layers", Picture, 75, 300);
@@ -3413,28 +3601,45 @@ mod tests {
                 r.wire("Feedback Picture", "Output Picture", false);
             },
             |r| {
-                r.add("Path", Picture, 40, 1000);
-                r.wire("Path 2 Picture", "Layers B", false);
+                r.add("Path", Sound, 18, 3);
+                r.wire("Path 2 Note", "Osc 3 Pitch", false);
             },
             |r| {
-                r.add("Delay", Sound, 20, 3);
-                r.add("Drive", Sound, 27, 3);
+                // Between two pillars that stand side by side.
+                r.add("Filter", Sound, 62, 2);
+                r.wire("Shape 3 Out", "Filter 3 In", false);
+                r.wire("Filter 3 Out", "Canyon 2 In", false);
+            },
+            |r| {
+                // The sound now runs through Reverb first, so Canyon changes sides with it.
+                r.wire("Chorus Out", "Reverb In", false);
+                r.wire("Reverb Out", "Canyon In", false);
+                r.wire("Canyon Out", "Output In", false);
+                r.column("Canyon", r.thing("Reverb").right());
+            },
+            |r| {
+                // Early in the sound and late in the picture: one of the two runs backwards.
+                r.wire("Feedback Picture", "Path 2 Picture", false);
+                r.wire("Path 2 Picture", "Output Picture", false);
+            },
+            |r| {
+                r.add("Delay", Sound, 28, 3);
+                r.add("Drive", Sound, 35, 3);
                 r.add("Wavetable", Sound, 0, 3);
             },
             |r| {
                 r.add("Seq", Sound, 68, 0);
                 r.add("ADSR", Sound, 50, 3);
                 r.add("LFO", Sound, 57, 3);
-                r.add("Filter", Sound, 64, 3);
             },
         ];
         assert_eq!(acts.len(), STEPS.len());
         for (i, act) in acts.into_iter().enumerate() {
-            assert_eq!(step(r.app.patch()), Some(i), "{}", STEPS[i].0);
+            assert_eq!(r.app.sessions[0].ticked, i, "{}", STEPS[i].0);
             act(r);
             check(r.app.patch(), STEPS[i].0);
             println!("{}: {}", i + 1, r.app.panel.join(", "));
-            if step(r.app.patch()) == Some(i) {
+            if r.app.sessions[0].ticked == i {
                 for t in &r.app.patch().things {
                     println!(
                         "{} x {}..{} row {} y {}",
@@ -3449,7 +3654,7 @@ mod tests {
                 panic!("{:?} is open", open.collect::<Vec<_>>());
             }
         }
-        assert_eq!(step(r.app.patch()), None);
+        assert_eq!(r.app.sessions[0].ticked, STEPS.len());
         let p = r.app.patch();
         let of = |home| p.things.iter().filter(|t| t.is().home == home).count();
         assert_eq!((of(None), of(Some(Sound)), of(Some(Picture))), (10, 27, 12));
