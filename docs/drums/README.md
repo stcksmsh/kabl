@@ -99,8 +99,8 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 | Clap | 3.3 (0.016 %) | 15.6 (0.075 %) |
 | Hat | 4.6 (0.022 %) | 47.2 (0.23 %) |
 | Tom | 3.8 (0.018 %) | 85.8 (0.41 %) |
-| Shaker | 2.1 (0.010 %) | 21.5 (0.10 %) |
-| Cowbell | 2.6 (0.012 %) | 53.3 (0.26 %) |
+| Shaker | 2.5 (0.012 %) | 20.8 (0.10 %) |
+| Cowbell | 2.4 (0.011 %) | 55.7 (0.27 %) |
 
 The kick and tom pay for a `sin` and a `tanh` per sample.
 
