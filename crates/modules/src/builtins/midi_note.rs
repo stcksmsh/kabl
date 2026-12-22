@@ -13,6 +13,7 @@
 //!
 //! The engine pushes events from the audio thread into a fixed queue of 32 per block (more are
 //! dropped). A note that lands beyond the end of the block it was pushed for plays in the next.
+//! `drum.pad` shares that queue and the pulse.
 
 use crate::info::{
     Category, ModuleInfo, ParamInfo, PortDirection, PortInfo, PortType, QualitySupport, Rate, Taper,
@@ -81,20 +82,110 @@ pub static MIDI_NOTE_INFO: ModuleInfo = ModuleInfo {
 };
 
 #[derive(Debug, Clone, Copy)]
-struct Hit {
+pub(super) struct Hit {
     offset: u32,
-    velocity: f32,
-    note: u8,
+    pub(super) velocity: f32,
+    pub(super) note: u8,
     /// MIDI channel 0..=15.
     ch: u8,
 }
 
-pub struct MidiNote {
-    /// Pending hits, ordered by offset.
-    queue: [Hit; QUEUE],
+/// Note-ons waiting for their sample, ordered by offset.
+pub(super) struct HitQueue {
+    hits: [Hit; QUEUE],
     n: usize,
+    /// Hits already played in the running block.
+    next: usize,
+}
+
+impl HitQueue {
+    pub(super) fn new() -> Self {
+        HitQueue {
+            hits: [Hit {
+                offset: 0,
+                velocity: 0.0,
+                note: 0,
+                ch: 0,
+            }; QUEUE],
+            n: 0,
+            next: 0,
+        }
+    }
+
+    /// Queues a note-on at `offset` samples into the next block; dropped when the queue is full.
+    pub(super) fn push(&mut self, offset: usize, ch: u8, note: u8, velocity: u8) {
+        if self.n == QUEUE {
+            return;
+        }
+        let hit = Hit {
+            offset: offset as u32,
+            velocity: f32::from(velocity.min(127)) / 127.0,
+            note,
+            ch: ch & 0x0F,
+        };
+        // After every hit at or before this offset (arrival order within an offset).
+        let at = self.hits[..self.n].partition_point(|h| h.offset <= hit.offset);
+        self.hits.copy_within(at..self.n, at + 1);
+        self.hits[at] = hit;
+        self.n += 1;
+    }
+
+    /// The next hit due by sample `i` of the running block.
+    #[inline]
+    pub(super) fn due(&mut self, i: usize) -> Option<Hit> {
+        let h = *self.hits[..self.n].get(self.next)?;
+        if h.offset as usize > i {
+            return None;
+        }
+        self.next += 1;
+        Some(h)
+    }
+
+    /// Ends a block of `n` samples: whatever lands beyond it plays in the next one.
+    pub(super) fn end_block(&mut self, n: usize) {
+        self.hits.copy_within(self.next..self.n, 0);
+        self.n -= std::mem::take(&mut self.next);
+        for h in &mut self.hits[..self.n] {
+            h.offset = h.offset.saturating_sub(n as u32);
+        }
+    }
+}
+
+/// A trigger output: high for a fixed time from each hit.
+#[derive(Debug, Clone, Copy, Default)]
+pub(super) struct Pulse {
     /// Gate samples left.
     high: u32,
+    /// A hit landed on the high pulse: this sample is low.
+    pub(super) dip: bool,
+}
+
+impl Pulse {
+    /// The pulse length at `sample_rate`.
+    pub(super) fn samples(sample_rate: f32) -> u32 {
+        ((PULSE_S * sample_rate) as u32).max(2)
+    }
+
+    /// A hit on this sample: a retrigger drops the gate for it, the pulse runs on after.
+    #[inline]
+    pub(super) fn hit(&mut self, samples: u32) {
+        self.dip |= self.high > 0;
+        self.high = samples + u32::from(self.dip);
+    }
+
+    /// Whether the output is high on this sample; moves to the next.
+    #[inline]
+    pub(super) fn step(&mut self) -> bool {
+        let dip = std::mem::take(&mut self.dip);
+        let up = self.high > 0 && !dip;
+        self.high = self.high.saturating_sub(1);
+        up
+    }
+}
+
+pub struct MidiNote {
+    queue: HitQueue,
+    pulse: Pulse,
     velocity: f32,
     /// The params last seen by `process`, so `note_on` keeps only its own notes. Before the
     /// first `process` they are unknown and every note is kept (and checked there), so a note in
@@ -108,14 +199,8 @@ pub struct MidiNote {
 impl MidiNote {
     pub fn new() -> Self {
         MidiNote {
-            queue: [Hit {
-                offset: 0,
-                velocity: 0.0,
-                note: 0,
-                ch: 0,
-            }; QUEUE],
-            n: 0,
-            high: 0,
+            queue: HitQueue::new(),
+            pulse: Pulse::default(),
             velocity: 0.0,
             note: 36,
             channel: 0,
@@ -127,20 +212,9 @@ impl MidiNote {
     /// Audio thread: a note-on on MIDI channel `ch` (0..=15) at `offset` samples into the next
     /// block. No allocation.
     pub fn note_on(&mut self, offset: usize, ch: u8, note: u8, velocity: u8) {
-        if (self.known && !self.hears(note, ch)) || self.n == QUEUE {
-            return;
+        if !self.known || self.hears(note, ch) {
+            self.queue.push(offset, ch, note, velocity);
         }
-        let hit = Hit {
-            offset: offset as u32,
-            velocity: f32::from(velocity.min(127)) / 127.0,
-            note,
-            ch: ch & 0x0F,
-        };
-        // After every hit at or before this offset (arrival order within an offset).
-        let at = self.queue[..self.n].partition_point(|h| h.offset <= hit.offset);
-        self.queue.copy_within(at..self.n, at + 1);
-        self.queue[at] = hit;
-        self.n += 1;
     }
 
     /// Whether a note-on of `note` on channel `ch` (0..=15) is this module's.
@@ -175,33 +249,18 @@ impl Module for MidiNote {
         self.note = io.param(0).at(0).round().clamp(0.0, 127.0) as u8;
         self.channel = io.param(1).at(0).round().clamp(0.0, 16.0) as u8;
         self.known = true;
-        let pulse = ((PULSE_S * self.sample_rate) as u32).max(2);
-        let mut next = 0;
+        let samples = Pulse::samples(self.sample_rate);
         for i in 0..n {
-            // A hit on this sample: a retrigger drops the gate for it, the pulse runs on after.
-            let mut dip = false;
-            while next < self.n && self.queue[next].offset as usize <= i {
-                let h = self.queue[next];
-                next += 1;
+            while let Some(h) = self.queue.due(i) {
                 if self.hears(h.note, h.ch) {
-                    dip |= self.high > 0;
-                    self.high = pulse + u32::from(dip);
+                    self.pulse.hit(samples);
                     self.velocity = h.velocity;
                 }
             }
-            io.output(0)[i] = f32::from(u8::from(self.high > 0 && !dip));
+            io.output(0)[i] = f32::from(u8::from(self.pulse.step()));
             io.output(1)[i] = self.velocity;
-            self.high = self.high.saturating_sub(1);
         }
-        // Whatever lands beyond this block plays in the next one.
-        let mut kept = 0;
-        for j in next..self.n {
-            let mut h = self.queue[j];
-            h.offset = h.offset.saturating_sub(n as u32);
-            self.queue[kept] = h;
-            kept += 1;
-        }
-        self.n = kept;
+        self.queue.end_block(n);
     }
 
     fn reset(&mut self) {
@@ -212,7 +271,7 @@ impl Module for MidiNote {
 
     fn carry_from(&mut self, old: &dyn Module) {
         if let Some(o) = old.as_any().downcast_ref::<MidiNote>() {
-            self.high = o.high;
+            self.pulse = o.pulse;
             self.velocity = o.velocity;
             self.note = o.note;
             self.channel = o.channel;

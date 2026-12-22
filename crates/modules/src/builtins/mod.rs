@@ -42,6 +42,9 @@ mod cues;
 mod delay;
 mod drive;
 mod drum_grid;
+mod drum_pad;
+mod drum_rim_snap;
+mod drum_voice;
 mod drums;
 mod env_adsr;
 mod eq;
@@ -65,6 +68,7 @@ mod osc_fm6;
 mod osc_va;
 mod osc_wt;
 mod out;
+mod percussion;
 mod phaser;
 mod quantizer;
 mod random;
@@ -96,6 +100,8 @@ pub use drum_grid::{
     DRUM_GRID_INFO, PATTERN_NAMES, ROWS as GRID_ROWS, ROW_NAMES as GRID_ROW_NAMES,
     STEPS as GRID_STEPS, VELOCITY,
 };
+pub use drum_pad::{DrumPad, DRUM_PAD_INFO};
+pub use drum_rim_snap::{Rim, Snap, RIM_INFO, SNAP_INFO};
 pub use drums::{
     clap_curve, hat_corner_hz, snare_decays, thump_curve, Clap, Hat, Kick, Snare, Tom, CLAP_INFO,
     HAT_INFO, KICK_INFO, SNARE_INFO, TOM_INFO,
@@ -121,6 +127,7 @@ pub use osc_fm6::{OscFm6, ALGORITHMS, ALGORITHM_LABELS, FEEDBACK_RAD, MOD_RAD, O
 pub use osc_va::{OscVa, OSC_VA_INFO};
 pub use osc_wt::{OscWt, OSC_WT_INFO};
 pub use out::{Out, OUT_INFO};
+pub use percussion::{shaker_curve, Cowbell, Shaker, COWBELL_INFO, SHAKER_INFO};
 pub use phaser::{Phaser, PHASER_INFO};
 pub use quantizer::{snap, Quantizer, QUANTIZER_INFO, SCALE_LABELS};
 pub use random::{Random, BIPOLAR_LABELS, RANDOM_INFO};

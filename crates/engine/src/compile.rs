@@ -49,8 +49,8 @@
 //! It got there by replacing the original correctness-first pass's per-call `Vec`s (copying
 //! inputs out of the buffer pool, building `Signal`/output-slice arrays fresh each block) with
 //! fixed-size stack arrays sized to `MAX_INPUTS`/`MAX_OUTPUTS`/`MAX_PARAMS` — constants derived
-//! from the largest counts among the known built-ins (`mixer`: 4 inputs; `filter.svf`: 3
-//! outputs; `seq`: 28 params). `compile()` (control-thread, allowed to allocate/return
+//! from the largest counts among the known built-ins (`drum.pad`: 6 inputs; `macro`: 8
+//! outputs; `seq`: 655 params). `compile()` (control-thread, allowed to allocate/return
 //! errors) rejects any module whose port/param counts exceed those bounds with
 //! `CompileError::TooManyPorts`, so a future built-in that needs more headroom fails loudly at
 //! compile time instead of the audio thread silently truncating or panicking. `CompiledPatch` is
@@ -63,8 +63,8 @@ use std::fmt;
 use kabl_cables::{Carry, Node as CableNode, Settings as CableSettings};
 use kabl_core::{CableId, ModuleId, PatchState, PortRef};
 use kabl_modules::builtins::{
-    Arp, AudioIn, Change, Clock, Delay, DelayLock, DrumGrid, EnvAdsr, KeySettings, Lfo, LfoSync,
-    MidiIn, MidiNote, Noise, OscWt, Random, Seq, Tempo, Transport,
+    Arp, AudioIn, Change, Clock, Delay, DelayLock, DrumGrid, DrumPad, EnvAdsr, KeySettings, Lfo,
+    LfoSync, MidiIn, MidiNote, Noise, OscWt, Random, Seq, Tempo, Transport,
 };
 use kabl_modules::code::{CodeModule, CodeScope};
 use kabl_modules::module::{QualityConfig, QualityTier};
@@ -84,11 +84,12 @@ pub type BufIdx = usize;
 
 /// `process_block`'s per-step input scratch is a fixed-size stack array sized to these, not a
 /// `Vec`, so building it every block doesn't allocate; params live in a per-step vector built at
-/// compile time. Set to the largest count any of the known built-ins actually has (`mixer`: 4
-/// inputs; `seq`: 655 params) — `compile()` checks every module against these bounds and
+/// compile time. Set to the largest count any of the known built-ins actually has (`drum.pad`:
+/// 6 inputs; `seq`: 655 params) — `compile()` checks every module against these bounds and
 /// returns `CompileError::TooManyPorts` rather than silently truncating if a future built-in
-/// needs more.
-const MAX_INPUTS: usize = kabl_modules::code::MAX_INPUTS;
+/// needs more. Code modules keep their own, lower input limit (`kabl_modules::code::MAX_INPUTS`),
+/// which the SDK repeats.
+const MAX_INPUTS: usize = 6;
 /// Output arity the audio-thread match in `process_block` handles directly (0–8; `macro`'s 8
 /// outputs is the largest). Bump alongside a new match arm if a module ever needs more, not just
 /// this constant.
@@ -2492,6 +2493,15 @@ impl CompiledPatch {
     pub fn for_each_midi_note(&mut self, mut f: impl FnMut(&mut MidiNote)) {
         for m in &mut self.modules {
             if let Some(d) = m.as_any_mut().downcast_mut::<MidiNote>() {
+                f(d);
+            }
+        }
+    }
+
+    /// Audio thread: runs `f` on every `drum.pad` module. No allocation.
+    pub fn for_each_drum_pad(&mut self, mut f: impl FnMut(&mut DrumPad)) {
+        for m in &mut self.modules {
+            if let Some(d) = m.as_any_mut().downcast_mut::<DrumPad>() {
                 f(d);
             }
         }

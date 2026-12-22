@@ -1545,6 +1545,43 @@ pub fn save_button(
     }
 }
 
+/// The "Used by" list of the detail column: nothing at all for a Sound no patch refers to.
+fn used_by(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, id: &str) {
+    const SHOWN: usize = 3;
+    let mut uses: Vec<(String, String)> = ui_state
+        .library
+        .iter()
+        .flat_map(|l| l.used_by(id))
+        .map(|d| {
+            let line = match d.meta.kind() {
+                Some(kind) => format!("{} ({kind})", d.meta.name),
+                None => d.meta.name.clone(),
+            };
+            (d.id.clone(), line)
+        })
+        .collect();
+    if uses.is_empty() {
+        return;
+    }
+    let rest: Vec<String> = uses
+        .split_off(uses.len().min(SHOWN))
+        .into_iter()
+        .map(|(_, line)| line)
+        .collect();
+    kit::gap(ui, st, 1);
+    kit::section(ui, st, "Used by");
+    for (dependant, line) in uses {
+        let r = kit::label_truncated(ui, st, Role::Caption, Tone::Text2, line);
+        ui_state.record(format!("used-by:{dependant}"), r.rect);
+    }
+    if !rest.is_empty() {
+        let more = format!("... {} more", rest.len());
+        let r = kit::label_truncated(ui, st, Role::Caption, Tone::Text3, more)
+            .tip(st, &rest.join("\n"));
+        hit(ui_state, "used-by-more", &r);
+    }
+}
+
 fn badge(ui: &mut egui::Ui, st: &Style, e: &Meta) {
     let (text, c) = match (e.keys, e.sequence) {
         (true, true) => ("Seq + Keys", st.sections.fx.base),
@@ -2729,6 +2766,7 @@ fn detail_column(
                             kit::label_truncated(ui, st, Role::Caption, Tone::Text3, &tags)
                                 .tip(st, &tags);
                         }
+                        used_by(ui_state, ui, st, &e.id);
                     }
                     None => {
                         kit::paragraph(
