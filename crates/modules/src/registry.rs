@@ -46,6 +46,7 @@ use crate::builtins::{
     VCA_INFO,
 };
 use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
+use crate::builtins::{KitStrip, KitStub, KIT_INFO, KIT_SLOT_INFO, KIT_STRIP_INFO};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
 use crate::builtins::{Rim, Snap, RIM_INFO, SNAP_INFO};
 use crate::builtins::{SoundPitch, SoundStub, SOUND_INFO, SOUND_PITCH_INFO};
@@ -186,6 +187,10 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         // Not a catalog kind: see `builtins::sound`.
         "sound" => Box::new(SoundStub),
         "sound.pitch" => Box::new(SoundPitch),
+        // Not catalog kinds: see `builtins::kit`.
+        "kit" => Box::new(KitStub::kit()),
+        "kit.slot" => Box::new(KitStub::slot()),
+        "kit.strip" => Box::new(KitStrip::new()),
         _ => return crate::code::create_in(scope, kind),
     })
 }
@@ -270,9 +275,16 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .copied()
         .find(|info| info.kind == kind)
         .or_else(|| {
-            [&SOUND_INFO, &SOUND_PITCH_INFO, &DRUM_PAD_INFO]
-                .into_iter()
-                .find(|i| i.kind == kind)
+            [
+                &SOUND_INFO,
+                &SOUND_PITCH_INFO,
+                &DRUM_PAD_INFO,
+                &KIT_INFO,
+                &KIT_SLOT_INFO,
+                &KIT_STRIP_INFO,
+            ]
+            .into_iter()
+            .find(|i| i.kind == kind)
         })
         .or_else(|| crate::code::info_for_in(scope, kind))
 }

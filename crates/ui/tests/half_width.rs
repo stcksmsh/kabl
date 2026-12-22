@@ -1,6 +1,7 @@
 //! A half-screen window, 960 px wide, on Gantry: the top bar's search field keeps clear of the
 //! "Sounds" tab, the Perform view never breaks a label inside a word, and the status bar's items
-//! keep clear of each other in every view.
+//! keep clear of each other in every view. The narrow top bar's "Add module" is a plus, and the
+//! empty rack's note lies on its plate.
 
 use egui::epaint::{ClippedShape, Shape, TextShape};
 use egui::{Pos2, RawInput, Rect};
@@ -18,8 +19,18 @@ type Host = fn(&mut egui::Ui, &mut UiState);
 /// Draws a few frames `w` by 1000 with `host`'s controls at the status bar's right end; the
 /// state after them and the texts the last one painted.
 fn frames(mut ui: UiState, w: f32, host: Host) -> (UiState, Vec<TextShape>) {
-    let mut editor = gantry();
     ui.drawer_open = false;
+    let (ui, shapes) = shapes(gantry(), ui, w, host);
+    let texts = shapes.into_iter().filter_map(|s| match s {
+        Shape::Text(t) => Some(t),
+        _ => None,
+    });
+    (ui, texts.collect())
+}
+
+/// [`frames`] of `editor`, the drawer as `ui` has it; every shape the last one painted, in order.
+fn shapes(mut editor: PatchEditor, mut ui: UiState, w: f32, host: Host) -> (UiState, Vec<Shape>) {
+    let drawer = ui.drawer_open;
     let ctx = egui::Context::default();
     let size = egui::vec2(w, 1000.0);
     let mut last = None;
@@ -35,20 +46,113 @@ fn frames(mut ui: UiState, w: f32, host: Host) -> (UiState, Vec<TextShape>) {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
         );
         show_with(&mut editor, &mut ui, &mut root, host);
+        // The first frame of a compact window shuts the drawer; the user opens it again.
+        ui.drawer_open = drawer;
         last = Some(ctx.end_pass());
     }
-    fn walk(s: Shape, out: &mut Vec<TextShape>) {
+    fn walk(s: Shape, out: &mut Vec<Shape>) {
         match s {
-            Shape::Text(t) => out.push(t),
             Shape::Vec(v) => v.into_iter().for_each(|s| walk(s, out)),
-            _ => {}
+            s => out.push(s),
         }
     }
-    let mut texts = Vec::new();
+    let mut all = Vec::new();
     for ClippedShape { shape, .. } in last.expect("a frame").shapes {
-        walk(shape, &mut texts);
+        walk(shape, &mut all);
     }
-    (ui, texts)
+    (ui, all)
+}
+
+/// The centres of the plus icons in the top bar: two equal lines that cross in their middles.
+fn pluses(shapes: &[Shape]) -> Vec<Pos2> {
+    let lines: Vec<(Pos2, egui::Vec2)> = shapes
+        .iter()
+        .filter_map(|s| match s {
+            Shape::Path(p) if p.points.len() == 2 && p.points[0].y < 48.0 => Some((
+                p.points[0].lerp(p.points[1], 0.5),
+                p.points[1] - p.points[0],
+            )),
+            _ => None,
+        })
+        .collect();
+    lines
+        .windows(2)
+        .filter(|w| w[0].0.distance(w[1].0) < 0.1 && w[0].1.y == 0.0 && w[1].1.x == 0.0)
+        .map(|w| w[0].0)
+        .collect()
+}
+
+#[test]
+fn add_module_is_a_plus_in_a_narrow_top_bar() {
+    // The bar is 24 px narrower than the window, and the field gives way under 1300.
+    for (w, narrow) in [
+        (HALF, true),
+        (1280.0, true),
+        (1323.0, true),
+        (1324.0, false),
+    ] {
+        let (ui, shapes) = shapes(gantry(), UiState::default(), w, |_, _| {});
+        let plus = pluses(&shapes);
+        let add = ui.hits["add-menu"];
+        assert_eq!(
+            plus.iter().any(|p| add.contains(*p)),
+            narrow,
+            "{w}: add {add:?}, pluses {plus:?}"
+        );
+        for (i, a) in plus.iter().enumerate() {
+            for b in &plus[i + 1..] {
+                assert!(
+                    a.distance(*b) > 2.0 * add.height(),
+                    "{w}: two pluses side by side at {a:?} and {b:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn the_empty_rack_note_lies_on_a_plate_over_the_rails() {
+    for (w, drawer) in [(HALF, false), (HALF, true), (1440.0, false), (1440.0, true)] {
+        let mut ui = UiState::default();
+        ui.drawer_open = drawer;
+        let (ui, shapes) = shapes(PatchEditor::new(), ui, w, |_, _| {});
+        let rack = ui.style.roles.rack;
+        let add = ui.hits["empty-add"];
+        let at = shapes
+            .iter()
+            .position(|s| match s {
+                Shape::Rect(r) => {
+                    r.fill == rack && r.corner_radius.nw > 0 && r.rect.contains_rect(add)
+                }
+                _ => false,
+            })
+            .unwrap_or_else(|| panic!("{w}, drawer {drawer}: no plate behind {add:?}"));
+        let plate = shapes[at].visual_bounding_rect();
+        assert!(plate.contains_rect(ui.hits["empty-browse"]));
+        let mut seen = 0;
+        for (i, s) in shapes.iter().enumerate() {
+            let r = s.visual_bounding_rect();
+            match s {
+                Shape::Text(t)
+                    if ["Empty rack", "Add a module, or", "Tip: right-click"]
+                        .iter()
+                        .any(|p| t.galley.text().starts_with(p)) =>
+                {
+                    seen += 1;
+                    assert!(i > at && plate.contains_rect(r), "{w}: {r:?} off {plate:?}");
+                }
+                // The rails run the rack's full width; none is painted over the plate.
+                Shape::Rect(_) if i > at && r.width() > plate.width() => {
+                    assert!(
+                        !r.intersects(plate),
+                        "{w}: a rail crosses the plate at {r:?}"
+                    );
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(seen, 3, "{w}, drawer {drawer}: the note's three lines");
+    }
 }
 
 fn perform() -> UiState {
