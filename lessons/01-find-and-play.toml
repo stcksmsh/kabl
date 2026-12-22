@@ -9,7 +9,8 @@ start = { sound = "factory:presets/laundromat" }
 title = "Preview a sound"
 text = """
 Open Sounds in the top bar. Press ▶ on any sound to hear a short preview. \
-Nothing in your patch changes."""
+Nothing in your patch changes. Laundromat, open now, is stopped: press \
+Start there to hear it run."""
 plugin_text = """
 Stop your host's transport, then open Sounds in the top bar and press ▶ on \
 any sound to hear a short preview. Nothing in your patch changes."""

@@ -6,7 +6,7 @@ use egui::{vec2, Color32, Rect, Stroke};
 use kabl_modules::builtins::Transport;
 
 use super::all;
-use super::run::{applying, step_to};
+use super::run::{applying, hush_reading, step_to};
 use crate::first_run::devices::Choice;
 use crate::kit::{self, Tone};
 use crate::style::{Role, Style};
@@ -29,6 +29,7 @@ pub fn card(
     page: Rect,
     now: f64,
 ) {
+    hush_reading(ui_state);
     let Some((lesson, step, detached, step_done)) = ui_state.lessons.active.as_ref().map(|a| {
         (
             a.lesson,

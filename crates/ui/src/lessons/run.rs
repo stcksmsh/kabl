@@ -448,9 +448,30 @@ pub fn start(editor: &mut PatchEditor, ui: &mut UiState, i: usize) {
         activate(editor, ui, i);
         return;
     }
-    ui.lessons.pending = Some((i, editor.instance()));
+    // Behind another file operation `request` only says to finish it, so there is nothing to
+    // wait for.
+    if !browser::io_busy(ui) {
+        ui.lessons.pending = Some((i, editor.instance()));
+    } else if ui.lessons.pending.is_none() {
+        ui.lessons.note = Some("The lesson did not start; your sound is unchanged.".into());
+    }
     log::debug!(target: "lesson", "start requested lesson={}", all()[i].id);
     browser::request(editor, ui, Pending::Open(all()[i].start.sound.clone()));
+}
+
+/// `browser`'s message for an open read in the background.
+const READING: &str = "file operation in progress; editing remains available";
+
+/// Keeps a lesson start's own "file operation in progress" from becoming a toast over the
+/// modules its first step points at. Runs after the unsaved dialog and before the toasts are
+/// made, so it sees the message in the frame it is raised.
+pub(super) fn hush_reading(ui: &mut UiState) {
+    if ui.lessons.pending.is_some()
+        && browser::io_busy(ui)
+        && ui.last_message.as_deref() == Some(READING)
+    {
+        ui.toast_seen.clone_from(&ui.last_message);
+    }
 }
 
 /// Once per frame: a start whose open completed becomes active (and captures the reference);

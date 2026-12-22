@@ -1736,6 +1736,37 @@ fn opened_toasts(h: &H) -> usize {
         .count()
 }
 
+fn reading_toasts(h: &H) -> usize {
+    toasts(h)
+        .iter()
+        .filter(|t| t.starts_with("file operation in progress"))
+        .count()
+}
+
+/// The unsaved question comes first: the read it then starts is still the lesson's own.
+#[test]
+fn a_lesson_started_over_unsaved_work_leaves_no_toast_either() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::new(dir.path());
+    h.ui.browser.async_io = true;
+    h.editor.set_param(3, "cutoff_hz", 1234.0);
+    h.frame();
+    h.click("learn-open");
+    h.click("lesson:filter-movement");
+    assert!(matches!(h.ui.browser.dialog, Some(Dialog::Unsaved { .. })));
+    h.click("dlg:discard");
+    for _ in 0..500 {
+        if !browser::io_busy(&h.ui) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        poll(&mut h);
+    }
+    h.frame();
+    assert!(h.ui.lessons.active.is_some(), "{:?}", h.ui.lessons.note);
+    assert_eq!(toasts(&h), Vec::<String>::new());
+}
+
 #[test]
 fn starting_a_lesson_leaves_no_opened_toast() {
     for async_io in [false, true] {
@@ -1759,6 +1790,7 @@ fn starting_a_lesson_leaves_no_opened_toast() {
                 h.ui.lessons.note
             );
             assert_eq!(opened_toasts(&h), 0, "{id}, async_io {async_io}");
+            assert_eq!(reading_toasts(&h), 0, "{id}, async_io {async_io}");
 
             // The user's own open while the lesson runs says so as before.
             browser::request(
@@ -1774,6 +1806,11 @@ fn starting_a_lesson_leaves_no_opened_toast() {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
             assert_eq!(opened_toasts(&h), 1, "{id}, async_io {async_io}");
+            assert_eq!(
+                reading_toasts(&h),
+                usize::from(async_io),
+                "{id}, async_io {async_io}"
+            );
         }
     }
 }
