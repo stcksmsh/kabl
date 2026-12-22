@@ -3,6 +3,10 @@
 //! one voice of Shape costs, next to `osc.va`.
 //!
 //!     cargo run --release -p kabl-tools --example shape_piece -- OUT.wav
+//!
+//! Or writes the piece as a file to open and play in the app (`kabl-ui --patch OUT.kabl`):
+//!
+//!     cargo run -p kabl-tools --example shape_piece -- --kabl OUT.kabl
 
 use basedrop::Collector;
 use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
@@ -12,7 +16,9 @@ use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::PatchEngine;
 use kabl_modules::module::{QualityConfig, QualityTier};
 use kabl_modules::{registry, PortDirection, ProcessIo, Signal};
+use kabl_ui::PatchEditor;
 use std::collections::BTreeMap;
+use std::path::Path;
 use std::time::Instant;
 
 const SR: u32 = 48000;
@@ -163,10 +169,34 @@ fn cost(kind: &str) -> [f64; 3] {
     })
 }
 
+/// Writes the piece to `path` and loads it back the way the app does.
+fn save(path: &Path) -> Result<(), String> {
+    let editor = PatchEditor::seed_from(&piece());
+    kabl_core::format::save_kabl(path, editor.log()).map_err(|e| format!("{e:?}"))?;
+    let (log, _, _) = kabl_core::format::load_kabl_full(path).map_err(|e| format!("{e:?}"))?;
+    let editor = PatchEditor::from_log(log);
+    let state = editor.state();
+    let holds = (state.modules.len(), state.cables.len());
+    println!(
+        "{}: {} modules, {} cables",
+        path.display(),
+        holds.0,
+        holds.1
+    );
+    if holds != (6, 7) || *state != piece() {
+        return Err("not the piece that was written".into());
+    }
+    Ok(())
+}
+
 fn main() -> Result<(), String> {
-    let path = std::env::args()
-        .nth(1)
-        .ok_or("usage: shape_piece OUT.wav")?;
+    let usage = "usage: shape_piece OUT.wav | --kabl OUT.kabl";
+    let mut args = std::env::args().skip(1);
+    let mut path = args.next().ok_or(usage)?;
+    if path == "--kabl" {
+        path = args.next().ok_or(usage)?;
+        return save(path.as_ref());
+    }
     let _ftz = FtzGuard::new();
     let audio = render()?;
     let peak = audio.iter().fold(0f32, |m, y| m.max(y.abs()));
