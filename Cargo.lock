@@ -2341,6 +2341,7 @@ dependencies = [
  "kabl-engine",
  "kabl-modules",
  "kabl-standalone",
+ "kabl-telemetry",
  "log",
  "midir",
  "quick-xml",

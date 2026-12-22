@@ -32,6 +32,7 @@ kabl-cables = { path = "../cables" }
 kabl-engine = { path = "../engine" }
 kabl-modules = { path = "../modules" }
 kabl-standalone = { path = "../standalone" }
+kabl-telemetry = { path = "../telemetry", optional = true }
 sys-locale = "0.3.2"
 
 # Already in the tree through audio_thread_priority; reads the settings portal (desktop.rs).
@@ -51,6 +52,8 @@ asio = ["cpal/asio"]
 # Microsoft Store build of the standalone app: a one-time note and an "Install plugins..." menu
 # item point to the kabl website for the VST3/CLAP plugins (src/store.rs).
 store = []
+# Starts the picture process that KABL_AV names and sends it what the engine plays (app/av.rs).
+av = ["dep:kabl-telemetry", "kabl-engine/av"]
 
 [dev-dependencies]
 tempfile = "3.27.0"

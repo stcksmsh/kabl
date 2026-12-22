@@ -154,6 +154,8 @@ impl OutputCallback {
 
         // The shared timing path: any callback size, one 64-sample engine grid.
         let (take_input, input_rx) = (self.take_input, &mut self.input_rx);
+        #[cfg(feature = "av")]
+        engine.telemetry_clock(kabl_telemetry::monotonic_ns());
         while self.left_ring.available() < frames_needed {
             let n = (frames_needed - self.left_ring.available()).min(CHUNK);
             let (mut l, mut r) = ([0f32; CHUNK], [0f32; CHUNK]);

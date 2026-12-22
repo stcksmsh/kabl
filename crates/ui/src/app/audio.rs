@@ -29,6 +29,9 @@ pub(crate) struct AudioHost {
     /// Dropped first (fields drop in declaration order): the audio thread stops before the
     /// queues it feeds are torn down.
     pub(crate) _stream: Option<cpal::Stream>,
+    /// Dropped after the stream, whose engine feeds it: the picture ends with its input.
+    #[cfg(feature = "av")]
+    pub(crate) _picture: Option<av::Picture>,
     /// The `--input` device, if asked for and open; dropped with the output stream.
     pub(crate) _input: Option<cpal::Stream>,
     /// The input device vanished while playing (its error callback fired).
@@ -188,6 +191,8 @@ impl AudioHost {
             applied_rx: None,
             preview: None,
             _stream: None,
+            #[cfg(feature = "av")]
+            _picture: None,
             _input: None,
             input_lost: None,
             asio: Vec::new(),
@@ -403,6 +408,12 @@ impl AudioHost {
         let input_rx = input.rx;
         let take_input = request.input;
 
+        #[cfg(feature = "av")]
+        let picture = av::Picture::start().map(|(picture, tx)| {
+            engine.telemetry(Some(tx));
+            picture
+        });
+
         let mut callback = OutputCallback {
             engine,
             control_rx,
@@ -532,6 +543,8 @@ impl AudioHost {
             preview: stream.is_some().then_some(preview_player),
             asio_open_failed: asio_tried.filter(|_| stream.is_none()),
             _stream: stream,
+            #[cfg(feature = "av")]
+            _picture: picture,
             _input: input_stream,
             input_lost: take_input.then_some(input_lost),
             asio,
