@@ -3,7 +3,8 @@
 #![allow(dead_code)]
 
 use kabl_modules::module::{QualityConfig, QualityTier};
-use kabl_modules::{registry, Module, ProcessIo, Signal};
+use kabl_modules::{registry, Module, PortDirection, ProcessIo, Signal};
+use std::ops::Range;
 
 pub const SR: f32 = 48000.0;
 pub const BLOCK: usize = 64;
@@ -219,4 +220,103 @@ pub fn peak(x: &[f32]) -> f32 {
 
 pub fn db(x: f64) -> f64 {
     20.0 * x.max(1e-30).log10()
+}
+
+/// Every drum voice: the `drum.` kinds but the grid, which is a sequencer.
+pub fn voices() -> Vec<&'static str> {
+    let v: Vec<_> = registry::KNOWN_KINDS
+        .iter()
+        .copied()
+        .filter(|k| k.starts_with("drum.") && *k != "drum.grid")
+        .collect();
+    for kind in ["kick", "snare", "clap", "hat", "tom"] {
+        assert!(v.contains(&format!("drum.{kind}").as_str()), "no {kind}");
+    }
+    v
+}
+
+/// Power-weighted mean frequency (Hz) of the first 4096 samples of `x`, which starts at the hit.
+pub fn centroid(x: &[f32]) -> f64 {
+    let p = spectrum(&x[..4096]);
+    let sum: f64 = p.iter().sum();
+    let weighted: f64 = p.iter().enumerate().map(|(k, v)| k as f64 * v).sum();
+    weighted / sum * SR as f64 / 4096.0
+}
+
+/// Time (ms) from the loudest 5 ms RMS frame of `x` until every later frame is at least `db`
+/// below it.
+pub fn fall_ms(x: &[f32], db: f32) -> f32 {
+    let frames: Vec<f32> = x
+        .as_chunks::<{ SR as usize / 200 }>()
+        .0
+        .iter()
+        .map(|f| rms(f))
+        .collect();
+    let loudest = (0..frames.len())
+        .max_by(|&a, &b| frames[a].total_cmp(&frames[b]))
+        .unwrap();
+    let floor = frames[loudest] * 10f32.powf(-db / 20.0);
+    let last = frames.iter().rposition(|&f| f > floor).unwrap();
+    (last + 1 - loudest) as f32 * 5.0
+}
+
+/// A default hit of `kind` at 48 kHz over 2 s, checked against windows for its peak, its 40 dB
+/// fall (ms) and its centroid (Hz). The voice must also be exactly silent before the gate and in
+/// the last 100 ms, make no subnormal sample, and repeat bit for bit in a second instance and
+/// after `reset()`. Prints the numbers.
+pub fn check_voice(
+    kind: &str,
+    peak_in: Range<f32>,
+    fall40_in: Range<f32>,
+    centroid_in: Range<f64>,
+) {
+    const HIT: usize = 100;
+    let hit = |r: &mut Rig, len: usize| {
+        let velocity =
+            r.m.info()
+                .ports
+                .iter()
+                .filter(|p| p.direction == PortDirection::Input)
+                .position(|p| p.name == "velocity")
+                .unwrap();
+        r.render(len, 0, |k, t| match k {
+            0 if (HIT..HIT + 480).contains(&t) => 1.0,
+            k if k == velocity => 1.0,
+            _ => 0.0,
+        })
+    };
+    let len = 2 * SR as usize;
+    let bits = |x: &[f32]| x.iter().map(|v| v.to_bits()).collect::<Vec<_>>();
+    let x = hit(&mut Rig::new(kind, &[], SR), len);
+
+    let mut again = Rig::new(kind, &[], SR);
+    assert!(
+        bits(&hit(&mut again, len)) == bits(&x),
+        "{kind}: two instances differ"
+    );
+    // Reset in the middle of a hit, with the gate still high.
+    hit(&mut again, HIT + 240);
+    again.m.reset();
+    assert!(
+        bits(&hit(&mut again, len)) == bits(&x),
+        "{kind}: reset changes the hit"
+    );
+
+    assert_eq!(peak(&x[..HIT]), 0.0, "{kind}: sound before the gate");
+    assert_eq!(
+        peak(&x[len - 4800..]),
+        0.0,
+        "{kind} must end in exact silence"
+    );
+    let odd = x.iter().find(|v| **v != 0.0 && !v.is_normal());
+    assert_eq!(odd, None, "{kind}: subnormal or non-finite sample");
+
+    let (top, fall40, mean) = (peak(&x), fall_ms(&x[HIT..], 40.0), centroid(&x[HIT..]));
+    println!(
+        "{kind}: peak {top:.3}, rms of first 100 ms {:.3}, fall40 {fall40:.0} ms, centroid {mean:.0} Hz",
+        rms(&x[HIT..HIT + 4800])
+    );
+    assert!(peak_in.contains(&top), "{kind}: peak {top}");
+    assert!(fall40_in.contains(&fall40), "{kind}: fall40 {fall40} ms");
+    assert!(centroid_in.contains(&mean), "{kind}: centroid {mean} Hz");
 }

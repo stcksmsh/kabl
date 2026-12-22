@@ -3,9 +3,9 @@
 ## Translate on Weblate
 
 Translations are made on Weblate, in the browser, with nothing to install:
-(link once the Weblate project exists).
+<https://hosted.weblate.org/projects/kabl/>.
 
-1. Open the translation page (link once the Weblate project exists) and sign
+1. Open the [translation page](https://hosted.weblate.org/projects/kabl/app/) and sign
    in with GitHub or an email address.
 2. Pick your language, or add it if it is not there yet.
 3. Translate. Weblate sends the changes to kabl as a pull request.
@@ -47,4 +47,5 @@ The Weblate component uses file format "i18next JSON file v4", file mask
 `locales/*.json` and monolingual base language file `locales/en.json`. It
 pushes changes as pull requests, and the repository has the GitHub webhook
 `https://hosted.weblate.org/hooks/github/` so Weblate picks up new English
-texts. Project and component name: (link once the Weblate project exists).
+texts. Project and component:
+[`kabl/app`](https://hosted.weblate.org/projects/kabl/app/).
