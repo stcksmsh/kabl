@@ -9,7 +9,8 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use kabl_core::{ModuleId, PortRef, Vec2};
+use kabl_core::sound_ref::{Linker, SoundRef, SOUND_KIND};
+use kabl_core::{ModuleId, Op, PatchLog, PortRef, Source, Vec2};
 use kabl_ui::library::{self, LibError, Library, Meta, Origin, CATEGORIES};
 use kabl_ui::perform::PIN_PREFIX;
 use kabl_ui::PatchEditor;
@@ -1657,5 +1658,230 @@ fn recent_patches_dedupe_cap_and_drop_missing_folders() {
     assert!(
         !lib.recent_patches().contains(&dirs[5]),
         "missing folder dropped"
+    );
+}
+
+/// A patch log of `modules`, with a part per id in `sounds`.
+fn patch_log(modules: &[&str], sounds: &[&str]) -> PatchLog {
+    let mut log = PatchLog::new();
+    let add = |log: &mut PatchLog, kind: &str| {
+        let id = log.state().modules.len() as ModuleId + 1;
+        log.append_new(
+            Op::AddModule {
+                id,
+                kind: kind.into(),
+                pos: Vec2::default(),
+            },
+            0,
+            Source::User,
+        );
+        id
+    };
+    for kind in modules {
+        add(&mut log, kind);
+    }
+    for preset in sounds {
+        let id = add(&mut log, SOUND_KIND);
+        log.append_new(
+            Op::SetSound {
+                id,
+                value: Some(SoundRef {
+                    preset: (*preset).into(),
+                    hash: String::new(),
+                    name: "Tone".into(),
+                }),
+            },
+            0,
+            Source::User,
+        );
+    }
+    log
+}
+
+fn sound_meta(name: &str, category: &str) -> Meta {
+    Meta {
+        name: name.into(),
+        category: category.into(),
+        ..Meta::default()
+    }
+}
+
+/// Writes `<dir>/<rel>.kabl` with `meta` as its `sound.toml` text.
+fn write_patch(dir: &Path, rel: &str, log: &PatchLog, meta: &str) {
+    let file = dir.join(format!("{rel}.kabl"));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    kabl_core::format::save_kabl_meta(&file, log, Some(meta)).unwrap();
+}
+
+fn scratch() -> tempfile::TempDir {
+    tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
+}
+
+fn dependants(lib: &Library, id: &str) -> Vec<String> {
+    lib.used_by(id).map(|e| e.id.clone()).collect()
+}
+
+#[test]
+fn used_by_lists_every_patch_that_refers_to_a_sound() {
+    let (factory, user) = (scratch(), scratch());
+    let (f, u) = (factory.path(), user.path().join("sounds"));
+    let tone = "factory:presets/tone";
+    write_patch(
+        f,
+        "presets/tone",
+        &patch_log(&["out"], &[]),
+        "name = \"Tone\"",
+    );
+    let one = patch_log(&["out"], &[tone]);
+    write_patch(f, "presets/song", &one, "name = \"Song\"");
+    write_patch(&u, "song", &one, "name = \"Song\"");
+    write_patch(
+        &u,
+        "twice",
+        &patch_log(&[], &[tone, tone]),
+        "name = \"Twice\"",
+    );
+    let both = patch_log(&[], &[tone, "user:gone"]);
+    write_patch(&u, "both", &both, "name = \"Both\"");
+    write_patch(&u, "me", &patch_log(&[], &["user:me"]), "name = \"Me\"");
+    write_patch(&u, "bad-meta", &one, "name = [");
+    fs::write(u.join("broken.kabl"), "not a patch").unwrap();
+
+    let lib = Library::open(Some(f.to_path_buf()), user.path().to_path_buf());
+    let found: Vec<_> = lib
+        .used_by(tone)
+        .map(|e| (e.meta.name.as_str(), e.id.as_str(), e.dir.clone()))
+        .collect();
+    assert_eq!(
+        found,
+        [
+            ("Song", "factory:presets/song", f.join("presets/song.kabl")),
+            ("bad-meta", "user:bad-meta", u.join("bad-meta.kabl")),
+            ("Both", "user:both", u.join("both.kabl")),
+            ("Song", "user:song", u.join("song.kabl")),
+            ("Twice", "user:twice", u.join("twice.kabl")),
+        ]
+    );
+    assert_eq!(dependants(&lib, "user:gone"), ["user:both"]);
+    assert_eq!(dependants(&lib, "user:me"), ["user:me"]);
+    assert!(dependants(&lib, "user:twice").is_empty());
+    assert!(lib.get("user:broken").unwrap().refs.is_empty());
+    assert!(
+        lib.notes.iter().any(|n| n.contains("broken.kabl")),
+        "{:?}",
+        lib.notes
+    );
+}
+
+#[test]
+fn used_by_follows_saves_renames_and_rescans() {
+    let user = scratch();
+    let mut lib = open(user.path());
+    let sound = lib
+        .save(&patch_log(&["out"], &[]), sound_meta("Tone", "Bass"), None)
+        .unwrap();
+    let with = patch_log(&["out"], &[&sound]);
+    assert!(dependants(&lib, &sound).is_empty());
+
+    let song = lib.save(&with, sound_meta("Song", "Piece"), None).unwrap();
+    assert_eq!(dependants(&lib, &sound), [song.as_str()]);
+
+    lib.set_meta(&sound, sound_meta("Other Tone", "Bass"))
+        .unwrap();
+    assert_eq!(dependants(&lib, &sound), [song.as_str()]);
+    lib.set_meta(&song, sound_meta("Ballad", "Piece")).unwrap();
+    let names: Vec<_> = lib.used_by(&sound).map(|e| e.meta.name.clone()).collect();
+    assert_eq!(names, ["Ballad"]);
+
+    lib.save(
+        &patch_log(&["out"], &[]),
+        sound_meta("Ballad", "Piece"),
+        Some(&song),
+    )
+    .unwrap();
+    assert!(dependants(&lib, &sound).is_empty());
+
+    lib.save(&with, sound_meta("Ballad", "Piece"), Some(&song))
+        .unwrap();
+    assert_eq!(dependants(&lib, &sound), [song.as_str()]);
+    fs::remove_file(&lib.get(&song).unwrap().dir).unwrap();
+    lib.rescan();
+    assert!(dependants(&lib, &sound).is_empty());
+}
+
+/// Steps 1 and 2 of ORGANISATION.md 5.3: every reference in a factory preset must resolve to a
+/// factory preset with the stored hash. A dependant is updated through its log.
+fn reference_problems(factory: &Path) -> Vec<String> {
+    let user = scratch();
+    let lib = Library::open(Some(factory.to_path_buf()), user.path().to_path_buf());
+    let linker = Linker::new(Some(factory.to_path_buf()), None);
+    let mut problems = Vec::new();
+    for e in &lib.entries {
+        for r in &e.refs {
+            let by = format!("used by {} ({})", e.id, e.meta.name);
+            match linker.link(&r.preset) {
+                None => problems.push(format!("{} is missing, {by}", r.preset)),
+                Some(l) if l.hash != r.hash => problems.push(format!(
+                    "{} has changed, {by}: the current hash to store is {}",
+                    r.preset, l.hash
+                )),
+                Some(_) => {}
+            }
+        }
+    }
+    problems
+}
+
+#[test]
+fn factory_references_match_their_sounds() {
+    let lib = open(scratch().path());
+    assert!(lib.entries.iter().any(|e| e.origin == Origin::Factory));
+    let problems = reference_problems(&factory());
+    assert!(problems.is_empty(), "{}", problems.join("\n"));
+}
+
+#[test]
+fn the_factory_check_names_every_dependant_of_a_changed_or_missing_sound() {
+    let factory = scratch();
+    let f = factory.path();
+    let tone = "factory:presets/tone";
+    let sound = patch_log(&["out"], &[]);
+    write_patch(f, "presets/tone", &sound, "name = \"Tone\"");
+    let hash = kabl_core::sound_ref::content_hash(sound.state());
+    for (rel, meta) in [
+        ("presets/riff", "name = \"Riff\""),
+        ("presets/song", "name = \"Song\"\ncategory = \"Piece\""),
+    ] {
+        let mut log = patch_log(&["out", "clock"], &[tone]);
+        let part = log.state().modules.len() as ModuleId;
+        let mut reference = log.state().sounds[&part].clone();
+        reference.hash = hash.clone();
+        log.append_new(
+            Op::SetSound {
+                id: part,
+                value: Some(reference),
+            },
+            0,
+            Source::User,
+        );
+        write_patch(f, rel, &log, meta);
+    }
+    assert_eq!(reference_problems(f), Vec::<String>::new());
+
+    let changed = patch_log(&["out", "osc.va"], &[]);
+    write_patch(f, "presets/tone", &changed, "name = \"Tone\"");
+    let new = kabl_core::sound_ref::content_hash(changed.state());
+    let by = ["factory:presets/riff (Riff)", "factory:presets/song (Song)"];
+    assert_eq!(
+        reference_problems(f),
+        by.map(|by| format!(
+            "{tone} has changed, used by {by}: the current hash to store is {new}"
+        ))
+    );
+
+    fs::remove_file(f.join("presets/tone.kabl")).unwrap();
+    assert_eq!(
+        reference_problems(f),
+        by.map(|by| format!("{tone} is missing, used by {by}"))
     );
 }
