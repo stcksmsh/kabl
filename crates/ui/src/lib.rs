@@ -73,12 +73,14 @@ mod theme_tests;
 pub use editor::PatchEditor;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::time::{Duration, Instant};
 
 use egui::{pos2, vec2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, Vec2 as EguiVec2};
 use kabl_core::{CableId, ModuleId, PatchState, PortRef, Vec2};
 use kabl_engine::patch_engine::Command;
 use kabl_modules::builtins::{seq, DelayLock, LfoSync, Transport};
 use kabl_modules::info::PortDirection;
+use kabl_modules::module::Push;
 use kabl_modules::registry;
 use kit::Tip;
 use rack::{Decor, Geo, Layout, Placed, JACK_R, PANEL_H};
@@ -232,6 +234,14 @@ pub struct UiState {
     navigation_editor: u64,
     pending_output: Option<PortRef>,
     moving: Option<Moving>,
+    /// The hand on a Shape's line, as last sent to the audio thread, and the one this frame has
+    /// drawn so far (`send_push`). Never in the document.
+    push: Option<(ModuleId, Push)>,
+    pushing: Option<(ModuleId, Push)>,
+    /// Where that line was drawn at the press: the hand lets go when it is drawn elsewhere.
+    pushed_line: Rect,
+    /// When the last frame ended.
+    frame_end: Instant,
     /// The sound library (`None` until `main.rs` opens it, or in tests that don't need it).
     pub library: Option<library::Library>,
     /// The open document; set from the editor on the first frame when `None`.
@@ -598,6 +608,10 @@ impl Default for UiState {
             navigation_editor: 0,
             pending_output: None,
             moving: None,
+            push: None,
+            pushing: None,
+            pushed_line: Rect::NOTHING,
+            frame_end: Instant::now(),
             library: None,
             doc: None,
             browser: Default::default(),
@@ -777,6 +791,38 @@ impl UiState {
         self.frame_hits.insert(key, rect);
     }
 
+    /// Ends a frame: sends the hand it drew if that has moved. One that no face drew has let go,
+    /// whatever the reason.
+    fn send_push(&mut self) {
+        self.frame_end = Instant::now();
+        let now = self.pushing.take();
+        if self.push == now {
+            return;
+        }
+        if self.push.map(|(id, _)| id) != now.map(|(id, _)| id) {
+            self.let_go();
+        }
+        if let Some((module, at)) = now {
+            let at = Some(at);
+            self.launches.push(Command::Push { module, at });
+        }
+        self.push = now;
+    }
+
+    /// Takes the hand off the line; only a new press puts it back.
+    fn let_go(&mut self) {
+        if let Some((module, _)) = self.push.take() {
+            self.launches.push(Command::Push { module, at: None });
+        }
+    }
+
+    /// Whether the window that drew the hand no longer draws: a plugin's can close with the
+    /// button down, the app's can be minimised or covered, and no frame sees the button go up.
+    /// While a hand holds the line frames come at least every `HAND_FRAME`.
+    pub fn hand_abandoned(&self) -> bool {
+        self.push.is_some() && self.frame_end.elapsed() > 10 * HAND_FRAME
+    }
+
     /// A page chip click: pins the page, or, on the pinned page, lets it follow playback again.
     pub fn pick_page(&mut self, id: ModuleId, page: usize) {
         if self.page_pinned.contains(&id) && self.edit_page.get(&id) == Some(&page) {
@@ -804,6 +850,7 @@ impl UiState {
         let state = editor.state();
         if self.navigation_editor != editor.instance() {
             self.navigation_editor = editor.instance();
+            self.let_go();
             self.navigation.clear();
             self.scope = None;
             self.selected_composite = None;
@@ -1254,6 +1301,9 @@ fn pulse_ink(on: bool, now: f64, sel: egui::Color32) -> Option<egui::Color32> {
     on.then(|| sel.gamma_multiply(0.65 + 0.35 * (now * std::f64::consts::TAU * 1.5).sin() as f32))
 }
 
+/// The longest pause between frames while a hand holds a Shape's line.
+const HAND_FRAME: Duration = Duration::from_millis(100);
+
 /// Draws the rack editor for one frame and applies user edits to `editor` directly. Call once
 /// per frame from `eframe::App::ui`.
 pub fn show(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui) {
@@ -1323,6 +1373,9 @@ pub fn show_with(
     }
     browser::frame_input(editor, ui_state, ui);
     ui_state.validate(editor);
+    if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(false))) {
+        ui_state.let_go();
+    }
     ui_state.explain.validate(editor);
     ui_state.compare.validate(editor);
     let now = ui.input(|i| i.time);
@@ -1619,6 +1672,7 @@ pub fn show_with(
     ui_state.explain.typing =
         routing::wants_text_input(ui.ctx()) || egui::Popup::is_any_open(ui.ctx());
     keys::watch(ui_state);
+    ui_state.send_push();
     ui_state.hits = std::mem::take(&mut ui_state.frame_hits);
 }
 
@@ -3421,6 +3475,47 @@ fn note_face(
     ui_state.text_rects.extend(rects);
 }
 
+/// A hand on the line of Shape `id`, drawn in `line`: from the press until the button is up,
+/// wherever the pointer goes meanwhile, or until the line is drawn elsewhere. A click still
+/// selects the module.
+fn hold_line(
+    ui_state: &mut UiState,
+    ui: &egui::Ui,
+    canvas: Rect,
+    id: ModuleId,
+    line: Rect,
+) -> egui::Response {
+    let hit = ui.interact(line, Id::new(("shape-line", id)), Sense::click_and_drag());
+    ui_state.record(format!("shape-line:{id}"), line);
+    if hit.clicked() || hit.drag_started() {
+        ui_state.selected_module = Some(id);
+        ui_state.selected_composite = None;
+    }
+    let (pointer, pressed, down) = ui.input(|i| {
+        let p = &i.pointer;
+        let down = p.primary_down() && !p.primary_released();
+        (p.interact_pos(), p.primary_pressed(), down)
+    });
+    let pressed = pressed && hit.is_pointer_button_down_on();
+    if pressed {
+        ui_state.pushed_line = line;
+    }
+    // Not egui's "down on": it forgets the press when the pointer leaves the window.
+    let held = ui_state
+        .push
+        .filter(|&(module, _)| module == id && down)
+        .map(|(_, at)| at);
+    let moved = (line.min - ui_state.pushed_line.min).abs().max_elem() > 0.5
+        || (line.max - ui_state.pushed_line.max).abs().max_elem() > 0.5;
+    if (pressed || held.is_some()) && !moved && canvas.intersects(line) {
+        // Outside the window there is no pointer: the hand stays where it was.
+        let at = pointer.map(|p| displays::push_at(p, line)).or(held);
+        ui_state.pushing = at.map(|at| (id, at));
+        ui.ctx().request_repaint_after(HAND_FRAME);
+    }
+    hit
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_module_shapes(
     editor: &mut PatchEditor,
@@ -3664,6 +3759,13 @@ fn draw_module_shapes(
                 r,
                 th.panel,
             );
+            let line = displays::line_rect(xf, r)
+                .filter(|_| m.info.kind == "shape")
+                .filter(|_| ui.layer_id().order != egui::Order::Foreground);
+            if let Some(line) = line {
+                let hit = hold_line(ui_state, ui, painter.clip_rect(), m.id, line);
+                kit::context_menu(&hit, &st, |ui| module_menu(editor, ui_state, ui, m));
+            }
             if m.info.kind == "osc.wt" && z >= 0.45 {
                 // A chip in the display's corner opens the table editor.
                 let d = xf.r(r);

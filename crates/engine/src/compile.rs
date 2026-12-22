@@ -67,7 +67,7 @@ use kabl_modules::builtins::{
     LfoSync, MidiIn, MidiNote, Noise, OscWt, Random, Seq, Tempo, Transport,
 };
 use kabl_modules::code::{CodeModule, CodeScope};
-use kabl_modules::module::{QualityConfig, QualityTier};
+use kabl_modules::module::{Push, QualityConfig, QualityTier};
 use kabl_modules::ModuleView;
 use kabl_modules::{
     registry, Module, ModuleInfo, ParamInfo, PortDirection, PortInfo, PortType, ProcessIo, Rate,
@@ -2959,6 +2959,19 @@ impl CompiledPatch {
             t.samples = o.samples;
             t.blocks = o.blocks;
             t.fading = true;
+        }
+    }
+
+    /// Hands `at` to every instance of module `id` (`Module::push`). Linear in the number of
+    /// instances, no allocation.
+    pub fn push(&mut self, id: ModuleId, at: Option<Push>) {
+        for (m, _) in self
+            .modules
+            .iter_mut()
+            .zip(&self.module_origin)
+            .filter(|(_, &(origin, _))| origin == id)
+        {
+            m.push(at);
         }
     }
 

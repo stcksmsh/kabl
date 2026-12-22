@@ -4,6 +4,7 @@
 mod common;
 
 use kabl_modules::builtins::Shape;
+use kabl_modules::module::Push;
 use kabl_modules::{registry, Module, ProcessIo, Signal};
 
 const SR: f32 = 48000.0;
@@ -93,11 +94,24 @@ fn stray_db(x: &[f32], f: f32, sr: f32) -> f64 {
     10.0 * (stray / total).log10()
 }
 
+/// No hand on the line, and one that bends it hard.
+const HANDS: [Option<Push>; 2] = [
+    None,
+    Some(Push {
+        place: 0.6,
+        height: 1.0,
+    }),
+];
+
 #[test]
 fn high_notes_stay_clean() {
     for sr in [44100.0, SR] {
-        for note in [96.0, 101.0, 108.0] {
+        for (note, hand) in [96.0, 101.0, 108.0]
+            .into_iter()
+            .flat_map(|n| HANDS.map(|h| (n, h)))
+        {
             let mut m = shape(sr, 64);
+            m.push(hand);
             play(&mut m, note, true, (0.5 * sr) as usize, 64);
             // The raw ring at this pitch: what the module would sound like without its band limit.
             let raw: Vec<f32> = (0..4096)
@@ -109,9 +123,9 @@ fn high_notes_stay_clean() {
                 .collect();
             let sound = play(&mut m, note, true, 4096, 64);
             let (db, raw) = (stray_db(&sound, hz(note), sr), stray_db(&raw, hz(note), sr));
-            println!("note {note} at {sr} Hz: stray {db:.1} dB, raw ring {raw:.1} dB");
+            println!("note {note} at {sr} Hz, {hand:?}: stray {db:.1} dB, raw ring {raw:.1} dB");
             assert!(rms(sound.iter().copied()) > 0.05);
-            assert!(db < -50.0, "note {note} at {sr} Hz: {db} dB");
+            assert!(db < -50.0, "note {note} at {sr} Hz, {hand:?}: {db} dB");
             assert!(raw > -50.0, "the raw ring passes too: {raw} dB");
         }
     }
@@ -125,11 +139,15 @@ fn a_high_note_after_a_low_one_is_clean_from_its_first_sample() {
     // rate the same phase: what differs is what the low note leaves in the high one.
     const LEN: usize = 24000;
     for (from, note) in [(45.0, 96.0), (45.0, 108.0), (96.0, 108.0)] {
-        for legato in [true, false] {
+        for (legato, hand) in [true, false]
+            .into_iter()
+            .flat_map(|l| HANDS.map(|h| (l, h)))
+        {
             let apart = (hz(note) - hz(from)) * LEN as f32;
             let sr = apart / (apart / SR).round();
             let sound_after = |before: f32| {
                 let mut m = shape(sr, 64);
+                m.push(hand);
                 play(&mut m, 45.0, true, 64, 64);
                 play(&mut m, before, true, LEN - 64, 64);
                 play(&mut m, before, legato, 64, 64);
@@ -139,10 +157,15 @@ fn a_high_note_after_a_low_one_is_clean_from_its_first_sample() {
             let db = stray_db(&sound, hz(note), sr);
             let left = rms(sound.iter().zip(&clean).map(|(a, b)| a - b));
             let left = 20.0 * (left / rms(sound.iter().copied())).log10();
-            println!("{from} to {note}, legato {legato}: stray {db:.1} dB, left {left:.1} dB");
+            println!(
+                "{from} to {note}, legato {legato}, {hand:?}: stray {db:.1} dB, left {left:.1} dB"
+            );
             assert!(rms(sound.iter().copied()) > 0.05);
-            assert!(db < -50.0, "{from} to {note}: {db} dB");
-            assert!(left < -50.0, "{from} to {note}: {left} dB of the low note");
+            assert!(db < -50.0, "{from} to {note}, {hand:?}: {db} dB");
+            assert!(
+                left < -50.0,
+                "{from} to {note}, {hand:?}: {left} dB of the low note"
+            );
         }
     }
 }

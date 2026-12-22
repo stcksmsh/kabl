@@ -11,8 +11,10 @@ const RING: usize = 4096;
 pub struct ModuleView {
     /// The fields below describe a playing voice.
     pub valid: bool,
+    /// One number whose meaning depends on the module; each `view` says what it puts here.
     /// `osc.wt`: where in its table the voice reads, 0..1 (position plus the `pos` input).
-    /// 0 for sources without a table.
+    /// Shape and the drum voices: the seconds since the last note began. 0 for sources with
+    /// neither.
     pub position: f32,
     /// One period of the voice's output (resampled to `VIEW_CYCLE` points, starting at a rising
     /// zero crossing when the last periods have one).

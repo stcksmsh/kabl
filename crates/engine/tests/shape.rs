@@ -1,6 +1,6 @@
 //! Tests of the `shape` module played by `PatchEngine` through an envelope, a VCA and a reverb:
-//! pitch, clicks and live edits, and the line its face tap reports. Allocation is forbidden in
-//! every block.
+//! pitch, clicks and live edits, the line its face tap reports, and a hand on it. Allocation is
+//! forbidden in every block.
 
 use std::collections::BTreeMap;
 
@@ -12,6 +12,7 @@ use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::{Command, PatchEngine};
 use kabl_modules::builtins::Shape;
+use kabl_modules::module::Push;
 
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
@@ -153,6 +154,13 @@ impl Rig {
         assert!(self.engine.is_swapping());
     }
 
+    /// A hand on the line at `(place, height)`, or let go.
+    fn push(&mut self, at: Option<(f32, f32)>) {
+        let at = at.map(|(place, height)| Push { place, height });
+        let push = Command::Push { module: SHAPE, at };
+        assert_no_alloc(|| self.engine.command(&push));
+    }
+
     /// Asks for reports of Shape's face.
     fn watch(&mut self) {
         let target = FaceTarget {
@@ -198,6 +206,16 @@ fn off(entry: &FaceEntry, ring: &[f32; 128]) -> f32 {
 /// The largest step from one sample to the next.
 fn step(x: &[f32]) -> f32 {
     x.windows(2).fold(0.0, |m, w| m.max((w[1] - w[0]).abs()))
+}
+
+fn rms(x: impl ExactSizeIterator<Item = f32>) -> f32 {
+    let n = x.len() as f32;
+    (x.map(|v| v * v).sum::<f32>() / n).sqrt()
+}
+
+/// How far apart two rings, or two sounds, are.
+fn apart(a: &[f32], b: &[f32]) -> f32 {
+    rms(a.iter().zip(b).map(|(a, b)| a - b))
 }
 
 fn hz(note: u8) -> f64 {
@@ -426,4 +444,260 @@ fn an_edit_elsewhere_does_not_restart_the_ring() {
     let [a, b] = [&sound, &reference].map(|x| step(x));
     println!("largest step: edited {a}, untouched {b}");
     assert!(a < 1.3 * b);
+}
+
+/// Where the tests hold the line.
+const HAND: Option<(f32, f32)> = Some((0.3, 1.0));
+
+#[test]
+fn a_push_bends_line_and_sound() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0)];
+    for rig in &mut rigs {
+        rig.on(45);
+        rig.run(0.2);
+    }
+    assert_eq!(rigs[0].ring(0), rigs[1].ring(0));
+    rigs[1].push(HAND);
+    let [still, bent] = rigs.each_mut().map(|r| r.run(0.5));
+    let tail = still.len() - 4800..;
+    let bend = apart(&still[tail.clone()], &bent[tail.clone()]);
+    let [a, b] = rigs.each_mut().map(|r| r.ring(0));
+    let line = apart(&a, &b);
+    // What the envelope and the VCA make of the line, from the voice no hand is on.
+    let level = rms(still[tail].iter().copied()) / rms(a.iter().copied());
+    println!("bend: line {line}, sound {bend}, level {level}");
+    assert!(line > 0.1, "{line}");
+    let ratio = bend / (line * level);
+    assert!((ratio - 1.0).abs() < 0.1, "{ratio}");
+}
+
+#[test]
+fn a_push_bends_every_voice() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0)];
+    for rig in &mut rigs {
+        for note in [45, 52, 57] {
+            rig.on(note);
+            rig.run(0.1);
+        }
+    }
+    rigs[1].push(HAND);
+    let [still, bent] = &mut rigs;
+    still.run(0.5);
+    bent.run(0.5);
+    for voice in 0..3 {
+        let bend = apart(&still.ring(voice), &bent.ring(voice));
+        println!("voice {voice}: {bend}");
+        assert!(bend > 0.1, "voice {voice}: {bend}");
+    }
+}
+
+#[test]
+fn a_note_under_a_held_push_starts_bent() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0)];
+    rigs[1].push(HAND);
+    // A first note, and another on a voice that has not played.
+    for (voice, note) in [45, 52].into_iter().enumerate() {
+        let [still, bent] = rigs.each_mut().map(|rig| {
+            rig.on(note);
+            rig.run(0.1);
+            rig.ring(voice)
+        });
+        let bend = apart(&still, &bent);
+        println!("voice {voice} after 0.1 s: {bend}");
+        assert!(bend > 0.1, "voice {voice}: {bend}");
+    }
+}
+
+#[test]
+fn a_released_line_springs_back() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0)];
+    for rig in &mut rigs {
+        rig.on(45);
+        rig.run(0.2);
+    }
+    let mut bend = |hand, secs| {
+        rigs[1].push(hand);
+        let [still, bent] = rigs.each_mut().map(|rig| {
+            rig.run(secs);
+            rig.ring(0)
+        });
+        apart(&still, &bent)
+    };
+    // What is left scales with the height: from 1.0 it is about 0.05 itself.
+    let hand = Some((0.3, 0.8));
+    let (held, back) = (bend(hand, 2.0), bend(None, 3.0));
+    println!("held 2 s: {held}, let go for 3 s: {back}");
+    assert!(held > 0.1, "{held}");
+    assert!(back < 0.05, "{back}");
+}
+
+#[test]
+fn no_push_breaks_the_line() {
+    let mut rig = Rig::new(0.0);
+    rig.on(45);
+    rig.push(HAND);
+    let block = BLOCK as f32 / SR;
+    let check = |rig: &mut Rig| {
+        let sound = rig.run(block);
+        // A number that is not finite is not within a bound either.
+        assert!(rig.ring(0).iter().all(|y| y.abs() < 1.5));
+        assert!(sound.iter().all(|y| y.abs() < 1.6));
+    };
+    (0..(60.0 / block) as usize).for_each(|_| check(&mut rig));
+    // From end to end as fast as commands can arrive, far beyond the limits.
+    let far = [
+        (0.3, 1e9),
+        (0.3, -1e9),
+        (1e9, 1e9),
+        (-1e9, -1e9),
+        (0.3, f32::NAN),
+        (0.3, 1e9),
+        (0.3, -1e9),
+        (f32::NAN, 1.0),
+    ];
+    for k in 0..2000 {
+        rig.push(Some(far[k % far.len()]));
+        (0..3).for_each(|_| check(&mut rig));
+    }
+    // The last was not a number: the line is let go.
+    rig.run(4.0);
+    let mut still = Rig::new(0.0);
+    still.on(45);
+    still.run(70.0);
+    let height = |ring: [f32; 128]| ring.iter().fold(0f32, |m, y| m.max(y.abs()));
+    let (after, rest) = (height(rig.ring(0)), height(still.ring(0)));
+    println!("highest point: let go {after}, never pushed {rest}");
+    assert!(after < rest + 0.3, "still held: {after} {rest}");
+}
+
+#[test]
+fn a_push_in_every_block_allocates_nothing() {
+    // `Rig::push` and `Rig::run` forbid it. Eight voices, and a live edit under way.
+    let mut rig = Rig::new(24.0);
+    (0..8).for_each(|k| rig.on(45 + 2 * k));
+    for k in 0..1500 {
+        if k % 500 == 250 {
+            rig.edit(&edited_piece(24.0 + k as f32 / 100.0));
+        }
+        let height = if k % 7 < 3 { 1.0 } else { -1.0 };
+        rig.push((k % 11 > 0).then_some((k as f32 / 97.0, height)));
+        rig.run(BLOCK as f32 / SR);
+    }
+}
+
+#[test]
+fn a_held_push_survives_an_edit_elsewhere() {
+    let mut rigs = [Rig::new(24.0), Rig::new(24.0), Rig::new(24.0)];
+    for (rig, hand) in rigs.iter_mut().zip([HAND, HAND, None]) {
+        rig.on(57);
+        rig.push(hand);
+        rig.run(0.5);
+    }
+    let [edited, untouched, still] = &mut rigs;
+    edited.edit(&edited_piece(24.0));
+
+    let (mut sound, mut reference) = (vec![edited.last], vec![untouched.last]);
+    for _ in 0..200 {
+        sound.extend(edited.run(BLOCK as f32 / SR));
+        reference.extend(untouched.run(BLOCK as f32 / SR));
+        assert_eq!(edited.ring(0), untouched.ring(0));
+    }
+    assert!(!edited.engine.is_swapping());
+    let [a, b] = [&sound, &reference].map(|x| step(x));
+    println!("largest step: edited {a}, untouched {b}");
+    assert!(a < 1.3 * b);
+    // Long after the swap the hand is still there.
+    for rig in [&mut *edited, &mut *still] {
+        rig.run(2.0);
+    }
+    let bend = apart(&edited.ring(0), &still.ring(0));
+    println!("bend after the swap: {bend}");
+    assert!(bend > 0.1, "{bend}");
+}
+
+#[test]
+fn a_hand_moves_and_lets_go_during_a_swap() {
+    // One graph fading in and one behind it, at the push and again at the release: block by
+    // block the ring of the engine that saw no edit.
+    let mut rigs = [Rig::new(24.0), Rig::new(24.0)];
+    let [edited, untouched] = &mut rigs;
+    for rig in [&mut *edited, &mut *untouched] {
+        rig.on(57);
+    }
+    for hand in [HAND, None] {
+        for patch in [edited_piece(24.0), piece(24.0)] {
+            edited.edit(&patch);
+        }
+        edited.push(hand);
+        untouched.push(hand);
+        for _ in 0..200 {
+            for rig in [&mut *edited, &mut *untouched] {
+                rig.run(BLOCK as f32 / SR);
+            }
+            assert_eq!(edited.ring(0), untouched.ring(0));
+        }
+        assert!(!edited.engine.is_swapping());
+    }
+}
+
+#[test]
+fn a_push_after_a_load_is_for_the_loaded_patch() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0), Rig::new(0.0)];
+    for rig in &mut rigs {
+        rig.on(57);
+        rig.run(0.2);
+    }
+    for rig in &mut rigs[1..] {
+        let handle = rig.collector.handle();
+        let mut load = rig.engine.build_swap(&handle, &piece(0.0)).unwrap();
+        load.fresh = true;
+        assert_no_alloc(|| rig.engine.receive_swap(load));
+    }
+    rigs[2].push(HAND);
+    // The patch fading out has no hand on it.
+    for rig in &mut rigs {
+        rig.run(0.01);
+    }
+    assert!(rigs[2].engine.is_swapping());
+    assert_eq!(rigs[2].ring(0), rigs[0].ring(0));
+    let [_, still, bent] = rigs.each_mut().map(|rig| {
+        rig.run(0.1);
+        rig.on(45);
+        rig.run(0.2);
+        rig.ring(0)
+    });
+    assert!(apart(&still, &bent) > 0.1);
+}
+
+#[test]
+fn a_push_survives_an_edit_that_replaces_a_queued_load() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0)];
+    for (rig, hand) in rigs.iter_mut().zip([None, HAND]) {
+        // The load waits behind this fade.
+        rig.edit(&edited_piece(0.0));
+        let handle = rig.collector.handle();
+        let mut load = rig.engine.build_swap(&handle, &piece(0.0)).unwrap();
+        load.fresh = true;
+        assert_no_alloc(|| rig.engine.receive_swap(load));
+        rig.push(hand);
+        rig.edit(&edited_piece(0.0));
+        rig.run(0.2);
+        assert!(!rig.engine.is_swapping());
+        rig.on(45);
+        rig.run(0.2);
+    }
+    let bend = |rigs: &mut [Rig; 2]| {
+        let [still, bent] = rigs.each_mut().map(|rig| rig.ring(0));
+        apart(&still, &bent)
+    };
+    let held = bend(&mut rigs);
+    assert!(held > 0.1, "{held}");
+    // One hand: the release reaches the edited graph too.
+    rigs[1].push(None);
+    for rig in &mut rigs {
+        rig.run(4.0);
+    }
+    let back = bend(&mut rigs);
+    println!("held {held}, let go {back}");
+    assert!(back < 0.5 * held, "{back}");
 }

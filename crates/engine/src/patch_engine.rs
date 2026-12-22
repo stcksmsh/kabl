@@ -41,6 +41,7 @@ use crate::runtime::{Feedback, ParamSet, ToAudio};
 use crate::swap::CROSSFADE_MS;
 use kabl_modules::builtins::KeySettings;
 use kabl_modules::code::CodeScope;
+use kabl_modules::module::Push;
 
 pub struct PatchEngine {
     active: Owned<CompiledPatch>,
@@ -109,6 +110,8 @@ pub struct PatchEngine {
     /// Revision of the newest fresh graph (a Load) received: graphs of an older document take
     /// no runtime values (review R-05).
     fresh_rev: u64,
+    /// The hand on a module (`push`), for the edit that replaces a queued Load.
+    hand: Option<(kabl_core::ModuleId, Push)>,
 }
 
 /// Most notes one preview plays (a chord).
@@ -215,6 +218,11 @@ pub enum Command {
     Inspect(Option<ProbeTarget>),
     /// Read these outputs for the live displays on module faces (`None`: stop). View only.
     Faces(Option<FaceTargets>),
+    /// A hand holds what this module shows, in every voice (`None`: it lets go).
+    Push {
+        module: kabl_core::ModuleId,
+        at: Option<Push>,
+    },
 }
 
 const NO_LAUNCH: PendingLaunch = PendingLaunch {
@@ -307,6 +315,7 @@ impl PatchEngine {
             report: None,
             newest_rev: 0,
             fresh_rev: 0,
+            hand: None,
         };
         e.probe_window = window_blocks(sample_rate);
         e.sync_keyboards();
@@ -347,6 +356,7 @@ impl PatchEngine {
             report: None,
             newest_rev: 0,
             fresh_rev: 0,
+            hand: None,
         };
         e.newest_rev = e.active.rev;
         e.probe_window = window_blocks(e.active.sample_rate());
@@ -589,6 +599,7 @@ impl PatchEngine {
         let explicit_load = new_patch.fresh;
         if explicit_load {
             self.fresh_rev = new_patch.rev;
+            self.hand = None;
         }
         // An edit that replaces a queued fresh load is built on the loaded patch, so it must not
         // carry from the old one either.
@@ -596,6 +607,9 @@ impl PatchEngine {
             if !new_patch.fresh {
                 if p.fresh {
                     new_patch.inherit_stopped_clocks(p);
+                    if let Some((id, at)) = self.hand {
+                        new_patch.push(id, Some(at));
+                    }
                 }
                 new_patch.inherit_armed_seqs(p);
                 new_patch.fresh = p.fresh;
@@ -910,9 +924,28 @@ impl PatchEngine {
             }
             Command::Inspect(t) => self.inspect(*t),
             Command::Faces(t) => self.face_taps(*t),
+            Command::Push { module, at } => self.push(*module, *at),
         }
         // At once, so the land table only ever holds what one command or one clear drops.
         self.write_lands();
+    }
+
+    /// Audio-thread call: a hand on every voice of module `id`; a live edit carries it along. In
+    /// the graphs before a fresh Load the id may name another module: there it lets go. No
+    /// allocation.
+    fn push(&mut self, id: kabl_core::ModuleId, mut at: Option<Push>) {
+        match at {
+            Some(at) => self.hand = Some((id, at)),
+            None => self.hand = self.hand.filter(|&(held, _)| held != id),
+        }
+        let incoming = self.incoming.as_mut().map(|(g, _)| g);
+        for g in [self.pending.as_mut(), incoming, Some(&mut self.active)] {
+            let Some(g) = g else { continue };
+            g.push(id, at);
+            if g.fresh {
+                at = None;
+            }
+        }
     }
 
     /// Audio-thread call: drops the pending launch and the arm of sequencer `seq`, or of every
