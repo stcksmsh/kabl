@@ -1,5 +1,5 @@
-//! `shape` in a real patch: MIDI In, Shape, ADSR, VCA, Reverb, Out, compiled and played through
-//! `PatchEngine`. Every block runs with allocation forbidden.
+//! Tests of the `shape` module played by `PatchEngine` through an envelope, a VCA and a reverb:
+//! pitch, clicks and live edits. Allocation is forbidden in every block.
 
 use std::collections::BTreeMap;
 
