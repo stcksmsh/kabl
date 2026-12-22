@@ -1754,6 +1754,17 @@ fn poll(h: &mut H) {
     h.frame();
 }
 
+/// Runs frames until no background file operation is left.
+fn settle(h: &mut H) {
+    for _ in 0..500 {
+        if !browser::io_busy(&h.ui) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+        poll(h);
+    }
+}
+
 /// The titles of the toasts now up.
 fn toasts(h: &H) -> Vec<String> {
     h.ui.toasts.iter().map(|t| t.title.clone()).collect()
@@ -1785,13 +1796,7 @@ fn a_lesson_started_over_unsaved_work_leaves_no_toast_either() {
     h.click("lesson:filter-movement");
     assert!(matches!(h.ui.browser.dialog, Some(Dialog::Unsaved { .. })));
     h.click("dlg:discard");
-    for _ in 0..500 {
-        if !browser::io_busy(&h.ui) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-        poll(&mut h);
-    }
+    settle(&mut h);
     h.frame();
     assert!(h.ui.lessons.active.is_some(), "{:?}", h.ui.lessons.note);
     assert_eq!(toasts(&h), Vec::<String>::new());
@@ -1832,13 +1837,7 @@ fn a_lesson_clicked_during_the_users_own_file_operation_does_not_start() {
         h.ui.lessons.note.as_deref(),
         Some("The lesson did not start; your sound is unchanged.")
     );
-    for _ in 0..500 {
-        poll(&mut h);
-        if !browser::io_busy(&h.ui) {
-            break;
-        }
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+    settle(&mut h);
     h.frame();
     // The user's open finishing must not pass for the lesson's.
     assert!(h.ui.lessons.active.is_none());
@@ -1886,13 +1885,7 @@ fn starting_a_lesson_leaves_no_opened_toast() {
             h.ui.browser.async_io = async_io;
             h.click("learn-open");
             h.click(&format!("lesson:{id}"));
-            for _ in 0..500 {
-                if !browser::io_busy(&h.ui) {
-                    break;
-                }
-                std::thread::sleep(std::time::Duration::from_millis(10));
-                poll(&mut h);
-            }
+            settle(&mut h);
             assert!(
                 h.ui.lessons.active.is_some(),
                 "{id} did not start, async_io {async_io}: {:?}",
