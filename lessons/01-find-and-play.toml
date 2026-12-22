@@ -19,7 +19,7 @@ done = ["preview_played"]
 [[step]]
 title = "Open one"
 text = """
-In Sounds, pick the Keys shelf, select Glass Elevator and press Open."""
+In Sounds, pick the Keys shelf, select Glass Elevator and press Load sound."""
 done = [{ opened = "factory:presets/glass-elevator" }]
 
 [[step]]

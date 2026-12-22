@@ -469,9 +469,11 @@ pub fn frame(editor: &PatchEditor, ui: &mut UiState, now: f64) {
             && matches!(&ui.doc, Some(d) if d.origin == DocOrigin::Library(l.start.sound.clone()));
         if opened {
             ui.lessons.pending = None;
+            drop_opened_toast(ui);
             activate(editor, ui, i);
             ui.lessons.open = true;
-        } else if ui.browser.dialog.is_none() {
+        // With `async_io` on the open is still being read: neither done nor cancelled.
+        } else if ui.browser.dialog.is_none() && !browser::io_busy(ui) {
             ui.lessons.pending = None;
             ui.lessons.note = Some("The lesson did not start; your sound is unchanged.".into());
             log::debug!(target: "lesson", "start cancelled lesson={}", l.id);
@@ -554,6 +556,22 @@ pub fn frame(editor: &PatchEditor, ui: &mut UiState, now: f64) {
             a.completed_at = Some(now);
         }
     }
+}
+
+/// The lesson's own open needs no toast: it would cover the modules the first step points at.
+/// Any other message from the same open (a warning, a stand-in) still shows.
+fn drop_opened_toast(ui: &mut UiState) {
+    let Some(msg) = ui
+        .last_message
+        .as_ref()
+        .filter(|m| m.starts_with("opened \""))
+    else {
+        return;
+    };
+    // With `async_io` off the toast is already up; a toast's title ends at the first colon.
+    let title = msg.split_once(": ").map_or(msg.as_str(), |(t, _)| t);
+    ui.toasts.retain(|t| t.title != title);
+    ui.toast_seen.clone_from(&ui.last_message);
 }
 
 /// The current step has conditions and all of them hold.

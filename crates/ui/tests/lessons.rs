@@ -19,6 +19,8 @@ struct H {
     t: f64,
     /// The audio side of the Sounds preview, once one is attached.
     preview: Option<sound_preview::Voice>,
+    /// What the last frame painted.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl H {
@@ -34,6 +36,7 @@ impl H {
             ui,
             t: 0.0,
             preview: None,
+            shapes: Vec::new(),
         };
         h.frame();
         h.frame();
@@ -56,8 +59,7 @@ impl H {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
         );
         show(&mut self.editor, &mut self.ui, &mut root);
-        // Only the UI state is checked here, not what was painted.
-        drop(self.ctx.end_pass());
+        self.shapes = self.ctx.end_pass().shapes;
     }
 
     fn frame(&mut self) {
@@ -1714,4 +1716,128 @@ fn lesson_text_names_modules_without_ids() {
             assert!(!has_id, "module id in lesson {} text: {t}", l.id);
         }
     }
+}
+
+/// One frame as the app runs it: a finished background open is taken up first.
+fn poll(h: &mut H) {
+    browser::poll_io(&mut h.editor, &mut h.ui);
+    h.frame();
+}
+
+/// The titles of the toasts now up.
+fn toasts(h: &H) -> Vec<String> {
+    h.ui.toasts.iter().map(|t| t.title.clone()).collect()
+}
+
+fn opened_toasts(h: &H) -> usize {
+    toasts(h)
+        .iter()
+        .filter(|t| t.starts_with("opened "))
+        .count()
+}
+
+#[test]
+fn starting_a_lesson_leaves_no_opened_toast() {
+    for async_io in [false, true] {
+        // A Piece too: its "opened" message carries the "press Start" hint after a colon.
+        for id in ["filter-movement", "perform"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut h = H::new(dir.path());
+            h.ui.browser.async_io = async_io;
+            h.click("learn-open");
+            h.click(&format!("lesson:{id}"));
+            for _ in 0..500 {
+                if !browser::io_busy(&h.ui) {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+                poll(&mut h);
+            }
+            assert!(
+                h.ui.lessons.active.is_some(),
+                "{id} did not start, async_io {async_io}: {:?}",
+                h.ui.lessons.note
+            );
+            assert_eq!(opened_toasts(&h), 0, "{id}, async_io {async_io}");
+
+            // The user's own open while the lesson runs says so as before.
+            browser::request(
+                &mut h.editor,
+                &mut h.ui,
+                Pending::Open("factory:presets/glass-elevator".into()),
+            );
+            for _ in 0..500 {
+                poll(&mut h);
+                if !browser::io_busy(&h.ui) && opened_toasts(&h) > 0 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            assert_eq!(opened_toasts(&h), 1, "{id}, async_io {async_io}");
+        }
+    }
+}
+
+#[test]
+fn a_lesson_whose_sound_does_not_open_still_says_why() {
+    for async_io in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut h = H::new(dir.path());
+        // No factory shelf: the lesson's sound is not there to open.
+        h.ui.library = Some(Library::open(None, dir.path().to_path_buf()));
+        h.ui.browser.async_io = async_io;
+        h.click("learn-open");
+        h.click("lesson:filter-movement");
+        for _ in 0..500 {
+            if !browser::io_busy(&h.ui) && !h.ui.toasts.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+            poll(&mut h);
+        }
+        assert!(h.ui.lessons.active.is_none());
+        assert!(
+            toasts(&h).iter().any(|t| t == "couldn't open"),
+            "async_io {async_io}: {:?}",
+            toasts(&h)
+        );
+    }
+}
+
+#[test]
+fn the_drawers_step_counter_and_summary_are_at_least_11_px() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::new(dir.path());
+    h.start("filter-movement");
+    h.frame();
+    let summary = &lessons::all()[h.ui.lessons.active.as_ref().unwrap().lesson].summary;
+    for want in [summary.as_str(), "Step 1 of "] {
+        let sizes: Vec<f32> = h
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if t.galley.text().starts_with(want) => Some(t),
+                _ => None,
+            })
+            .flat_map(|t| t.galley.job.sections.iter().map(|s| s.format.font_id.size))
+            .collect();
+        assert!(
+            !sizes.is_empty() && sizes.iter().all(|&s| s >= 11.0),
+            "{want}: {sizes:?}"
+        );
+    }
+}
+
+#[test]
+fn lesson_01_names_the_button_that_loads_a_sound() {
+    let l = lessons::all()
+        .iter()
+        .find(|l| l.id == "find-and-play")
+        .unwrap();
+    let step = l
+        .steps
+        .iter()
+        .find(|s| s.title.as_deref() == Some("Open one"))
+        .unwrap();
+    assert!(step.text_for(false).contains("press Load sound."));
 }
