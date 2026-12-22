@@ -901,8 +901,8 @@ pub struct FactoryEntry {
     pub path: std::path::PathBuf,
     pub definition: Definition,
 }
-/// The factory composite bank: `KABL_FACTORY_COMPOSITES_DIR`, else
-/// the installed layout's `factory-composites` (`paths::factory_candidates_in`), else the source checkout's `composites/` (a
+/// The factory composite bank: `KABL_FACTORY_COMPOSITES_DIR`, else the first `factory-composites`
+/// of `paths::factory_search_in`, where the source checkout's copy is `composites/` (a
 /// development build). Not `share/kabl/composites`: installed under `~/.local` that is the user
 /// library.
 pub fn find_factory_bank() -> Option<std::path::PathBuf> {
