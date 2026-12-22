@@ -27,9 +27,8 @@ export PIPEWIRE_NODE=kabl_agents PULSE_SINK=kabl_agents
 export KABL_CONFIG_DIR="$out/config" KABL_USER_DIR="$out/user" KABL_LOG_DIR="$out/log"
 export KABL_STATS_FILE="$out/stats"
 
-# shellcheck disable=SC2016
-xvfb-run -a sh -c 'echo $$ > "$1/kabl.pid"; exec "$2" --patch "$1/composition.kabl" --rate 48000 --frames 256' \
-    sh "$out" "$bin/kabl-ui" > "$out/output" 2>&1 &
+xvfb-run -a sh -c "echo \$\$ > '$out/kabl.pid'; exec '$bin/kabl-ui' \
+    --patch '$out/composition.kabl' --rate 48000 --frames 256" > "$out/output" 2>&1 &
 runner=$!
 sleep 5
 pid=$(cat "$out/kabl.pid")
