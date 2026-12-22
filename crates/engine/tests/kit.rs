@@ -8,10 +8,11 @@ use basedrop::Collector;
 use kabl_core::sound_ref::{Linker, SoundRef, KIT_KIND, SLOT_KIND};
 use kabl_core::{Op, ParamTarget, PatchLog, PatchState, PortRef, Source as Author, Vec2};
 use kabl_engine::compile::compile;
+use kabl_engine::golden::SampleHash;
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
 use kabl_engine::patch_engine::PatchEngine;
-use kabl_engine::runtime::runtime_changes;
+use kabl_engine::runtime::{runtime_changes, ParamSet};
 use kabl_engine::sound_ref::{expand, expand_for};
 use kabl_modules::builtins::{cell_index, make_code, with_code, DRUM_GRID_INFO};
 
@@ -171,11 +172,38 @@ fn tapped(doc: &PatchState, i: usize) -> PatchState {
 
 /// Left and right of `blocks` blocks of `p`, with a note-on of each `(sample, note, velocity)`.
 fn render(p: &PatchState, blocks: usize, notes: &[(usize, u8, u8)]) -> [Vec<f32>; 2] {
+    render_edits(p, &[], blocks, notes)
+}
+
+/// [`render`], with the patch edited into each `(block, patch)` as the app does it: by runtime
+/// values, or by a recompile where that takes one.
+fn render_edits(
+    p: &PatchState,
+    edits: &[(usize, PatchState)],
+    blocks: usize,
+    notes: &[(usize, u8, u8)],
+) -> [Vec<f32>; 2] {
     let c = Collector::new();
     let mut e = PatchEngine::new(&c.handle(), p, SR, 8).unwrap();
     let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
     let mut out = [Vec::new(), Vec::new()];
+    let mut now = p;
     for b in 0..blocks {
+        for (_, next) in edits.iter().filter(|x| x.0 == b) {
+            match runtime_changes(now, next) {
+                Some(changes) => {
+                    for (target, value) in changes {
+                        let rev = u64::MAX;
+                        assert!(e.set(&ParamSet { rev, target, value }), "{target:?}");
+                    }
+                }
+                None => {
+                    let graph = e.build_swap(&c.handle(), next).unwrap();
+                    e.receive_swap(graph);
+                }
+            }
+            now = next;
+        }
         for &(t, note, velocity) in notes.iter().filter(|n| n.0 / BLOCK == b) {
             let on = KeyEvent::On { note, velocity };
             e.key_at(MidiEvent::new(Source::Controller, 0, on), t % BLOCK);
@@ -322,7 +350,6 @@ fn a_seq_and_a_grid_drive_the_kit() {
     assert!(same(&keyed[0], &kick_out) && peak(&keyed[2]) == 0.0);
     let mut soft = doc.clone();
     set(&mut soft, 31, "v1", 30.0);
-    set(&mut soft, 31, "v1", 30.0);
     assert!(peak(&taps(&soft, &linker, &[])[0]) < 0.9 * peak(&kick_out));
 
     // The relays run once, not once per voice.
@@ -444,7 +471,7 @@ fn slot_controls_act_on_their_slot() {
     others_same(&after, "level");
     assert_scaled(&before[0], 10f32.powf(-6.0 / 20.0), &after[0], "-6 dB");
 
-    // Only the kick, so the sum is the kick panned; its own out is before the pan.
+    // Only the kick, so the sum is the kick; its own out is before the pan.
     let sum = |doc: &PatchState| render(&expand(doc, &linker), 700, &notes[..1]);
     let kick_only = taps(&base, &linker, &notes[..1])[0].clone();
     let [l, r] = sum(&base);
@@ -455,9 +482,14 @@ fn slot_controls_act_on_their_slot() {
         others_same(&after, "pan");
         assert_same(&before[0], &after[0], "the own out is not panned");
         let angle = (pan + 1.0) * std::f32::consts::FRAC_PI_4;
-        let [l, r] = sum(&doc);
-        assert_scaled(&kick_only, 2f32.sqrt() * angle.cos(), &l, "left");
-        assert_scaled(&kick_only, 2f32.sqrt() * angle.sin(), &r, "right");
+        // The snare stays where it is.
+        let snare = &before[1][..];
+        assert!(peak(snare) > 0.01);
+        let both = render(&expand(&doc, &linker), 700, &notes[..2]);
+        for (out, gain) in both.iter().zip([angle.cos(), angle.sin()]) {
+            let kick: Vec<f32> = out.iter().zip(snare).map(|(y, s)| y - s).collect();
+            assert_scaled(&before[0], 2f32.sqrt() * gain, &kick, "the kick's side");
+        }
     }
 
     let (_, after) = edit(&[("transpose", 12.0)]);
@@ -491,6 +523,154 @@ fn slot_controls_act_on_their_slot() {
     set(&mut quiet, KIT, "level_db", -6.0);
     assert_scaled(&kick_only, 10f32.powf(-6.0 / 20.0), &sum(&quiet)[0], "kit");
     assert_same(&before[0], &taps(&quiet, &linker, &notes)[0], "own out");
+}
+
+#[test]
+fn a_mix_of_a_kit_renders_as_it_did() {
+    let (_dir, linker) = library();
+    let mut doc = trio();
+    for (id, key, value) in [
+        (slot(0), "pan", -0.4),
+        (slot(0), "level_db", -3.0),
+        (slot(1), "pan", 0.3),
+        (slot(2), "pan", 0.8),
+        (slot(2), "level_db", -7.5),
+        (KIT, "level_db", -2.0),
+    ] {
+        set(&mut doc, id, key, value);
+    }
+    // On in the audio callbacks too.
+    let _ftz = kabl_engine::ftz::FtzGuard::new();
+    let notes = [
+        (100, 36, 127),
+        (100, 42, 90),
+        (3000, 38, 100),
+        (6000, 46, 110),
+        (9001, 36, 70),
+        (9400, 38, 40),
+        (12345, 44, 127),
+    ];
+    let [l, r] = render(&expand(&doc, &linker), 700, &notes);
+    let mut h = SampleHash::default();
+    h.feed(&l);
+    h.feed(&r);
+    // Recorded at b6c949d8, where the strips carried the sum. Bit-exact hashes are a Linux
+    // reference; libm differs in the last bit elsewhere.
+    #[cfg(target_os = "linux")]
+    assert_eq!(h.hex(), "264288c20acc58dd");
+    #[cfg(not(target_os = "linux"))]
+    h.assert_clean("kit mix", 2.0);
+}
+
+#[test]
+fn ducking_a_slot_keeps_the_kit_in_time() {
+    let (_dir, linker) = library();
+    for (kick, hat) in [(0, 2), (2, 0)] {
+        let mut slots: [(&str, &[(&str, f32)]); 3] = [("snare", &[("note", 38.0)]); 3];
+        slots[kick] = ("kick", &[]);
+        slots[hat] = ("hat", &[("note", 42.0)]);
+        let keyed = kit(&slots);
+        // The default beat, the kick's row cabled first.
+        let mut gridded = keyed.clone();
+        add(&mut gridded, 40, "clock", &[("bpm", 140.0)]);
+        add(&mut gridded, 41, "drum.grid", &[]);
+        wire(&mut gridded, (40, "gate"), (41, "clock"));
+        for (row, i) in [("kick", kick), ("chat", hat), ("snare", 1)] {
+            wire(&mut gridded, (41, row), (slot(i), "gate"));
+        }
+        let hits = [(100, 36, 127), (3000, 42, 100), (6000, 38, 100)];
+        for (by, plain, notes) in [("keys", keyed, &hits[..]), ("grid", gridded, &[])] {
+            // The kick's own out into a follower, which turns the hat down.
+            let mut ducked = plain.clone();
+            let follow = [("mode", 1.0), ("rise_ms", 1.0), ("fall_ms", 1000.0)];
+            add(&mut ducked, 50, "slew", &follow);
+            connect(&mut ducked, 50, jack(slot(kick), "out"), jack(50, "in"));
+            let to = param(slot(hat), "level_db");
+            connect(&mut ducked, 51, jack(50, "out"), to);
+            let param = "amount".into();
+            let target = ParamTarget::Cable { id: 51, param };
+            ducked.apply(&Op::SetParam {
+                target,
+                value: -1.0,
+            });
+            let own = |doc: &PatchState| {
+                let [l, _] = render(&expand(&tapped(doc, hat), &linker), 700, notes);
+                peak(&l)
+            };
+            assert!(own(&ducked) < 0.8 * own(&plain), "{by}: not ducked");
+
+            // One slot of the sum at a time: solo leaves the cabling, and so every delay, alone.
+            for i in 0..3 {
+                let sum = |doc: &PatchState| {
+                    let mut doc = doc.clone();
+                    set(&mut doc, slot(i), "solo", 1.0);
+                    let [l, _] = render(&expand(&doc, &linker), 700, notes);
+                    l
+                };
+                let what = format!("{by}, kick in slot {kick}, hat in slot {hat}: slot {i}");
+                assert_same(&sum(&plain), &sum(&ducked), &what);
+            }
+        }
+    }
+}
+
+#[test]
+fn editing_a_playing_kit_leaves_the_others_alone() {
+    let (_dir, linker) = library();
+    let mut before = trio();
+    set(&mut before, slot(2), "choke", 1.0);
+    let mut swapped = before.clone();
+    refer(&mut swapped, slot(0), "snare");
+    let mut choked = swapped.clone();
+    set(&mut choked, slot(0), "choke", 1.0);
+    // Both edits land while all three drums ring. In a group from the second on, slot 0 and the
+    // hat hit together, which leaves both sounding, until the hat hits alone at `t`.
+    let (first, second, t) = (6400 / BLOCK, 12800 / BLOCK, 20000);
+    let notes = [
+        (5000, 36, 127),
+        (5000, 46, 100),
+        (5500, 38, 110),
+        (12000, 36, 127),
+        (12000, 46, 100),
+        (12300, 38, 110),
+        (19000, 36, 127),
+        (19000, 46, 100),
+        (19500, 38, 110),
+        (t, 46, 127),
+    ];
+    let play = |edits: &[(usize, &PatchState)], view: &dyn Fn(&PatchState) -> PatchState| {
+        let edits: Vec<_> = edits
+            .iter()
+            .map(|&(b, doc)| (b, expand(&view(doc), &linker)))
+            .collect();
+        render_edits(&expand(&view(&before), &linker), &edits, 700, &notes)
+    };
+    let edits = [(first, &swapped), (second, &choked)];
+    let recompiles = |a, b| runtime_changes(&expand(a, &linker), &expand(b, &linker)).is_none();
+    assert!(recompiles(&before, &swapped) && !recompiles(&swapped, &choked));
+
+    let own = |i, edits: &[_]| {
+        let [l, _] = play(edits, &|doc| tapped(doc, i));
+        l
+    };
+    let at = first * BLOCK;
+    for i in [1, 2] {
+        let (free, edited) = (own(i, &[]), own(i, &edits));
+        // The crossfade into the recompiled graph rounds; the state carries over exactly.
+        let faded = at + 1024;
+        assert_same(&free[..at], &edited[..at], "before the edits");
+        assert_scaled(&free[at..faded], 1.0, &edited[at..faded], "the crossfade");
+        assert_same(&free[faded..], &edited[faded..], "after it");
+    }
+    // Both edits did reach slot 0.
+    let (free, one, both) = (own(0, &[]), own(0, &edits[..1]), own(0, &edits));
+    assert!(same(&free[..at], &one[..at]) && !same(&free[at..], &one[at..]));
+    assert!(same(&one[..t], &both[..t]) && peak(&one[t + FADE..]) > 0.01);
+    assert_eq!(peak(&both[t + FADE..]), 0.0);
+
+    for side in play(&edits, &|doc| doc.clone()) {
+        assert!(peak(&side) > 0.1 && side.iter().all(|y| y.is_finite()));
+    }
 }
 
 #[test]

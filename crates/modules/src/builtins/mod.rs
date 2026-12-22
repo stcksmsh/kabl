@@ -115,7 +115,10 @@ pub use filter_ladder::{FilterLadder, FILTER_LADDER_INFO};
 pub use filter_svf::{FilterSvf, FILTER_SVF_INFO};
 pub use flanger::{Flanger, FLANGER_INFO};
 pub use gain::{db_to_gain, Gain, GAIN_INFO};
-pub use kit::{KitStrip, KitStub, KIT_INFO, KIT_SLOTS, KIT_SLOT_INFO, KIT_STRIP_INFO, SLOT_PARAMS};
+pub use kit::{
+    KitStrip, KitStub, KitSum, KIT_INFO, KIT_SLOTS, KIT_SLOT_INFO, KIT_STRIP_INFO, KIT_SUM_INFO,
+    SLOT_PARAMS,
+};
 pub use lfo::{Lfo, LfoSync, LFO_INFO, SYNC_LABELS, SYNC_TICKS};
 pub use limiter::{Limiter, LIMITER_INFO};
 pub use logic::{Comparator, Logic, COMPARATOR_INFO, LOGIC_INFO};

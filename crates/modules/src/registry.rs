@@ -46,7 +46,9 @@ use crate::builtins::{
     VCA_INFO,
 };
 use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
-use crate::builtins::{KitStrip, KitStub, KIT_INFO, KIT_SLOT_INFO, KIT_STRIP_INFO};
+use crate::builtins::{
+    KitStrip, KitStub, KitSum, KIT_INFO, KIT_SLOT_INFO, KIT_STRIP_INFO, KIT_SUM_INFO,
+};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
 use crate::builtins::{Rim, Snap, RIM_INFO, SNAP_INFO};
 use crate::builtins::{SoundPitch, SoundStub, SOUND_INFO, SOUND_PITCH_INFO};
@@ -191,6 +193,7 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "kit" => Box::new(KitStub::kit()),
         "kit.slot" => Box::new(KitStub::slot()),
         "kit.strip" => Box::new(KitStrip::new()),
+        "kit.sum" => Box::new(KitSum),
         _ => return crate::code::create_in(scope, kind),
     })
 }
@@ -282,6 +285,7 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
                 &KIT_INFO,
                 &KIT_SLOT_INFO,
                 &KIT_STRIP_INFO,
+                &KIT_SUM_INFO,
             ]
             .into_iter()
             .find(|i| i.kind == kind)
