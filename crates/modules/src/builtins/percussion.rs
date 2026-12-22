@@ -1,125 +1,17 @@
-//! Hand percussion: `drum.shaker` and `drum.cowbell`. They follow the conventions of the drum
-//! voices (`drums`): the same jacks, velocity and accent on the trigger sample, a click-free
-//! retrigger, and nothing to compute while silent.
+//! Hand percussion: `drum.shaker` and `drum.cowbell`, two sounds for `drum_voice`.
 
 use crate::dsp::{triangle_blamp, Svf, SvfCoeffs};
 use crate::info::{Category, ModuleInfo, ParamInfo, Rate};
 use crate::io::ProcessIo;
-use crate::module::{Module, QualityConfig};
-use crate::view::ModuleView;
 
+use super::drum_voice::{fall, Synth, Voice};
 use super::drums::{
-    attack_len, db, drive, drive_consts, exp, hit_gain, lin, max_hz, p, t60, Declick, Edge, Rng,
-    ACCENT, FLOOR, LEVEL, LN_1000, NO_QUALITY, TAU, THUMP_PORTS, VEL_SENS,
+    drive, drive_consts, exp, lin, max_hz, p, t60, Rng, ACCENT, FLOOR, LEVEL, LN_1000, NO_QUALITY,
+    TAU, THUMP_PORTS, VEL_SENS,
 };
-
-/// What one kind of voice adds to `Voice`: its sound at full level.
-pub trait Synth: Copy + Send + 'static {
-    /// The params as read once per block.
-    type Block;
-    fn new() -> Self;
-    fn info() -> &'static ModuleInfo;
-    fn block(io: &ProcessIo, sr: f32) -> Self::Block;
-    fn hit(&mut self);
-    /// The next sample, and whether the hit goes on after it.
-    fn next(&mut self, b: &Self::Block) -> (f32, bool);
-}
 
 /// Gain into the `tanh` that bounds a voice: brings a default hit to the level of the drums.
 const TRIM: f32 = 2.0;
-
-/// The part every voice shares: the trigger, hit gain, level, fade-in and playhead. The params
-/// of a voice end with `LEVEL`, `VEL_SENS` and `ACCENT`.
-#[derive(Debug, Clone, Copy)]
-pub struct Voice<S> {
-    synth: S,
-    trig: Edge,
-    declick: Declick,
-    gain: f32,
-    active: bool,
-    age: u32,
-    sample_rate: f32,
-}
-
-impl<S: Synth> Voice<S> {
-    pub fn new() -> Self {
-        Voice {
-            synth: S::new(),
-            trig: Edge(false),
-            declick: Declick::default(),
-            gain: 1.0,
-            active: false,
-            age: 0,
-            sample_rate: 48000.0,
-        }
-    }
-}
-
-impl<S: Synth> Default for Voice<S> {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl<S: Synth> Module for Voice<S> {
-    fn as_any(&self) -> &dyn std::any::Any {
-        self
-    }
-    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
-        self
-    }
-    fn info(&self) -> &'static ModuleInfo {
-        S::info()
-    }
-    fn prepare(&mut self, sample_rate: f32, _max_block: usize, _q: &QualityConfig) {
-        self.sample_rate = sample_rate;
-    }
-
-    #[inline]
-    fn process(&mut self, io: &mut ProcessIo) {
-        let sr = self.sample_rate;
-        let n = io.block_len();
-        let (gate, accent, vel) = (io.input(0), io.input(1), io.input(2));
-        let block = S::block(io, sr);
-        let shared = S::info().params.len() - 3;
-        let level = db(p(io, shared, -60.0, 12.0));
-        let (sens, acc_db) = (p(io, shared + 1, 0.0, 1.0), p(io, shared + 2, 0.0, 24.0));
-        let rn = attack_len(sr);
-        for (i, o) in io.output(0)[..n].iter_mut().enumerate() {
-            if self.trig.rising(gate.at(i)) {
-                self.declick.hit();
-                self.synth.hit();
-                self.gain = hit_gain(vel, accent, gate.at(i), i, sens, acc_db);
-                (self.active, self.age) = (true, 0);
-            }
-            let mut x = 0.0;
-            if self.active {
-                (x, self.active) = self.synth.next(&block);
-                x = (x * TRIM).tanh() * self.gain * level;
-                self.age = self.age.saturating_add(1);
-            }
-            *o = self.declick.apply(x, rn);
-        }
-    }
-
-    fn view(&self, out: &mut ModuleView) {
-        out.valid = self.active;
-        out.position = self.age as f32 / self.sample_rate;
-    }
-
-    fn reset(&mut self) {
-        *self = Voice {
-            sample_rate: self.sample_rate,
-            ..Voice::new()
-        };
-    }
-
-    fn carry_from(&mut self, old: &dyn Module) {
-        if let Some(o) = old.as_any().downcast_ref::<Self>() {
-            *self = *o;
-        }
-    }
-}
 
 // ---- shaker ----------------------------------------------------------------------------------
 
@@ -196,6 +88,7 @@ pub struct ShakerBlock {
 }
 
 impl Synth for ShakerSynth {
+    const INFO: &'static ModuleInfo = &SHAKER_INFO;
     type Block = ShakerBlock;
 
     fn new() -> Self {
@@ -209,10 +102,6 @@ impl Synth for ShakerSynth {
             smooth: 0.0,
             count: 0,
         }
-    }
-
-    fn info() -> &'static ModuleInfo {
-        &SHAKER_INFO
     }
 
     fn block(io: &ProcessIo, sr: f32) -> ShakerBlock {
@@ -233,7 +122,7 @@ impl Synth for ShakerSynth {
     }
 
     #[inline]
-    fn next(&mut self, b: &ShakerBlock) -> (f32, bool) {
+    fn next(&mut self, b: &ShakerBlock, _age: u32) -> (f32, bool) {
         if self.count == 0 {
             self.count = b.grain_len;
             self.grain = 0.5 + 0.5 * self.rng.white();
@@ -252,14 +141,14 @@ impl Synth for ShakerSynth {
             if self.env >= 1.0 {
                 (self.env, self.rising) = (1.0, false);
             }
-            return (x, true);
+            return ((x * TRIM).tanh(), true);
         }
         self.env *= b.fall;
         let on = self.env >= FLOOR;
         if !on {
             (self.hp, self.lp) = (Svf::new(), Svf::new());
         }
-        (x, on)
+        ((x * TRIM).tanh(), on)
     }
 }
 
@@ -320,6 +209,7 @@ pub struct CowbellBlock {
 }
 
 impl Synth for CowbellSynth {
+    const INFO: &'static ModuleInfo = &COWBELL_INFO;
     type Block = CowbellBlock;
 
     fn new() -> Self {
@@ -328,10 +218,6 @@ impl Synth for CowbellSynth {
             bp: Svf::new(),
             env: [0.0; 3],
         }
-    }
-
-    fn info() -> &'static ModuleInfo {
-        &COWBELL_INFO
     }
 
     fn block(io: &ProcessIo, sr: f32) -> CowbellBlock {
@@ -352,7 +238,7 @@ impl Synth for CowbellSynth {
     }
 
     #[inline]
-    fn next(&mut self, b: &CowbellBlock) -> (f32, bool) {
+    fn next(&mut self, b: &CowbellBlock, _age: u32) -> (f32, bool) {
         for (ph, dt) in self.phase.iter_mut().zip(b.dt) {
             *ph += dt;
             if *ph >= 1.0 {
@@ -366,16 +252,13 @@ impl Synth for CowbellSynth {
         let [knock, body, ring] = self.env;
         let x = (dry + b.tone * (band - dry)) * (knock + body) + (TAU * top).sin() * ring * b.tone;
         for (e, k) in self.env.iter_mut().zip(b.fall) {
-            *e *= k;
-            if *e < 1e-6 {
-                *e = 0.0;
-            }
+            *e = fall(*e, k);
         }
         // A short Decay makes the knock the longer part, so both have to be over.
         let on = self.env[0] >= FLOOR || self.env[1] >= FLOOR;
         if !on {
             self.bp = Svf::new();
         }
-        (x, on)
+        ((x * TRIM).tanh(), on)
     }
 }

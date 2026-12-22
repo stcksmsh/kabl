@@ -43,6 +43,7 @@ mod delay;
 mod drive;
 mod drum_grid;
 mod drum_rim_snap;
+mod drum_voice;
 mod drums;
 mod env_adsr;
 mod eq;

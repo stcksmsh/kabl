@@ -464,7 +464,7 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         ("drum.cowbell", "tune_hz") => "The pitch of the lower of the two tones, in Hz. Lower is a bigger bell.",
         ("drum.cowbell", "decay_ms") => "How long the bell rings after the knock (time to fall 60 dB).",
         ("drum.cowbell", "tone") => "Low is hollow and woody, high is a clanking, metallic ring.",
-        ("drum.cowbell", "drive_db") => "Pushes the two tones into each other: more is rougher and denser, at about the same level.",
+        ("drum.cowbell", "drive_db") => "Pushes the two tones into each other: more is rougher and denser. The peak stays close, but the loudness rises by up to about 5.5 dB.",
         (k, "level_db") if is_voice(k) => {
             "Output level of the drum."
         }
