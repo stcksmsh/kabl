@@ -1421,7 +1421,7 @@ impl App {
             self.at(plane, vec2(a.x1 as f32 * UNIT, a.y1 as f32)),
         )
     }
-    fn fit(&mut self) {
+    fn fit_view(&mut self) {
         let p = self.patch();
         let right = p.things.iter().map(Thing::right).max().unwrap_or(0);
         let low = |t: &Thing| t.area(Picture).y1;
@@ -1795,7 +1795,7 @@ impl App {
             Key::Num1 => self.run(Cmd::Side(Sound)),
             Key::Num2 => self.run(Cmd::Side(Picture)),
             Key::H => self.help = !self.help,
-            Key::F => self.fit(),
+            Key::F => self.fit_view(),
             Key::Plus | Key::Equals => self.zoom_at(self.canvas.center(), 1.15),
             Key::Minus => self.zoom_at(self.canvas.center(), 1.0 / 1.15),
             Key::Delete | Key::Backspace => {
@@ -1916,7 +1916,7 @@ impl App {
         );
         // The ground must not move under a hand that holds something.
         if self.fitted && self.held.is_none() && self.ghost.is_none() {
-            self.fit();
+            self.fit_view();
         }
         self.now = ctx.input(|i| i.time);
         // A still must not depend on where the pointer happens to be.
