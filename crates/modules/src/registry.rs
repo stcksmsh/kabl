@@ -32,13 +32,14 @@ use crate::builtins::{
     FILTER_LADDER_INFO, MACRO_INFO, NOISE_INFO,
 };
 use crate::builtins::{
-    Clap, DrumGrid, Hat, Kick, MidiNote, Snare, Tom, CLAP_INFO, DRUM_GRID_INFO, HAT_INFO,
-    KICK_INFO, MIDI_NOTE_INFO, SNARE_INFO, TOM_INFO,
+    Clap, DrumGrid, DrumPad, Hat, Kick, MidiNote, Snare, Tom, CLAP_INFO, DRUM_GRID_INFO,
+    DRUM_PAD_INFO, HAT_INFO, KICK_INFO, MIDI_NOTE_INFO, SNARE_INFO, TOM_INFO,
 };
 use crate::builtins::{
     Clock, ClockDiv, Delay, Out, Reverb, Seq, CLOCK_DIV_INFO, CLOCK_INFO, DELAY_INFO, OUT_INFO,
     REVERB_INFO, SEQ_INFO,
 };
+use crate::builtins::{Cowbell, Shaker, COWBELL_INFO, SHAKER_INFO};
 use crate::builtins::{
     EnvAdsr, FilterSvf, Gain, Lfo, MidiIn, Mixer, OscVa, RingMod, Vca, ENV_ADSR_INFO,
     FILTER_SVF_INFO, GAIN_INFO, LFO_INFO, MIDI_IN_INFO, MIXER_INFO, OSC_VA_INFO, RINGMOD_INFO,
@@ -46,6 +47,7 @@ use crate::builtins::{
 };
 use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
+use crate::builtins::{Rim, Snap, RIM_INFO, SNAP_INFO};
 use crate::builtins::{Shape, SoundPitch, SoundStub, SHAPE_INFO, SOUND_INFO, SOUND_PITCH_INFO};
 use crate::module::Module;
 use crate::ModuleInfo;
@@ -98,9 +100,13 @@ pub const KNOWN_KINDS: &[&str] = &[
     "audio.in",
     "drum.kick",
     "drum.snare",
+    "drum.rim",
+    "drum.snap",
     "drum.clap",
     "drum.hat",
     "drum.tom",
+    "drum.shaker",
+    "drum.cowbell",
     "midi.note",
     "drum.grid",
     "split",
@@ -165,12 +171,18 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "audio.in" => Box::new(AudioIn::new()),
         "drum.kick" => Box::new(Kick::new()),
         "drum.snare" => Box::new(Snare::new()),
+        "drum.rim" => Box::new(Rim::new()),
+        "drum.snap" => Box::new(Snap::new()),
         "drum.clap" => Box::new(Clap::new()),
         "drum.hat" => Box::new(Hat::new()),
         "drum.tom" => Box::new(Tom::new()),
+        "drum.shaker" => Box::new(Shaker::new()),
+        "drum.cowbell" => Box::new(Cowbell::new()),
         "midi.note" => Box::new(MidiNote::new()),
         "drum.grid" => Box::new(DrumGrid::new()),
         "tempo" => Box::new(Tempo::default()),
+        // Not in the catalog yet: it has no face in the rack.
+        "drum.pad" => Box::new(DrumPad::new()),
         // Not catalog kinds: see `builtins::shape` and `builtins::sound`.
         "shape" => Box::new(Shape::new()),
         "sound" => Box::new(SoundStub),
@@ -228,9 +240,13 @@ static ALL_INFOS: &[&ModuleInfo] = &[
     &AUDIO_IN_INFO,
     &KICK_INFO,
     &SNARE_INFO,
+    &RIM_INFO,
+    &SNAP_INFO,
     &CLAP_INFO,
     &HAT_INFO,
     &TOM_INFO,
+    &SHAKER_INFO,
+    &COWBELL_INFO,
     &MIDI_NOTE_INFO,
     &DRUM_GRID_INFO,
     &SPLIT_INFO,
@@ -255,7 +271,7 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .copied()
         .find(|info| info.kind == kind)
         .or_else(|| {
-            [&SHAPE_INFO, &SOUND_INFO, &SOUND_PITCH_INFO]
+            [&SHAPE_INFO, &SOUND_INFO, &SOUND_PITCH_INFO, &DRUM_PAD_INFO]
                 .into_iter()
                 .find(|i| i.kind == kind)
         })

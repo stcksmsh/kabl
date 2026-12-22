@@ -22,7 +22,7 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
 ### Composites and faces
 - Wrap modules into a composite, choose the controls on its face (one control can move several
   parameters, each on its own scale), take snapshots, and publish versions to your library.
-- Factory composites in the app, found and inserted from its Sounds browser.
+- Factory composites in the app and the plugins, found and inserted from the Sounds browser.
 
 ### Sounds as parts
 - "Add as part" puts a sound into a patch as a reference that follows the library sound. Its card
@@ -61,12 +61,13 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
   with sections that pick one cue per group.
 - In the standalone app, KeyLab Essential mk3 pads launch cues, and common controllers have
   built-in macro knob maps.
-- Sounds browser with search and an audible preview at matched loudness.
+- Sounds browser with search and an audible preview at matched loudness, in the app and the
+  plugins.
 - Patches are single `.kabl` files; your own sounds live in `~/.local/share/kabl/sounds` and are
   never touched by an upgrade.
 
 ### Factory bank
-- In the app, more than 100 factory sounds: bass, lead, keys, pad, pluck and groove sounds;
+- In the app and the plugins, more than 100 factory sounds: bass, lead, keys, pad, pluck and groove sounds;
   vocoder and voice sounds; FX (bowls, drones, risers, impacts); and Piece presets,
   self-playing pieces with cues. Each sound is played from a few named macros, checked for clicks, limiter pinning and
   NaN.
@@ -85,7 +86,8 @@ standalone `kabl-ui` app and as a CLAP plugin on both, and as a VST3 plugin on W
 ### Packaging
 - Linux tarball with installer script (`install.sh`), desktop entry and icons, third-party notices.
 - Windows installer and portable zip with the standalone app (and its factory sounds and
-  composites), VST3 and CLAP. They are not code-signed.
+  composites), VST3 and CLAP. The installed plugins use the same factory content. They are not
+  code-signed.
 - The Windows standalone can play through ASIO drivers; that `kabl-ui.exe` is GPL-3.0-only.
 - Microsoft Store build of the standalone app (feature `store`): a one-time note on first launch and
   an "Install plugins..." item in the settings menu link to the kabl website for the VST3 and CLAP

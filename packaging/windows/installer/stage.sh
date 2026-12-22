@@ -58,10 +58,15 @@ Installer:  kabl-$VERSION-windows-x64-setup.exe puts the standalone in Program F
 Portable:   run kabl-ui.exe from this folder. For the plugins, copy VST3\\kabl.vst3 (the whole
             folder) to C:\\Program Files\\Common Files\\VST3 and CLAP\\kabl.clap to
             C:\\Program Files\\Common Files\\CLAP, then rescan plugins in your host.
+            The plugins do not look in this folder: also copy share\\kabl to
+            C:\\Program Files\\kabl\\share\\kabl, or set KABL_FACTORY_DIR and
+            KABL_FACTORY_COMPOSITES_DIR.
 Run:        kabl-ui.exe                  (opens the sound browser)
             kabl-ui.exe --size 1280x800  (smaller window)
 Factory sounds: share\\kabl\\patches (read-only; Save As makes your own copy).
 Factory composites: share\\kabl\\factory-composites (read-only; inserting one embeds a copy in the patch).
+Search order:   the override variable, then share\\kabl next to the running program (for a plugin,
+                the DAW), then Program Files\\kabl\\share\\kabl.
 Your sounds:    Documents\\kabl\\sounds (favorites and recents: Documents\\kabl\\library.json;
                 settings: Documents\\kabl\\settings.toml). Copied once from %APPDATA%\\kabl,
                 which is kept.
