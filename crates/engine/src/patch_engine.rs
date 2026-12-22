@@ -623,7 +623,8 @@ impl PatchEngine {
         }
         #[cfg(feature = "av")]
         if self.telemetry.tx.is_some() {
-            new.telemetry.start(false);
+            // A loaded graph starts from rest, an edited one carries the notes of the one before.
+            new.telemetry.start(new.fresh);
             self.active.telemetry.on = false;
         }
     }
@@ -636,12 +637,13 @@ impl PatchEngine {
         let attached = tx.is_some();
         self.telemetry.tx = tx;
         self.active.telemetry.on = false;
-        // A graph fading in carries the notes of the one before.
-        let silent = self.incoming.is_none() && !self.active.started();
+        // An edited graph fading in carries the notes of the one before.
+        let carried = self.incoming.as_ref().is_some_and(|(g, _)| !g.fresh);
         let g: &mut CompiledPatch = match self.incoming.as_mut() {
             Some((g, _)) => g,
             None => &mut self.active,
         };
+        let silent = !carried && !g.started();
         if attached {
             g.telemetry.start(silent);
         } else {

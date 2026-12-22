@@ -171,15 +171,9 @@ impl Feed {
         };
         if let Some((step, bank)) = playing {
             let seen = self.steps[tap.first].replace((step, bank));
-            if seen.is_some_and(|s| s != (step, bank)) {
-                self.events.push(Record {
-                    kind: Kind::Step,
-                    role: Role::Step,
-                    source: tap.first as u16,
-                    index: step as u16,
-                    aux: bank as f32,
-                    ..EMPTY
-                });
+            // Until the table is out a move only updates `steps`: they follow the table.
+            if self.announced && seen != Some((step, bank)) {
+                self.events.push(step_record(tap.first, (step, bank)));
             }
         }
         for slot in tap.first..tap.first + tap.ports {
@@ -228,7 +222,8 @@ impl Feed {
     /// Sends the block that started at `pos`.
     pub fn block_end(&mut self, link: &mut Link, generation: u64, pos: u64) {
         let Some(tx) = &mut link.tx else { return };
-        if !self.announced && tx.slots() > self.sources.len() {
+        let sequencers = self.steps.iter().flatten().count();
+        if !self.announced && tx.slots() > self.sources.len() + sequencers {
             self.announced = true;
             link.send(Record {
                 pos,
@@ -247,6 +242,14 @@ impl Feed {
                     role: s.role,
                     ..EMPTY
                 });
+            }
+            for (slot, step) in self.steps.iter().enumerate() {
+                if let Some(playing) = *step {
+                    link.send(Record {
+                        pos,
+                        ..step_record(slot, playing)
+                    });
+                }
             }
         }
         link.report_drops(pos);
@@ -290,6 +293,17 @@ impl Feed {
             }
             s.last = f32::NAN;
         }
+    }
+}
+
+fn step_record(slot: usize, (step, bank): (usize, usize)) -> Record {
+    Record {
+        kind: Kind::Step,
+        role: Role::Step,
+        source: slot as u16,
+        index: step as u16,
+        aux: bank as f32,
+        ..EMPTY
     }
 }
 
