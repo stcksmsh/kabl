@@ -5,14 +5,16 @@
 //! non-zero exit.
 //!
 //! Sound references (`factory:<rel>`) resolve under `--factory`, else `KABL_FACTORY_DIR`. One
-//! that cannot be found or played renders silent, and one warning line on stderr names them.
+//! that cannot be found or played, a drum's hit included, renders silent, and one warning line
+//! on stderr names them.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use kabl_core::sound_ref::{Linker, SOUND_KIND};
-use kabl_core::PatchState;
+use kabl_core::sound_ref::{Linker, SLOT_KIND, SOUND_KIND};
+use kabl_core::{ModuleId, PatchState};
+use kabl_engine::sound_ref::expands;
 use serde_json::json;
 
 const USAGE: &str = "usage: kabl-render <patch> --score <score.json> --seed N --sr 48000 \
@@ -76,20 +78,50 @@ fn load(path: &Path) -> Result<PatchState, String> {
         .map_err(|e| format!("patch {}: {e:?}", path.display()))
 }
 
+/// How the warning names module `id` of `doc`.
+fn reference(doc: &PatchState, id: ModuleId) -> String {
+    match doc.sounds.get(&id) {
+        Some(r) => format!("{} ({})", r.name, r.preset),
+        None => format!("module {id} (no reference)"),
+    }
+}
+
+/// The drum slots of `doc` that name no hit, so play nothing.
+fn missing_hits<'a>(
+    doc: &'a PatchState,
+    linker: &'a Linker,
+) -> impl Iterator<Item = ModuleId> + 'a {
+    let slots = doc.modules.iter().filter(|(_, m)| m.kind == SLOT_KIND);
+    slots.map(|(&id, _)| id).filter(|id| {
+        let hit = doc.sounds.get(id).and_then(|r| linker.link(&r.preset));
+        !hit.is_some_and(|l| l.hit)
+    })
+}
+
 /// `state` with its Sound references expanded from the factory Sounds under `factory`, and a
-/// warning naming every reference that cannot be found or played (those render silent).
+/// warning naming every part and drum hit that cannot be found or played (those render silent).
 fn link(state: &PatchState, factory: Option<PathBuf>) -> (PatchState, Option<String>) {
     let linker = Linker::new(factory, None);
-    let missing: Vec<String> = state
-        .modules
-        .iter()
-        .filter(|(_, m)| m.kind == SOUND_KIND)
-        .filter_map(|(id, _)| match state.sounds.get(id) {
-            Some(r) if linker.link(&r.preset).is_some_and(|l| l.supported) => None,
-            Some(r) => Some(format!("{} ({})", r.name, r.preset)),
-            None => Some(format!("module {id} (no reference)")),
-        })
-        .collect();
+    let silent_slots: Vec<ModuleId> = missing_hits(state, &linker).collect();
+    let mut missing = Vec::new();
+    for (&id, m) in &state.modules {
+        if silent_slots.contains(&id) {
+            missing.push(reference(state, id));
+        }
+        if m.kind != SOUND_KIND {
+            continue;
+        }
+        if !expands(state, &linker, id) {
+            missing.push(reference(state, id));
+            continue;
+        }
+        // Only a drum kit preset has slots.
+        let part = &state.sounds[&id];
+        if let Some(l) = linker.link(&part.preset) {
+            let hits = missing_hits(&l.state, &linker);
+            missing.extend(hits.map(|s| format!("{} in {}", reference(&l.state, s), part.name)));
+        }
+    }
     let warning = (!missing.is_empty()).then(|| {
         format!(
             "warning: Sound references that cannot be played render silent: {}",
@@ -250,6 +282,152 @@ mod tests {
             .iter()
             .chain(&r.right)
             .fold(0.0, |m, s: &f32| m.max(s.abs()))
+    }
+
+    fn add(p: &mut PatchState, id: u64, kind: &str) {
+        p.apply(&Op::AddModule {
+            id,
+            kind: kind.into(),
+            pos: Vec2::default(),
+        });
+    }
+
+    fn wire(p: &mut PatchState, from: (u64, &str), to: (u64, &str)) {
+        p.apply(&Op::Connect {
+            id: p.cables.keys().max().map_or(1, |m| m + 1),
+            from: jack(from.0, from.1),
+            to: jack(to.0, to.1),
+        });
+    }
+
+    /// Makes module `id` name the factory preset `preset`.
+    fn refer(p: &mut PatchState, id: u64, preset: &str, name: &str) {
+        p.apply(&Op::SetSound {
+            id,
+            value: Some(SoundRef {
+                preset: format!("factory:{preset}"),
+                hash: String::new(),
+                name: name.into(),
+            }),
+        });
+    }
+
+    /// Writes `p` as the preset `name` of the factory folder `root`.
+    fn save(root: &Path, name: &str, p: &PatchState) {
+        let mut ops = Vec::new();
+        for (&id, m) in &p.modules {
+            let (kind, pos) = (m.kind.clone(), m.pos);
+            ops.push(Op::AddModule { id, kind, pos });
+        }
+        for (&id, sound) in &p.sounds {
+            let value = Some(sound.clone());
+            ops.push(Op::SetSound { id, value });
+        }
+        for (&id, c) in &p.cables {
+            let (from, to) = (c.from.clone(), c.to.clone());
+            ops.push(Op::Connect { id, from, to });
+        }
+        let mut log = PatchLog::new();
+        log.append_new(Op::Group { ops }, 0, Source::User);
+        let file = std::fs::File::create(root.join(format!("{name}.kabl"))).unwrap();
+        kabl_core::format::write_kabl(file, &log).unwrap();
+    }
+
+    /// Kit 1 into out 2, with a slot from id 10 up for each preset.
+    fn kit(slots: &[Option<&str>]) -> PatchState {
+        let mut p = PatchState::new();
+        add(&mut p, 1, "kit");
+        add(&mut p, 2, "out");
+        wire(&mut p, (1, "out"), (2, "in"));
+        for (id, preset) in (10..).zip(slots) {
+            add(&mut p, id, SLOT_KIND);
+            if let Some(preset) = preset {
+                refer(&mut p, id, preset, preset);
+            }
+            wire(&mut p, (id, "out"), (1, "slots"));
+        }
+        p
+    }
+
+    /// A clock (id 3) on the input `port` of module `id`. A slot's own gate: the kit's would
+    /// only play the slot whose note the pitch matches.
+    fn clocked(p: &mut PatchState, id: u64, port: &str) {
+        if !p.modules.contains_key(&3) {
+            add(p, 3, "clock");
+        }
+        wire(p, (3, "gate"), (id, port));
+    }
+
+    /// A clocked part per id on the kit preset `drums`, all into out 2.
+    fn parts(ids: &[u64]) -> PatchState {
+        let mut p = PatchState::new();
+        add(&mut p, 2, "out");
+        for &id in ids {
+            add(&mut p, id, SOUND_KIND);
+            refer(&mut p, id, "drums", "Drums");
+            clocked(&mut p, id, "gate.10");
+            wire(&mut p, (id, "out"), (2, "in"));
+        }
+        p
+    }
+
+    #[test]
+    fn a_missing_hit_warns() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        let mut hit = PatchState::new();
+        add(&mut hit, 1, "drum.pad");
+        add(&mut hit, 2, "drum.kick");
+        add(&mut hit, 3, "out");
+        wire(&mut hit, (1, "gate"), (2, "gate"));
+        wire(&mut hit, (1, "velocity"), (2, "velocity"));
+        wire(&mut hit, (2, "out"), (3, "in"));
+        save(root, "kick", &hit);
+        // Exists and plays as a part, but has no `drum.pad`.
+        let mut tone = PatchState::new();
+        add(&mut tone, 1, "out");
+        save(root, "tone", &tone);
+        save(
+            root,
+            "drums",
+            &kit(&[Some("kick"), Some("gone"), Some("tone")]),
+        );
+        save(root, "full", &kit(&[Some("kick")]));
+        let warn = |p: &PatchState| link(p, Some(root.into()));
+        let line = |list: &str| {
+            Some(format!(
+                "warning: Sound references that cannot be played render silent: {list}"
+            ))
+        };
+        let in_drums = "gone (factory:gone) in Drums, tone (factory:tone) in Drums";
+
+        // Inline: slot 12 is loose, and the last one has no reference.
+        let mut inline = kit(&[Some("kick"), Some("gone"), Some("tone"), None]);
+        inline.cables.retain(|_, c| c.from != jack(11, "out"));
+        clocked(&mut inline, 10, "gate");
+        let (state, warning) = warn(&inline);
+        assert_eq!(
+            warning,
+            line("gone (factory:gone), tone (factory:tone), module 13 (no reference)")
+        );
+        assert!(render(&state) > 0.01, "the kick still plays");
+
+        let (state, warning) = warn(&parts(&[5]));
+        assert_eq!(warning, line(in_drums));
+        assert!(render(&state) > 0.01, "the kick still plays");
+
+        let (_, warning) = warn(&parts(&[5, 6]));
+        assert_eq!(warning, line(&format!("{in_drums}, {in_drums}")));
+
+        // Too high an id for a part on a kit preset, so it is left out as a whole.
+        let (state, warning) = warn(&parts(&[1 << 22]));
+        assert_eq!(warning, line("Drums (factory:drums)"));
+        assert_eq!(render(&state), 0.0);
+
+        let mut full = kit(&[Some("kick")]);
+        add(&mut full, 5, SOUND_KIND);
+        refer(&mut full, 5, "full", "Full");
+        assert_eq!(warn(&full).1, None);
     }
 
     #[test]
