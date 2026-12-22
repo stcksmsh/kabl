@@ -35,6 +35,18 @@ pub(crate) struct MidiSink {
     pub(crate) buttons: kabl_ui::perform::NoteButtons,
     /// Pad taps and button notes with their arrival time, for the control thread.
     pub(crate) taps: rtrb::Producer<(Tap, f64)>,
+    /// The last frame drew a Shape's face, with audio on.
+    pub(crate) shape_shown: bool,
+    /// `KABL_LINE_FILE` only.
+    pub(crate) line: Option<Arc<Mutex<LineLatency>>>,
+}
+
+impl MidiSink {
+    /// A note's line can be seen: a Shape is in view and the window is not hidden.
+    fn shape_in_view(&self) -> bool {
+        let hidden = |c: &egui::Context| c.input(|i| i.viewport().visible() == Some(false));
+        self.shape_shown && !self.ctx.as_ref().is_some_and(hidden)
+    }
 }
 
 /// A note-on that presses something instead of playing.
@@ -84,7 +96,13 @@ pub(crate) fn on_message(s: &mut MidiSink, data: &[u8]) {
     }
     if let Some(e) = MidiEvent::parse(Source::Controller, data) {
         if let Some(notes) = s.notes.as_mut() {
-            let _ = notes.push((std::time::Instant::now(), e));
+            let at = std::time::Instant::now();
+            let _ = notes.push((at, e));
+            if matches!(e.event, KeyEvent::On { .. }) && s.shape_in_view() {
+                if let Some(l) = &s.line {
+                    l.lock().unwrap().note(clock_at(at));
+                }
+            }
         }
     }
     if data.len() >= 3 && data[0] & 0xF0 == 0xB0 && !is_key_cc(data[1]) {
@@ -184,6 +202,8 @@ impl Midi {
                 pads: None,
                 buttons: Default::default(),
                 taps,
+                shape_shown: false,
+                line: LineLatency::from_env(),
             })),
             conn: None,
             pipe: None,
@@ -203,6 +223,7 @@ impl Midi {
         let mut sink = self.sink.lock().unwrap();
         sink.pads = pads;
         sink.buttons.sync(state, ui_state);
+        sink.shape_shown = ui_state.wants.shape();
     }
 
     pub(crate) fn disconnect(&mut self) {
@@ -245,6 +266,7 @@ impl Midi {
             return;
         }
         let mut s = self.sink.lock().unwrap();
+        let line = s.line.clone();
         // No queue: an audio restart is under way and ends every live note anyway.
         let Some(notes) = s.notes.as_mut() else {
             ui_state.keys.out.clear();
@@ -252,7 +274,11 @@ impl Midi {
         };
         // What does not fit waits for the next frame, so no note-off is lost.
         let n = ui_state.keys.out.len().min(notes.slots());
+        let seen = (ui_state.keys.seen).unwrap_or_else(std::time::Instant::now);
         for e in ui_state.keys.out.drain(..n) {
+            if let (KeyEvent::On { .. }, true, Some(l)) = (e, ui_state.wants.shape(), &line) {
+                l.lock().unwrap().note(clock_at(seen));
+            }
             notes
                 .push((
                     std::time::Instant::now(),

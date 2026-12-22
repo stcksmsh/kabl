@@ -1225,3 +1225,87 @@ fn a_mode_change_while_a_pad_is_held_leaves_no_stuck_note() {
     let played: Vec<_> = std::iter::from_fn(|| r.notes.pop().ok().map(|n| n.1)).collect();
     assert_eq!(played, [off(49)]);
 }
+
+/// `KABL_LINE_FILE`: the figures from known arrivals, reports and ends of passes. A note a newer
+/// one replaced is skipped, not late, and a report that still shows a counted note adds nothing.
+#[test]
+fn the_time_from_a_key_to_its_line_counts_each_note_once() {
+    use kabl_engine::facetap::{FaceTarget, FaceTargets};
+    use kabl_engine::patch_engine::PatchEngine;
+    let mut state = kabl_core::PatchState::new();
+    for (id, kind) in [(1, "midi.in"), (2, "shape")] {
+        let m = kabl_core::ModuleState {
+            kind: kind.into(),
+            pos: kabl_core::Vec2 { x: 0.0, y: 0.0 },
+            params: Default::default(),
+        };
+        state.modules.insert(id, m);
+    }
+    let port = |id, port: &str| kabl_core::PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let gate = kabl_core::CableState {
+        from: port(1, "gate"),
+        to: port(2, "gate"),
+        params: Default::default(),
+        steps: Vec::new(),
+    };
+    state.cables.insert(1, gate);
+    // A real report of a sounding Shape; the test then sets how long ago the note began.
+    let collector = Collector::new();
+    let mut engine = PatchEngine::new(&collector.handle(), &state, 48000.0, 1).unwrap();
+    let shape = FaceTarget {
+        module: 2,
+        port: 0,
+        kind: "shape",
+        view: true,
+    };
+    engine.face_taps(Some(FaceTargets::new(1, &[shape])));
+    let on = KeyEvent::On {
+        note: 60,
+        velocity: 100,
+    };
+    engine.key_at(MidiEvent::new(Source::Controller, 0, on), 0);
+    let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+    let mut report = (0..100)
+        .find_map(|_| {
+            engine.process_block(&mut l, &mut r);
+            engine.take_face_report()
+        })
+        .unwrap();
+    assert!(report.entries[0].view_valid);
+
+    let mut line = LineLatency::new(String::new());
+    let mut pass = |arrivals: &[f64], began: f64, end: f64, shown: bool| {
+        for &a in arrivals {
+            line.note(a);
+        }
+        // Read 4 ms before the pass ends, 6 ms after its window ended, in callbacks of 5 ms.
+        report.entries[0].position = (end - 0.004 - 0.006 - began) as f32;
+        line.report(&state, &report, end - 0.004, 0.006, 0.005);
+        line.pass_end(shown, end);
+        line.line()
+    };
+    // Ten notes a second apart, 10, 20 ... 100 ms late, each painted twice.
+    for i in 1..=10 {
+        let (at, late) = (i as f64, i as f64 / 100.0);
+        pass(&[at], at + 0.001, at + late, true);
+        pass(&[], at + 0.001, at + late + 0.03, true);
+    }
+    // The next note has arrived but the line is still the one before it: it waits.
+    assert_eq!(
+        pass(&[20.0], 10.001, 20.01, true),
+        "key to line: 10 notes · p50 50.00 ms · p90 90.00 ms · p99 100.00 ms · max 100.00 ms \
+         · 0 skipped · 1 waiting"
+    );
+    // Two more, and the line of the last: the first two were never seen.
+    assert_eq!(
+        pass(&[20.05, 20.1], 20.101, 20.22, true),
+        "key to line: 13 notes · p50 60.00 ms · p90 100.00 ms · p99 120.00 ms · max 120.00 ms \
+         · 2 skipped · 0 waiting"
+    );
+    // Scrolled away before its line was seen: not counted.
+    assert!(pass(&[30.0], 20.101, 30.01, false).contains(": 13 notes"));
+    assert!(pass(&[], 30.001, 40.0, true).contains(": 13 notes"));
+}

@@ -170,15 +170,17 @@ pub(crate) fn run() -> eframe::Result<()> {
                 .name("kabl-control".into())
                 .spawn(move || pump(c, cc_rx, taps_rx, stop))
                 .expect("spawn the control thread");
-            {
+            let line = {
                 let mut sink = midi.sink.lock().unwrap();
                 sink.ctx = Some(cc.egui_ctx.clone());
                 sink.pump = Some(pump.thread().clone());
-            }
+                sink.line.clone()
+            };
             Ok(Box::new(App {
                 core,
                 compile_notice,
                 latency_at: std::time::Instant::now(),
+                line,
                 audio,
                 midi,
                 hits_file: std::env::var("KABL_HITS_FILE").ok(),

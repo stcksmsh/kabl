@@ -107,6 +107,11 @@ impl Wants {
             })
     }
 
+    /// The last frame showed a Shape's line, with audio on.
+    pub fn shape(&self) -> bool {
+        (self.sent.iter().flat_map(|(w, _)| w)).any(|t| t.kind == "shape" && t.view)
+    }
+
     /// A visible module's own display reads its output 0 and view; the compressor's reads `gr`
     /// (output 2), since the engine reads one output of each module instance.
     pub fn display(&mut self, id: ModuleId, kind: &'static str) {

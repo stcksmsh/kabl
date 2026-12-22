@@ -75,6 +75,8 @@ pub struct Keys {
     pub octave: i8,
     /// Key events for the host to send to the audio path, oldest first.
     pub out: Vec<KeyEvent>,
+    /// When the oldest event in `out` was seen, a pass before the host sends it at the latest.
+    pub seen: Option<std::time::Instant>,
     /// Computer keys held, each with the note it started.
     held: Vec<(Key, u8)>,
     /// The note the strip pointer holds.
@@ -93,6 +95,7 @@ impl Default for Keys {
             strip_open: false,
             octave: 0,
             out: Vec::new(),
+            seen: None,
             held: Vec::new(),
             strip: None,
             holders: [0; 128],
@@ -110,11 +113,18 @@ impl Keys {
             .filter(|&n| n < 128)
     }
 
+    fn push(&mut self, e: KeyEvent) {
+        if self.out.is_empty() {
+            self.seen = Some(std::time::Instant::now());
+        }
+        self.out.push(e);
+    }
+
     fn hold(&mut self, note: u8) {
         let h = &mut self.holders[note as usize];
         *h = h.saturating_add(1);
         if *h == 1 {
-            self.out.push(KeyEvent::On {
+            self.push(KeyEvent::On {
                 note,
                 velocity: VELOCITY,
             });
@@ -128,7 +138,7 @@ impl Keys {
         }
         *h -= 1;
         if *h == 0 {
-            self.out.push(KeyEvent::Off { note });
+            self.push(KeyEvent::Off { note });
         }
     }
 
@@ -146,7 +156,7 @@ impl Keys {
     pub fn all_off(&mut self) {
         for note in 0..128u8 {
             if self.holders[note as usize] > 0 {
-                self.out.push(KeyEvent::Off { note });
+                self.push(KeyEvent::Off { note });
             }
         }
         self.holders = [0; 128];
