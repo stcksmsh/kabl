@@ -17,6 +17,8 @@ pub enum Ic {
     Plus,
     Minus,
     Fit,
+    /// Fit's corners around a filled square: zoom to one module.
+    ZoomTo,
     Focus,
     Gear,
     Down,
@@ -26,7 +28,6 @@ pub enum Ic {
     Cable,
     CableOff,
     Midi,
-    Heart,
     Bolt,
     Save,
     Note,
@@ -74,6 +75,7 @@ impl Ic {
             Ic::Plus => "Add",
             Ic::Minus => "Remove",
             Ic::Fit => "Fit to view",
+            Ic::ZoomTo => "Zoom to selection",
             Ic::Focus => "Focus",
             Ic::Gear => "Settings",
             Ic::Down => "Down",
@@ -83,7 +85,6 @@ impl Ic {
             Ic::Cable => "Cables",
             Ic::CableOff => "Cables off",
             Ic::Midi => "MIDI",
-            Ic::Heart => "Favourites",
             Ic::Bolt => "Bolt",
             Ic::Save => "Save",
             Ic::Note => "Note",
@@ -188,13 +189,16 @@ pub fn icon(p: &Painter, ic: Ic, c: Pos2, size: f32, col: Color32) {
             line(&[(0.0, -6.0), (0.0, 6.0)]);
         }
         Ic::Minus => line(&[(-6.0, 0.0), (6.0, 0.0)]),
-        Ic::Fit => {
+        Ic::Fit | Ic::ZoomTo => {
             for (sx, sy) in [(-1.0, -1.0), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
                 line(&[
                     (sx * 7.0, sy * 3.0),
                     (sx * 7.0, sy * 7.0),
                     (sx * 3.0, sy * 7.0),
                 ]);
+            }
+            if ic == Ic::ZoomTo {
+                p.rect_filled(Rect::from_center_size(c, vec2(7.0, 7.0) * u), 1.0, col);
             }
         }
         Ic::Focus => {
@@ -273,18 +277,6 @@ pub fn icon(p: &Painter, ic: Ic, c: Pos2, size: f32, col: Color32) {
             ] {
                 p.circle_filled(q(x, y), 0.9 * u, col);
             }
-        }
-        Ic::Heart => {
-            let pts: Vec<Pos2> = (0..=24)
-                .map(|i| {
-                    let t = i as f32 / 24.0 * 2.0 * PI;
-                    q(
-                        7.0 * t.sin().powi(3) * 0.9,
-                        -(5.6 * t.cos() - 2.2 * (2.0 * t).cos() - 0.9 * (3.0 * t).cos()) + 0.5,
-                    )
-                })
-                .collect();
-            p.add(Shape::closed_line(pts, st));
         }
         Ic::Bolt => {
             p.add(Shape::convex_polygon(
