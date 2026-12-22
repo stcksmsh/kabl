@@ -110,6 +110,8 @@ pub struct PatchEngine {
     /// Revision of the newest fresh graph (a Load) received: graphs of an older document take
     /// no runtime values (review R-05).
     fresh_rev: u64,
+    /// The hand on a module (`push`), for the edit that replaces a queued Load.
+    hand: Option<(kabl_core::ModuleId, Push)>,
 }
 
 /// Most notes one preview plays (a chord).
@@ -313,6 +315,7 @@ impl PatchEngine {
             report: None,
             newest_rev: 0,
             fresh_rev: 0,
+            hand: None,
         };
         e.probe_window = window_blocks(sample_rate);
         e.sync_keyboards();
@@ -353,6 +356,7 @@ impl PatchEngine {
             report: None,
             newest_rev: 0,
             fresh_rev: 0,
+            hand: None,
         };
         e.newest_rev = e.active.rev;
         e.probe_window = window_blocks(e.active.sample_rate());
@@ -595,6 +599,7 @@ impl PatchEngine {
         let explicit_load = new_patch.fresh;
         if explicit_load {
             self.fresh_rev = new_patch.rev;
+            self.hand = None;
         }
         // An edit that replaces a queued fresh load is built on the loaded patch, so it must not
         // carry from the old one either.
@@ -602,6 +607,9 @@ impl PatchEngine {
             if !new_patch.fresh {
                 if p.fresh {
                     new_patch.inherit_stopped_clocks(p);
+                    if let Some((id, at)) = self.hand {
+                        new_patch.push(id, Some(at));
+                    }
                 }
                 new_patch.inherit_armed_seqs(p);
                 new_patch.fresh = p.fresh;
@@ -926,6 +934,10 @@ impl PatchEngine {
     /// the graphs before a fresh Load the id may name another module: there it lets go. No
     /// allocation.
     fn push(&mut self, id: kabl_core::ModuleId, mut at: Option<Push>) {
+        match at {
+            Some(at) => self.hand = Some((id, at)),
+            None => self.hand = self.hand.filter(|&(held, _)| held != id),
+        }
         let incoming = self.incoming.as_mut().map(|(g, _)| g);
         for g in [self.pending.as_mut(), incoming, Some(&mut self.active)] {
             let Some(g) = g else { continue };

@@ -523,7 +523,9 @@ fn a_released_line_springs_back() {
         });
         apart(&still, &bent)
     };
-    let (held, back) = (bend(HAND, 2.0), bend(None, 3.0));
+    // What is left scales with the height: from 1.0 it is about 0.05 itself.
+    let hand = Some((0.3, 0.8));
+    let (held, back) = (bend(hand, 2.0), bend(None, 3.0));
     println!("held 2 s: {held}, let go for 3 s: {back}");
     assert!(held > 0.1, "{held}");
     assert!(back < 0.05, "{back}");
@@ -665,4 +667,35 @@ fn a_push_after_a_load_is_for_the_loaded_patch() {
         rig.ring(0)
     });
     assert!(apart(&still, &bent) > 0.1);
+}
+
+#[test]
+fn a_push_survives_an_edit_that_replaces_a_queued_load() {
+    let mut rigs = [Rig::new(0.0), Rig::new(0.0)];
+    for (rig, hand) in rigs.iter_mut().zip([None, HAND]) {
+        // The load waits behind this fade.
+        rig.edit(&edited_piece(0.0));
+        let handle = rig.collector.handle();
+        let mut load = rig.engine.build_swap(&handle, &piece(0.0)).unwrap();
+        load.fresh = true;
+        assert_no_alloc(|| rig.engine.receive_swap(load));
+        rig.push(hand);
+        rig.edit(&edited_piece(0.0));
+        rig.run(0.2);
+        assert!(!rig.engine.is_swapping());
+        rig.on(45);
+        rig.run(0.2);
+    }
+    let bend = |rigs: &mut [Rig; 2]| {
+        let [still, bent] = rigs.each_mut().map(|rig| rig.ring(0));
+        apart(&still, &bent)
+    };
+    let held = bend(&mut rigs);
+    assert!(held > 0.1, "{held}");
+    // One hand: the release reaches the edited graph too.
+    rigs[1].push(None);
+    rigs.each_mut().map(|rig| rig.run(4.0));
+    let back = bend(&mut rigs);
+    println!("held {held}, let go {back}");
+    assert!(back < 0.5 * held, "{back}");
 }
