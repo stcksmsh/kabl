@@ -374,6 +374,7 @@ pub(crate) fn has_display(kind: &str) -> bool {
             | "osc.wt"
             | "osc.fm"
             | "osc.fm6"
+            | "shape"
             | "filter.svf"
             | "filter.ladder"
             | "env.adsr"
@@ -415,7 +416,9 @@ pub(crate) fn draw(
     let inner = r.shrink((5.0 * z).max(3.0));
     match m.info.kind {
         "osc.va" => osc_va(state, st, live, now, painter, m, inner, z, d),
-        "osc.wt" | "osc.fm" | "osc.fm6" => scope(state, st, live, now, painter, m, inner, z, d),
+        "osc.wt" | "osc.fm" | "osc.fm6" | "shape" => {
+            scope(state, st, live, now, painter, m, inner, z, d)
+        }
         "filter.svf" | "filter.ladder" => filter(state, st, live, now, painter, m, inner, z, d),
         "env.adsr" => envelope(state, st, live, now, painter, m, inner, z, d),
         "lfo" => lfo(state, st, live, now, painter, m, inner, z, d),
@@ -508,7 +511,8 @@ fn cycle_points(c: &[f32], r: Rect) -> Vec<Pos2> {
         .collect()
 }
 
-/// The resulting cycle of a table or FM oscillator, with the table position under it.
+/// The resulting cycle of a table or FM oscillator, with the table position under it, or the line
+/// of a Shape.
 #[allow(clippy::too_many_arguments)]
 fn scope(
     state: &PatchState,
@@ -529,6 +533,11 @@ fn scope(
         r
     };
     let pts = match tap {
+        // The line is closed: its first point again at the right edge, so both ends meet.
+        Some(t) if m.info.kind == "shape" => {
+            let c = &t.view.cycle;
+            cycle_points(&[&c[..], &c[..1]].concat(), body)
+        }
         Some(t) => cycle_points(&t.view.cycle, body),
         None => plot(body, 2, |_| 0.0),
     };
@@ -943,5 +952,137 @@ mod tests {
         assert!((ys[ys.len() - 1] - bottom).abs() < 0.5, "released to 0");
         let held = ys[ys.len() * 2 / 5];
         assert!(held > top + 1.0 && held < bottom - 1.0, "the sustain");
+    }
+
+    /// A patch of one Shape, and the rectangle its face gives the line.
+    fn shape() -> (PatchState, Rect) {
+        let mut state = PatchState::default();
+        let m = kabl_core::ModuleState {
+            kind: "shape".into(),
+            pos: Default::default(),
+            params: Default::default(),
+        };
+        state.modules.insert(1, m);
+        let rack = crate::rack::layout(&state, &Default::default());
+        let placed = &rack.mods[0];
+        let crate::rack::Decor::Display(r) = placed.decor else {
+            panic!("the rack gives Shape no display: {:?}", placed.decor);
+        };
+        assert!(r.height() >= 128.0 && placed.face.contains_rect(r));
+        for c in &placed.ctls {
+            let knob = c.geo.bounds();
+            assert!(!r.intersects(knob) && placed.face.contains_rect(knob));
+            let clear = |j: &crate::rack::Jack| j.c.y - crate::rack::JACK_R > knob.bottom();
+            assert!(placed.jacks.iter().all(clear), "a jack under the knob");
+        }
+        (state, r)
+    }
+
+    /// What a report with `cycle` makes the display of module 1 paint, and where it may.
+    fn painted(cycle: Option<[i8; 128]>, zoom: f32) -> (Vec<Vec<Pos2>>, Rect) {
+        use kabl_engine::facetap::{FaceEntry, FaceReport};
+        let (state, r) = shape();
+        let entry = FaceEntry {
+            module: 1,
+            port: 0,
+            found: true,
+            last: 0.3,
+            min: -0.9,
+            max: 0.9,
+            view_valid: cycle.is_some(),
+            position: 0.0,
+            cycle: cycle.unwrap_or([55; 128]),
+        };
+        let mut live = Live::default();
+        let report = FaceReport {
+            token: 1,
+            generation: 1,
+            end_sample: 0,
+            n: 1,
+            entries: [entry; kabl_engine::facetap::MAX_FACE_TAPS],
+        };
+        live.accept(&report, 1.0);
+        let xf = Xf {
+            origin: pos2(30.0, 20.0),
+            zoom,
+        };
+        let st = crate::style::line_solid_default(true);
+        let info = registry::info_for("shape").unwrap();
+        let paint = |p: &egui::Painter| {
+            draw(
+                &state,
+                &st,
+                &live,
+                1.1,
+                p,
+                xf,
+                1,
+                info,
+                r,
+                egui::Color32::GRAY,
+            )
+        };
+        (lines(paint), xf.r(r))
+    }
+
+    #[test]
+    fn a_shape_paints_the_line_it_reports() {
+        // Neither symmetric nor centred, and its largest step is not at the ends.
+        let cycle: [i8; 128] = std::array::from_fn(|i| {
+            let x = std::f32::consts::TAU * i as f32 / 128.0;
+            (70.0 * x.sin() + 30.0 * (3.0 * x + 1.0).sin() + 12.0 * (2.0 * x).cos()) as i8
+        });
+        let step = |i: usize| (f32::from(cycle[(i + 1) % 128]) - f32::from(cycle[i])).abs();
+        let largest = (0..128).map(step).fold(0.0, f32::max) / 127.0;
+        for zoom in [0.6, 1.0, 1.7] {
+            let (lines, r) = painted(Some(cycle), zoom);
+            assert!(!lines.is_empty());
+            for line in lines {
+                assert_eq!(line.len(), 129, "every point, and the first again");
+                assert!(line.iter().all(|&p| r.contains(p)));
+                assert!(line.windows(2).all(|w| w[0].x < w[1].x), "out of order");
+                assert_eq!(line[0].y, line[128].y, "the ends meet");
+                // The face may leave a margin, but the height it uses is one scale for all.
+                let unit = (line[128].x - line[0].x) / r.width();
+                assert!(unit > 0.85, "the line fills the face: {unit}");
+                let (hi, lo) = (0..128).fold((0, 0), |(hi, lo), i| {
+                    let hi = if cycle[i] > cycle[hi] { i } else { hi };
+                    (hi, if cycle[i] < cycle[lo] { i } else { lo })
+                });
+                let scale = (line[lo].y - line[hi].y)
+                    / (f32::from(cycle[hi]) - f32::from(cycle[lo]))
+                    * 127.0;
+                assert!(scale > 0.4 * r.height(), "too flat: {scale}");
+                for (i, p) in line.iter().enumerate() {
+                    let y = r.center().y - scale * f32::from(cycle[i % 128]) / 127.0;
+                    assert!((p.y - y).abs() < 0.01, "point {i}: {} for {y}", p.y);
+                }
+                let jump = |w: &[Pos2]| (w[1].y - w[0].y).abs();
+                let jump = line.windows(2).map(jump).fold(0.0, f32::max);
+                assert!(jump <= largest * scale + 0.01, "{jump}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_lists_that_give_shape_its_face_agree() {
+        // `painted` fails when the rack has no room for it.
+        assert!(has_display("shape"), "nobody asks the engine for its line");
+        assert!(!painted(None, 1.0).0.is_empty(), "nobody draws it");
+        let st = crate::style::line_solid_default(true);
+        assert!(std::ptr::eq(st.section_of("shape"), &st.sections.osc));
+    }
+
+    #[test]
+    fn a_shape_without_a_line_paints_a_flat_one() {
+        for zoom in [0.4, 0.6, 1.0] {
+            let (lines, r) = painted(None, zoom);
+            assert_eq!(lines.is_empty(), zoom < 0.45, "at zoom {zoom}");
+            let ys = lines.iter().flatten().map(|p| p.y);
+            assert!(ys.into_iter().all(|y| y == r.center().y), "at zoom {zoom}");
+        }
+        // The same frame with a line in it, and at every size of the face.
+        assert!(painted(Some([55; 128]), 0.4).0.is_empty());
+        assert!(!painted(Some([55; 128]), 0.6).0.is_empty());
     }
 }

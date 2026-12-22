@@ -1,14 +1,16 @@
 //! Tests of the `shape` module played by `PatchEngine` through an envelope, a VCA and a reverb:
-//! pitch, clicks and live edits. Allocation is forbidden in every block.
+//! pitch, clicks and live edits, and the line its face tap reports. Allocation is forbidden in
+//! every block.
 
 use std::collections::BTreeMap;
 
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use basedrop::Collector;
 use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
+use kabl_engine::facetap::{FaceEntry, FaceTarget, FaceTargets};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::KeyEvent;
-use kabl_engine::patch_engine::PatchEngine;
+use kabl_engine::patch_engine::{Command, PatchEngine};
 use kabl_modules::builtins::Shape;
 
 #[global_allocator]
@@ -17,6 +19,9 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 const SR: f32 = 48000.0;
 const SHAPE: u64 = 2;
 const REVERB: u64 = 5;
+/// The furthest a reported point may be from the ring: half a step of its signed byte, and the
+/// float error on top.
+const ROUNDING: f32 = 0.5 / 127.0 + 1e-6;
 
 fn module(kind: &str, params: &[(&str, f32)]) -> ModuleState {
     ModuleState {
@@ -63,6 +68,17 @@ fn piece(mix: f32) -> PatchState {
     {
         p.cables.insert(i as u64 + 1, cable(from, to));
     }
+    p
+}
+
+/// The piece with an LFO beside it and a gain between the VCA and the reverb.
+fn edited_piece(mix: f32) -> PatchState {
+    let mut p = piece(mix);
+    p.modules.insert(20, module("lfo", &[]));
+    p.cables.remove(&6);
+    p.modules.insert(21, module("gain", &[]));
+    p.cables.insert(20, cable((4, "out"), (21, "in")));
+    p.cables.insert(21, cable((21, "out"), (REVERB, "in")));
     p
 }
 
@@ -128,6 +144,55 @@ impl Rig {
         let m = self.engine.active_mut().module_mut(SHAPE, Some(voice));
         *m.unwrap().as_any().downcast_ref::<Shape>().unwrap().ring()
     }
+
+    /// Swaps `patch` in while the engine plays.
+    fn edit(&mut self, patch: &PatchState) {
+        let handle = self.collector.handle();
+        let new = self.engine.build_swap(&handle, patch).expect("compiles");
+        assert_no_alloc(|| self.engine.receive_swap(new));
+        assert!(self.engine.is_swapping());
+    }
+
+    /// Asks for reports of Shape's face.
+    fn watch(&mut self) {
+        let target = FaceTarget {
+            module: SHAPE,
+            port: 0,
+            kind: "shape",
+            view: true,
+        };
+        let faces = Command::Faces(Some(FaceTargets::new(1, &[target])));
+        assert_no_alloc(|| self.engine.command(&faces));
+    }
+
+    /// Plays to the end of the window and returns what it reports.
+    fn report(&mut self) -> FaceEntry {
+        for _ in 0..100 {
+            self.run(BLOCK as f32 / SR);
+            if let Some(report) = self.engine.take_face_report() {
+                assert!(report.entries[0].found);
+                return report.entries[0];
+            }
+        }
+        panic!("no face report in 100 blocks");
+    }
+
+    /// The voice, of the first `voices`, whose ring the next report shows.
+    fn shown(&mut self, voices: usize) -> usize {
+        let entry = self.report();
+        assert!(entry.view_valid);
+        let near: Vec<usize> = (0..voices)
+            .filter(|&v| off(&entry, &self.ring(v)) < ROUNDING)
+            .collect();
+        assert_eq!(near.len(), 1, "voices whose ring this is: {near:?}");
+        near[0]
+    }
+}
+
+/// The largest distance of a reported point from the ring's.
+fn off(entry: &FaceEntry, ring: &[f32; 128]) -> f32 {
+    let points = entry.cycle_f32().into_iter().zip(ring);
+    points.fold(0.0, |m, (a, b)| m.max((a - b).abs()))
 }
 
 /// The largest step from one sample to the next.
@@ -232,14 +297,112 @@ fn a_note_off_does_not_click_and_the_ring_moves_on() {
     assert!(moved.fold(0.0, f32::max) > 0.01, "the ring stopped");
     rig.run(4.0);
     assert!(rig.run(0.1).iter().all(|&y| y == 0.0), "silent again");
-    // The same voice from envelope 0, on a ring that never stopped.
-    let mut fresh = Rig::new(0.0);
-    let [again, first] = [&mut rig, &mut fresh].map(|r| {
-        r.on(57);
-        r.step(0.3)
-    });
-    println!("largest step: played again {again}, first time {first}");
-    assert!(again < 1.3 * first);
+}
+
+#[test]
+fn a_note_on_a_released_voice_does_not_click() {
+    // One voice, so the second note lands on the one the first note has played and let go. The
+    // reference is the same note on a new voice. While the first note still rings out, a click
+    // would be at the note itself: the pluck is all in after two steps of the ring, 128 samples,
+    // and past them the sound is steeper only because it is louder. Once the envelope is down
+    // and only the ring still moves, the whole start of the note is held to the reference.
+    let mut fresh = Rig::with_voices(0.0, 1);
+    fresh.on(57);
+    let reference = fresh.step(0.3);
+    for (pause, heard) in [(0.05, 0.003), (0.15, 0.003), (4.0, 0.3)] {
+        let mut rig = Rig::with_voices(0.0, 1);
+        rig.on(57);
+        rig.run(0.5);
+        rig.off(57);
+        rig.run(pause);
+        let before = rig.ring(0);
+        let tail = rig.run(0.02);
+        let after = rig.ring(0);
+        let moved = (0..128).fold(0f32, |m, i| m.max((after[i] - before[i]).abs()));
+        assert!(moved > 0.001, "{pause} s after its note the ring is still");
+        let sounds = tail.iter().any(|y| y.abs() > 0.01);
+        assert_eq!(sounds, pause < 1.0, "{pause} s after its note");
+        rig.on(57);
+        let again = rig.step(heard);
+        println!("largest step: {pause} s after the release {again}, new voice {reference}");
+        assert!(again < 1.3 * reference);
+    }
+}
+
+#[test]
+fn the_reported_line_is_the_ring() {
+    let mut rig = Rig::new(24.0);
+    rig.watch();
+    let idle = rig.report();
+    assert!(!idle.view_valid && idle.cycle == [0; 128], "{idle:?}");
+    rig.on(57);
+    // Held, through a live edit, and after the release.
+    let mut last = None;
+    for window in 0..60 {
+        match window {
+            20 => rig.edit(&edited_piece(24.0)),
+            40 => rig.off(57),
+            _ => {}
+        }
+        let entry = rig.report();
+        assert!(entry.view_valid);
+        let ring = rig.ring(0);
+        let far = off(&entry, &ring);
+        assert!(far < ROUNDING, "window {window}: {far}");
+        // Any older ring would not do.
+        if let Some(last) = last.replace(ring) {
+            assert!(off(&entry, &last) > 2.0 * ROUNDING, "window {window}");
+        }
+    }
+}
+
+#[test]
+fn the_reported_line_is_the_newest_notes() {
+    // Three notes and out, then a fourth. Its voice: the free one of eight, or, of three, the one
+    // released longest ago.
+    for (voices, fourth) in [(8, 3), (3, 0)] {
+        let mut rig = Rig::with_voices(24.0, voices);
+        rig.watch();
+        for note in [45, 52, 57] {
+            rig.on(note);
+            rig.run(0.2);
+        }
+        for note in [45, 52, 57] {
+            rig.off(note);
+            rig.run(0.05);
+        }
+        rig.run(0.5);
+        while rig.engine.take_face_report().is_some() {}
+        rig.on(64);
+        rig.report();
+        for window in 2..40 {
+            assert_eq!(
+                rig.shown(voices),
+                fourth,
+                "{voices} voices, window {window}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_reported_voice_stays_while_notes_are_held() {
+    // Two notes one after the other, and two at once.
+    for apart in [0.2, 0.0] {
+        let mut rig = Rig::new(24.0);
+        rig.watch();
+        rig.on(45);
+        if apart > 0.0 {
+            rig.run(apart);
+        }
+        rig.on(52);
+        rig.report();
+        let first = rig.shown(2);
+        for window in 2..120 {
+            assert_eq!(rig.shown(2), first, "{apart} s apart, window {window}");
+        }
+        assert!(apart == 0.0 || first == 1, "the older note is shown");
+    }
 }
 
 #[test]
@@ -250,16 +413,7 @@ fn an_edit_elsewhere_does_not_restart_the_ring() {
         rig.on(57);
         rig.run(0.5);
     }
-    let mut patch = piece(24.0);
-    patch.modules.insert(20, module("lfo", &[]));
-    patch.cables.remove(&6);
-    patch.modules.insert(21, module("gain", &[]));
-    patch.cables.insert(20, cable((4, "out"), (21, "in")));
-    patch.cables.insert(21, cable((21, "out"), (REVERB, "in")));
-    let handle = edited.collector.handle();
-    let new = edited.engine.build_swap(&handle, &patch).expect("compiles");
-    assert_no_alloc(|| edited.engine.receive_swap(new));
-    assert!(edited.engine.is_swapping());
+    edited.edit(&edited_piece(24.0));
 
     let (mut sound, mut reference) = (vec![edited.last], vec![untouched.last]);
     for _ in 0..200 {

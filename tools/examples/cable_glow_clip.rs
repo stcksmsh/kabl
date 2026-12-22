@@ -7,8 +7,9 @@
 //! `xvfb-run -a -s "-screen 0 1440x900x24" cargo run --release -p kabl-tools --example cable_glow_clip -- WxH DIR [patch,..] [secs]`
 //!
 //! Patches: simple (default patch, played by a little phrase), composition (plays itself, and
-//! the same phrase on its keys). Writes `DIR/<patch>__look-b__<low|high>.webm` (needs
-//! `ffmpeg`) and `DIR/<patch>__look-b__<low|high>__f<N>.png` stills at 1 s, 3 s and 5 s.
+//! the same phrase on its keys), or a `.kabl` file, played by single notes from low to high and a
+//! chord. Writes `DIR/<patch>__look-b__<low|high>.webm` (needs `ffmpeg`) and
+//! `DIR/<patch>__look-b__<low|high>__f<N>.png` stills at 1 s, 3 s and 5 s.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use kabl_engine::graph::BLOCK;
@@ -44,6 +45,10 @@ fn patch(name: &str) -> kabl_core::PatchState {
             .unwrap()
             .state()
             .clone(),
+        _ if name.ends_with(".kabl") => {
+            let (log, _, _) = kabl_core::format::load_kabl_full(name.as_ref()).unwrap();
+            log.state().clone()
+        }
         _ => panic!("unknown patch {name}"),
     }
 }
@@ -58,6 +63,17 @@ const PHRASE: [(f32, u8, f32); 8] = [
     (4.5, 64, 0.4),
     (4.9, 60, 0.4),
     (5.3, 55, 0.9),
+];
+
+/// The phrase of a `.kabl` file: low, middle and high, then a chord. Repeats as `PHRASE` does.
+const LOW_TO_HIGH: [(f32, u8, f32); 7] = [
+    (0.1, 33, 1.2),
+    (1.5, 57, 1.2),
+    (2.9, 88, 1.2),
+    (4.3, 45, 1.6),
+    (4.3, 52, 1.6),
+    (4.3, 60, 1.6),
+    (4.3, 64, 1.6),
 ];
 
 struct Job {
@@ -78,6 +94,7 @@ struct Run {
     got: usize,
     peak: f32,
     name: String,
+    phrase: &'static [(f32, u8, f32)],
 }
 
 struct App {
@@ -110,7 +127,7 @@ impl App {
         ui.cable_intensity = j.intensity;
         let name = format!(
             "{}__look-b__{}{}{}",
-            j.patch,
+            Path::new(&j.patch).file_stem().unwrap().display(),
             if j.intensity == Intensity::High {
                 "high"
             } else {
@@ -157,6 +174,11 @@ impl App {
             got: 0,
             peak: 0.0,
             name,
+            phrase: if j.patch.ends_with(".kabl") {
+                &LOW_TO_HIGH
+            } else {
+                &PHRASE
+            },
         });
     }
 }
@@ -166,7 +188,7 @@ impl Run {
     fn render(&mut self, now: f64) {
         let p = (self.sim as f32 / FPS as f32) % 6.4;
         let fires = |at: f32| p <= at && at < p + 1.0 / FPS as f32;
-        for &(at, note, hold) in &PHRASE {
+        for &(at, note, hold) in self.phrase {
             if fires(at) {
                 self.engine.key(KeyEvent::On {
                     note,
