@@ -108,19 +108,10 @@ fn compile(p: &PatchState) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
-fn commit(editor: &mut PatchEditor, mut candidate: PatchState) -> Result<(), String> {
+fn commit(editor: &mut PatchEditor, candidate: PatchState) -> Result<(), String> {
     compile(&candidate)?;
-    // `compare::diff` refuses states whose `sounds` differ, so the references the candidate adds
-    // are set after its ops, once their modules exist. No candidate here removes one.
-    let have = &editor.state().sounds;
-    let want = std::mem::replace(&mut candidate.sounds, have.clone());
-    let mut ops = crate::compare::diff(editor.state(), &candidate)
+    let ops = crate::compare::diff(editor.state(), &candidate)
         .ok_or("Cannot construct atomic composite transaction")?;
-    ops.extend(
-        want.into_iter()
-            .filter(|(id, r)| have.get(id) != Some(r))
-            .map(|(id, r)| Op::SetSound { id, value: Some(r) }),
-    );
     editor.restore_to(ops);
     Ok(())
 }
