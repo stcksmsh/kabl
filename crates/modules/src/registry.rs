@@ -46,6 +46,7 @@ use crate::builtins::{
 };
 use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
+use crate::builtins::{Rim, Snap, RIM_INFO, SNAP_INFO};
 use crate::builtins::{SoundPitch, SoundStub, SOUND_INFO, SOUND_PITCH_INFO};
 use crate::module::Module;
 use crate::ModuleInfo;
@@ -98,6 +99,8 @@ pub const KNOWN_KINDS: &[&str] = &[
     "audio.in",
     "drum.kick",
     "drum.snare",
+    "drum.rim",
+    "drum.snap",
     "drum.clap",
     "drum.hat",
     "drum.tom",
@@ -165,6 +168,8 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "audio.in" => Box::new(AudioIn::new()),
         "drum.kick" => Box::new(Kick::new()),
         "drum.snare" => Box::new(Snare::new()),
+        "drum.rim" => Box::new(Rim::new()),
+        "drum.snap" => Box::new(Snap::new()),
         "drum.clap" => Box::new(Clap::new()),
         "drum.hat" => Box::new(Hat::new()),
         "drum.tom" => Box::new(Tom::new()),
@@ -227,6 +232,8 @@ static ALL_INFOS: &[&ModuleInfo] = &[
     &AUDIO_IN_INFO,
     &KICK_INFO,
     &SNARE_INFO,
+    &RIM_INFO,
+    &SNAP_INFO,
     &CLAP_INFO,
     &HAT_INFO,
     &TOM_INFO,
