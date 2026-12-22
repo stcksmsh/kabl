@@ -694,7 +694,9 @@ fn a_push_survives_an_edit_that_replaces_a_queued_load() {
     assert!(held > 0.1, "{held}");
     // One hand: the release reaches the edited graph too.
     rigs[1].push(None);
-    rigs.each_mut().map(|rig| rig.run(4.0));
+    for rig in &mut rigs {
+        rig.run(4.0);
+    }
     let back = bend(&mut rigs);
     println!("held {held}, let go {back}");
     assert!(back < 0.5 * held, "{back}");
