@@ -164,6 +164,16 @@ impl H {
         self.frame();
     }
 
+    /// Rests the pointer on `key` until its tip shows, and returns every text on screen.
+    fn hover(&mut self, key: &str) -> Vec<String> {
+        self.pointer = self.ui.hits[key].center();
+        self.events.push(Event::PointerMoved(self.pointer));
+        for _ in 0..60 {
+            self.frame();
+        }
+        self.texts()
+    }
+
     fn has(&self, key: &str) -> bool {
         self.ui.hits.contains_key(key)
     }
@@ -2544,6 +2554,8 @@ fn a_sound_in_use_lists_what_uses_it() {
         assert!(texts.iter().any(|x| x == line), "{line} in {texts:?}");
     }
     assert!(!joined.contains("D Riff") && !joined.contains("C Plain ("));
+    let tip = t.hover("used-by-more");
+    assert!(tip.iter().any(|x| x == "D Riff (Loop)"), "{tip:?}");
 
     // Exactly three: no "more" line.
     t.click("sound:factory:presets/brick-dust");
@@ -2553,4 +2565,554 @@ fn a_sound_in_use_lists_what_uses_it() {
     assert!(!t.ui.hits.keys().any(|k| k.starts_with("used-by")));
     let joined = t.texts().concat();
     assert!(!joined.contains("USED BY") && !joined.contains("Used by"));
+}
+
+/// `stem`, `name`, `category` and the Sounds its parts use.
+type UserFile<'a> = (&'a str, &'a str, &'a str, &'a [&'a str]);
+
+const SOFT: &str = "user:soft-bass";
+
+/// Writes user Sounds under `root`; a Groove or Piece runs a sequence.
+fn write_sounds(root: &Path, files: &[UserFile]) {
+    let sounds = root.join("sounds");
+    std::fs::create_dir_all(&sounds).unwrap();
+    for (stem, name, category, uses) in files {
+        let mut log = if ["Groove", "Piece"].contains(category) {
+            sound(&[(1, "out"), (2, "clock")])
+        } else {
+            sound(&[(1, "out")])
+        };
+        for (id, preset) in (3..).zip(*uses) {
+            for op in [
+                Op::AddModule {
+                    id,
+                    kind: SOUND_KIND.into(),
+                    pos: Vec2::default(),
+                },
+                Op::SetSound {
+                    id,
+                    value: Some(SoundRef {
+                        preset: (*preset).into(),
+                        hash: String::new(),
+                        name: "part".into(),
+                    }),
+                },
+            ] {
+                log.append_new(op, 0, kabl_core::Source::User);
+            }
+        }
+        let meta = format!("name = \"{name}\"\ncategory = \"{category}\"");
+        let path = sounds.join(format!("{stem}.kabl"));
+        kabl_core::format::save_kabl_meta(&path, &log, Some(&meta)).unwrap();
+    }
+}
+
+/// A browser on Your Sounds holding `files`, a new sound without parts in the rack.
+fn with_sounds(w: f32, h: f32, files: &[UserFile]) -> H {
+    let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    write_sounds(user.path(), files);
+    let mut t = H::with_user(w, h, user);
+    t.click("filter:user");
+    t
+}
+
+/// Clicks Delete on `id` and lets the prompt settle.
+fn ask_delete(t: &mut H, id: &str) {
+    t.click(&format!("sound:{id}"));
+    t.click("delete");
+    for _ in 0..3 {
+        t.frame();
+    }
+}
+
+fn delete_order(t: &H) -> Option<Vec<String>> {
+    match &t.ui.browser.dialog {
+        Some(Dialog::DeleteSound { order, .. }) => Some(order.clone()),
+        None => None,
+        other => panic!("{other:?}"),
+    }
+}
+
+fn user_file(t: &H, stem: &str) -> PathBuf {
+    let root = &t.ui.library.as_ref().unwrap().user_root;
+    root.join("sounds").join(format!("{stem}.kabl"))
+}
+
+/// The Edit buttons of the prompt, top to bottom.
+fn edit_rows(t: &H) -> Vec<String> {
+    let mut rows: Vec<_> = (t.ui.hits.iter())
+        .filter_map(|(k, r)| Some((r.top(), k.strip_prefix("dlg:edit:")?.to_string())))
+        .collect();
+    rows.sort_by(|a, b| a.0.total_cmp(&b.0));
+    rows.into_iter().map(|(_, id)| id).collect()
+}
+
+#[test]
+fn an_unused_sound_is_deleted_after_a_confirmation() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[SOFT]),
+            ("lead", "Lead", "Lead", &[]),
+        ],
+    );
+    let file = user_file(&t, "soft-bass");
+    ask_delete(&mut t, SOFT);
+    let texts = t.texts();
+    for line in [
+        "Delete sound?",
+        "\u{201c}Soft Bass\u{201d} is removed from Your Sounds. This can't be undone.",
+        "Patches saved outside Your Sounds and DAW projects are not checked.",
+    ] {
+        assert!(texts.iter().any(|x| x == line), "{line} in {texts:?}");
+    }
+    assert!(edit_rows(&t).is_empty(), "not listed as its own dependant");
+    t.click("dlg:cancel");
+    assert!(t.ui.browser.dialog.is_none() && file.exists());
+    ask_delete(&mut t, SOFT);
+    t.key(Key::Escape, Modifiers::NONE);
+    assert!(t.ui.browser.dialog.is_none() && file.exists());
+
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:delete");
+    assert!(t.ui.browser.dialog.is_none() && !file.exists());
+    assert_eq!(t.ui.browser.selected, None);
+    assert_eq!(user_ids(&t), ["user:lead"]);
+    assert_eq!(t.ui.last_message.as_deref(), Some("deleted \"Soft Bass\""));
+
+    t.click("filter:factory");
+    t.click(&format!("sound:{AFTERGLOW}"));
+    assert!(t.has(&format!("card:{AFTERGLOW}")) && !t.has("delete"));
+}
+
+#[test]
+fn the_delete_prompt_lists_every_dependant_and_deletes_them_all() {
+    let mut files: Vec<UserFile> = vec![
+        ("soft-bass", "Soft Bass", "Bass", &[]),
+        // Uses both, so it is listed once and named after Soft Bass.
+        ("both", "Both", "Piece", &["user:rope-walk", SOFT]),
+        ("rope-walk", "Rope Walk", "Groove", &[SOFT, SOFT]),
+        ("a-long-set", "A Long Set", "Piece", &["user:rope-walk"]),
+        ("lead", "Lead", "Lead", &[AFTERGLOW]),
+    ];
+    let more: Vec<_> = (0..12)
+        .map(|n| (format!("z{n:02}"), format!("Z{n:02}")))
+        .collect();
+    for (stem, name) in &more {
+        files.push((stem, name, "Bass", &[SOFT]));
+    }
+    let mut t = with_sounds(1280.0, 800.0, &files);
+    ask_delete(&mut t, SOFT);
+    let texts = t.texts();
+    for line in [
+        "Delete sound in use?",
+        "Soft Bass is used in Both (Piece)",
+        "Soft Bass is used in Rope Walk (Loop)",
+        "Delete all removes these 16 sounds. This can't be undone.",
+    ] {
+        assert!(texts.iter().any(|x| x == line), "{line} in {texts:?}");
+    }
+    let rows = edit_rows(&t);
+    assert_eq!(rows.len(), 15, "{rows:?}");
+    assert_eq!(rows[..2], ["user:both", "user:rope-walk"]);
+    assert_eq!(rows[14], "user:a-long-set", "indirect ones come last");
+    let screen = Rect::from_min_size(Pos2::ZERO, t.size);
+    for key in ["dlg:delete", "dlg:cancel"] {
+        assert!(screen.contains_rect(t.ui.hits[key]), "{key}");
+    }
+    // The indirect row is scrolled out of view: bring it in.
+    t.pointer = t.ui.hits["dlg:edit:user:both"].center();
+    t.events.push(Event::PointerMoved(t.pointer));
+    t.events.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: egui::vec2(0.0, -2000.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Modifiers::NONE,
+    });
+    for _ in 0..30 {
+        t.frame();
+    }
+    let texts = t.texts();
+    let line = "Rope Walk is used in A Long Set (Piece)";
+    assert!(texts.iter().any(|x| x == line), "{texts:?}");
+    assert!(t.ui.hits["dlg:edit:user:a-long-set"].bottom() < t.ui.hits["dlg:delete"].top());
+
+    let before = user_ids(&t);
+    t.click("dlg:cancel");
+    assert!(t.ui.browser.dialog.is_none());
+    assert!(before.len() == 17 && user_ids(&t) == before);
+    assert!(files.iter().all(|f| user_file(&t, f.0).exists()));
+
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:delete");
+    assert!(t.ui.browser.dialog.is_none());
+    assert_eq!(user_ids(&t), ["user:lead"]);
+    for f in &files {
+        assert_eq!(user_file(&t, f.0).exists(), f.0 == "lead", "{}", f.0);
+    }
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("deleted \"Soft Bass\" and 15 more")
+    );
+}
+
+#[test]
+fn edit_in_the_delete_prompt_opens_the_dependant_and_keeps_unsaved_work() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+            ("long-set", "Long Set", "Piece", &["user:rope-walk"]),
+        ],
+    );
+    let ids = user_ids(&t);
+    // The indirect dependant itself opens, not the one in between.
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:edit:user:long-set");
+    assert!(t.ui.browser.dialog.is_none() && !t.ui.browser_open);
+    assert_eq!(t.doc_origin(), DocOrigin::Library("user:long-set".into()));
+
+    // It is open already, by id or by path: its unsaved edit stays.
+    t.editor.set_label(1, "note", Some("mine".into()));
+    let by_path = DocOrigin::Folder(user_file(&t, "long-set").display().to_string());
+    for origin in [DocOrigin::Library("user:long-set".into()), by_path] {
+        t.ui.doc.as_mut().unwrap().origin = origin.clone();
+        t.ui.browser_open = true;
+        t.frame();
+        ask_delete(&mut t, SOFT);
+        t.click("dlg:edit:user:long-set");
+        assert!(t.ui.browser.dialog.is_none() && !t.ui.browser_open);
+        assert_eq!(t.editor.state().label(1, "note"), Some("mine"));
+        assert_eq!(t.doc_origin(), origin);
+    }
+
+    // Another one asks about the edit first.
+    for (answer, opened) in [("dlg:cancel", false), ("dlg:discard", true)] {
+        t.ui.browser_open = true;
+        t.frame();
+        ask_delete(&mut t, SOFT);
+        t.click("dlg:edit:user:rope-walk");
+        assert!(matches!(
+            &t.ui.browser.dialog,
+            Some(Dialog::Unsaved { then: Pending::Open(id), .. }) if id == "user:rope-walk"
+        ));
+        t.click(answer);
+        let origin = DocOrigin::Library("user:rope-walk".into());
+        assert_eq!(t.doc_origin() == origin, opened, "{answer}");
+        let kept = t.editor.state().label(1, "note") == Some("mine");
+        assert_eq!(kept, !opened, "{answer}");
+    }
+    assert_eq!(user_ids(&t), ids);
+    assert!(["soft-bass", "rope-walk", "long-set"]
+        .iter()
+        .all(|s| user_file(&t, s).exists()));
+}
+
+#[test]
+fn a_failed_delete_all_leaves_no_broken_reference() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+            ("long-set", "Long Set", "Piece", &["user:rope-walk"]),
+            ("zed", "Zed", "Bass", &[SOFT]),
+        ],
+    );
+    ask_delete(&mut t, SOFT);
+    kabl_ui::library::fail_saves_at(Some("delete:rope-walk"));
+    t.click("dlg:delete");
+    kabl_ui::library::fail_saves_at(None);
+    let error = match &t.ui.browser.dialog {
+        Some(Dialog::DeleteSound { error, .. }) => error.clone().unwrap(),
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        error,
+        "Deleted: Long Set. Couldn't delete Rope Walk: injected failure at delete:rope-walk."
+    );
+    let texts = t.texts();
+    assert!(texts.iter().any(|x| x == "Not deleted"), "{texts:?}");
+    assert_eq!(user_ids(&t), ["user:rope-walk", SOFT, "user:zed"]);
+    assert!(!user_file(&t, "long-set").exists());
+    let lib = t.ui.library.as_ref().unwrap();
+    for e in lib.entries.iter().filter(|e| e.id.starts_with("user:")) {
+        assert!(e.dir.exists());
+        assert!(e.refs.iter().all(|r| lib.get(&r.preset).is_some()));
+    }
+    t.frame();
+    assert_eq!(edit_rows(&t), ["user:rope-walk", "user:zed"]);
+
+    // The first one fails: nothing was deleted, and the text does not claim it.
+    kabl_ui::library::fail_saves_at(Some("delete:rope-walk"));
+    t.click("dlg:delete");
+    kabl_ui::library::fail_saves_at(None);
+    assert!(matches!(
+        &t.ui.browser.dialog,
+        Some(Dialog::DeleteSound { error: Some(e), .. }) if e.starts_with("Couldn't delete Rope")
+    ));
+    t.frame();
+    t.frame();
+    t.click("dlg:delete");
+    assert!(t.ui.browser.dialog.is_none() && user_ids(&t).is_empty());
+}
+
+#[test]
+fn the_delete_prompt_checks_the_disk_again_and_names_unreadable_files() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+        ],
+    );
+    let root = t.ui.library.as_ref().unwrap().user_root.clone();
+    std::fs::write(user_file(&t, "broken"), "not a patch").unwrap();
+    ask_delete(&mut t, SOFT);
+    let warning = "Couldn't read broken.kabl, so it may use \u{201c}Soft Bass\u{201d}.";
+    let texts = t.texts();
+    assert!(texts.iter().any(|x| x == warning), "{texts:?}");
+
+    write_sounds(&root, &[("late", "Late", "Piece", &["user:rope-walk"])]);
+    t.click("dlg:delete");
+    for stem in ["soft-bass", "rope-walk", "late", "broken"] {
+        assert!(user_file(&t, stem).exists(), "{stem}");
+    }
+    t.frame();
+    assert_eq!(edit_rows(&t), ["user:rope-walk", "user:late"]);
+    let texts = t.texts();
+    let changed = "What uses it has changed. Check the list.";
+    assert!(texts.iter().any(|x| x == changed), "{texts:?}");
+    t.frame();
+    t.click("dlg:delete");
+    assert!(t.ui.browser.dialog.is_none());
+    assert_eq!(user_ids(&t), ["user:broken"]);
+
+    // The unreadable one can go too, and is not warned about itself.
+    ask_delete(&mut t, "user:broken");
+    assert!(!t.texts().concat().contains("Couldn't read"));
+    std::fs::remove_file(user_file(&t, "broken")).unwrap();
+    t.click("dlg:delete");
+    assert!(t.ui.browser.dialog.is_none() && user_ids(&t).is_empty());
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("\"broken\" is already gone")
+    );
+}
+
+#[test]
+fn the_open_patch_is_never_left_with_a_deleted_part() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+        ],
+    );
+    let in_use = |t: &mut H, name: &str| {
+        ask_delete(t, SOFT);
+        let texts = t.texts();
+        let line = format!(
+            "The open patch uses \u{201c}{name}\u{201d}. Make that part local, remove it, or open \
+             another patch first."
+        );
+        assert!(texts.contains(&line), "{texts:?}");
+        assert!(!t.has("dlg:delete") && t.has("dlg:edit:user:rope-walk"));
+        t.click("dlg:cancel");
+    };
+    // A part of a patch saved nowhere, on the sound itself and on something that uses it.
+    let new = t.editor.state().clone();
+    for (preset, name) in [(SOFT, "Soft Bass"), ("user:rope-walk", "Rope Walk")] {
+        t.editor = PatchEditor::seed_from(&parts(&[(2, preset, name)]));
+        t.frame();
+        in_use(&mut t, name);
+    }
+    t.editor = PatchEditor::seed_from(&new);
+
+    // An open dependant, then the same with its part removed but not saved.
+    kabl_ui::browser::perform(
+        &mut t.editor,
+        &mut t.ui,
+        Pending::Open("user:rope-walk".into()),
+    );
+    in_use(&mut t, "Soft Bass");
+    let part = *t.editor.state().sounds.keys().next().unwrap();
+    t.editor.remove_module(part);
+    let edited = t.editor.state().clone();
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:delete");
+    assert!(user_ids(&t).is_empty());
+    assert_eq!(t.editor.state(), &edited, "the rack keeps the edited patch");
+    assert!(t.modified());
+    assert_eq!(t.doc_origin(), DocOrigin::New);
+    let said = t.ui.last_message.clone().unwrap();
+    assert!(said.contains("still in the rack"), "{said}");
+    t.click("save");
+    assert!(matches!(t.ui.browser.dialog, Some(Dialog::SaveAs { .. })));
+    assert!(!user_file(&t, "rope-walk").exists());
+    t.click("dlg:cancel");
+
+    // Opened by its path.
+    let root = t.ui.library.as_ref().unwrap().user_root.clone();
+    write_sounds(&root, &[("soft-bass", "Soft Bass", "Bass", &[])]);
+    let file = user_file(&t, "soft-bass");
+    t.ui.library.as_mut().unwrap().rescan();
+    let path = root
+        .join("sounds")
+        .join("..")
+        .join("sounds")
+        .join("soft-bass.kabl");
+    kabl_ui::browser::perform(
+        &mut t.editor,
+        &mut t.ui,
+        Pending::OpenFolder(path.display().to_string()),
+    );
+    let open = t.editor.state().clone();
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:delete");
+    assert!(!file.exists());
+    assert_eq!(t.editor.state(), &open);
+    assert_eq!(t.doc_origin(), DocOrigin::New);
+    t.click("save");
+    assert!(matches!(t.ui.browser.dialog, Some(Dialog::SaveAs { .. })));
+    assert!(!file.exists());
+}
+
+#[test]
+fn delete_waits_for_a_running_save() {
+    let mut t = with_sounds(1440.0, 900.0, &[("soft-bass", "Soft Bass", "Bass", &[])]);
+    t.open(SOFT);
+    t.click(&format!("sound:{SOFT}"));
+    t.ui.browser.async_io = true;
+    t.ui.browser.io_delay_ms = 1500;
+    assert!(t.has("delete"));
+    kabl_ui::browser::save(&mut t.editor, &mut t.ui, None);
+    t.frame();
+    assert!(kabl_ui::browser::io_busy(&t.ui));
+    // The whole panel gives way to a note while a file is read or saved.
+    assert!(!t.has("delete"));
+    wait_for_io(&mut t);
+    t.frame();
+    t.click("delete");
+    assert_eq!(delete_order(&t), Some(vec![SOFT.to_string()]));
+    t.click("dlg:delete");
+    assert!(!user_file(&t, "soft-bass").exists());
+    assert_eq!(t.doc_origin(), DocOrigin::New);
+}
+
+#[test]
+fn a_new_sound_with_a_deleted_name_starts_clean() {
+    let with_macro = |name: &str| {
+        let mut log = sound(&[(1, "out"), (2, "macro"), (3, "clock")]);
+        let op = Op::SetLabel {
+            id: 2,
+            key: "name.m1".into(),
+            text: Some(name.into()),
+        };
+        log.append_new(op, 0, kabl_core::Source::User);
+        log
+    };
+    let meta = |name: &str| kabl_ui::library::Meta {
+        name: name.into(),
+        category: "Bass".into(),
+        ..Default::default()
+    };
+    let mut t = H::new(1440.0, 900.0).with_output();
+    let lib = t.ui.library.as_mut().unwrap();
+    let id = lib
+        .save(&with_macro("Old Knob"), meta("Soft Bass"), None)
+        .unwrap();
+    assert_eq!(id, SOFT);
+    lib.toggle_favorite(SOFT);
+    t.click("filter:user");
+    t.click(&format!("sound:{SOFT}"));
+    assert!(t.texts().iter().any(|x| x == "Old Knob"));
+    t.click(&format!("play:{SOFT}"));
+    assert!(t.ui.browser.clips.busy(SOFT));
+    let idle = |t: &H| matches!(t.ui.browser.clips.look(SOFT), sound_preview::ClipLook::Idle);
+    assert!(!idle(&t));
+
+    t.click("delete");
+    t.frame();
+    t.click("dlg:delete");
+    assert!(!t.ui.browser.clips.busy(SOFT), "its preview stops");
+    assert!(idle(&t), "the old preview is gone");
+
+    let lib = t.ui.library.as_mut().unwrap();
+    let id = lib
+        .save(&with_macro("New Knob"), meta("Soft Bass"), None)
+        .unwrap();
+    assert_eq!(id, SOFT);
+    assert!(!lib.prefs.favorites.contains(SOFT));
+    t.click(&format!("sound:{SOFT}"));
+    let texts = t.texts();
+    assert!(texts.iter().any(|x| x == "New Knob"), "{texts:?}");
+    assert!(!texts.iter().any(|x| x == "Old Knob"));
+}
+
+/// Publishes a composite called `name` with a part on each of `uses`; returns the instance.
+fn publish_parts(root: &Path, name: &str, uses: &[&str]) -> (PatchEditor, u64) {
+    let refs: Vec<_> = (2..).zip(uses).map(|(id, p)| (id, *p, "part")).collect();
+    let mut e = PatchEditor::seed_from(&parts(&refs));
+    let members = refs.iter().map(|r| r.0).collect();
+    let id = kabl_ui::composites::encapsulate(&mut e, members, Default::default(), name).unwrap();
+    kabl_ui::composites::publish(e.state(), id, root).unwrap();
+    (e, id)
+}
+
+#[test]
+fn the_delete_prompt_names_composites_that_use_the_sound() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("lead", "Lead", "Lead", &[]),
+        ],
+    );
+    let root = t.ui.library.as_ref().unwrap().user_root.clone();
+    let (e, id) = publish_parts(&root, "Bass Rig", &[SOFT]);
+    kabl_ui::composites::publish(e.state(), id, &root).unwrap();
+    publish_parts(&root, "Other Rig", &["user:lead"]);
+    let files = kabl_ui::composites::entries(&root);
+    assert_eq!(files.len(), 3, "two versions and another composite");
+    let bytes = || -> Vec<_> { files.iter().map(|f| std::fs::read(f).unwrap()).collect() };
+    let before = bytes();
+
+    ask_delete(&mut t, SOFT);
+    let texts = t.texts();
+    let line = "Your composite \u{201c}Bass Rig\u{201d} uses \u{201c}Soft Bass\u{201d}. It stays, \
+                and that part will be missing when you insert it.";
+    assert!(texts.iter().any(|x| x == line), "{texts:?}");
+    assert_eq!(texts.concat().matches("Bass Rig").count(), 1);
+    assert!(!texts.concat().contains("Other Rig"));
+    t.click("dlg:cancel");
+
+    // Two composites, and a file that can't be read.
+    publish_parts(&root, "Two Rig", &[SOFT, SOFT]);
+    std::fs::create_dir_all(root.join("composites/odd")).unwrap();
+    std::fs::write(root.join("composites/odd/v1.json"), "{").unwrap();
+    ask_delete(&mut t, SOFT);
+    let shown = t.texts().concat();
+    assert!(shown.contains("Your composites \u{201c}"), "{shown}");
+    assert!(
+        shown.contains(" use Sounds listed here. They stay, and those parts will be missing when"),
+        "{shown}"
+    );
+    assert!(
+        shown.contains("\u{201c}Bass Rig\u{201d}") && shown.contains("\u{201c}Two Rig\u{201d}")
+    );
+    let odd = Path::new("composites").join("odd").join("v1.json");
+    let warning = format!("Couldn't read {}, so it may use", odd.display());
+    assert!(shown.contains(&warning), "{shown}");
+
+    t.click("dlg:delete");
+    assert_eq!(user_ids(&t), ["user:lead"]);
+    assert_eq!(bytes(), before, "composite files are untouched");
 }
