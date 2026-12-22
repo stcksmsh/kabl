@@ -1,19 +1,21 @@
-//! An inline drum kit: every slot plays the hit it names, from the keys or from its jacks, with
-//! its own choke, mute, solo, pan, level and tune.
+//! A drum kit: every slot plays the hit it names, from the keys or from its jacks, with its own
+//! choke, mute, solo, pan, level and tune. Inline, and as the preset a part of a piece refers to.
 
 use std::path::{Path, PathBuf};
 
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use basedrop::Collector;
-use kabl_core::sound_ref::{Linker, SoundRef, KIT_KIND, SLOT_KIND};
-use kabl_core::{Op, ParamTarget, PatchLog, PatchState, PortRef, Source as Author, Vec2};
+use kabl_core::sound_ref::{Linker, SoundRef, DRY, FX_LABEL, KIT_KIND, SLOT_KIND, SOUND_KIND};
+use kabl_core::{
+    CableState, Op, ParamTarget, PatchLog, PatchState, PortRef, Source as Author, Vec2,
+};
 use kabl_engine::compile::compile;
 use kabl_engine::golden::SampleHash;
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
 use kabl_engine::patch_engine::PatchEngine;
 use kabl_engine::runtime::{runtime_changes, ParamSet};
-use kabl_engine::sound_ref::{expand, expand_for};
+use kabl_engine::sound_ref::{expand, expand_for, expands, partition, PartitionError};
 use kabl_modules::builtins::{cell_index, make_code, with_code, DRUM_GRID_INFO};
 
 #[global_allocator]
@@ -25,6 +27,8 @@ const FADE: usize = 240;
 
 const KIT: u64 = 1;
 const OUT: u64 = 2;
+/// The part [`in_part`] and most pieces have.
+const PART: u64 = 5;
 
 /// The id of slot `i` of [`kit`], and of the cable that puts it there.
 fn slot(i: usize) -> u64 {
@@ -111,6 +115,16 @@ fn save_sound(root: &Path, name: &str, p: &PatchState) {
             ops.push(Op::SetParam { target, value });
         }
     }
+    for (&id, sound) in &p.sounds {
+        let value = Some(sound.clone());
+        ops.push(Op::SetSound { id, value });
+    }
+    for (&id, labels) in &p.labels {
+        for (key, text) in labels {
+            let (key, text) = (key.clone(), Some(text.clone()));
+            ops.push(Op::SetLabel { id, key, text });
+        }
+    }
     for (&id, c) in &p.cables {
         let (from, to) = (c.from.clone(), c.to.clone());
         ops.push(Op::Connect { id, from, to });
@@ -164,9 +178,56 @@ fn kit(slots: &[(&str, &[(&str, f32)])]) -> PatchState {
 
 /// `doc` with the output on slot `i`'s own out.
 fn tapped(doc: &PatchState, i: usize) -> PatchState {
+    listen_to(doc, jack(slot(i), "out"))
+}
+
+/// A piece with a part `id` on the preset `name`, cabled to the output.
+fn part(id: u64, name: &str) -> PatchState {
+    let mut p = PatchState::new();
+    add(&mut p, id, SOUND_KIND, &[]);
+    refer(&mut p, id, name);
+    add(&mut p, OUT, "out", &[]);
+    connect(&mut p, 1, jack(id, "out"), jack(OUT, "in"));
+    p
+}
+
+/// `doc`, which holds the modules of `preset` inline, with a part on it in their place: the
+/// preset is saved as `name`. The cables at the kit and its slots go to the part's jacks and
+/// values, the values stored in `doc` do not.
+fn in_part(doc: &PatchState, preset: &PatchState, name: &str) -> PatchState {
+    let mut p = part(PART, name);
+    let inner = |id: u64| id != OUT && preset.modules.contains_key(&id);
+    for (&id, m) in doc.modules.iter().filter(|(&id, _)| !inner(id)) {
+        p.modules.insert(id, m.clone());
+    }
+    let at = |end: &PortRef| match end {
+        PortRef::Module { id: KIT, port } => jack(PART, port),
+        PortRef::Module { id, port } if inner(*id) => jack(PART, &format!("{port}.{id}")),
+        PortRef::Param { id, param: key } if inner(*id) => param(PART, &format!("k.{id}.{key}")),
+        _ => end.clone(),
+    };
+    for (&id, c) in &doc.cables {
+        // Cable 1 goes to the output of the piece.
+        if id == 1 || !preset.cables.contains_key(&id) {
+            let (from, to) = (at(&c.from), at(&c.to));
+            p.cables.insert(
+                id,
+                CableState {
+                    from,
+                    to,
+                    ..c.clone()
+                },
+            );
+        }
+    }
+    p
+}
+
+/// `doc` with its output on the jack `from`.
+fn listen_to(doc: &PatchState, from: PortRef) -> PatchState {
     let mut p = doc.clone();
     p.apply(&Op::Disconnect { id: 1 });
-    connect(&mut p, 1, jack(slot(i), "out"), jack(OUT, "in"));
+    connect(&mut p, 1, from, jack(OUT, "in"));
     p
 }
 
@@ -525,9 +586,8 @@ fn slot_controls_act_on_their_slot() {
     assert_same(&before[0], &taps(&quiet, &linker, &notes)[0], "own out");
 }
 
-#[test]
-fn a_mix_of_a_kit_renders_as_it_did() {
-    let (_dir, linker) = library();
+/// [`trio`] with pans, levels and a kit level.
+fn mixed() -> PatchState {
     let mut doc = trio();
     for (id, key, value) in [
         (slot(0), "pan", -0.4),
@@ -539,6 +599,13 @@ fn a_mix_of_a_kit_renders_as_it_did() {
     ] {
         set(&mut doc, id, key, value);
     }
+    doc
+}
+
+#[test]
+fn a_mix_of_a_kit_renders_as_it_did() {
+    let (_dir, linker) = library();
+    let doc = mixed();
     // On in the audio callbacks too.
     let _ftz = kabl_engine::ftz::FtzGuard::new();
     let notes = [
@@ -798,4 +865,332 @@ fn sixteen_slots_allocate_nothing() {
         }
     });
     assert!(loudest > 0.1);
+}
+
+#[test]
+fn a_kit_in_a_piece_plays_as_the_same_kit_inline() {
+    let (dir, linker) = library();
+    let mut inline = mixed();
+    set(&mut inline, slot(1), "choke", 1.0);
+    set(&mut inline, slot(2), "choke", 1.0);
+    save_sound(dir.path(), "kit", &inline);
+
+    let steps = [("length", 3.0), ("p1", -24.0), ("p2", -18.0), ("p3", -22.0)];
+    let mut gridded = inline.clone();
+    // The default beat, and an open hat on the first step.
+    let open = DRUM_GRID_INFO.params[cell_index(0, 4, 0)].name;
+    let code = with_code(0.0, 0, make_code(3, 0));
+    add(&mut gridded, 40, "clock", &[("bpm", 140.0)]);
+    add(&mut gridded, 41, "drum.grid", &[(open, code)]);
+    add(&mut gridded, 42, "macro", &[("m1", 0.6)]);
+    wire(&mut gridded, (40, "gate"), (41, "clock"));
+    for (from, i, port) in [
+        ((41, "kick"), 0, "gate"),
+        ((41, "snare"), 1, "gate"),
+        ((41, "chat"), 2, "gate"),
+        ((41, "ohat"), 2, "open"),
+        ((42, "m1"), 1, "velocity"),
+        ((42, "m1"), 0, "accent"),
+    ] {
+        wire(&mut gridded, from, (slot(i), port));
+    }
+    // The snare cuts the open hat off.
+    let notes = [
+        (100, 36, 127),
+        (200, 46, 110),
+        (3000, 38, 100),
+        (9000, 44, 90),
+        (9500, 36, 60),
+    ];
+    for (by, doc, notes) in [
+        ("keys", inline.clone(), &notes[..]),
+        ("seq", sequenced(&inline, &steps), &[]),
+        ("grid", gridded, &[]),
+    ] {
+        let piece = in_part(&doc, &inline, "kit");
+        let mut outs = vec![("the kit's out", doc.clone(), piece.clone())];
+        for (i, what) in ["kick", "snare", "hat"].into_iter().enumerate() {
+            let own = jack(PART, &format!("out.{}", slot(i)));
+            outs.push((what, tapped(&doc, i), listen_to(&piece, own)));
+        }
+        for (what, doc, piece) in outs {
+            let want = render(&expand(&doc, &linker), 700, notes);
+            let got = render(&expand(&piece, &linker), 700, notes);
+            assert_same(&want[0], &got[0], &format!("{by}: {what}, left"));
+            assert_same(&want[1], &got[1], &format!("{by}: {what}, right"));
+        }
+    }
+}
+
+#[test]
+fn the_values_of_a_part_reach_their_slot() {
+    let (dir, linker) = library();
+    let mut inline = trio();
+    set(&mut inline, KIT, "pin.level_db", 1.0);
+    set(&mut inline, slot(0), "pin.k.2.decay_ms", 1.0);
+    add(&mut inline, 20, "macro", &[("m1", 0.1)]);
+    connect(&mut inline, 20, jack(20, "m1"), param(slot(1), "pan"));
+    inline.apply(&Op::SetLabel {
+        id: 20,
+        key: "name.m1".into(),
+        text: Some("Snare".into()),
+    });
+    save_sound(dir.path(), "kit", &inline);
+    let piece = in_part(&inline, &inline, "kit");
+    let with = |doc: &PatchState, id, key: &str, value| {
+        let mut doc = doc.clone();
+        set(&mut doc, id, key, value);
+        expand(&doc, &linker)
+    };
+    let (kit, base) = (expand(&inline, &linker), expand(&piece, &linker));
+
+    // Every slot hits before the edit, which lands while they ring, and after it.
+    let notes = [
+        (100, 36, 127),
+        (3000, 46, 110),
+        (5000, 38, 100),
+        (8000, 36, 120),
+        (10000, 38, 90),
+        (12000, 42, 100),
+    ];
+    let play = |a: &PatchState, b: &PatchState| render_edits(a, &[(100, b.clone())], 300, &notes);
+    let unedited = play(&kit, &kit);
+    let own = |s: u64, key: &str| format!("k.{s}.{key}");
+    for (on_part, (id, key), value) in [
+        (own(slot(2), "level_db"), (slot(2), "level_db"), -9.0),
+        (own(slot(1), "pan"), (slot(1), "pan"), -0.7),
+        (own(slot(0), "transpose"), (slot(0), "transpose"), 5.0),
+        (own(slot(1), "mute"), (slot(1), "mute"), 1.0),
+        (own(slot(0), "solo"), (slot(0), "solo"), 1.0),
+        (
+            own(slot(0), "k.2.decay_ms"),
+            (slot(0), "k.2.decay_ms"),
+            90.0,
+        ),
+        (own(KIT, "level_db"), (KIT, "level_db"), -9.0),
+        ("m1".into(), (20, "m1"), 0.9),
+    ] {
+        let edited = with(&piece, PART, &on_part, value);
+        let changes = runtime_changes(&base, &edited).expect(&on_part);
+        assert!(!changes.is_empty(), "{on_part} changes nothing");
+        let want = play(&kit, &with(&inline, id, key, value));
+        let got = play(&base, &edited);
+        assert_same(&want[0], &got[0], &format!("{on_part}, left"));
+        assert_same(&want[1], &got[1], &format!("{on_part}, right"));
+        let edit_heard = (0..2).any(|ch| !same(&unedited[ch], &want[ch]));
+        assert!(edit_heard, "{on_part} is not heard");
+    }
+    // Neither a slot's note nor the part's transpose reaches the kit.
+    for key in [&own(slot(0), "note"), "transpose"] {
+        let edited = with(&piece, PART, key, 12.0);
+        let changes = runtime_changes(&base, &edited);
+        assert!(changes.is_some_and(|c| c.is_empty()), "{key}");
+        assert_same(&unedited[0], &play(&base, &edited)[0], key);
+    }
+    let quiet = with(&piece, PART, "level_db", -6.0);
+    let [quiet, _] = render(&quiet, 300, &notes);
+    assert_scaled(&unedited[0], 10f32.powf(-6.0 / 20.0), &quiet, "part level");
+
+    let routed = |key: &str| {
+        let mut doc = inline.clone();
+        add(&mut doc, 50, "lfo", &[("rate_hz", 7.0)]);
+        connect(&mut doc, 50, jack(50, "out"), param(slot(0), key));
+        let piece = in_part(&doc, &inline, "kit");
+        let [want, got] = [doc, piece].map(|d| render(&expand(&d, &linker), 300, &notes));
+        assert_same(&want[0], &got[0], &format!("lfo into {key}"));
+        got
+    };
+    assert!(!same(&unedited[0], &routed("level_db")[0]));
+    assert_same(&unedited[0], &routed("mute")[0], "a dropped route");
+}
+
+#[test]
+fn the_keyboard_reaches_only_the_chosen_kit() {
+    let (dir, linker) = library();
+    save_sound(dir.path(), "kit", &trio());
+    // An inline kit and two parts.
+    let mut doc = trio();
+    for id in [PART, PART + 1] {
+        add(&mut doc, id, SOUND_KIND, &[]);
+        refer(&mut doc, id, "kit");
+    }
+    let snare = |doc: &PatchState, from: PortRef, keys| {
+        let doc = expand_for(&listen_to(doc, from), &linker, keys);
+        peak(&render(&doc, 100, &[(100, 38, 110)])[0])
+    };
+    let own_out = |id: u64, i: usize| match id {
+        KIT => jack(slot(i), "out"),
+        _ => jack(id, &format!("out.{}", slot(i))),
+    };
+    for keys in [None, Some(KIT), Some(PART), Some(PART + 1)] {
+        for id in [KIT, PART, PART + 1] {
+            let chosen = keys.is_none_or(|k| k == id);
+            let sum = snare(&doc, jack(id, "out"), keys);
+            assert_eq!(sum > 0.01, chosen, "{keys:?}: kit {id}");
+            for i in 0..3 {
+                let own = snare(&doc, own_out(id, i), keys);
+                if chosen && i == 1 {
+                    assert!(own > 0.01, "{keys:?}: the snare of kit {id}");
+                } else {
+                    assert_eq!(own, 0.0, "{keys:?}: slot {i} of kit {id}");
+                }
+            }
+        }
+    }
+    // A solo stays in its part.
+    set(&mut doc, PART, &format!("k.{}.solo", slot(0)), 1.0);
+    let sums = [KIT, PART, PART + 1].map(|id| snare(&doc, jack(id, "out"), None) > 0.01);
+    assert_eq!(sums, [true, false, true]);
+}
+
+#[test]
+fn ids_past_the_nested_limit_only_silence_kit_parts() {
+    let (dir, linker) = library();
+    save_sound(dir.path(), "kit", &kit(&[("kick", &[])]));
+    let plays = |doc: &PatchState| {
+        let [l, r] = render(&expand(doc, &linker), 100, &[(100, 36, 127)]);
+        assert_eq!(l, r);
+        peak(&l) > 0.01
+    };
+    let high = 1 << 30;
+    let ordinary = part(high, "kick");
+    assert!(plays(&ordinary) && expands(&ordinary, &linker, high));
+    let mut inline = PatchState::new();
+    add(&mut inline, high, KIT_KIND, &[]);
+    add(&mut inline, high + 1, SLOT_KIND, &[]);
+    refer(&mut inline, high + 1, "kick");
+    add(&mut inline, OUT, "out", &[]);
+    wire(&mut inline, (high, "out"), (OUT, "in"));
+    wire(&mut inline, (high + 1, "out"), (high, "slots"));
+    assert!(plays(&inline));
+
+    let last = (1 << 22) - 1;
+    assert!(plays(&part(last, "kit")) && expands(&part(last, "kit"), &linker, last));
+    let past = last + 1;
+    let mut doc = part(past, "kit");
+    add(&mut doc, 30, "clock", &[]);
+    let gate = format!("gate.{}", slot(0));
+    connect(&mut doc, 30, jack(30, "gate"), jack(past, &gate));
+    assert!(!plays(&doc) && !expands(&doc, &linker, past));
+}
+
+#[test]
+fn a_kit_part_with_gaps_still_compiles() {
+    let (dir, linker) = library();
+    let notes = [(100, 36, 127)];
+    let play = |doc: &PatchState| render(&expand(doc, &linker), 100, &notes);
+    let assert_silent = |doc: &PatchState, what: &str| {
+        let [l, r] = play(doc);
+        assert_eq!(peak(&l) + peak(&r), 0.0, "{what}");
+    };
+    // `doc` with a clock on the part's gate for slot `s`, and with the output on that slot's own.
+    let cabled = |doc: &PatchState, s: u64| {
+        let mut doc = doc.clone();
+        add(&mut doc, 30, "clock", &[("bpm", 140.0)]);
+        connect(
+            &mut doc,
+            30,
+            jack(30, "gate"),
+            jack(PART, &format!("gate.{s}")),
+        );
+        let own = listen_to(&doc, jack(PART, &format!("out.{s}")));
+        (doc, own)
+    };
+
+    save_sound(dir.path(), "kit", &trio());
+    for (name, hit) in [("holds", "kit"), ("itself", "itself"), ("gone", "missing")] {
+        let slots = [("kick", [].as_slice()), (hit, &[]), ("snare", &[])];
+        let mut preset = kit(&slots);
+        save_sound(dir.path(), name, &preset);
+        assert_silent(&cabled(&part(PART, name), slot(1)).1, name);
+        let [got, _] = play(&part(PART, name));
+        preset.apply(&Op::RemoveModule { id: slot(1) });
+        assert_same(&play(&preset)[0], &got, name);
+    }
+    save_sound(dir.path(), "empty", &kit(&[("missing", &[])]));
+    assert_silent(&part(PART, "empty"), "no slot plays");
+
+    // A slot outside the kit.
+    let mut loose = kit(&[("kick", &[]), ("kick", &[])]);
+    loose.apply(&Op::Disconnect { id: slot(1) });
+    save_sound(dir.path(), "loose", &loose);
+    let (doc, own) = cabled(&part(PART, "loose"), slot(1));
+    assert_same(&play(&kick())[0], &play(&doc)[0], "beside a loose slot");
+    assert_silent(&own, "a loose slot");
+
+    let (doc, own) = cabled(&part(PART, "missing"), 2);
+    assert_silent(&doc, "a missing preset");
+    assert_silent(&own, "a slot of a missing preset");
+    // 2 is the drum of the hit, not a slot. The keys go on playing both parts.
+    for (name, s) in [("kick", 2), ("kit", 99), ("kit", KIT)] {
+        let piece = part(PART, name);
+        let (doc, own) = cabled(&piece, s);
+        assert_same(&play(&piece)[0], &play(&doc)[0], name);
+        assert_silent(&own, &format!("slot {s} of {name}"));
+    }
+}
+
+#[test]
+fn a_kit_part_can_play_dry() {
+    let (dir, linker) = library();
+    let plain = mixed();
+    save_sound(dir.path(), "plain", &plain);
+    let mark = |p: &mut PatchState, id| {
+        let (key, text) = (FX_LABEL.into(), Some("FX".into()));
+        p.apply(&Op::SetLabel { id, key, text });
+    };
+    let mut wet = plain.clone();
+    add(&mut wet, 60, "delay", &[]);
+    connect(&mut wet, 60, jack(KIT, "out"), jack(60, "in"));
+    let mut wet = listen_to(&wet, jack(60, "out"));
+    mark(&mut wet, 60);
+    save_sound(dir.path(), "wet", &wet);
+
+    let notes = [(100, 36, 127), (3000, 38, 100), (6000, 46, 110)];
+    let play = |doc: &PatchState| render(&expand(doc, &linker), 700, &notes);
+    let want = play(&part(PART, "plain"));
+    let mut piece = part(PART, "wet");
+    let full = play(&piece);
+    set(&mut piece, PART, DRY, 1.0);
+    let dry = play(&piece);
+    for ch in 0..2 {
+        assert_same(&want[ch], &dry[ch], "dry");
+        assert!(peak(&full[ch]) > 0.01 && !same(&full[ch], &dry[ch]));
+    }
+
+    for id in [KIT, slot(0)] {
+        let mut marked = wet.clone();
+        mark(&mut marked, id);
+        assert_eq!(partition(&marked), Err(PartitionError::Marked(id)));
+    }
+}
+
+#[test]
+fn the_sum_holds_every_slot() {
+    let (_dir, linker) = library();
+    for n in (1..=8).chain([24]) {
+        let params: Vec<_> = (0..n)
+            .map(|i| [("note", 36.0 + i as f32), ("transpose", i as f32 - 12.0)])
+            .collect();
+        let slots: Vec<(&str, &[(&str, f32)])> = params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| (["kick", "snare", "hat"][i % 3], &p[..]))
+            .collect();
+        let doc = kit(&slots);
+        let notes: Vec<_> = (0..n)
+            .map(|i| (100 + 37 * i, 36 + i as u8, 80 + i as u8))
+            .collect();
+        let play = |doc: &PatchState| render(&expand(doc, &linker), 60, &notes);
+        let mut want = [(); 2].map(|_| vec![0f32; 60 * BLOCK]);
+        for i in 0..n {
+            for (sum, own) in want.iter_mut().zip(play(&tapped(&doc, i))) {
+                assert!(peak(&own) > 0.01, "slot {i} of {n} is silent");
+                sum.iter_mut().zip(own).for_each(|(sum, x)| *sum += x);
+            }
+        }
+        let got = play(&doc);
+        assert_same(&want[0], &got[0], &format!("{n} slots, left"));
+        assert_same(&want[1], &got[1], &format!("{n} slots, right"));
+    }
 }
