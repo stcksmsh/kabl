@@ -1,7 +1,7 @@
 {
   "slug": "kabl",
   "title": "kabl",
-  "tagline": "A legible modular synthesizer in Rust: cables are instruments, and patches explain themselves. Standalone and CLAP plugin.",
+  "tagline": "A free, open-source modular synthesizer in Rust with over 50 modules. Runs as an app or a CLAP plugin. No account.",
   "status": "active",
   "stack": ["Rust", "egui", "CLAP"],
   "repo": "https://github.com/stcksmsh/kabl",
