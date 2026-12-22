@@ -20,7 +20,8 @@ fn host_controls(ui: &mut egui::Ui, ui_state: &mut UiState) {
     ui_state.record("audio-output".into(), r.rect);
 }
 
-fn status_hits(w: f32, h: f32) -> Vec<(String, Rect)> {
+/// The status bar's items and the rack canvas.
+fn status_hits(w: f32, h: f32) -> (Vec<(String, Rect)>, Rect) {
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/reference");
     let mut editor = PatchEditor::from_log(kabl_core::load(&dir).expect("patch"));
     let mut ui_state = UiState::default();
@@ -52,7 +53,7 @@ fn status_hits(w: f32, h: f32) -> Vec<(String, Rect)> {
         // Only the layout is checked; the paint output is not needed.
         let _ = ctx.end_pass();
     }
-    ui_state
+    let hits = ui_state
         .hits
         .iter()
         .filter(|(k, _)| {
@@ -63,13 +64,28 @@ fn status_hits(w: f32, h: f32) -> Vec<(String, Rect)> {
                 )
         })
         .map(|(k, r)| (k.clone(), *r))
-        .collect()
+        .collect();
+    (hits, ui_state.rack_canvas())
+}
+
+#[test]
+fn the_rack_ends_above_the_status_bar() {
+    let bar = UiState::default().style.metrics.status_h;
+    assert_eq!(bar, 30.0);
+    for (w, h) in [(1440.0, 900.0), (1280.0, 800.0), (1180.0, 680.0)] {
+        let (_, canvas) = status_hits(w, h);
+        assert!(canvas.bottom() > h / 2.0, "{w}x{h}: no rack: {canvas:?}");
+        assert!(
+            canvas.bottom() <= h - bar,
+            "{w}x{h}: the rack {canvas:?} covers the status bar"
+        );
+    }
 }
 
 #[test]
 fn status_bar_items_fit_the_window_and_do_not_overlap() {
     for (w, h) in [(1280.0, 800.0), (1180.0, 680.0)] {
-        let hits = status_hits(w, h);
+        let (hits, _) = status_hits(w, h);
         let keys: Vec<&str> = hits.iter().map(|(k, _)| k.as_str()).collect();
         for want in [
             "status:meter",

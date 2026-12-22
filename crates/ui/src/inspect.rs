@@ -1164,7 +1164,7 @@ pub fn panel(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, no
         crate::kit::g4::empty_state(
             ui,
             &st,
-            crate::kit::Ic::Focus,
+            crate::kit::Ic::Target,
             "Inspect a signal",
             "Select a module, then pick one of its outputs.",
             &[],
