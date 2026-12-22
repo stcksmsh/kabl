@@ -1,5 +1,7 @@
 # planes-proof: try the two planes by hand
 
+The PNG pictures are not in the repository; make the ones named here with `KABL_BROWSER=/path/to/chrome SCRATCH=/some/dir sh docs/av/concepts/d-planes/src/shoot.sh 3-tilted 5-through-wire` (name the mockups you want).
+
 ## Task
 The owner likes concept D (two parallel planes, sound and picture, joined by pillars and through-wires) but doubts it can stay tight and usable. He finds the tilted "Both" view and the pillars in it "unusable somewhat". Mockups cannot answer that; hands can.
 Build a throwaway, clickable prototype of the space only: dummy modules, no sound, no real picture. He must be able to flip planes, turn knobs, drag wires across, and compare ways of seeing both planes at once.
