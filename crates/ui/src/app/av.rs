@@ -220,6 +220,7 @@ mod tests {
     use kabl_standalone::RingBuffer as Samples;
     use kabl_telemetry::Role;
     use kabl_ui::record;
+    use std::io::Read;
     use std::path::Path;
     use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -367,8 +368,10 @@ mod tests {
             let (picture, mut tx) = Picture::open(&stand_in(dir.path(), &script)).unwrap();
             let mut grandchild = String::new();
             play(&mut tx, || {
-                grandchild = std::fs::read_to_string(dir.path().join("pid")).unwrap_or_default();
-                grandchild.ends_with('\n')
+                // The file is not there until the grandchild has started.
+                let read = std::fs::File::open(dir.path().join("pid"))
+                    .and_then(|mut file| file.read_to_string(&mut grandchild));
+                read.is_ok() && grandchild.ends_with('\n')
             });
             let pids = [pid(&picture), grandchild.trim().to_string()];
             flood(&mut tx);
