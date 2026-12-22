@@ -457,6 +457,14 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         ("drum.kick" | "drum.tom" | "drum.snare", "drive_db") => {
             "Pushes the drum into soft clipping: more weight and harmonics, same peak level."
         }
+        ("drum.shaker", "attack_ms") => "How long the swell takes to reach full level: short is a tick, long is a lazy scoop.",
+        ("drum.shaker", "decay_ms") => "How long the beads keep rattling after the swell (time to fall 60 dB).",
+        ("drum.shaker", "grain") => "How uneven the rattle is: 0 is smooth hiss, 1 is loose, separate beads.",
+        ("drum.shaker", "tone") => "The size of the beads: low is thick and sandy, high is thin and bright.",
+        ("drum.cowbell", "tune_hz") => "The pitch of the lower of the two tones, in Hz. Lower is a bigger bell.",
+        ("drum.cowbell", "decay_ms") => "How long the bell rings after the knock (time to fall 60 dB).",
+        ("drum.cowbell", "tone") => "Low is hollow and woody, high is a clanking, metallic ring.",
+        ("drum.cowbell", "drive_db") => "Pushes the two tones into each other: more is rougher and denser. The peak stays close, but the loudness rises by up to about 5.5 dB.",
         (k, "level_db") if is_voice(k) => {
             "Output level of the drum."
         }
@@ -470,6 +478,15 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         ("drum.snare", "tone") => "Brightness of the noise: low is a fat snare, high a crisp one.",
         ("drum.snare", "snappy") => "Balance between the drum tone (0) and the noise rattle (1).",
         ("drum.snare", "decay_ms") => "How long the rattle rings; the drum tone is shorter.",
+        ("drum.rim", "tune_hz") => "The pitch of the click: low is a thick stick on wood, high a thin one.",
+        ("drum.rim", "decay_ms") => "How long the wood rings (time to fall 60 dB). Short is dry.",
+        ("drum.rim", "tick") => "The noise of the stick landing, at the very start of the hit.",
+        ("drum.rim", "tone") => "How much of the upper ring is in the click: more is harder and brighter.",
+        ("drum.rim", "drive_db") => "Pushes the click into soft clipping: denser and harder, same peak level.",
+        ("drum.snap", "tune_hz") => "The pitch of the snap: low is a big hand, high a small one.",
+        ("drum.snap", "decay_ms") => "How long the tail after the snap rings.",
+        ("drum.snap", "body") => "The short knock of the finger on the palm, under the noise.",
+        ("drum.snap", "tone") => "Low is hollow and pitched, high is airy.",
         ("drum.clap", "bursts") => "How many hands: the quick noise bursts before the tail.",
         ("drum.clap", "spread_ms") => "The gap between bursts: tight is one clap, wide is a crowd.",
         ("drum.clap", "decay_ms") => "How long the tail after the last burst rings.",

@@ -62,6 +62,11 @@ const KNOB_L: f32 = 24.0;
 const KNOB_M: f32 = 20.0;
 const KNOB_S: f32 = 16.0;
 
+/// Whether the jacks sit in one row. Shape's three do, to give the height to its line.
+fn one_row(kind: &str, fw: f32) -> bool {
+    fw >= WIDE_FROM || kind == "shape"
+}
+
 fn knob_r(n: usize) -> f32 {
     match n {
         0..=2 => KNOB_L,
@@ -675,7 +680,7 @@ fn place_local(
     } else {
         // Jacks first: they anchor the bottom of the face and never move.
         let column = info.kind == "out";
-        let wide = fw >= WIDE_FROM;
+        let wide = one_row(info.kind, fw);
         // Jack pitch (PLAN section 4): 56 on a wide face, else up to 72, left aligned so the
         // inputs sit above the outputs.
         let pitch = if wide {
@@ -736,7 +741,7 @@ fn place_local(
                 });
             }
         }
-        let wide = fw >= WIDE_FROM;
+        let wide = one_row(info.kind, fw);
         let zone_bottom = if wide { ZONE_BOTTOM_WIDE } else { ZONE_BOTTOM };
         let n_knobs = face_knobs.len();
         let knob_rs: Vec<f32> = face_knobs
@@ -752,6 +757,9 @@ fn place_local(
                 0.0
             };
         let mut zone_top = ZONE_TOP;
+        // Shape's line is there to be taken hold of: twice the height of a picture.
+        let display_h = DISPLAY_H * if info.kind == "shape" { 2.0 } else { 1.0 };
+        let zone_top_well = ZONE_TOP_WELL + display_h - DISPLAY_H;
         // Family tables first (their kinds keep the plain knob layout below the decor).
         let family = timing::decor(info.kind, fw)
             .or_else(|| filter::decor(info.kind))
@@ -764,6 +772,7 @@ fn place_local(
             "osc.va"
                 | "osc.wt"
                 | "osc.fm"
+                | "shape"
                 | "filter.svf"
                 | "filter.ladder"
                 | "lfo"
@@ -779,15 +788,15 @@ fn place_local(
                 | "filter.formant"
                 | "vocoder"
         ) || crate::drum_displays::is_voice(info.kind))
-            && ZONE_TOP_WELL + rows_h <= zone_bottom
+            && zone_top_well + rows_h <= zone_bottom
         {
             // The picture goes above the knobs when the knobs, the selectors and the jacks
             // still fit under it; else the module keeps its plain layout.
             decor = Decor::Display(Rect::from_min_size(
                 pos2(SIDE, DISPLAY_TOP),
-                vec2(fw - 2.0 * SIDE, DISPLAY_H),
+                vec2(fw - 2.0 * SIDE, display_h),
             ));
-            zone_top = ZONE_TOP_WELL;
+            zone_top = zone_top_well;
         }
         if part.is_some() {
             decor = Decor::Part(Rect::from_min_max(
@@ -980,7 +989,7 @@ fn place_local(
         .iter()
         .any(|j| j.port.direction == PortDirection::Input);
     let plate = (has_row && hi >= lo).then(|| {
-        if fw < WIDE_FROM && has_in {
+        if !one_row(info.kind, fw) && has_in {
             Rect::from_min_max(pos2(8.0, PLATE_TOP), pos2(fw - 8.0, TRAY_BOTTOM))
         } else {
             Rect::from_min_max(
@@ -994,7 +1003,7 @@ fn place_local(
         let has_ins = jacks
             .iter()
             .any(|j| j.port.direction == PortDirection::Input);
-        let top = if fw >= WIDE_FROM || !has_ins {
+        let top = if one_row(info.kind, fw) || !has_ins {
             TRAY_TOP_WIDE
         } else {
             TRAY_TOP

@@ -6,7 +6,7 @@ use std::collections::BTreeMap;
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use basedrop::Collector;
 use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
-use kabl_engine::facetap::{FaceReport, FaceTarget, FaceTargets};
+use kabl_engine::facetap::{FaceEntry, FaceReport, FaceTarget, FaceTargets};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::{Command, PatchEngine};
@@ -153,6 +153,35 @@ fn views_follow_the_loudest_voice() {
         env.view_valid && env.position >= 1.0 && env.last > 0.1,
         "{env:?}"
     );
+}
+
+#[test]
+fn an_oscillator_reports_its_loudest_voice_not_its_newest() {
+    // Velocity sets each voice's table position, and with it how loud the voice is.
+    let mut p = keys();
+    p.modules.insert(2, module("osc.wt", &[("table", 6.0)]));
+    p.cables.insert(6, cable(1, "velocity", 2, "pos"));
+    let report = |voices: usize, notes: &[(u8, u8)]| {
+        let (_c, mut e) = engine(&p, voices);
+        e.command(&Command::Faces(Some(FaceTargets::new(
+            1,
+            &[t(2, 0, "osc.wt", true)],
+        ))));
+        for &(note, velocity) in notes {
+            assert_no_alloc(|| e.key(KeyEvent::On { note, velocity }));
+            next_report(&mut e);
+            next_report(&mut e);
+        }
+        next_report(&mut e).entries[0]
+    };
+    let (quiet, loud) = ((60, 30), (67, 120));
+    let [a, b] = [quiet, loud].map(|note| report(1, &[note]));
+    let level = |e: &FaceEntry| e.max.max(-e.min);
+    assert!(level(&b) > 1.3 * level(&a) && b.position > a.position + 0.5);
+    for notes in [[quiet, loud], [loud, quiet]] {
+        let shown = report(2, &notes);
+        assert!((shown.position - b.position).abs() < 1e-3, "{shown:?}");
+    }
 }
 
 #[test]

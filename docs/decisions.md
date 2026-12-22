@@ -3098,3 +3098,19 @@ ORGANISATION.md 5.1 and 5.3: before a Sound changes, it must be visible what fol
 **Kind word.** Until presets carry a kind, a patch that runs a sequence is a Piece when its category is "Piece" and a Loop otherwise; anything else is listed by name alone.
 
 **Factory check.** A test compares, for every reference in a factory preset, the stored hash with the current content hash of the factory Sound it names, and fails when the hash differs or the Sound is missing, naming each dependant and the hash to store. A `user:` reference in a factory preset counts as missing. A dependant is updated through its log (`log.jsonl`), which is what the app loads; editing `checkpoint.json` changes nothing. The re-check renders of 5.3 step 3 are not part of it.
+
+## 2026-12-22 — Deleting a user Sound
+
+Owner decision of 2026-12-21, which settles Still open item 2 of ORGANISATION.md: one prompt lists every dependant of the Sound, direct and indirect, with Cancel, Delete all and an Edit button per dependant. "Delete all" replaces the "Delete both" of D3. A Sound nobody uses gets a plain Delete or Cancel. Factory Sounds have no Delete button.
+
+**Files are removed for good.** There is no trash, no copy and no undo, and the prompt says so. What survives is the patch in the rack: when the open patch is itself deleted it stays there as a new, unsaved-anywhere document, and Save asks for a name. Its origin is cleared because a stale one would write the deleted file back, or overwrite a new Sound that took the same id. Undo in the rack can bring back a part whose Sound was deleted; it shows as a missing part.
+
+**Order.** Each dependant is deleted before everything it uses, the Sound itself last (`Library::delete_order`). A failure stops the delete, so what remains still has every Sound it refers to; the prompt then stays open with what was deleted, what failed, whether the open patch was among the deleted, and the remaining list. The exception is two presets that refer to each other: no order is safe for a cycle, and a failure in the middle of one can leave a broken reference.
+
+**Only what was shown is deleted.** The library is read again when the prompt opens and when the delete is confirmed. If the list has changed in between, nothing is deleted and the prompt shows the new list.
+
+**Two files, one id.** On a case-sensitive disk `rope.kabl` and `rope.KABL` get the same id, so a reference to it does not say which file is meant. While any listed Sound has such a twin the whole delete is refused before the first removal, and the prompt names both files.
+
+**The open patch is never changed.** While the patch in the rack, saved or not, has a part on a listed preset, the prompt offers no delete and asks to make the part local, remove it or open another patch. One rule covers an unsaved part, an open dependant, a patch opened by path and the plugin, where the rack is the DAW project's patch.
+
+**What the prompt cannot see.** Patches saved outside Your Sounds and DAW projects are not checked, and a caption always says so. A user file or composite that can't be read has unknown references: it is named as possibly using the Sound and does not block the delete. A saved user composite with a part on a listed Sound is named and kept: its files are not touched, and that part is missing when the composite is inserted. Another window or plugin instance keeps its old list until its next rescan.
