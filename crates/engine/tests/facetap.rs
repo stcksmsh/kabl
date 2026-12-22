@@ -300,3 +300,77 @@ fn effect_faces_report_reduction_and_phase_and_leave_the_sound_alone() {
     };
     assert!(render(false) == render(true), "taps changed the output");
 }
+
+/// Shape's line follows the key, so a Shape that is read reports twice in each window, the second
+/// time with everything else. Nothing else reports sooner, also with a Shape in the patch that no
+/// face reads.
+#[test]
+fn only_a_shape_that_is_read_reports_faster() {
+    let mut p = keys();
+    p.modules.insert(6, module("shape", &[]));
+    p.cables.insert(6, cable(1, "gate", 6, "gate"));
+    p.cables.insert(7, cable(6, "out", 5, "in"));
+    let reports = |targets: &[FaceTarget]| {
+        let (_c, mut e) = engine(&p, 4);
+        e.command(&Command::Faces(Some(FaceTargets::new(1, targets))));
+        e.key(KeyEvent::On {
+            note: 60,
+            velocity: 100,
+        });
+        let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+        let mut seen = Vec::new();
+        for block in 1..=57 {
+            // The faster reports are made on the audio thread too: no allocation.
+            let report = assert_no_alloc(|| {
+                e.process_block(&mut l, &mut r);
+                e.take_face_report()
+            });
+            if let Some(r) = report {
+                assert_eq!(r.end_sample, (block * BLOCK) as u64);
+                let shape = r.entries[..r.n as usize].iter().find(|e| e.module == 6);
+                assert!(shape
+                    .is_none_or(|e| e.view_valid || !targets.contains(&t(6, 0, "shape", true))));
+                seen.push((block, r.n));
+            }
+        }
+        seen
+    };
+    let osc = t(2, 0, "osc.wt", true);
+    let slow = [(19, 1), (38, 1), (57, 1)];
+    assert_eq!(reports(&[osc]), slow);
+    assert_eq!(reports(&[t(6, 0, "shape", false)]), slow, "no view asked");
+    assert_eq!(
+        reports(&[osc, t(6, 0, "shape", true)]),
+        [(10, 1), (19, 2), (29, 1), (38, 2), (48, 1), (57, 2)]
+    );
+}
+
+/// A long callback takes one report: a Shape's newer one must not cost the other faces theirs.
+#[test]
+fn a_shape_report_joins_the_full_one_nobody_read_yet() {
+    let mut p = keys();
+    p.modules.insert(6, module("shape", &[]));
+    p.cables.insert(6, cable(1, "gate", 6, "gate"));
+    p.cables.insert(7, cable(6, "out", 5, "in"));
+    let (_c, mut e) = engine(&p, 4);
+    let targets = [t(2, 0, "osc.wt", true), t(6, 0, "shape", true)];
+    e.command(&Command::Faces(Some(FaceTargets::new(1, &targets))));
+    e.key(KeyEvent::On {
+        note: 60,
+        velocity: 100,
+    });
+    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
+    let mut run = |blocks: usize| {
+        for _ in 0..blocks {
+            assert_no_alloc(|| e.process_block(&mut l, &mut r));
+        }
+        e.take_face_report().unwrap()
+    };
+    let full = run(19);
+    let both = run(29);
+    assert_eq!((both.n, both.end_sample), (2, 48 * BLOCK as u64));
+    assert_eq!(both.entries[0].module, 2);
+    assert!(both.entries[0].view_valid);
+    let aged = both.entries[1].position - full.entries[1].position;
+    assert!((aged - 29.0 * BLOCK as f32 / SR).abs() < 1e-3, "{aged}");
+}

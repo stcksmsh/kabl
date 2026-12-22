@@ -1,5 +1,8 @@
 //! Composite face displays: which leaves the design page offers, which sources a face refuses,
 //! the tap a display asks the engine for, and drawing a leaf nested two composites deep.
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
 use egui::{Event, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::{
     panel::{Kind, Panel, Placement, Source},
@@ -284,4 +287,32 @@ fn removing_the_source_module_drops_its_display_and_the_face_still_draws() {
         .ui
         .hits
         .contains_key(&format!("composite:{top}:display:{key}")));
+}
+
+/// Shape's line is drawn fast for a note, never for a silent rack: that asks for frames as slowly
+/// as any other display at rest, before a note and after the sound of one has gone.
+#[test]
+fn a_silent_rack_with_a_shape_asks_for_no_fast_frames() {
+    let mut e = PatchEditor::seed_from(&kabl_core::PatchState::new());
+    e.add_module("shape", kabl_core::Vec2 { x: 0.0, y: 0.0 });
+    let mut h = H::with(e);
+    assert!(h.ui.wants.shape(), "the Shape is on the screen");
+    let delays: Arc<Mutex<Vec<Duration>>> = Default::default();
+    let d = delays.clone();
+    h.ctx
+        .set_request_repaint_callback(move |i| d.lock().unwrap().push(i.delay));
+    let soonest = |h: &mut H, frames| {
+        delays.lock().unwrap().clear();
+        h.frames(frames);
+        let d = delays.lock().unwrap().iter().min().copied();
+        d.expect("a slow look for a sound beginning")
+    };
+    // egui takes the frame's own time off a delay.
+    let watch = Duration::from_millis(80);
+    soonest(&mut h, 60);
+    assert!(soonest(&mut h, 60) >= watch, "never played");
+    h.ui.note_played(h.t);
+    assert!(soonest(&mut h, 10) < Duration::from_millis(34), "a note");
+    soonest(&mut h, 60);
+    assert!(soonest(&mut h, 60) >= watch, "the note has gone");
 }

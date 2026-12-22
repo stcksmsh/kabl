@@ -27,6 +27,13 @@ pub(crate) const NO_SLOT: u8 = u8::MAX;
 /// is the seconds since its note began.
 const NEWEST_NOTE: &str = "shape";
 
+impl FaceTarget {
+    /// A face that must move with the note: read once more, halfway through each window.
+    fn quick(&self) -> bool {
+        self.view && self.kind == NEWEST_NOTE
+    }
+}
+
 /// One output a face display reads. `kind` guards against another module reusing the id.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceTarget {
@@ -115,6 +122,24 @@ pub struct FaceReport {
     pub entries: [FaceEntry; MAX_FACE_TAPS],
 }
 
+impl FaceReport {
+    /// Adds what the later `r` measured to this report, which nobody has read yet. `r` may cover
+    /// only some of the targets; the others keep their entries.
+    pub(crate) fn update(&mut self, r: &FaceReport) {
+        if self.token != r.token || r.n >= self.n {
+            *self = *r;
+            return;
+        }
+        self.end_sample = r.end_sample;
+        for new in &r.entries[..r.n as usize] {
+            let mut old = self.entries[..self.n as usize].iter_mut();
+            if let Some(e) = old.find(|e| (e.module, e.port) == (new.module, new.port)) {
+                *e = *new;
+            }
+        }
+    }
+}
+
 /// The taps inside one graph and what they have gathered.
 #[derive(Clone, Debug)]
 pub(crate) struct FaceTaps {
@@ -128,6 +153,8 @@ pub(crate) struct FaceTaps {
     last: [f32; MAX_FACE_TAPS],
     min: [f32; MAX_FACE_TAPS],
     max: [f32; MAX_FACE_TAPS],
+    /// A target that is here is `FaceTarget::quick`.
+    quick: bool,
     pub blocks: u32,
     pub fading: bool,
 }
@@ -146,6 +173,7 @@ impl FaceTaps {
             last: [0.0; MAX_FACE_TAPS],
             min: [f32::INFINITY; MAX_FACE_TAPS],
             max: [f32::NEG_INFINITY; MAX_FACE_TAPS],
+            quick: false,
             blocks: 0,
             fading: false,
         }
@@ -175,6 +203,7 @@ impl FaceTaps {
     ) {
         self.slot.fill(NO_SLOT);
         self.found = [false; MAX_FACE_TAPS];
+        self.quick = false;
         self.targets = targets;
         self.reset_window();
         let Some(t) = targets else { return };
@@ -186,6 +215,7 @@ impl FaceTaps {
                 self.slot[i] = s as u8;
                 self.port[s] = t.t[s].port;
                 self.found[s] = true;
+                self.quick |= t.t[s].quick();
             }
         }
     }
@@ -242,7 +272,7 @@ impl FaceTaps {
     }
 
     /// Counts a block; when the window is full, builds its report (`view_of` fills a module's
-    /// view) and starts the next.
+    /// view) and starts the next. Halfway, a `quick` target gets a report of its own.
     pub fn block_end(
         &mut self,
         window_blocks: u32,
@@ -253,11 +283,15 @@ impl FaceTaps {
         let t = self.targets?;
         self.blocks += 1;
         self.fading |= fading;
-        if self.blocks < window_blocks.max(1) {
+        let full = self.blocks >= window_blocks.max(1);
+        if !full && !(self.quick && self.blocks == window_blocks.div_ceil(2)) {
             return None;
         }
         let mut entries = [FaceEntry::EMPTY; MAX_FACE_TAPS];
-        for (s, e) in entries.iter_mut().enumerate().take(t.n as usize) {
+        let read = (0..t.n as usize).filter(|&s| full || t.t[s].quick());
+        let mut n = 0;
+        for (s, e) in read.zip(entries.iter_mut()) {
+            n += 1;
             let tg = t.t[s];
             let seen = self.found[s] && self.best_mod[s] != u32::MAX;
             *e = FaceEntry {
@@ -272,7 +306,7 @@ impl FaceTaps {
             if seen && tg.view {
                 let mut v = ModuleView::default();
                 if tg.kind == NEWEST_NOTE {
-                    // One view per voice, once a window.
+                    // One view per voice, twice a window.
                     for i in (0..self.slot.len()).filter(|&i| self.slot[i] as usize == s) {
                         let mut voice = ModuleView::default();
                         view_of(i, &mut voice);
@@ -296,10 +330,12 @@ impl FaceTaps {
             token: t.token,
             generation,
             end_sample: 0,
-            n: t.n,
+            n,
             entries,
         };
-        self.reset_window();
+        if full {
+            self.reset_window();
+        }
         Some(report)
     }
 }
