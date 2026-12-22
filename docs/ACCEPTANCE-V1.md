@@ -62,12 +62,15 @@ Tick each box when the expected result happens; note anything off next to the it
 - [ ] D11 Bounded custom-code modules: section 5 overrun item.
 - [ ] D12 Creator SDK and portable packages: section 5 SDK item.
 
-## 9. Learn tab: lessons 00 to 6 and 8
+## 9. Learn tab: lessons 00 to 8
 Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch and your patch is kept. A step ticks itself when you do what it asks; Next skips a step.
 - [ ] Lesson 00 "Start here" (the Start card on first run): Hear it, Turn this knob (Cutoff), Try a macro (Brightness or Space), Find more sounds (open Sounds). Each step ticks when done.
 - [ ] Lesson 1 "Find and play sounds": preview with the row play button in Sounds (nothing in the patch changes), open Glass Elevator from the Keys shelf with Open, play notes (keys A to K), star it, turn Tine, Ring, Tremolo or Space on Perform, then Save As "My first variation". It appears under Your Sounds.
 - [ ] Lesson 2 "Change sounds": press ? on the Sustain card on Perform (Explain names the ADSR Envelope); turn the pluck into a pad; right-click SVF Filter, Pin to Perform, Cutoff: a Cutoff card appears on Perform; Save As.
 - [ ] Lesson 3 "Signal flow": inspect the VA Oscillator out then the VCA out (the inspector shows buzzy then darker); drag the cable from the VCA to the Output off and play: silence; press Why no sound? (it points at the break); Ctrl+Z restores the cable and the sound.
+- [ ] Lesson 4 "Build a voice" (Init Keyboard): remove the four voice modules, rebuild a drone, then notes that start and stop (VCA, ADSR Envelope), then a filter the envelope moves; insert Analog Voice from the Composites filter and press Inspect internals. Each step ticks when done.
+- [ ] Lesson 5 "Movement": add a Clock and a Sequencer (the voice plays on its own), shorten the Sequencer's Length, add an LFO on the filter cutoff, add a Divider and turn up Swing, then insert Sequenced Part and press Inspect internals. Each step ticks when done.
+- [ ] Lesson 7 "Reusable modules": encapsulate the voice as My voice, add the two controls, play it from its face, publish a version, then insert Tone Stage from the library and press Inspect internals. Each step ticks when done.
 - [ ] Lesson 6 "Perform" (Cue Macros): open Perform, press the play button on the Transport card, turn Brightness, Space or Width on the Macros card; press Chorus on the Cues card (the chip says "Next bar", the Next label and beat dots count down, then the pad fills and "Now Chorus" shows; macros glide over eight beats); set macros and use the Cues card's "..." menu "Store macros into Chorus"; launch Verse then Chorus (it morphs to your values). Standalone: press Record, launch a cue, press Stop; a WAV is written to the folder shown next to Record.
 - [ ] Lesson 6, Learn on a macro card with a MIDI controller (Kosta only: needs a controller): turn a knob; the macro follows it and its chip shows the CC number. Without a controller, Next skips the step.
 - [ ] Perform page, flat cue list (a patch without part groups, for example Cue Macros): the Cues card has one row, "Sections", with a pad per cue and no other rows. Click a pad: it waits for the bar, shows "Queued" with a bar filling along its foot, then "Playing" (filled) and the header reads "Now <cue>". Double-click a pad: the macros jump with no morph.
@@ -115,6 +118,16 @@ Open the Learn tab in the drawer ("Lessons"); each lesson opens in its own patch
 - [ ] Project save and reopen in the host restore the patch.
 - [ ] The portable zip holds the same files as the install.
 - [ ] Uninstall removes the program files; `Documents\kabl`, `%APPDATA%\kabl` and `%LOCALAPPDATA%\kabl` remain.
+- [ ] ASIO (needs an ASIO driver): in the installed standalone, the output dropdown lists `ASIO: <driver>` after the Windows outputs, and Windows audio stays the default. Pick it: sound plays without crackle; quit and relaunch: it is reopened.
+- [ ] Microsoft Store package (needs a Store or signed build of `kabl-<version>-x64.msix`): it installs and starts; the first launch shows "Plugins are a separate download" once, and the settings menu has "Install plugins...", which opens the plugin page. A sound saved there also shows in the plugin from the installer, and is still in `Documents\kabl` after uninstalling the app.
+
+## 14. Language, tempo and parts
+- [ ] Language choice: while English is the only translated language, the settings menu has no Language row. With a build where another language is at least 95% translated, the row lists it; pick it: the translated texts change at once, and the choice is kept after relaunch.
+- [ ] Tempo sync: add a Tempo module, patch its bpm to a Delay's bpm input and its beat to an LFO's beat input, with sync on both set to a division, not Free. Change the Clock's tempo: the echoes and the LFO follow. In a DAW, in a patch with no Clock, tick "Host clock": they follow the host's tempo.
+- [ ] Tempo presets: in the standalone (120 bpm), hold a chord on Pump House: it ducks on every beat. On Afterglow raise the Chop knob and hold a note: it is gated in time. Save both with "Save As...", open them from Your Sounds in the plugin in a DAW, tick "Host clock", play the transport and change the DAW's tempo: the ducking and the chopping follow.
+- [ ] Add as part: in Sounds, select Afterglow and press "Add as part" in an open patch: one card appears with the sound's pinned controls and named macros as knobs and a "Keys" tag, and the keys play it. Turn a knob, then double-click it: the part follows the sound again.
+- [ ] Changed and Make local: add one of your own saved sounds as a part and save the patch; change that sound, save it, and reopen the patch: the part shows "Changed". Its menu offers "Use this version" (the mark goes away) and "Make local" (the part now follows a copy under Your Sounds).
+- [ ] Full / Dry: on a factory sound's part the switch is greyed and shows Full. Save the patch and reopen it: the parts and their knob values return.
 
 ## Verdict
 - [ ] Accept 1.0, or list blockers: ____________________
