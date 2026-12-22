@@ -237,10 +237,14 @@ impl Player {
             self.scene.advance(dt.min(0.1) as f32);
         }
         // Bounded, and cheap for every record, so that a flood cannot hold up the frame.
+        let mut result = Ok(true);
         for _ in 0..1 << 16 {
             match self.input.try_recv() {
                 Ok(Ok(bytes)) => self.scene.apply(&bytes),
-                Ok(Err(e)) => return Err(format!("cannot read the records: {e}")),
+                Ok(Err(e)) => {
+                    result = Err(format!("cannot read the records: {e}"));
+                    break;
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.input_ended = true;
@@ -256,7 +260,7 @@ impl Player {
             self.written = Instant::now();
             stats.write();
         }
-        Ok(true)
+        result
     }
 
     /// The frame could not be drawn. Its events get no latency and it gets no interval: how long
@@ -772,6 +776,24 @@ mod tests {
         };
         assert!(error.starts_with("cannot read the records: "), "{error}");
         assert_eq!(p.finish(Err(error)), 1);
+    }
+
+    #[test]
+    fn events_before_a_read_error_count() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for bytes in [
+            step(Kind::Table, 0, 1),
+            step(Kind::Source, 0, 0),
+            step(Kind::Clock, 0, 0),
+            step(Kind::GateOn, 0, 0),
+            step(Kind::GateOn, 0, 0),
+        ] {
+            tx.send(Ok(bytes)).unwrap();
+        }
+        tx.send(Err(io::ErrorKind::Other.into())).unwrap();
+        let mut p = player(rx);
+        assert!(p.frame().is_err());
+        assert_eq!(p.stats.lock().unwrap().events, 2);
     }
 
     #[test]
