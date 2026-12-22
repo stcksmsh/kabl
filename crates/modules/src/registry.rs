@@ -32,13 +32,14 @@ use crate::builtins::{
     FILTER_LADDER_INFO, MACRO_INFO, NOISE_INFO,
 };
 use crate::builtins::{
-    Clap, DrumGrid, Hat, Kick, MidiNote, Snare, Tom, CLAP_INFO, DRUM_GRID_INFO, HAT_INFO,
-    KICK_INFO, MIDI_NOTE_INFO, SNARE_INFO, TOM_INFO,
+    Clap, DrumGrid, DrumPad, Hat, Kick, MidiNote, Snare, Tom, CLAP_INFO, DRUM_GRID_INFO,
+    DRUM_PAD_INFO, HAT_INFO, KICK_INFO, MIDI_NOTE_INFO, SNARE_INFO, TOM_INFO,
 };
 use crate::builtins::{
     Clock, ClockDiv, Delay, Out, Reverb, Seq, CLOCK_DIV_INFO, CLOCK_INFO, DELAY_INFO, OUT_INFO,
     REVERB_INFO, SEQ_INFO,
 };
+use crate::builtins::{Cowbell, Shaker, COWBELL_INFO, SHAKER_INFO};
 use crate::builtins::{
     EnvAdsr, FilterSvf, Gain, Lfo, MidiIn, Mixer, OscVa, RingMod, Vca, ENV_ADSR_INFO,
     FILTER_SVF_INFO, GAIN_INFO, LFO_INFO, MIDI_IN_INFO, MIXER_INFO, OSC_VA_INFO, RINGMOD_INFO,
@@ -104,6 +105,8 @@ pub const KNOWN_KINDS: &[&str] = &[
     "drum.clap",
     "drum.hat",
     "drum.tom",
+    "drum.shaker",
+    "drum.cowbell",
     "midi.note",
     "drum.grid",
     "split",
@@ -173,9 +176,13 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "drum.clap" => Box::new(Clap::new()),
         "drum.hat" => Box::new(Hat::new()),
         "drum.tom" => Box::new(Tom::new()),
+        "drum.shaker" => Box::new(Shaker::new()),
+        "drum.cowbell" => Box::new(Cowbell::new()),
         "midi.note" => Box::new(MidiNote::new()),
         "drum.grid" => Box::new(DrumGrid::new()),
         "tempo" => Box::new(Tempo::default()),
+        // Not in the catalog yet: it has no face in the rack.
+        "drum.pad" => Box::new(DrumPad::new()),
         // Not a catalog kind: see `builtins::sound`.
         "sound" => Box::new(SoundStub),
         "sound.pitch" => Box::new(SoundPitch),
@@ -237,6 +244,8 @@ static ALL_INFOS: &[&ModuleInfo] = &[
     &CLAP_INFO,
     &HAT_INFO,
     &TOM_INFO,
+    &SHAKER_INFO,
+    &COWBELL_INFO,
     &MIDI_NOTE_INFO,
     &DRUM_GRID_INFO,
     &SPLIT_INFO,
@@ -261,7 +270,7 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .copied()
         .find(|info| info.kind == kind)
         .or_else(|| {
-            [&SOUND_INFO, &SOUND_PITCH_INFO]
+            [&SOUND_INFO, &SOUND_PITCH_INFO, &DRUM_PAD_INFO]
                 .into_iter()
                 .find(|i| i.kind == kind)
         })

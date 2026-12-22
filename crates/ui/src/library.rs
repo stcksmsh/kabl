@@ -134,6 +134,8 @@ pub struct Entry {
     pub meta: Meta,
     /// The Sounds this patch's parts refer to; empty when the file is unreadable.
     pub refs: Vec<SoundRef>,
+    /// The file could not be read: `meta` is a default and what it uses is unknown.
+    pub unreadable: bool,
 }
 
 impl Entry {
@@ -185,6 +187,9 @@ pub enum LibError {
     NameTaken(String),
     /// Factory sounds are never written.
     Factory,
+    /// These files share one sound id ("rope.kabl", "rope.KABL"), so which one it means is
+    /// not known.
+    SameId(Vec<String>),
     /// A replacement names a sound whose name isn't the one being saved (a stale
     /// confirmation): nothing is written.
     ReplaceMismatch {
@@ -213,6 +218,11 @@ impl std::fmt::Display for LibError {
             LibError::BadName(why) => write!(f, "{why}"),
             LibError::NameTaken(_) => write!(f, "a sound with that name already exists"),
             LibError::Factory => write!(f, "factory sounds can't be overwritten: use Save As"),
+            LibError::SameId(files) => write!(
+                f,
+                "{} count as the same sound; rename one of the files outside kabl first",
+                files.join(" and ")
+            ),
             LibError::ReplaceMismatch { target, name } => write!(
                 f,
                 "\"{target}\" is not called \"{name}\", so it was not replaced"
@@ -238,6 +248,7 @@ impl LibError {
             LibError::BadName(_) => "bad-name".into(),
             LibError::NameTaken(_) => "name-taken".into(),
             LibError::Factory => "factory".into(),
+            LibError::SameId(_) => "same-id".into(),
             LibError::ReplaceMismatch { .. } => "replace-mismatch".into(),
             LibError::Io(e) => format!("io ({})", reason(e)),
             LibError::Interrupted(e) => format!("interrupted ({})", reason(e)),
@@ -265,8 +276,8 @@ pub struct Library {
     pub notes: Vec<String>,
 }
 
-/// The factory sound directory: `KABL_FACTORY_DIR`, else the installed layout's `patches`
-/// (`paths::factory_candidates_in`), else the source checkout's `patches/` (a development build).
+/// The factory sound directory: `KABL_FACTORY_DIR`, else the first `patches` of
+/// `paths::factory_search_in`, where a development build's own is `built_factory_dir`.
 pub fn find_factory_dir() -> Option<PathBuf> {
     paths::find_factory("KABL_FACTORY_DIR", "patches", built_factory_dir(), true)
 }
@@ -333,8 +344,12 @@ fn is_patch_file(p: &Path) -> bool {
 }
 
 /// Reads a sound file: the metadata frame (`sound.toml` text) or the defaults, with the play
-/// flags taken from the patch itself, and the Sounds it refers to.
-fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> (Meta, Vec<SoundRef>) {
+/// flags taken from the patch itself, and the Sounds it refers to (`None`: unreadable file).
+fn read_meta(
+    file: &Path,
+    fallback_name: &str,
+    notes: &mut Vec<String>,
+) -> (Meta, Option<Vec<SoundRef>>) {
     let by_default = Meta {
         name: fallback_name.to_string(),
         ..Meta::default()
@@ -343,7 +358,7 @@ fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> (Meta
         Ok(v) => v,
         Err(e) => {
             notes.push(format!("{}: unreadable ({e:?})", file.display()));
-            return (by_default, Vec::new());
+            return (by_default, None);
         }
     };
     let mut meta = match text {
@@ -357,7 +372,7 @@ fn read_meta(file: &Path, fallback_name: &str, notes: &mut Vec<String>) -> (Meta
         meta.name = by_default.name;
     }
     (meta.keys, meta.sequence) = Meta::play_of(log.state());
-    (meta, log.state().sounds.values().cloned().collect())
+    (meta, Some(log.state().sounds.values().cloned().collect()))
 }
 
 /// Directory name for a new sound called `name`: lower-case letters, digits and dashes.
@@ -498,7 +513,8 @@ thread_local! {
 /// `KABL_RECORD_FAIL_AFTER`; never set in normal use). Stages: `staged` (the new copy is written and
 /// read back, nothing replaced yet), `replace:dir` (a sound of yours moved aside),
 /// `replace:<file>` (a folder save after that file was replaced: `meta.toml`,
-/// `checkpoint.json`, `log.jsonl`), `kabl` (a `.kabl` patch file, before anything is written).
+/// `checkpoint.json`, `log.jsonl`), `kabl` (a `.kabl` patch file, before anything is written),
+/// `delete:<stem>` (that sound of yours, before its file is removed).
 pub fn fail_saves_at(stage: Option<&str>) {
     FAIL_AT.with(|f| *f.borrow_mut() = stage.map(str::to_string));
 }
@@ -583,7 +599,8 @@ impl Library {
                         origin: Origin::Factory,
                         dir: file,
                         meta,
-                        refs,
+                        unreadable: refs.is_none(),
+                        refs: refs.unwrap_or_default(),
                     });
                 }
             }
@@ -608,7 +625,8 @@ impl Library {
                 origin: Origin::User,
                 dir: e.path(),
                 meta,
-                refs,
+                unreadable: refs.is_none(),
+                refs: refs.unwrap_or_default(),
             });
         }
         entries.sort_by(|a, b| {
@@ -625,6 +643,55 @@ impl Library {
         self.entries
             .iter()
             .filter(move |e| e.refs.iter().any(|r| r.preset == id))
+    }
+
+    /// Everything a delete of `id` takes with it: each entry that uses it, directly or through
+    /// another entry, before everything it refers to, and `id` last. Deleting in this order
+    /// leaves no reference to a deleted Sound at any point, except inside a reference cycle.
+    pub fn delete_order(&self, id: &str) -> Vec<String> {
+        fn visit(lib: &Library, id: &str, seen: &mut BTreeSet<String>, order: &mut Vec<String>) {
+            if seen.insert(id.to_string()) {
+                for e in lib.used_by(id) {
+                    visit(lib, &e.id, seen, order);
+                }
+                order.push(id.to_string());
+            }
+        }
+        let mut order = Vec::new();
+        visit(self, id, &mut BTreeSet::new(), &mut order);
+        order
+    }
+
+    /// Why `id` can't be deleted, known before its file is touched: check a whole
+    /// [`Library::delete_order`] with this before deleting any of it.
+    pub fn check_delete(&self, id: &str) -> Result<(), LibError> {
+        if !id.starts_with("user:") {
+            return Err(LibError::Factory);
+        }
+        let files: Vec<String> = (self.entries.iter().filter(|e| e.id == id))
+            .filter_map(|e| Some(e.dir.file_name()?.to_string_lossy().into_owned()))
+            .collect();
+        match files.len() {
+            0 | 1 => Ok(()),
+            _ => Err(LibError::SameId(files)),
+        }
+    }
+
+    /// Removes the file of user sound `id` for good and drops it from favorites and recents;
+    /// returns the note of [`Library::forget`]. A file that is already gone counts as deleted.
+    /// `entries` keeps it until the next [`Library::rescan`], so several deletes need only one.
+    pub fn delete(&mut self, id: &str) -> Result<Option<String>, LibError> {
+        self.check_delete(id)?;
+        fail_point(&id.replacen("user", "delete", 1))?;
+        if let Some(e) = self.get(id) {
+            match fs::remove_file(&e.dir) {
+                Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(io("can't delete", &e.dir, err));
+                }
+                _ => {}
+            }
+        }
+        Ok(self.forget(id))
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {

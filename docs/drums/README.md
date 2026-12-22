@@ -11,6 +11,8 @@ Synthesised drum voices and a MIDI-note trigger. Analog-style (808 and 909 terri
 | `drum.clap` | Clap | `gate`, `accent`, `velocity` | `out` |
 | `drum.hat` | Hi-Hat | `closed`, `open`, `accent`, `velocity` | `out` |
 | `drum.tom` | Tom | `gate`, `accent`, `velocity` | `out` |
+| `drum.shaker` | Shaker | `gate`, `accent`, `velocity` | `out` |
+| `drum.cowbell` | Cowbell | `gate`, `accent`, `velocity` | `out` |
 | `midi.note` | MIDI Note | none | `gate`, `velocity` |
 
 All voices are global-rate modules (one instance, not one per MIDI voice). They stay silent and cost a few nanoseconds per sample until a gate arrives.
@@ -44,6 +46,8 @@ General MIDI drum map, one `midi.note` per drum, patched to the voice's `gate` a
 | Closed hat | 42 | `drum.hat` `closed` |
 | Open hat | 46 | `drum.hat` `open` |
 | Tom | 45 | `drum.tom` `gate` |
+| Shaker | 54 | `drum.shaker` `gate` |
+| Cowbell | 56 | `drum.cowbell` `gate` |
 
 Set `channel` to 10 for a DAW drum track on the GM channel. Not the default (ALL), so a keyboard works too.
 
@@ -55,6 +59,8 @@ Decay times are the time to fall 60 dB. Each envelope is one multiply per sample
 
 - **Kick.** A sine whose frequency falls from `tune * 2^(sweep_st/12)` to `tune` with a time of `sweep_ms` (frequency decays exponentially, as the 808's bridged-T does), times an exponential body (`decay_ms`). `click` adds a 2.5 ms noise burst at the start (the beater), `tone` is a one-pole low-pass (350 Hz to 17 kHz), `drive_db` a `tanh` stage normalised to unit peak (weight and harmonics, same peak).
 - **Tom.** The kick's core with tom ranges and defaults (60 to 500 Hz, small sweep).
+- **Shaker.** White noise through a high-pass at `tone` (2.8 to 7 kHz) and a low-pass at twice that. The level rises in a straight line over `attack_ms`, from 5 % so the hit still sounds on the sample of its gate, then falls with `decay_ms`. `grain` is the rattle: a new random gain every 1.1 ms, smoothed over 0.5 ms so its steps do not click. Above 250 BPM a 16th is shorter than the longest attack (60 ms), so there a hit is cut off before it reaches full level.
+- **Cowbell.** Two triangle waves at `tune_hz` and 1.54 times that, summed into a `tanh` drive (`drive_db`), so they also sound the sums and differences of their partials. `tone` crossfades from that sound to its band around 2.2 kHz and adds a short sine at 2.83 times the tune. The envelope is a fixed 60 ms knock plus a body of `decay_ms`; below 60 ms the body is the shorter of the two.
 - **Snare.** Two sines (shell tone and an inharmonic 1.78x partial) with a short pitch drop, plus white noise high-passed at `tone` (1.2 to 7.2 kHz) and rolled off at three times that. `snappy` crossfades equal-power from the drum (0) to the noise (1). `decay_ms` is the rattle; the body decays in 40 % of it. `drive_db` as for the kick.
 - **Rim.** Two sines, `tune` and an inharmonic 2.27x partial that dies in 55 % of `decay_ms`; `tone` is the level of the partial. `tick` adds a 4 ms burst of white noise through a band-pass at 3.5 kHz (the stick). `drive_db` as for the kick.
 - **Snap.** White noise through a band-pass at `tune`; `tone` lowers its resonance from hollow to airy. The envelope is a 30 ms burst, a second, softer one 9 ms later, and a quiet tail of `decay_ms`. `body` adds a 25 ms sine at 0.45 times `tune`, the knock of the finger on the palm. Bounded with `tanh`.
@@ -69,6 +75,8 @@ Faces use the current layout: display above the knobs, jacks lower. The display 
 - snare: the rattle filled, the drum tone as a line (their balance follows `snappy`);
 - rim, snap: a plain decay of `decay_ms`;
 - clap: the bursts and the tail;
+- shaker: the rise, then the decay;
+- cowbell: the decay of the body;
 - hat: the closed and the open decay, the bright one being the hit that last played.
 
 While audio runs a playhead rides the curve at the time since the last hit (`Module::view().position`, from the face taps). Low zoom follows the other displays: frame only below 45 %, plain trace to 70 %, full from 70 %. `midi.note` has no display (a note-name readout on its `note` knob).
@@ -83,6 +91,7 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 ## Tests
 
 - `crates/modules/tests/drums.rs`: level and exact silence at the end of a hit, starts on the sample of the edge (edge at 1, 37, 63, 64, 100), block size 1, 7, 64 and 128 render the same, retrigger steps no more than a fresh hit, velocity and accent, unpatched velocity, hat choke, every param at min and max at 44.1, 48, 96 and 192 kHz and blocks 1, 64 and 333 stay finite and bounded, NaN and huge inputs, no allocation on the audio path; `midi.note` edge, velocity, channel, retrigger gap, pulse length, queue limits.
+- `crates/modules/tests/percussion.rs`: the shaker's and cowbell's level, length and brightness, and that every knob changes the hit.
 - `crates/engine/tests/drums.rs`: MIDI notes through the real engine start the right voice on the sample, velocity travels with the note, a `midi.in` patch is undisturbed, the kick ducks a pad through the sidechain, no allocation, deterministic render.
 - `crates/ui/tests/drum_demos.rs`: committed demos equal the builders, the pump ducks the pad by at least 8 dB more than the same patch with ratio 1, the groove has a hit on every beat.
 
@@ -99,6 +108,8 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 | Clap | 3.3 (0.016 %) | 15.6 (0.075 %) |
 | Hat | 4.6 (0.022 %) | 47.2 (0.23 %) |
 | Tom | 3.8 (0.018 %) | 85.8 (0.41 %) |
+| Shaker | 2.5 (0.012 %) | 20.8 (0.10 %) |
+| Cowbell | 2.4 (0.011 %) | 55.7 (0.27 %) |
 
 The kick and tom pay for a `sin` and a `tanh` per sample.
 
@@ -119,6 +130,7 @@ Captures: `A-` (Satin) and `B-` (Lacquer), `light` and `dark`: `*-all50.webp` is
 
 ```
 cargo test -p kabl-modules --test drums
+cargo test -p kabl-modules --test percussion
 cargo test -p kabl-engine --test drums
 cargo test -p kabl-ui --test drum_demos
 cargo test -p kabl-engine --test drum_clips -- --ignored    # target/drum-clips/*.wav
