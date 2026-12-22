@@ -236,6 +236,8 @@ pub fn voices() -> Vec<&'static str> {
 }
 
 /// Power-weighted mean frequency (Hz) of the first 4096 samples of `x`, which starts at the hit.
+/// The window is centred 2048 samples in: the first 10 ms count for almost nothing, so this does
+/// not check the attack.
 pub fn centroid(x: &[f32]) -> f64 {
     let p = spectrum(&x[..4096]);
     let sum: f64 = p.iter().sum();

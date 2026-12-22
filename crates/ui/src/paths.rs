@@ -165,6 +165,41 @@ pub fn factory_candidates_in(
     out
 }
 
+/// Every factory directory tried after the override, best first: [`factory_candidates_in`],
+/// then `dev` (the source checkout's copy), then where kabl's installers put `sub`: Unix
+/// `$XDG_DATA_HOME/kabl/<sub>`, then `$HOME/.local/share/kabl/<sub>` (`install.sh` ignores
+/// `XDG_DATA_HOME`); Windows `<ProgramW6432, else ProgramFiles>\kabl\share\kabl\<sub>`. A
+/// plugin needs these, since its executable is the host's; they come after `dev` so a development
+/// build on a machine with kabl installed keeps using the checkout.
+pub fn factory_search_in(
+    os: Os,
+    vars: Vars,
+    exe_dir: Option<&Path>,
+    sub: &str,
+    dev: PathBuf,
+) -> Vec<PathBuf> {
+    let mut out = factory_candidates_in(os, vars, exe_dir, sub);
+    out.push(dev);
+    let installed = match os {
+        Os::Unix => {
+            let xdg = var(vars, "XDG_DATA_HOME");
+            let home = var(vars, "HOME")
+                .map(|h| h.join(".local/share"))
+                .filter(|h| xdg.as_ref() != Some(h));
+            [xdg, home]
+        }
+        Os::Windows => [
+            var(vars, "ProgramW6432")
+                .or_else(|| var(vars, "ProgramFiles"))
+                .map(|d| d.join("kabl").join("share")),
+            None,
+        ],
+    };
+    let installed = installed.into_iter().flatten();
+    out.extend(installed.map(|d| d.join("kabl").join(sub)));
+    out
+}
+
 /// The directory when no base folder exists (Windows without `USERPROFILE` and the folder it
 /// needs: Documents, `APPDATA` or `LOCALAPPDATA`): `<tmp>/kabl`. The current directory could be
 /// `System32` or the host's folder. The failure is reported on stderr and to the `log` crate.
@@ -497,9 +532,9 @@ pub fn log_dir() -> PathBuf {
     or_temp(log_dir_in(HOST, &real), &std::env::temp_dir())
 }
 
-/// A factory directory: `env_var`, else the installed layouts (`factory_candidates_in`), else
-/// `dev`, the source checkout's copy (a development build). The first that is a directory wins.
-/// `canonical` resolves symlinks in the result.
+/// A factory directory: `env_var`, else the first of [`factory_search_in`] that is a directory.
+/// `dev` is the source checkout's copy (a development build). `canonical` resolves symlinks in
+/// the result.
 pub fn find_factory(env_var: &str, sub: &str, dev: PathBuf, canonical: bool) -> Option<PathBuf> {
     if let Some(d) = var(&real, env_var) {
         return Some(d);
@@ -508,8 +543,7 @@ pub fn find_factory(env_var: &str, sub: &str, dev: PathBuf, canonical: bool) -> 
         .ok()
         .and_then(|e| e.canonicalize().ok())
         .and_then(|e| e.parent().map(Path::to_path_buf));
-    let mut candidates = factory_candidates_in(HOST, &real, exe_dir.as_deref(), sub);
-    candidates.push(dev);
+    let candidates = factory_search_in(HOST, &real, exe_dir.as_deref(), sub, dev);
     candidates.into_iter().find(|d| d.is_dir()).map(|d| {
         if canonical {
             d.canonicalize().unwrap_or(d)
