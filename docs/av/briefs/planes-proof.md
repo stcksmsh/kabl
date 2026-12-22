@@ -24,7 +24,7 @@ Read on 2026-12-21. The concept is not in your branch: read it at these absolute
 ## Constraints
 - One example file. No engine, no audio, no GPU code beyond what egui does, no new dependency. It will be thrown away: least code that works.
 - Two built-in patches, switched by a key: the small one from the mockups (3 pillars, 3 through-wires, one of them picture to sound), and a stress one (about 27 sound modules, 12 picture nodes, 10 pillars, 12 through-wires).
-- Front views: Sound and Picture, `V` flips with a short animation in which pillars and wire eyelets do not move. The other plane shows through with a "Behind" amount from 0 to 1.
+- Front views: Sound and Picture, `V` flips with a short animation through the tilted view; pillars and wire eyelets end where they started and never jump (Done means 1). The other plane shows through with a "Behind" amount from 0 to 1.
 - "Both" exists in three variants behind a visible switch, so they can be compared within a second:
   1. **Tilted**: as in `3-tilted.png`.
   2. **Split**: picture plane above, sound plane below, flat, pillars lined up in the same columns, one shared horizontal pan and zoom.
