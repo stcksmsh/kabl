@@ -94,13 +94,13 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 |---|---|---|
 | Kick | 3.3 ns/sample (0.016 % core) | 90.6 (0.44 %) |
 | Snare | 3.7 (0.018 %) | 46.1 (0.22 %) |
-| Rim | 3.5 (0.017 %) | 39.3 (0.19 %) |
-| Snap | 2.7 (0.013 %) | 35.5 (0.17 %) |
+| Rim | 2.3 (0.011 %) | 28.1 (0.14 %) |
+| Snap | 1.8 (0.009 %) | 28.8 (0.14 %) |
 | Clap | 3.3 (0.016 %) | 15.6 (0.075 %) |
 | Hat | 4.6 (0.022 %) | 47.2 (0.23 %) |
 | Tom | 3.8 (0.018 %) | 85.8 (0.41 %) |
 
-The kick and tom pay for a `sin` and a `tanh` per sample. Rim and Snap were measured on a busier machine, where the kick took 135.6 and the hat 69.1 in the same run.
+The kick and tom pay for a `sin` and a `tanh` per sample.
 
 ## Clips and captures (`media/`)
 
