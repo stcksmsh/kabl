@@ -463,7 +463,7 @@ pub fn read_patch_scoped(
     let scope = kabl_standalone::code_load::stand_in_missing_in(log.state(), &scope);
     // Only checks that the song builds: it must not take the live graph's settings cells.
     kabl_engine::compile::compile_scoped(
-        log.state(),
+        &kabl_engine::sound_ref::expand(log.state(), &linker()),
         48000.0,
         kabl_standalone::DEFAULT_VOICE_COUNT,
         &scope.detached(),

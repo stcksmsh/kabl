@@ -343,7 +343,8 @@ impl AudioHost {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30);
 
-        let mut engine = match PatchEngine::new(&handle, patch, sample_rate, DEFAULT_VOICE_COUNT) {
+        let song = &kabl_engine::sound_ref::expand(patch, &kabl_ui::library::linker());
+        let mut engine = match PatchEngine::new(&handle, song, sample_rate, DEFAULT_VOICE_COUNT) {
             Ok(e) => e,
             Err(err) => {
                 log::error!(target: "audio", "startup patch failed to compile: {err}");

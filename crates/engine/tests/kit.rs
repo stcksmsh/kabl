@@ -1194,3 +1194,23 @@ fn the_sum_holds_every_slot() {
         assert_same(&want[1], &got[1], &format!("{n} slots, right"));
     }
 }
+
+#[test]
+fn a_slot_of_a_part_can_move_to_an_inline_kit() {
+    let (dir, linker) = library();
+    save_sound(dir.path(), "kit", &trio());
+    // An inline kit with a hat on 42, and a part whose snare on 38 goes into it.
+    let mut doc = kit(&[("hat", &[("note", 42.0)])]);
+    add(&mut doc, PART, SOUND_KIND, &[]);
+    refer(&mut doc, PART, "kit");
+    let heard = |doc: &PatchState, id: u64, note: u8| {
+        let doc = expand(&listen_to(doc, jack(id, "out")), &linker);
+        peak(&render(&doc, 100, &[(100, note, 110)])[0]) > 0.01
+    };
+    assert_eq!([KIT, PART].map(|id| heard(&doc, id, 38)), [false, true]);
+    let snare = format!("out.{}", slot(1));
+    wire(&mut doc, (PART, &snare), (KIT, "slots"));
+    assert_eq!([KIT, PART].map(|id| heard(&doc, id, 38)), [true, false]);
+    // The other slots stay where they were.
+    assert_eq!([KIT, PART].map(|id| heard(&doc, id, 36)), [false, true]);
+}
