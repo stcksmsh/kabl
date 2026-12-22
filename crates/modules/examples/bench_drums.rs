@@ -71,13 +71,10 @@ fn main() {
         "{:<12} {:>12} {:>9} {:>12} {:>9}",
         "voice", "idle ns/smp", "% core", "busy ns/smp", "% core"
     );
-    for kind in [
-        "drum.kick",
-        "drum.snare",
-        "drum.clap",
-        "drum.hat",
-        "drum.tom",
-    ] {
+    let voices = registry::KNOWN_KINDS
+        .iter()
+        .filter(|k| k.starts_with("drum.") && **k != "drum.grid");
+    for kind in voices {
         let (idle, busy) = (run(kind, None), run(kind, Some(3000)));
         let pct = |ns: f64| 100.0 * ns * SR as f64 / 1e9;
         println!(

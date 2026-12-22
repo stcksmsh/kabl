@@ -19,6 +19,11 @@ use crate::style::{alpha, Style};
 /// 60 dB as a neper ratio: the decays are times to fall this far.
 const LN_1000: f32 = 6.907_755;
 
+/// Whether `kind` is a drum voice: every `drum.` module but the grid, which is a sequencer.
+pub(crate) fn is_voice(kind: &str) -> bool {
+    kind.starts_with("drum.") && kind != "drum.grid"
+}
+
 /// `exp` decay with a 60 dB time of `ms`, at `t` seconds.
 fn decay(ms: f32, t: f32) -> f32 {
     (-LN_1000 * t / (ms * 0.001).max(1e-4)).exp()
@@ -76,12 +81,17 @@ pub(crate) fn draw(
             span = (bursts - 1) as f32 * spread * 0.001 + dec * 0.0005;
             curves.push((Box::new(move |t| clap_curve(bursts, spread, dec, t)), true));
         }
-        _ => {
+        "drum.hat" => {
             let (closed, open) = (q("closed_ms"), q("open_ms"));
             span = open * 0.0005;
             // The curve of the hit that last played is the bright one.
             curves.push((Box::new(move |t| decay(closed, t)), !open_hit));
             curves.push((Box::new(move |t| decay(open, t)), open_hit));
+        }
+        _ => {
+            let dec = q("decay_ms");
+            span = dec * 0.0005;
+            curves.push((Box::new(move |t| decay(dec, t)), true));
         }
     }
     let span = span.max(0.01);
