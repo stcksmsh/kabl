@@ -1763,7 +1763,8 @@ fn empty_rack(ui_state: &mut UiState, ui: &mut egui::Ui, canvas: Rect) {
 
 /// Severity, title and mono detail of a status message: what failed is an error, a hazard a
 /// warning, anything else a quiet success. "Could not load: why" splits at the first colon
-/// outside a quoted name. What was done stays one line, whatever its names and paths say.
+/// outside a quoted name. What was done stays one line, whatever its names and paths say, unless
+/// a failure follows it: "deleted "X"; favorites not saved: why" is an error.
 fn toast_for(msg: &str) -> (kit::g4::Sev, String, Option<String>) {
     use kit::g4::Sev;
     const DONE: [&str; 10] = [
@@ -1778,9 +1779,6 @@ fn toast_for(msg: &str) -> (kit::g4::Sev, String, Option<String>) {
         "Installed ",
         "Made ",
     ];
-    if DONE.iter().any(|d| msg.starts_with(d)) {
-        return (Sev::Good, msg.to_string(), None);
-    }
     // Quoted names blanked, byte for byte; an odd quote inside a name leaves the text as it is.
     let paired = msg.matches('"').count().is_multiple_of(2);
     let plain: Vec<String> = msg
@@ -1795,7 +1793,14 @@ fn toast_for(msg: &str) -> (kit::g4::Sev, String, Option<String>) {
         })
         .collect();
     let plain = plain.join("\"");
-    let m = plain.to_lowercase();
+    // Only what follows the first "; " can say that something done also went wrong.
+    let done = DONE.iter().any(|d| msg.starts_with(d));
+    let from = match done {
+        true => plain.find("; ").unwrap_or(plain.len()),
+        false => 0,
+    };
+    let split = plain[from..].find(": ").map(|i| from + i);
+    let m = plain[from..].to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
     let sev = if has(&[
         "error",
@@ -1820,7 +1825,10 @@ fn toast_for(msg: &str) -> (kit::g4::Sev, String, Option<String>) {
     } else {
         Sev::Good
     };
-    match plain.find(": ") {
+    if done && (sev != Sev::Bad || split.is_none()) {
+        return (Sev::Good, msg.to_string(), None);
+    }
+    match split {
         Some(i) => (sev, msg[..i].to_string(), Some(msg[i + 2..].to_string())),
         None => (sev, msg.to_string(), None),
     }
@@ -7422,6 +7430,11 @@ mod tests {
             "loaded /sounds/Failed: Take 2",
             "renamed to \"Muted: Cannot\"",
             "Added Lost: Kick as a part; the keyboard plays the selected part.",
+            "Added Loud; Lost as a part; the keyboard plays the selected part.",
+            "opened \"Not Saved: Can't\"",
+            "deleted \"Not Saved: Can't\"",
+            "deleted \"Soft; Not Saved: Can't\" and 2 more",
+            "deleted \"Soft Bass\"; the open patch is still in the rack, not saved anywhere",
         ] {
             let whole = (Sev::Good, done.to_string(), None);
             assert_eq!(super::toast_for(done), whole);
@@ -7443,6 +7456,24 @@ mod tests {
                 "Output \"5\" Speaker\" not found: playing on the system default",
                 "Output \"5\" Speaker\" not found",
                 "playing on the system default",
+            ),
+            // Done, but with a failure to report after it.
+            (
+                "deleted \"Soft Bass\"; favorites/recents not saved: can't write /k/library.json: denied",
+                "deleted \"Soft Bass\"; favorites/recents not saved",
+                "can't write /k/library.json: denied",
+            ),
+            (
+                "deleted \"Soft Bass\" and 2 more; favorites/recents not saved: can't write /k: denied",
+                "deleted \"Soft Bass\" and 2 more; favorites/recents not saved",
+                "can't write /k: denied",
+            ),
+            (
+                "deleted \"Lost: 5\" Tom\"; the open patch is still in the rack, not saved anywhere; \
+                 favorites/recents not saved: can't create /k: denied",
+                "deleted \"Lost: 5\" Tom\"; the open patch is still in the rack, not saved anywhere; \
+                 favorites/recents not saved",
+                "can't create /k: denied",
             ),
         ] {
             let split = (Sev::Bad, title.to_string(), Some(detail.to_string()));
