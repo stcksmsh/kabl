@@ -3,11 +3,16 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>kabl — a legible modular synthesizer</title>
-    <meta name="description" content="A legible modular synthesizer, written in Rust. Cables are instruments, patches explain themselves, and the sound you hear can be traced back through the patch." />
-    <meta property="og:title" content="kabl — a legible modular synthesizer" />
-    <meta property="og:description" content="Standalone synthesizer and CLAP instrument plugin, written in Rust. Linux." />
+    <title>kabl: free modular synthesizer for linux</title>
+    <meta name="description" content="free, open-source modular synth in rust with over 50 modules. runs as an app or a clap plugin. no account." />
+    <link rel="canonical" href="https://kostavukicevic.com/kabl/" />
+    <meta property="og:title" content="kabl: free modular synthesizer for linux" />
+    <meta property="og:description" content="free, open-source modular synth in rust with over 50 modules. runs as an app or a clap plugin. no account." />
+    <meta property="og:url" content="https://kostavukicevic.com/kabl/" />
+    <meta property="og:site_name" content="stcksmsh" />
     <meta property="og:type" content="website" />
+    <meta property="og:image" content="https://kostavukicevic.com/kabl/media/og.png" />
+    <meta name="twitter:card" content="summary_large_image" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -21,34 +26,39 @@
       <span class="screw tl"></span><span class="screw tr"></span><span class="screw bl"></span><span class="screw br"></span>
       <img class="lockup" src="/media/kabl-lockup.svg" alt="kabl" width="272" height="100" />
       <div class="hero-cable" id="hero-cable" aria-hidden="true"></div>
-      <p class="lede">A legible modular synthesizer, written in Rust. Cables are instruments, patches explain themselves, and the sound you hear can be traced back through the patch.</p>
+      <p class="lede">A legible modular synthesizer, written in Rust. Cables are instruments, patches explain themselves, and the sound you hear can be traced back through the patch. kabl is free and open source.</p>
       <ul class="modes">
         <li><span class="jack" aria-hidden="true"></span><strong>Standalone</strong> <span>kabl-ui: sound browser, rack, performance view</span></li>
         <li><span class="jack" aria-hidden="true"></span><strong>CLAP plugin</strong> <span>kabl.clap: tested in REAPER and with the CLAP validator</span></li>
       </ul>
       <nav class="links mono" aria-label="Project">
+        <a href="https://github.com/stcksmsh/kabl/releases/download/v1.0.0-rc.2/kabl-1.0.0-rc.2-linux-x86_64.tar.gz">Download for Linux (release candidate)</a>
         <a href="https://github.com/stcksmsh/kabl">Source on GitHub</a>
         <a href="#get">Build &amp; run</a>
         <a href="https://github.com/stcksmsh/kabl/tree/master/docs">Docs</a>
       </nav>
-      <p class="platform mono">Linux is the supported platform for 1.0</p>
+      <p class="platform mono">The download is <a href="https://github.com/stcksmsh/kabl/releases/tag/v1.0.0-rc.2">release candidate 1.0.0-rc.2</a>, for x86_64. Linux is the supported platform for 1.0.</p>
     </header>
 
     <main id="main">
       <section class="panel" aria-labelledby="look-h">
         <h2 id="look-h" class="label"><span>01</span> The instrument</h2>
         <figure class="shot">
-          <img src="/media/1280x800-dark-rack-sounds.webp" alt="The kabl rack with the Sounds browser open" width="1280" height="800" loading="lazy" />
-          <figcaption class="mono">The rack, with the Sounds browser open</figcaption>
+          <img src="/media/rack-dark-1280x800.webp" alt="The kabl rack: a sequenced acid bass, its cables listed in the Routing panel" width="1280" height="800" loading="lazy" />
+          <figcaption class="mono">The rack: a sequenced acid bass, its cables listed in the Routing panel</figcaption>
         </figure>
         <figure class="shot">
-          <img src="/media/composition-1280x800-dark.webp" alt="The Perform view with scenes, macros and bank cards" width="1280" height="800" loading="lazy" />
-          <figcaption class="mono">The Perform view: scenes, macros and bank cards</figcaption>
+          <img src="/media/perform-dark-1280x800.webp" alt="The Perform view: transport, scenes, four macros and the step lanes" width="1280" height="800" loading="lazy" />
+          <figcaption class="mono">The Perform view: transport, scenes, four macros and the step lanes</figcaption>
+        </figure>
+        <figure class="shot">
+          <img src="/media/sounds-dark-1280x800.webp" alt="The Sounds browser with a sound previewing" width="1280" height="800" loading="lazy" />
+          <figcaption class="mono">The Sounds browser, previewing a sound</figcaption>
         </figure>
       </section>
 
       <section class="panel" aria-labelledby="mod-h">
-        <h2 id="mod-h" class="label"><span>02</span> Modules <small class="mono">24 kinds</small></h2>
+        <h2 id="mod-h" class="label"><span>02</span> Modules <small class="mono">53 kinds</small></h2>
         <p>Composite modules can be built from these and saved.</p>
         <div class="rack" id="rack"></div>
       </section>
@@ -98,20 +108,24 @@
           <div>
             <h3>From source</h3>
             <p>Needs a current stable Rust toolchain and, on Debian or Ubuntu, <code>libasound2-dev libxkbcommon-dev libdbus-1-dev</code>.</p>
-<pre><code>cargo run --release -p kabl-ui        # the standalone synth
-cargo build --release -p kabl-clap    # the plugin: target/release/libkabl_clap.so
-cargo test --workspace</code></pre>
+<pre><code>cargo run --release -p kabl-ui          # run from the checkout
+cargo build --release -p kabl-clap      # target/release/libkabl_clap.so, the plugin
+packaging/linux/package.sh              # the release tarball, in target/dist
+cargo install --path crates/cargo-kabl  # `cargo kabl`, to build code modules
+cargo test --workspace
+cargo fmt --all -- --check</code></pre>
           </div>
           <div>
             <h3>From a release tarball</h3>
-            <p>When a release is published on the <a href="https://github.com/stcksmsh/kabl/releases">Releases page</a>, download <code>kabl-&lt;version&gt;-linux-&lt;arch&gt;.tar.gz</code>, then:</p>
+            <p>Download <a href="https://github.com/stcksmsh/kabl/releases/download/v1.0.0-rc.2/kabl-1.0.0-rc.2-linux-x86_64.tar.gz"><code>kabl-1.0.0-rc.2-linux-x86_64.tar.gz</code></a> from the <a href="https://github.com/stcksmsh/kabl/releases/tag/v1.0.0-rc.2">release page</a> (a release candidate), then:</p>
 <pre><code>tar -xzf kabl-*-linux-*.tar.gz
 cd kabl-*-linux-*
-./install.sh          # standalone, desktop entry, plugin in ~/.clap
+./install.sh            # standalone + desktop entry + icons under ~/.local, plugin as ~/.clap/kabl.clap
 ./install.sh --uninstall</code></pre>
+            <p><code>./install.sh --prefix DIR --clap-dir DIR2</code> installs elsewhere. You can also run <code>bin/kabl-ui</code> straight from the extracted folder without installing.</p>
           </div>
         </div>
-        <p>Runtime needs ALSA (<code>libasound2</code>), X11 or Wayland with OpenGL, and <code>libxkbcommon-x11</code>. In a DAW, scan <code>~/.clap</code> and load <b>kabl</b> as an instrument. Your own sounds are saved to <code>~/.local/share/kabl/sounds</code> and are never touched by an upgrade or an uninstall.</p>
+        <p>Runtime needs ALSA (<code>libasound2</code>), X11 or Wayland with OpenGL, and <code>libxkbcommon-x11</code>. In a DAW, scan <code>~/.clap</code> (or the folder you chose) and load <b>kabl</b> as an instrument. Your own sounds are saved to <code>~/.local/share/kabl/sounds</code> and are never touched by an upgrade or an uninstall.</p>
       </section>
 
       <section class="panel small" aria-labelledby="lic-h">
@@ -126,8 +140,7 @@ cd kabl-*-linux-*
     </dialog>
 
     <footer class="foot mono">
-      <span>kabl by Kosta Vukićević</span>
-      <a href="https://kostavukicevic.com/">kostavukicevic.com</a>
+      <a href="https://kostavukicevic.com/">by stcksmsh</a>
     </footer>
     <script type="module" src="/src/main.js"></script>
   </body>
