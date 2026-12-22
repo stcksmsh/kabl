@@ -1188,14 +1188,17 @@ const AMBER: Color32 = rgb(0xF2A33A);
 const PINK: Color32 = rgb(0xF472B0);
 const TROUBLE: Color32 = rgb(0xF2695E);
 const GOOD: Color32 = rgb(0x2FBF8F);
+const IVORY: Color32 = rgb(0xD9D6D0);
+/// What is selected or held.
+const CYAN: Color32 = rgb(0x5CEBFF);
 
 fn signal(kind: char) -> Color32 {
     match kind {
-        'a' => rgb(0xC9F1FF),
+        'a' => AMBER,
         'l' => GOOD,
         'h' => rgb(0x9A6BFF),
         'n' => rgb(0x6FB4FF),
-        _ => rgb(0xD8E04E),
+        _ => PINK,
     }
 }
 
@@ -2106,8 +2109,7 @@ impl App {
                 clip.circle(at, 17.0 * z, SURF, Stroke::new((3.0 * z).max(1.0), LINE));
                 let turn = 0.75 + 0.3 * ((seed + 3 * i) % 5) as f32 / 5.0;
                 let tip = at + Vec2::angled(turn * std::f32::consts::TAU) * 15.0 * z;
-                let c = if t.pillar() { STEEL } else { AMBER };
-                clip.line_segment([at, tip], Stroke::new((3.0 * z).max(1.0), c));
+                clip.line_segment([at, tip], Stroke::new((3.0 * z).max(1.0), IVORY));
             }
         }
         if t.pillar() {
@@ -2129,8 +2131,8 @@ impl App {
             p.rect_stroke(r, 4.0 * z, steel, StrokeKind::Inside);
         }
         if self.sel == Some(t.id) {
-            let white = Stroke::new(2.0, Color32::WHITE);
-            p.rect_stroke(r.expand(2.0), 4.0 * z, white, StrokeKind::Outside);
+            let frame = Stroke::new(2.0, CYAN);
+            p.rect_stroke(r.expand(2.0), 4.0 * z, frame, StrokeKind::Outside);
         }
         for k in t.is().sockets() {
             if k.plane != plane {
@@ -2263,7 +2265,7 @@ impl App {
             }
             let r = self.rect(t, plane);
             let mine = was.is_none() || held == Some(t.id);
-            let c = if mine { Color32::WHITE } else { STEEL };
+            let c = if mine { CYAN } else { STEEL };
             let line = Stroke::new(if mine { 2.5 } else { 1.5 }, c);
             p.rect(r, 3.0, STEEL.gamma_multiply(0.16), line, StrokeKind::Inside);
             let at = r.min + vec2(8.0, 6.0);
@@ -2275,7 +2277,7 @@ impl App {
                 let x = r.center().x;
                 p.line_segment(
                     [pos2(x, self.canvas.top()), pos2(x, self.canvas.bottom())],
-                    Stroke::new(1.0, Color32::WHITE),
+                    Stroke::new(1.0, CYAN),
                 );
             }
         }
@@ -2346,8 +2348,7 @@ impl App {
                 after += plate.ids.len();
             }
             let sel = self.sel.is_some_and(|s| plate.ids.contains(&s));
-            let fill = if sel { Color32::WHITE } else { STEEL };
-            line.rect_filled(plate.rect, 2.0, fill);
+            line.rect_filled(plate.rect, 2.0, STEEL);
             // A name that does not fit runs on over free bar and is cut at the next plate.
             let g = line.layout_no_wrap(plate.label.clone(), FontId::new(11.5, cond()), INK);
             let at = plate.rect.min + vec2(4.0, 0.5);
@@ -2355,8 +2356,12 @@ impl App {
             room.max.x = plate.rect.left() + plate.room - 1.0;
             let cut = g.size().x + 4.0 > room.width();
             let run = Rect::from_min_size(at, g.size()).intersect(room);
-            line.rect_filled(run, 2.0, fill);
+            line.rect_filled(run, 2.0, STEEL);
             line.with_clip_rect(room).galley(at, g, INK);
+            if sel {
+                let frame = Stroke::new(2.0, CYAN);
+                line.rect_stroke(plate.rect, 2.0, frame, StrokeKind::Outside);
+            }
             if plate.rect.contains(self.ptr) && (cut || plate.ids.len() > 1) {
                 let names = plate
                     .ids
