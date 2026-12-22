@@ -3086,3 +3086,15 @@ ORGANISATION.md 5.1.1: a Sound's effects form a marked FX partition, and a part 
 **Schema unchanged.** No new op, field or format: the schema stays 12 and nothing migrates.
 
 **Card toggle.** Every playable part's card has a Full / Dry chip at the left of its caption row, 50 px wide so the narrowest card still fits it beside the Changed chip and the Keys tag; the `+N` count moves right of it. A click sets `dry` to 1 or unsets it, one undo step per click, never merged. The chip is greyed, inert and shows Full when the linked Sound has no partition that passes the check, recomputed each frame; a stored `dry` is kept then and applies again once the Sound has one. Missing and unsupported parts show no chip. Use this version and Make local leave the part's params alone, so they keep the mode.
+
+## 2026-12-21 — "Used by" and the factory reference check
+
+ORGANISATION.md 5.1 and 5.3: before a Sound changes, it must be visible what follows it, and the factory presets must not drift from the Sounds they refer to.
+
+**Collected by the scan.** `Library::rescan` already replays every patch's log, so it keeps the part references (`Entry.refs`) at no extra file read. `Library::used_by(id)` filters `entries` for a reference to `id`: direct dependants only, in list order. There is no stored reverse map, cache or file, so the answer cannot disagree with the sound list the user is looking at.
+
+**When it is stale.** Only when the list is: the library rescans on open, save and metadata changes, and has no file watcher. A file added, edited or removed outside the app, or written with "Save to folder" into the user's `sounds/`, shows at the next rescan. The open piece counts once it is saved. An unreadable patch has unknown references and is not listed; its note is shown as before.
+
+**Kind word.** Until presets carry a kind, a patch that runs a sequence is a Piece when its category is "Piece" and a Loop otherwise; anything else is listed by name alone.
+
+**Factory check.** A test compares, for every reference in a factory preset, the stored hash with the current content hash of the factory Sound it names, and fails when the hash differs or the Sound is missing, naming each dependant and the hash to store. A `user:` reference in a factory preset counts as missing. A dependant is updated through its log (`log.jsonl`), which is what the app loads; editing `checkpoint.json` changes nothing. The re-check renders of 5.3 step 3 are not part of it.

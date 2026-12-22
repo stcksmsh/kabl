@@ -3,18 +3,14 @@
 //! 16th grid. A click here is the audio_defects CLICK: one sample whose second difference is far
 //! above every other in its neighbourhood.
 
+mod common;
+
+use common::voices;
 use kabl_modules::module::{QualityConfig, QualityTier};
 use kabl_modules::{registry, Module, PortDirection, ProcessIo, Signal};
 
 const SR: f32 = 48000.0;
 const BLOCK: usize = 64;
-const VOICES: [&str; 5] = [
-    "drum.kick",
-    "drum.snare",
-    "drum.clap",
-    "drum.hat",
-    "drum.tom",
-];
 
 /// Renders `kind` for `len` samples with rising edges at `at` (each held 100 samples), in
 /// blocks of 64. The hat's closed gate is input 0 like the others.
@@ -98,7 +94,7 @@ fn check(kind: &str, first: usize, second: usize, bad: &mut Vec<String>) {
 #[test]
 fn a_retrigger_on_any_sample_of_the_block_makes_no_click() {
     let mut bad = Vec::new();
-    for kind in VOICES {
+    for kind in voices() {
         for first in [100usize, 131] {
             for second in 200..3400usize {
                 if matches!(second % BLOCK, 0 | 1 | 31 | 32 | 62 | 63) {
@@ -118,7 +114,7 @@ fn a_retrigger_on_any_sample_of_the_block_makes_no_click() {
 #[test]
 fn a_16th_grid_at_any_tempo_makes_no_click() {
     let mut bad = Vec::new();
-    for kind in VOICES {
+    for kind in voices() {
         for tenth in 600..=2000usize {
             let bpm = tenth as f32 / 10.0;
             let step = (60.0 / bpm / 4.0 * SR).round() as usize;
