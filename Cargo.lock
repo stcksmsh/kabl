@@ -2213,6 +2213,7 @@ dependencies = [
  "kabl-engine",
  "kabl-modules",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]
