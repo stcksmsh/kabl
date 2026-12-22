@@ -2358,7 +2358,7 @@ dependencies = [
 name = "kabl-visual"
 version = "1.0.0"
 dependencies = [
- "libc",
+ "kabl-telemetry",
  "wgpu",
  "winit",
 ]

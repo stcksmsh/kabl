@@ -291,16 +291,22 @@ impl Device {
             ..Default::default()
         }))
         .map_err(|e| format!("cannot open the Vulkan device: {e}"))?;
-        // This is the only place that hears of every loss: wgpu drops the error of the call that
-        // failed, or panics after this callback if that call was a `poll`. So the run ends here.
-        device.set_device_lost_callback(|_, message| {
-            std::process::exit(fail(&format!("lost the GPU: {message}")).into())
-        });
-        Ok(Device {
+        let opened = Device {
             adapter,
             device,
             queue,
-        })
+        };
+        opened.on_lost(|message| fail(&message));
+        Ok(opened)
+    }
+
+    /// Ends the program with the exit code of `end` once the GPU is lost; replaces the `end`
+    /// before it. This is the only place that hears of every loss: wgpu drops the error of the
+    /// call that failed, or panics after this callback if that call was a `poll`.
+    fn on_lost(&self, end: impl Fn(String) -> u8 + Send + 'static) {
+        self.device.set_device_lost_callback(move |_, message| {
+            std::process::exit(end(format!("lost the GPU: {message}")).into())
+        });
     }
 }
 
@@ -587,6 +593,10 @@ impl Gpu {
         queue.submit([encoder.finish()]);
     }
 
+    pub fn on_lost(&self, end: impl Fn(String) -> u8 + Send + 'static) {
+        self.gpu.on_lost(end);
+    }
+
     /// Waits until the GPU has finished what was submitted.
     pub fn finish(&self) {
         let done = self.gpu.device.poll(PollType::wait_indefinitely());
@@ -597,8 +607,8 @@ impl Gpu {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::record::{Kind, Record, Role};
     use crate::{headless, open_input, parse, Player};
+    use kabl_telemetry::{Kind, Record, Role};
     use std::process::Command;
 
     #[test]
@@ -645,6 +655,7 @@ mod tests {
             let target = gpu.offscreen().create_view(&Default::default());
             let input = open_input(&args.input).unwrap();
             let player = Player::new(&args, input, "none".into(), 1.0 / 60.0);
+            player.report_lost(&gpu);
             let mut frame = 0;
             let code = headless(player, |scene| {
                 frame += 1;
@@ -673,6 +684,11 @@ mod tests {
         let counted = String::from_utf8_lossy(&out.stdout);
         assert!(counted.contains("frame 2 counted"), "{counted}");
         assert!(!counted.contains("frame 3 counted"), "{counted}");
+        // The report of the two finished frames, which have one interval between them.
+        assert!(
+            counted.contains(", 1 samples\nmissed frames: "),
+            "{counted}"
+        );
     }
 
     /// Draws ten frames; with `hit`, a gate arrives before the last one.
