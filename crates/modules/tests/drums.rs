@@ -8,6 +8,8 @@ use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 fn assert_no_alloc<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
+mod common;
+use common::voices;
 use kabl_modules::builtins::MidiNote;
 use kabl_modules::module::{QualityConfig, QualityTier};
 use kabl_modules::{registry, Module, ProcessIo, Signal};
@@ -16,13 +18,6 @@ use kabl_modules::{registry, Module, ProcessIo, Signal};
 #[global_allocator]
 static ALLOCATOR: AllocDisabler = AllocDisabler;
 
-const VOICES: [&str; 5] = [
-    "drum.kick",
-    "drum.snare",
-    "drum.clap",
-    "drum.hat",
-    "drum.tom",
-];
 const SR: f32 = 48000.0;
 
 struct Dut {
@@ -123,7 +118,7 @@ fn one_hit(kind: &str, sr: f32) -> Vec<f32> {
 
 #[test]
 fn defaults_hit_at_a_usable_level_and_end_in_silence() {
-    for kind in VOICES {
+    for kind in voices() {
         let x = one_hit(kind, SR);
         let tail = &x[x.len() - 4800..];
         println!(
@@ -139,7 +134,7 @@ fn defaults_hit_at_a_usable_level_and_end_in_silence() {
 
 #[test]
 fn a_hit_starts_on_the_sample_of_the_rising_edge() {
-    for kind in VOICES {
+    for kind in voices() {
         for edge in [1usize, 37, 63, 64, 100] {
             let len = 4096;
             let g = gate(len, &[edge], 200);
@@ -156,7 +151,7 @@ fn a_hit_starts_on_the_sample_of_the_rising_edge() {
 
 #[test]
 fn a_hit_from_silence_rises_over_a_short_ramp_instead_of_stepping() {
-    for kind in VOICES {
+    for kind in voices() {
         for edge in [1usize, 37, 64, 100] {
             let len = 4096;
             let g = gate(len, &[edge], 200);
@@ -187,7 +182,7 @@ fn a_hit_from_silence_rises_over_a_short_ramp_instead_of_stepping() {
 
 #[test]
 fn block_size_does_not_change_the_sound() {
-    for kind in VOICES {
+    for kind in voices() {
         let len = 9600;
         let g = gate(len, &[10, 3000], 100);
         let a = Dut::new(kind, &[], SR).run(&[&g], len, 64).remove(0);
@@ -204,7 +199,7 @@ fn block_size_does_not_change_the_sound() {
 
 #[test]
 fn a_retrigger_steps_no_more_than_a_fresh_hit() {
-    for kind in VOICES {
+    for kind in voices() {
         let len = 24000;
         let fresh = gate(len, &[100], 100);
         let a = Dut::new(kind, &[], SR).run(&[&fresh], len, 64).remove(0);
@@ -232,7 +227,7 @@ fn a_retrigger_steps_no_more_than_a_fresh_hit() {
 
 #[test]
 fn velocity_and_accent_scale_the_hit() {
-    for kind in VOICES {
+    for kind in voices() {
         let len = 4800;
         let i = if kind == "drum.hat" { 3 } else { 2 };
         let g = gate(len, &[10], 100);
@@ -262,7 +257,7 @@ fn velocity_and_accent_scale_the_hit() {
 
 #[test]
 fn an_unpatched_velocity_is_full_velocity() {
-    for kind in VOICES {
+    for kind in voices() {
         let len = 4800;
         let g = gate(len, &[10], 100);
         let bare = peak(&Dut::new(kind, &[], SR).run(&[&g], len, 64)[0]);
@@ -311,7 +306,7 @@ fn the_hat_gates_are_separate_voices_of_one_envelope() {
 
 #[test]
 fn every_setting_stays_finite_and_bounded() {
-    for kind in VOICES.into_iter() {
+    for kind in voices() {
         let info = registry::info_for(kind).unwrap();
         for sr in [44100.0, 48000.0, 96000.0, 192000.0] {
             for block in [1usize, 64, 333] {
@@ -350,7 +345,7 @@ fn every_setting_stays_finite_and_bounded() {
 
 #[test]
 fn nan_and_huge_inputs_cannot_poison_a_voice() {
-    for kind in VOICES {
+    for kind in voices() {
         let len = 4800;
         let mut g = gate(len, &[10, 1000], 100);
         g[500] = f32::NAN;
@@ -369,7 +364,7 @@ fn nan_and_huge_inputs_cannot_poison_a_voice() {
 
 #[test]
 fn processing_allocates_nothing() {
-    for kind in VOICES.into_iter().chain(["midi.note"]) {
+    for kind in voices().into_iter().chain(["midi.note"]) {
         let mut d = Dut::new(kind, &[], SR);
         let n = 64;
         let g = gate(n, &[3], 30);
@@ -496,7 +491,7 @@ fn a_note_in_the_first_block_of_a_new_module_is_not_lost() {
 #[test]
 #[ignore = "prints the transient peak and the energy above 5 kHz of every voice"]
 fn print_transient_metrics() {
-    for kind in VOICES {
+    for kind in voices() {
         let x = one_hit(kind, SR);
         let seg = &x[100..100 + 960];
         let n = 960usize;
