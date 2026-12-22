@@ -1718,6 +1718,36 @@ fn lesson_text_names_modules_without_ids() {
     }
 }
 
+/// The Plex faces are the only fonts built in, and a character they lack is drawn as "?".
+#[test]
+fn lesson_text_has_only_characters_the_fonts_can_draw() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::new(dir.path());
+    kabl_ui::theme::install_fonts(&h.ctx);
+    h.frame();
+    // Not `has_glyph`: it says no for everything in the face that also supplies the "?".
+    let glyph = |c: char| {
+        let font = egui::FontId::proportional(13.0);
+        let galley = h
+            .ctx
+            .fonts_mut(|f| f.layout_no_wrap(c.to_string(), font, egui::Color32::WHITE));
+        galley.rows[0].glyphs[0].uv_rect
+    };
+    let missing = glyph('\u{10FFFD}');
+    for l in lessons::all() {
+        let shown = l
+            .steps
+            .iter()
+            .flat_map(|s| [s.text_for(false), s.text_for(true)])
+            .chain([l.title.as_str(), l.summary.as_str(), &l.end.unguided]);
+        for t in shown {
+            for c in t.chars().filter(|&c| c != '?' && !c.is_whitespace()) {
+                assert!(glyph(c) != missing, "lesson {}: {c:?}", l.id);
+            }
+        }
+    }
+}
+
 /// One frame as the app runs it: a finished background open is taken up first.
 fn poll(h: &mut H) {
     browser::poll_io(&mut h.editor, &mut h.ui);
@@ -1765,6 +1795,85 @@ fn a_lesson_started_over_unsaved_work_leaves_no_toast_either() {
     h.frame();
     assert!(h.ui.lessons.active.is_some(), "{:?}", h.ui.lessons.note);
     assert_eq!(toasts(&h), Vec::<String>::new());
+}
+
+#[test]
+fn a_cancelled_unsaved_question_drops_the_lesson() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::new(dir.path());
+    h.ui.browser.async_io = true;
+    h.editor.set_param(3, "cutoff_hz", 1234.0);
+    h.frame();
+    h.click("learn-open");
+    h.click("lesson:filter-movement");
+    h.click("dlg:cancel");
+    assert!(h.ui.lessons.active.is_none());
+    assert_eq!(
+        h.ui.lessons.note.as_deref(),
+        Some("The lesson did not start; your sound is unchanged.")
+    );
+}
+
+#[test]
+fn a_lesson_clicked_during_the_users_own_file_operation_does_not_start() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut h = H::new(dir.path());
+    h.ui.browser.async_io = true;
+    h.click("learn-open");
+    browser::request(
+        &mut h.editor,
+        &mut h.ui,
+        Pending::Open("factory:presets/glass-elevator".into()),
+    );
+    assert!(browser::io_busy(&h.ui));
+    // Nothing takes up the read until `poll`, so the click lands while it runs.
+    h.click("lesson:filter-movement");
+    assert_eq!(
+        h.ui.lessons.note.as_deref(),
+        Some("The lesson did not start; your sound is unchanged.")
+    );
+    for _ in 0..500 {
+        poll(&mut h);
+        if !browser::io_busy(&h.ui) {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    h.frame();
+    // The user's open finishing must not pass for the lesson's.
+    assert!(h.ui.lessons.active.is_none());
+}
+
+/// A Piece loads stopped and the toast that said so is dropped, so the lesson has to say how
+/// to run it. Lesson 08 is for the plugin in a DAW and no step of it needs the Piece running.
+#[test]
+fn a_lesson_on_a_stopped_piece_says_how_to_start_it() {
+    let lib = Library::open(
+        Some(kabl_ui::library::built_factory_dir()),
+        tempfile::tempdir().unwrap().path().to_path_buf(),
+    );
+    let mut pieces = 0;
+    for l in lessons::all() {
+        if l.id == "kabl-in-a-daw" || l.start.sound == lessons::START_PATCH {
+            continue;
+        }
+        let log = lib.read(&l.start.sound).unwrap();
+        if !kabl_ui::library::Meta::play_of(log.state()).1 {
+            continue;
+        }
+        pieces += 1;
+        for plugin in [false, true] {
+            assert!(
+                l.steps.iter().any(|s| {
+                    let t = s.text_for(plugin);
+                    t.contains("Start") || t.contains("play button")
+                }),
+                "lesson {}, plugin {plugin}",
+                l.id
+            );
+        }
+    }
+    assert!(pieces > 0);
 }
 
 #[test]
