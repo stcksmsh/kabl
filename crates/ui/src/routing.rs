@@ -231,6 +231,7 @@ pub fn step_labels(kind: &str, param: &str) -> Option<&'static [&'static str]> {
         ("env.adsr", "timing") => &["CONT", "KEY"],
         ("lfo", "waveform") => &["SIN", "TRI", "SAW", "SQR", "S&H", "PMP"],
         ("osc.va", "waveform") => &["SIN", "TRI", "SAW", "SQR"],
+        ("osc.va", "restart") => &["OFF", "ON"],
         ("noise", "color") => &["WHITE", "PINK"],
         ("osc.fm", "ratio") => &kabl_modules::builtins::RATIO_LABELS,
         ("osc.fm6", r) if r.starts_with("ratio") => &kabl_modules::builtins::RATIO_LABELS,
@@ -2545,6 +2546,14 @@ pub(crate) fn cable_routes(editor: &mut PatchEditor, ui_state: &mut UiState, ui:
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_oscillator_restart_reads_off_and_on_in_its_help_too() {
+        assert_eq!(step_labels("osc.va", "restart"), Some(&["OFF", "ON"][..]));
+        let help = crate::help::param_help("osc.va", "restart").unwrap();
+        assert!(help.contains("OFF ") && help.contains("ON "), "{help}");
+        assert!(!help.contains(['0', '1']), "{help}");
+    }
 
     /// A route whose amount a source moves shows the whole span the knob can reach.
     #[test]

@@ -53,8 +53,8 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
              sides. Needs Unison 3 or more."
         }
         ("osc.va", "restart") => {
-            "What a Sync edge does to a unison stack: 0 restarts every oscillator in step (hard \
-             sync), 1 restarts each at its own phase so the stack never lines up."
+            "What a Sync edge does to a unison stack: OFF restarts every oscillator in step (hard \
+             sync), ON restarts each at its own phase so the stack never lines up."
         }
         ("osc.fm", "base_hz") => {
             "Tuning: the frequency played at pitch 0 (C4 = 261.63 Hz), before Ratio and Fine."
