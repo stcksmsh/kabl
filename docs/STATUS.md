@@ -1,5 +1,8 @@
 # Status
 
+> 2026-12-21: this file is a historical log and is no longer updated. For the current state see
+> [`STATE.md`](STATE.md), [`ROADMAP.md`](ROADMAP.md) and [`CHANGELOG.md`](../CHANGELOG.md).
+
 ## Effects and filters — 2026-10-11
 
 Draft PR #25 (`claude/effects`): phaser, flanger, compressor, EQ, limiter, bitcrusher, comb and formant filters, and a notch output on `filter.svf`. [README](effects-filters/README.md) has ports, parameters, CPU, host evidence and one clip per module; decisions in `decisions.md`. No schema bump. Nobody has listened to the clips yet.
