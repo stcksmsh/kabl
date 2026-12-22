@@ -3009,13 +3009,21 @@ fn delete_waits_for_a_running_save() {
 #[test]
 fn a_new_sound_with_a_deleted_name_starts_clean() {
     let with_macro = |name: &str| {
-        let mut log = sound(&[(1, "out"), (2, "macro"), (3, "clock")]);
-        let op = Op::SetLabel {
+        // Audible, so the preview plays; the test voice never processes audio, so it never ends.
+        let mut log = sound(&[(1, "out"), (2, "macro"), (3, "midi.in"), (4, "osc.va")]);
+        let label = Op::SetLabel {
             id: 2,
             key: "name.m1".into(),
             text: Some(name.into()),
         };
-        log.append_new(op, 0, kabl_core::Source::User);
+        let cable = Op::Connect {
+            id: 1,
+            from: jack(4, "out"),
+            to: jack(1, "in"),
+        };
+        for op in [label, cable] {
+            log.append_new(op, 0, kabl_core::Source::User);
+        }
         log
     };
     let meta = |name: &str| kabl_ui::library::Meta {
@@ -3034,12 +3042,7 @@ fn a_new_sound_with_a_deleted_name_starts_clean() {
     t.click(&format!("sound:{SOFT}"));
     assert!(t.texts().iter().any(|x| x == "Old Knob"));
     t.click(&format!("play:{SOFT}"));
-    // Nothing is cabled to `out`, so the render fails on its worker, maybe before this line.
-    let failed = matches!(
-        t.ui.browser.clips.look(SOFT),
-        sound_preview::ClipLook::Failed(_)
-    );
-    assert!(failed || t.ui.browser.clips.busy(SOFT), "play was taken");
+    assert!(t.ui.browser.clips.busy(SOFT));
     let idle = |t: &H| matches!(t.ui.browser.clips.look(SOFT), sound_preview::ClipLook::Idle);
     assert!(!idle(&t));
 
