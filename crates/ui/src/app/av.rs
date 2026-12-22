@@ -60,7 +60,7 @@ impl Drop for Picture {
             std::thread::sleep(Duration::from_millis(5));
         }
         if pump.join().is_err() {
-            log::error!(target: "av", "the picture thread panicked");
+            log::error!(target: "audio", "the picture thread panicked");
         }
     }
 }
@@ -69,12 +69,12 @@ impl Drop for Picture {
 fn spawn(command: &mut Command) -> Option<(Child, ChildStdin)> {
     match command.spawn() {
         Ok(mut child) => {
-            log::info!(target: "av", "picture started: {command:?} pid={}", child.id());
+            log::info!(target: "audio", "picture started: {command:?} pid={}", child.id());
             let stdin = child.stdin.take().expect("stdin is piped");
             Some((child, stdin))
         }
         Err(e) => {
-            log::error!(target: "av", "cannot start the picture {command:?}: {e}");
+            log::error!(target: "audio", "cannot start the picture {command:?}: {e}");
             None
         }
     }
@@ -107,11 +107,11 @@ fn pump(
             kill(child);
             let status = reap(child);
             if restarted {
-                log::warn!(target: "av", "the picture died again ({e}, {status}): it stays off");
+                log::warn!(target: "audio", "the picture died again ({e}, {status}): it stays off");
                 return;
             }
             restarted = true;
-            log::warn!(target: "av", "the picture died ({e}, {status}): starting it once more");
+            log::warn!(target: "audio", "the picture died ({e}, {status}): starting it once more");
             let Some(new) = spawn(&mut command) else {
                 return;
             };
@@ -144,7 +144,7 @@ fn reap(child: &Mutex<Child>) -> String {
 
 fn kill(child: &Mutex<Child>) {
     if let Err(e) = child.lock().unwrap().kill() {
-        log::error!(target: "av", "cannot kill the picture: {e}");
+        log::error!(target: "audio", "cannot kill the picture: {e}");
     }
 }
 
@@ -186,7 +186,7 @@ mod tests {
             true
         }
         fn log(&self, r: &log::Record) {
-            if r.target() == "av" {
+            if r.target() == "audio" {
                 self.0.lock().unwrap().push(r.args().to_string());
             }
         }
