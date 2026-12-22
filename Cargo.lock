@@ -2341,6 +2341,7 @@ dependencies = [
  "kabl-engine",
  "kabl-modules",
  "kabl-standalone",
+ "kabl-telemetry",
  "log",
  "midir",
  "quick-xml",
@@ -2358,7 +2359,7 @@ dependencies = [
 name = "kabl-visual"
 version = "1.0.0"
 dependencies = [
- "libc",
+ "kabl-telemetry",
  "wgpu",
  "winit",
 ]

@@ -18,6 +18,8 @@
 #[cfg(test)]
 mod alloc_count;
 mod audio;
+#[cfg(feature = "av")]
+mod av;
 mod callback;
 mod frame;
 mod health;

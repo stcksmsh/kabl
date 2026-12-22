@@ -2,8 +2,6 @@
 //! file or a synthetic player and shows them with one of two looks, in a window or without one.
 
 mod gpu;
-// Public because it is a copy of the record contract, which will be another crate's public API.
-pub mod record;
 mod scene;
 mod source;
 
@@ -15,7 +13,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::str::FromStr;
 use std::sync::mpsc::{Receiver, TryRecvError};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wgpu::{
@@ -30,7 +28,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 
 use gpu::{Device, Gpu, Look};
 #[cfg(unix)]
-use record::monotonic_ns;
+use kabl_telemetry::monotonic_ns;
 use scene::Scene;
 use source::{next_record, spawn, synthetic, Bytes, Paced};
 
@@ -109,7 +107,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     Ok(out)
 }
 
+/// The last step of `Times`, 10 s: a writer of broken events can claim any delay, and each step
+/// in use takes memory.
+const LAST_STEP: u32 = 200_000;
+
 /// Milliseconds counted in steps of 0.05, so that a long run costs no memory and no sorting.
+/// Times over 10 s count as 10 s, except in `max`.
 #[derive(Default)]
 struct Times {
     counts: BTreeMap<u32, u64>,
@@ -120,7 +123,8 @@ struct Times {
 impl Times {
     fn add(&mut self, ms: f64) {
         // Below 0: the frame was done before the time the event is meant for.
-        *self.counts.entry((ms / 0.05) as u32).or_default() += 1;
+        let step = ((ms / 0.05) as u32).min(LAST_STEP);
+        *self.counts.entry(step).or_default() += 1;
         self.max = if self.samples == 0 {
             ms
         } else {
@@ -151,25 +155,36 @@ impl Times {
     }
 }
 
+/// The numbers of a run. They live apart from the scene because wgpu reports a lost GPU from
+/// inside a drawing call, which borrows the scene.
+struct Stats {
+    adapter: String,
+    /// Refresh period of the display in seconds.
+    period: f64,
+    events: u64,
+    drops: u64,
+    unknown: u64,
+    latency: Times,
+    interval: Times,
+    missed: u64,
+    metrics: Option<PathBuf>,
+}
+
 /// One run: takes the input, keeps the scene and measures. The window and the headless loop
 /// both call `frame`, draw, then `drawn`.
 struct Player {
     scene: Scene,
     input: Receiver<io::Result<Bytes>>,
     input_ended: bool,
-    adapter: String,
-    /// Refresh period of the display in seconds.
-    period: f64,
     /// Nothing could be drawn since the last finished frame.
     hidden: bool,
-    latency: Times,
-    interval: Times,
-    missed: u64,
+    stats: Arc<Mutex<Stats>>,
     start: Instant,
     last: Option<Instant>,
+    /// Seconds from the frame before to this one.
+    dt: Option<f64>,
     written: Instant,
     secs: Option<f64>,
-    metrics: Option<PathBuf>,
     crash_after: Option<f64>,
 }
 
@@ -185,17 +200,23 @@ impl Player {
             scene: Scene::new(),
             input,
             input_ended: false,
-            adapter,
-            period,
             hidden: false,
-            latency: Times::default(),
-            interval: Times::default(),
-            missed: 0,
+            stats: Arc::new(Mutex::new(Stats {
+                adapter,
+                period,
+                events: 0,
+                drops: 0,
+                unknown: 0,
+                latency: Times::default(),
+                interval: Times::default(),
+                missed: 0,
+                metrics: args.metrics.clone(),
+            })),
             start: now,
             last: None,
+            dt: None,
             written: now,
             secs: args.secs,
-            metrics: args.metrics.clone(),
             crash_after: args.crash_after,
         }
     }
@@ -210,17 +231,20 @@ impl Player {
         if self.input_ended || self.secs.is_some_and(|s| elapsed >= s) {
             return Ok(false);
         }
-        if let Some(last) = self.last.replace(now) {
-            let dt = (now - last).as_secs_f64();
-            self.interval.add(dt * 1e3);
-            self.missed += (dt > 1.5 * self.period) as u64;
+        let last = self.last.replace(now);
+        self.dt = last.map(|last| (now - last).as_secs_f64());
+        if let Some(dt) = self.dt {
             self.scene.advance(dt.min(0.1) as f32);
         }
         // Bounded, and cheap for every record, so that a flood cannot hold up the frame.
+        let mut result = Ok(true);
         for _ in 0..1 << 16 {
             match self.input.try_recv() {
                 Ok(Ok(bytes)) => self.scene.apply(&bytes),
-                Ok(Err(e)) => return Err(format!("cannot read the records: {e}")),
+                Ok(Err(e)) => {
+                    result = Err(format!("cannot read the records: {e}"));
+                    break;
+                }
                 Err(TryRecvError::Empty) => break,
                 Err(TryRecvError::Disconnected) => {
                     self.input_ended = true;
@@ -228,11 +252,19 @@ impl Player {
                 }
             }
         }
-        Ok(true)
+        let mut stats = self.stats.lock().unwrap();
+        (stats.events, stats.drops) = (self.scene.events, self.scene.drops);
+        stats.unknown = self.scene.unknown;
+        // Here and not in `drawn`, so that the file stays fresh while nothing can be drawn.
+        if self.written.elapsed() >= Duration::from_secs(1) {
+            self.written = Instant::now();
+            stats.write();
+        }
+        result
     }
 
-    /// The frame could not be drawn. Its events get no latency: how long they waited says
-    /// nothing about this program.
+    /// The frame could not be drawn. Its events get no latency and it gets no interval: how long
+    /// they waited says nothing about this program.
     fn not_drawn(&mut self) {
         self.hidden = true;
         self.scene.undrawn.clear();
@@ -240,29 +272,42 @@ impl Player {
 
     /// The GPU has finished the frame.
     fn drawn(&mut self) {
-        // The first frame after a hidden time also holds events that came during it.
+        let mut stats = self.stats.lock().unwrap();
+        // The first frame after a hidden time also holds events that came during it, and its
+        // interval is that time.
         if std::mem::take(&mut self.hidden) {
             self.scene.undrawn.clear();
+        } else if let Some(dt) = self.dt {
+            stats.interval.add(dt * 1e3);
+            stats.missed += (dt > 1.5 * stats.period) as u64;
         }
         let now = monotonic_ns() as f64;
         for event in self.scene.undrawn.drain(..) {
-            self.latency.add((now - event) / 1e6);
-        }
-        if self.written.elapsed() >= Duration::from_secs(1) {
-            self.written = Instant::now();
-            self.write_metrics();
+            stats.latency.add((now - event) / 1e6);
         }
     }
 
+    /// From now on a lost GPU ends the program with the numbers so far.
+    fn report_lost(&self, gpu: &Gpu) {
+        let stats = self.stats.clone();
+        gpu.on_lost(move |message| stats.lock().unwrap().finish(Err(message)));
+    }
+
+    fn finish(&self, end: Result<(), String>) -> u8 {
+        self.stats.lock().unwrap().finish(end)
+    }
+}
+
+impl Stats {
     fn report(&self) -> String {
         let mut out = String::new();
         let mut line = |name: &str, value: String| {
             writeln!(out, "{name}: {value}").expect("a String takes everything")
         };
         line("adapter", self.adapter.clone());
-        line("events", self.scene.events.to_string());
-        line("drops reported", self.scene.drops.to_string());
-        line("unknown records", self.scene.unknown.to_string());
+        line("events", self.events.to_string());
+        line("drops reported", self.drops.to_string());
+        line("unknown records", self.unknown.to_string());
         line("event to GPU done", self.latency.line());
         line("frame interval", self.interval.line());
         line(
@@ -272,7 +317,7 @@ impl Player {
         out
     }
 
-    fn write_metrics(&self) -> bool {
+    fn write(&self) -> bool {
         let Some(path) = &self.metrics else {
             return true;
         };
@@ -286,7 +331,7 @@ impl Player {
     /// Reports how the run went; `end` is why it is over. Returns the exit code.
     fn finish(&self, end: Result<(), String>) -> u8 {
         print!("{}", self.report());
-        let written = self.write_metrics();
+        let written = self.write();
         match end {
             Ok(()) => !written as u8,
             Err(e) => fail(&e),
@@ -395,6 +440,7 @@ impl App {
         let input = open_input(&self.args.input)?;
         let period = 1000.0 / refresh as f64;
         let player = Player::new(&self.args, input, gpu.adapter_name(), period);
+        player.report_lost(&gpu);
         window.request_redraw();
         Ok(View {
             window,
@@ -530,6 +576,7 @@ fn run_headless(args: &Args) -> Result<u8, String> {
         gpu.adapter_name(),
         HEADLESS_PERIOD.as_secs_f64(),
     );
+    player.report_lost(&gpu);
     Ok(headless(player, |scene| {
         gpu.draw(scene, &target);
         gpu.finish();
@@ -569,7 +616,7 @@ fn main() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::record::{Kind, Record, Role};
+    use kabl_telemetry::{Kind, Record, Role};
     use std::io::Write as _;
     use std::process::{Command, Stdio};
 
@@ -667,15 +714,33 @@ mod tests {
             p.not_drawn();
             assert!(p.scene.undrawn.is_empty());
         }
+        let counts = |p: &Player| {
+            let s = p.stats.lock().unwrap();
+            (s.events, s.latency.samples, s.interval.samples)
+        };
         // This one may have come while the window was still hidden.
         send(step(Kind::GateOn, 0, 0));
         assert!(p.frame().unwrap());
         p.drawn();
-        assert_eq!((p.scene.events, p.latency.samples), (4, 0));
+        assert_eq!(counts(&p), (4, 0, 0));
         send(step(Kind::GateOn, 0, 0));
         assert!(p.frame().unwrap());
         p.drawn();
-        assert_eq!((p.scene.events, p.latency.samples), (5, 1));
+        assert_eq!(counts(&p), (5, 1, 1));
+    }
+
+    #[test]
+    fn metrics_stay_fresh_while_hidden() {
+        let file = std::env::temp_dir().join(format!("kabl-visual-{}", std::process::id()));
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut p = player(rx);
+        p.stats.lock().unwrap().metrics = Some(file.clone());
+        p.written -= Duration::from_secs(2);
+        assert!(p.frame().unwrap());
+        p.not_drawn();
+        let text = std::fs::read_to_string(&file).unwrap();
+        std::fs::remove_file(&file).unwrap();
+        assert!(text.contains("missed frames: 0"), "{text}");
     }
 
     /// Tables that claim every slot, each with a source in the last one.
@@ -714,6 +779,24 @@ mod tests {
     }
 
     #[test]
+    fn events_before_a_read_error_count() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        for bytes in [
+            step(Kind::Table, 0, 1),
+            step(Kind::Source, 0, 0),
+            step(Kind::Clock, 0, 0),
+            step(Kind::GateOn, 0, 0),
+            step(Kind::GateOn, 0, 0),
+        ] {
+            tx.send(Ok(bytes)).unwrap();
+        }
+        tx.send(Err(io::ErrorKind::Other.into())).unwrap();
+        let mut p = player(rx);
+        assert!(p.frame().is_err());
+        assert_eq!(p.stats.lock().unwrap().events, 2);
+    }
+
+    #[test]
     fn percentiles_and_maximum() {
         let mut t = Times::default();
         assert_eq!(t.percentile(0.5), 0.0);
@@ -723,5 +806,16 @@ mod tests {
         assert!((t.percentile(0.5) - 50.0).abs() < 0.06);
         assert!((t.percentile(0.99) - 99.0).abs() < 0.06);
         assert_eq!((t.max, t.samples), (100.01, 100));
+    }
+
+    #[test]
+    fn broken_events_cannot_fill_the_memory() {
+        let mut t = Times::default();
+        for step in 0..1_000_000 {
+            t.add(step as f64 * 0.05);
+        }
+        assert!(t.counts.len() <= 200_001, "{} steps", t.counts.len());
+        assert_eq!(t.percentile(1.0), 10_000.0);
+        assert_eq!((t.max, t.samples), (999_999.0 * 0.05, 1_000_000));
     }
 }
