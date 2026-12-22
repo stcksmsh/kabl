@@ -50,12 +50,18 @@ Install:    ./install.sh                   standalone and desktop entry under ~/
                                            CLAP plugin as ~/.clap/kabl.clap
             ./install.sh --prefix DIR --clap-dir DIR2    elsewhere
             ./install.sh --uninstall       removes exactly those files (never your sounds)
+            The plugin finds the factory content only when installed under ~/.local,
+            /usr/local or /usr. With another --prefix, set KABL_FACTORY_DIR and
+            KABL_FACTORY_COMPOSITES_DIR for your host.
 REAPER:     REAPER searches ~/.clap for CLAP plugins by default. If kabl does not appear,
             rescan plugins in REAPER's Preferences (Plug-ins > CLAP).
 Run:        ./bin/kabl-ui                  (opens the sound browser)
             ./bin/kabl-ui --size 1280x800  (smaller window)
 Factory sounds: share/kabl/patches (read-only; Save As makes your own copy).
 Factory composites: share/kabl/factory-composites (read-only; inserting one embeds a copy in the patch).
+Search order:   the override variable, then ../share/kabl from the running program (for a plugin,
+                the DAW), then \$XDG_DATA_DIRS (default /usr/local/share and /usr/share), then
+                \$XDG_DATA_HOME/kabl, then ~/.local/share/kabl.
 Your sounds:    \$XDG_DATA_HOME/kabl/sounds, usually ~/.local/share/kabl/sounds
                 (favorites and recents: ~/.local/share/kabl/library.json).
 Logs:           ~/.local/state/kabl/logs/kabl.log (INFO and above; up to 4 MiB rotated).

@@ -697,25 +697,32 @@ references set `dry` so the sound's own reverb does not stack on the piece's.
 
 #### 5.1.2 Deleting a preset that is in use (D3)
 
-When the user deletes a preset that a Loop, Piece or Kit references, the app
-asks first. It reads the dependants from the same "Used by" map as the browser
-(5.3).
+Deleting a user preset always asks first, because its file is removed for good.
+When a Loop, Piece or Kit uses the preset, one prompt lists everything that
+would lose it. It reads the dependants from the same "Used by" map as the
+browser (5.3), from the files as they are on disk at that moment.
 
-- The prompt says "<X> is used in <Y>", where X is the preset's name and Y the
-  dependant's name and kind (for example "Dual Osc is used in Rope Walk
-  (Loop)").
+- The prompt has one row per dependant, direct ones first, saying "<X> is used
+  in <Y>", where X is the preset's name and Y the dependant's name and kind
+  (for example "Dual Osc is used in Rope Walk (Loop)"). An indirect dependant's
+  row names the listed preset it uses ("Rope Walk is used in Long Set
+  (Piece)").
 - **Cancel** deletes nothing.
-- **Delete both** deletes X and Y.
-- **Edit <Y>** deletes nothing and opens Y, so the user can repoint or Make
-  local the part first, then delete X again.
-- A preset with no dependants is deleted without this prompt, as today.
+- **Delete all** deletes X and every listed dependant, each before what it
+  uses, X last.
+- **Edit**, one per row, deletes nothing and opens that dependant, so the user
+  can repoint or Make local the part first, then delete X again.
+- A preset with no dependants gets a plain confirmation, **Delete** or
+  **Cancel**.
+- While the open patch has a part on a listed preset, saved or not, the prompt
+  offers no delete and says so.
+- Saved user composites with a part on a listed preset, and user files that
+  can't be read, are named in the prompt. They do not block the delete.
 - No fallback copy is written anywhere, and no placeholder is left: after
-  this prompt nothing points at a deleted preset. The silent placeholder in
-  5.1 exists only for files that disappear outside the app.
-
-How the prompt reads when X has more than one dependant, or a dependant that
-is itself used (a hit in a kit in a piece), is in
-[Still open](#still-open).
+  this prompt no preset in the library points at a deleted one. The silent
+  placeholder in 5.1 exists only for what the prompt cannot reach: files that
+  disappear outside the app, patches saved outside the library, DAW projects,
+  and composites saved with a part on the deleted preset.
 
 ### 5.2 Loops and Pieces
 
@@ -908,9 +915,12 @@ partition. FX modules stay usable anywhere in a graph; the partition only
 marks the output FX section. Specified in 5.1.1.
 
 **D3. Deleting a sound that is in use.** Deleting a sound used by a Loop,
-Piece or Kit asks "<X> is used in <Y>" with **Cancel**, **Delete both** and
-**Edit <Y>**. The silent named placeholder stays only for files that
-disappeared outside the app. No fallback copies. Specified in 5.1 and 5.1.2.
+Piece or Kit asks once: one prompt lists every direct and indirect dependant
+as "<X> is used in <Y>", with **Cancel**, **Delete all** and an **Edit** per
+dependant (extended on 2026-12-21 from one dependant and "Delete both"). The
+silent named placeholder stays only for files that disappeared outside the
+app and for what the prompt cannot reach. No fallback copies. Specified in
+5.1 and 5.1.2.
 
 **D4. How a factory sound changes after v1.** (a) Edit in place. The hash test
 forces a re-check of every dependant in the same PR (5.3). References carry no
@@ -997,14 +1007,9 @@ The answers raised three questions that the doc cannot settle alone.
      that share a graph.
    - *Recommendation:* (b). The browser is organised by shelf, and a bass
      shelf without the piece basses would hide them.
-2. **The delete prompt with several dependants.** D3 names one Y. A sound
-   may be used by several Loops and Pieces, and a hit is used by a kit that
-   is used by pieces.
-   - (a) One prompt listing every dependant, direct and indirect, with Cancel,
-     Delete all and an Edit button per dependant.
-   - (b) One prompt per dependant, in turn.
-   - *Recommendation:* (a). One decision, with the full list visible before
-     anything is deleted.
+2. **The delete prompt with several dependants.** Decided on 2026-12-21: one
+   prompt lists every dependant, direct and indirect, with Cancel, Delete all
+   and an Edit button per dependant. Specified in 5.1.2.
 3. **Loading Dock.** It has 5 cues, so it cannot be a Loop as it stands. By
    D12 it is a Piece only if it is a whole song.
    - (a) It is a whole song: it stays a Piece and keeps its cues.

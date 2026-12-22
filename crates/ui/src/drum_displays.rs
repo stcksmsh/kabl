@@ -1,13 +1,14 @@
 //! Displays of the drum voices: the amplitude envelope of a hit on a time axis, drawn from the
 //! module's own parameters (so it is right with audio off), with the pitch curve of a kick or
-//! tom, the two layers of a snare, the bursts and tail of a clap and the closed and open decays
-//! of a hat. While audio runs, a playhead rides the curve at the time since the last hit
-//! (`Module::view().position`, from the face taps); the hat lights the curve of the hit it
-//! played. The envelope is the shape the module multiplies in; the drive, tone filter and
-//! noise colour are not drawn.
+//! tom, the two layers of a snare, the bursts and tail of a clap, the rise and decay of a shaker
+//! and the closed and open decays of a hat. While audio runs, a playhead rides the curve at the
+//! time since the last hit (`Module::view().position`, from the face taps); the hat lights the
+//! curve of the hit it played. The envelope is the shape the module multiplies in; the drive,
+//! tone filter and noise colour are not drawn.
 
 use egui::{pos2, Align2, Rect, Stroke};
 use kabl_core::PatchState;
+use kabl_modules::builtins::shaker_curve;
 use kabl_modules::builtins::{clap_curve, snare_decays, thump_curve};
 
 use crate::displays::Shown;
@@ -80,6 +81,11 @@ pub(crate) fn draw(
             let (spread, dec) = (q("spread_ms"), q("decay_ms"));
             span = (bursts - 1) as f32 * spread * 0.001 + dec * 0.0005;
             curves.push((Box::new(move |t| clap_curve(bursts, spread, dec, t)), true));
+        }
+        "drum.shaker" => {
+            let (attack, dec) = (q("attack_ms"), q("decay_ms"));
+            span = attack * 0.001 + dec * 0.0005;
+            curves.push((Box::new(move |t| shaker_curve(attack, dec, t)), true));
         }
         "drum.hat" => {
             let (closed, open) = (q("closed_ms"), q("open_ms"));
