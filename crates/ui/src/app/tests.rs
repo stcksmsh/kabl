@@ -1309,3 +1309,54 @@ fn the_time_from_a_key_to_its_line_counts_each_note_once() {
     assert!(pass(&[30.0], 20.101, 30.01, false).contains(": 13 notes"));
     assert!(pass(&[], 30.001, 40.0, true).contains(": 13 notes"));
 }
+
+/// A rack with a module of `kind` after a few frames with the audio on, and its egui context.
+fn drawn(midi: &Midi, kind: &str) -> (egui::Context, PatchEditor, UiState) {
+    let m = kabl_core::ModuleState {
+        kind: kind.into(),
+        pos: kabl_core::Vec2 { x: 0.0, y: 0.0 },
+        params: Default::default(),
+    };
+    let mut state = kabl_core::PatchState::new();
+    state.modules.insert(1, m);
+    let mut editor = PatchEditor::seed_from(&state);
+    let mut ui_state = UiState::default();
+    ui_state.inspect.audio = true;
+    let ctx = egui::Context::default();
+    for i in 0..5 {
+        let size = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(size),
+            time: Some(i as f64 / 60.0),
+            ..Default::default()
+        });
+        let root = egui::UiBuilder::new().max_rect(size);
+        let mut ui = egui::Ui::new(ctx.clone(), egui::Id::new("root"), root);
+        kabl_ui::show(&mut editor, &mut ui_state, &mut ui);
+        let _ = ctx.end_pass();
+    }
+    midi.sync_pads(editor.state(), &ui_state);
+    midi.sink.lock().unwrap().ctx = Some(ctx.clone());
+    (ctx, editor, ui_state)
+}
+
+/// The line moves with the note, so a note does not wait for the next look at an idle rack. Only
+/// a note-on with a Shape on the screen does it.
+#[test]
+fn a_midi_note_wakes_the_editor_when_a_shape_is_shown() {
+    let frames = |kind: &str, msg: &[u8]| {
+        let (notes, _notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+        let (midi, _cc, _taps) = Midi::new(notes);
+        let (ctx, _editor, _ui) = drawn(&midi, kind);
+        let n = Arc::new(AtomicU64::new(0));
+        let n2 = n.clone();
+        ctx.set_request_repaint_callback(move |_| {
+            n2.fetch_add(1, Ordering::Relaxed);
+        });
+        on_message(&mut midi.sink.lock().unwrap(), msg);
+        n.load(Ordering::Relaxed)
+    };
+    assert_eq!(frames("shape", &[0x90, 60, 100]), 1, "a note asks for one");
+    assert_eq!(frames("shape", &[0x80, 60, 0]), 0, "a note-off does not");
+    assert_eq!(frames("osc", &[0x90, 60, 100]), 0, "no Shape in view");
+}

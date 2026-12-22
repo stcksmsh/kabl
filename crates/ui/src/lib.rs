@@ -77,6 +77,7 @@ use std::time::{Duration, Instant};
 
 use egui::{pos2, vec2, Color32, CornerRadius, Id, Pos2, Rect, Sense, Stroke, Vec2 as EguiVec2};
 use kabl_core::{CableId, ModuleId, PatchState, PortRef, Vec2};
+use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::Command;
 use kabl_modules::builtins::{seq, DelayLock, LfoSync, Transport};
 use kabl_modules::info::PortDirection;
@@ -987,6 +988,11 @@ impl UiState {
         }
     }
 
+    /// A note was played while a Shape is in view: the faces are live before its sound is seen.
+    pub fn note_played(&mut self, now: f64) {
+        self.faces_live_until = now + cable_life::QUIET_SECS;
+    }
+
     /// `frame_world`, gliding there.
     fn glide_to_world(&mut self, world: Rect, max_zoom: f32) {
         let (z, p) = (self.zoom, self.pan);
@@ -1389,6 +1395,10 @@ pub fn show_with(
     }
     if ui_state.wants.signal(&ui_state.live, now) {
         ui_state.faces_live_until = now + cable_life::QUIET_SECS;
+    }
+    let on = |e: &KeyEvent| matches!(e, KeyEvent::On { .. });
+    if ui_state.wants.shape() && ui_state.keys.out.iter().any(on) {
+        ui_state.note_played(now);
     }
     if ui_state.wants.active {
         // Frames while a tapped signal moves (and for the quiet time after); a silent rack,

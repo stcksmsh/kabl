@@ -37,6 +37,8 @@ pub(crate) struct MidiSink {
     pub(crate) taps: rtrb::Producer<(Tap, f64)>,
     /// The last frame drew a Shape's face, with audio on.
     pub(crate) shape_shown: bool,
+    /// A note arrived for that face since the last frame.
+    pub(crate) played: bool,
     /// `KABL_LINE_FILE` only.
     pub(crate) line: Option<Arc<Mutex<LineLatency>>>,
 }
@@ -101,6 +103,11 @@ pub(crate) fn on_message(s: &mut MidiSink, data: &[u8]) {
             if matches!(e.event, KeyEvent::On { .. }) && s.shape_in_view() {
                 if let Some(l) = &s.line {
                     l.lock().unwrap().note(clock_at(at));
+                }
+                // The line moves with this note: the slow look for a sound would show it late.
+                s.played = true;
+                if let Some(ctx) = &s.ctx {
+                    ctx.request_repaint();
                 }
             }
         }
@@ -203,6 +210,7 @@ impl Midi {
                 buttons: Default::default(),
                 taps,
                 shape_shown: false,
+                played: false,
                 line: LineLatency::from_env(),
             })),
             conn: None,
