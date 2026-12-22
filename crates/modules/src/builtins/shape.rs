@@ -19,7 +19,7 @@ use crate::info::{
 };
 use crate::io::ProcessIo;
 use crate::module::Module;
-use crate::view::VIEW_CYCLE;
+use crate::view::{ModuleView, VIEW_CYCLE};
 
 const PORTS: &[PortInfo] = &[
     PortInfo {
@@ -132,6 +132,8 @@ struct State {
     speed: Line,
     /// Seconds since the first note.
     age: f64,
+    /// Samples since the last note began.
+    held: u64,
     /// Where the last step was, in samples times `STEPS_PER_S`: the next is due at the sample
     /// rate.
     clock: f64,
@@ -141,6 +143,8 @@ struct State {
     kernel: [f32; 2 * TABLE],
     /// The pitch the kernel is band-limited for; 0 before the first.
     kernel_hz: f32,
+    /// `narrow` has run since the last step, or there is no sound yet to narrow.
+    narrowed: bool,
     phase: f32,
     gate_high: bool,
     /// A note has begun since the last step.
@@ -154,10 +158,12 @@ impl State {
         ring: [0.0; RING],
         speed: [0.0; RING],
         age: 0.0,
+        held: 0,
         clock: 0.0,
         table: [[0.0; TABLE]; 2],
         kernel: [0.0; 2 * TABLE],
         kernel_hz: 0.0,
+        narrowed: true,
         phase: 0.0,
         gate_high: false,
         plucked: false,
@@ -243,15 +249,34 @@ impl State {
         }
         self.swing(cos);
         self.set_band(cos, hz, sample_rate);
-        self.table[0] = self.table[1];
+        self.table = [self.table[1], self.spread(&self.ring)];
+        self.narrowed = false;
+    }
+
+    /// The band-limited table of a line.
+    fn spread(&self, line: &Line) -> [f32; TABLE] {
         let mut table = [0.0; TABLE];
-        for (i, y) in self.ring.iter().enumerate() {
+        for (i, y) in line.iter().enumerate() {
             let k = &self.kernel[TABLE - 2 * i..2 * TABLE - 2 * i];
             for (t, k) in table.iter_mut().zip(k) {
                 *t += y * k;
             }
         }
-        self.table[1] = table;
+        table
+    }
+
+    /// After a jump up in pitch, takes out of both tables at once what would fold back: the next
+    /// step would only fade it out. Up to two semitones the band edge still covers. At most once
+    /// a step, so a pitch that races up and down cannot run up the cost.
+    fn narrow(&mut self, cos: &[f32; TABLE], hz: f32, sample_rate: f32) {
+        if self.narrowed || hz < 1.12 * self.kernel_hz {
+            return;
+        }
+        self.narrowed = true;
+        self.set_band(cos, hz, sample_rate);
+        // The even points of a table are its line.
+        let lines = self.table.map(|t| std::array::from_fn(|i| t[2 * i]));
+        self.table = lines.map(|line| self.spread(&line));
     }
 }
 
@@ -301,6 +326,7 @@ impl Module for Shape {
             let high = gate.at(i) > 0.5;
             if high && !s.gate_high {
                 s.plucked = true;
+                s.held = 0;
                 if !s.awake {
                     s.awake = true;
                     s.ring = s.rest(&self.cos);
@@ -318,6 +344,7 @@ impl Module for Shape {
                 playing = now;
                 // `min` first: it also turns a pitch that is not a number into one.
                 hz = (now.1 * 2f32.powf(now.0 / 12.0)).min(0.5 * sr).max(1.0);
+                s.narrow(&self.cos, hz, sr);
             }
             if s.clock >= sr as f64 {
                 s.clock -= sr as f64;
@@ -325,12 +352,23 @@ impl Module for Shape {
             }
             let t = (s.clock / sr as f64) as f32;
             s.clock += STEPS_PER_S;
+            s.held += 1;
             let [a, b] = [0, 1].map(|k| read(&s.table[k], s.phase));
             *out = a + (b - a) * t;
             s.phase += hz / sr;
             if s.phase >= 1.0 {
                 s.phase -= 1.0;
             }
+        }
+    }
+
+    /// The line itself; `position` is the seconds since its last note began, by which the face
+    /// tap finds the voice played last (`kabl_engine::facetap`).
+    fn view(&self, out: &mut ModuleView) {
+        if self.s.awake {
+            out.valid = true;
+            out.position = (self.s.held as f64 / self.sample_rate as f64) as f32;
+            out.cycle = self.s.ring;
         }
     }
 

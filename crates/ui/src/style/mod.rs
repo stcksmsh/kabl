@@ -528,7 +528,9 @@ impl Style {
 
     pub fn section_of(&self, kind: &str) -> &Section {
         match kind {
-            "osc.va" | "osc.wt" | "osc.fm" | "osc.fm6" | "noise" | "audio.in" => &self.sections.osc,
+            "osc.va" | "osc.wt" | "osc.fm" | "osc.fm6" | "shape" | "noise" | "audio.in" => {
+                &self.sections.osc
+            }
             k if crate::drum_displays::is_voice(k) => &self.sections.osc,
             "filter.svf" | "filter.ladder" | "filter.comb" | "filter.formant" => {
                 &self.sections.filter

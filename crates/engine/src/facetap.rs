@@ -5,8 +5,10 @@
 //! source that moves a knob. The UI names up to `MAX_FACE_TAPS` outputs; the engine keeps, per
 //! output, the last, lowest and highest sample of a short window from the instance that was
 //! loudest in it, and, where asked, that instance's `Module::view` (one cycle, a table position,
-//! a stage). Everything is fixed-size and `Copy`: the audio thread allocates, formats and waits
-//! for nothing, and a graph carries one slot byte per instance, filled when it is compiled.
+//! a stage). For a kind whose voices never fall silent the view is that of the voice whose note
+//! began last instead (`NEWEST_NOTE`). Everything is fixed-size and `Copy`: the audio thread
+//! allocates, formats and waits for nothing, and a graph carries one slot byte per instance, filled
+//! when it is compiled.
 
 use kabl_core::ModuleId;
 use kabl_modules::{ModuleView, VIEW_CYCLE};
@@ -19,6 +21,11 @@ pub const MAX_FACE_TAPS: usize = 16;
 pub const FACE_CYCLE: usize = VIEW_CYCLE;
 /// Instances with no tap carry this slot.
 pub(crate) const NO_SLOT: u8 = u8::MAX;
+
+/// The kind whose face follows the last note, not the loudest voice: a Shape voice sounds on after
+/// its note is released, so the loudest one may be a voice nobody plays. Its `ModuleView::position`
+/// is the seconds since its note began.
+const NEWEST_NOTE: &str = "shape";
 
 /// One output a face display reads. `kind` guards against another module reusing the id.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -71,7 +78,7 @@ pub struct FaceEntry {
     pub max: f32,
     /// `view` was asked for and the module had something to show.
     pub view_valid: bool,
-    /// `ModuleView::position` (table position, LFO phase, envelope stage).
+    /// `ModuleView::position` (table position, LFO phase, envelope stage, age of the note).
     pub position: f32,
     /// `ModuleView::cycle`, as signed bytes.
     pub cycle: [i8; FACE_CYCLE],
@@ -264,7 +271,18 @@ impl FaceTaps {
             };
             if seen && tg.view {
                 let mut v = ModuleView::default();
-                view_of(self.best_mod[s] as usize, &mut v);
+                if tg.kind == NEWEST_NOTE {
+                    // One view per voice, once a window.
+                    for i in (0..self.slot.len()).filter(|&i| self.slot[i] as usize == s) {
+                        let mut voice = ModuleView::default();
+                        view_of(i, &mut voice);
+                        if voice.valid && (!v.valid || voice.position < v.position) {
+                            v = voice;
+                        }
+                    }
+                } else {
+                    view_of(self.best_mod[s] as usize, &mut v);
+                }
                 if v.valid {
                     e.view_valid = true;
                     e.position = v.position;

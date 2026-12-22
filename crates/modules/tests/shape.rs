@@ -118,6 +118,36 @@ fn high_notes_stay_clean() {
 }
 
 #[test]
+fn a_high_note_after_a_low_one_is_clean_from_its_first_sample() {
+    // `stray_db` hardly hears the start of what it measures: its window fades in there. So the
+    // note is also held against a second voice, already at the high pitch when the first one
+    // jumps. Only a pluck listens to the pitch, so both have the same line, and at this sample
+    // rate the same phase: what differs is what the low note leaves in the high one.
+    const LEN: usize = 24000;
+    for (from, note) in [(45.0, 96.0), (45.0, 108.0), (96.0, 108.0)] {
+        for legato in [true, false] {
+            let apart = (hz(note) - hz(from)) * LEN as f32;
+            let sr = apart / (apart / SR).round();
+            let sound_after = |before: f32| {
+                let mut m = shape(sr, 64);
+                play(&mut m, 45.0, true, 64, 64);
+                play(&mut m, before, true, LEN - 64, 64);
+                play(&mut m, before, legato, 64, 64);
+                play(&mut m, note, true, 4096, 64)
+            };
+            let (sound, clean) = (sound_after(from), sound_after(note));
+            let db = stray_db(&sound, hz(note), sr);
+            let left = rms(sound.iter().zip(&clean).map(|(a, b)| a - b));
+            let left = 20.0 * (left / rms(sound.iter().copied())).log10();
+            println!("{from} to {note}, legato {legato}: stray {db:.1} dB, left {left:.1} dB");
+            assert!(rms(sound.iter().copied()) > 0.05);
+            assert!(db < -50.0, "{from} to {note}: {db} dB");
+            assert!(left < -50.0, "{from} to {note}: {left} dB of the low note");
+        }
+    }
+}
+
+#[test]
 fn the_line_moves_the_same_at_any_rate_and_block_size() {
     let after_a_second = |sr: f32, block: usize| {
         let mut m = shape(sr, block);
