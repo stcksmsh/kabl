@@ -188,8 +188,11 @@ pub fn blocks(state: &PatchState, id: CompositeId) -> Vec<(Kind, ModuleId, Strin
         .collect()
 }
 
-/// One palette row: a button named `name`, recorded as `hit`, with a "placed" chip when
-/// `placed`; whether it was clicked.
+/// Room a "placed" chip takes at the right end of a palette row, with its margins.
+const PLACED_W: f32 = 90.0;
+
+/// One palette row: a button named `name` across the column, recorded as `hit`, with a "placed"
+/// chip on its right end when `placed`.
 fn row(
     ui: &mut egui::Ui,
     st: &crate::style::Style,
@@ -197,21 +200,24 @@ fn row(
     name: impl Into<String>,
     placed: bool,
     hit: String,
-) -> bool {
-    ui.horizontal(|ui| {
-        let r = ui.add(
-            kit::Button::new(st, name)
-                .g4(32.0)
-                .ghost()
-                .min_width(if placed { 160.0 } else { 236.0 }),
+) -> egui::Response {
+    let r = ui.add(
+        kit::Button::new(st, name)
+            .g4(32.0)
+            .ghost()
+            .row(ui.available_width(), if placed { PLACED_W } else { 14.0 }),
+    );
+    view.record(hit, r.rect);
+    if placed {
+        // A child of its own: the chip lies in the row and moves nothing below it.
+        let mut end = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(r.rect.shrink(5.0))
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        view.record(hit, r.rect);
-        if placed {
-            g4::chip_label(ui, st, "placed", true, Some(st.roles.good));
-        }
-        r.clicked()
-    })
-    .inner
+        g4::chip_label(&mut end, st, "placed", true, Some(st.roles.good));
+    }
+    r
 }
 
 /// Leaf `leaf`'s name seen from composite `id`: its rack name among the members of its own
@@ -1639,52 +1645,35 @@ fn palette(
                     let fresh = (!placed)
                         .then(|| page.fresh(editor.state(), key).ok())
                         .flatten();
-                    ui.horizontal(|ui| {
-                        let mut r = ui.add(
-                            kit::Button::new(
-                                st,
-                                format!(
-                                    "{kind} · {}",
-                                    crate::names::exposure_label(editor.state(), e)
-                                ),
-                            )
-                            .g4(32.0)
-                            .ghost()
-                            .min_width(if placed {
-                                160.0
-                            } else {
-                                236.0
-                            }),
-                        );
-                        view.record(format!("design:palette:{key}"), r.rect);
-                        if placed {
-                            g4::chip_label(ui, st, "placed", true, Some(st.roles.good));
+                    let name = format!(
+                        "{kind} · {}",
+                        crate::names::exposure_label(editor.state(), e)
+                    );
+                    let mut r = row(ui, st, view, name, placed, format!("design:palette:{key}"));
+                    // Only an exposure that can still be placed drags onto the face, held by its
+                    // middle.
+                    if let Some(p) = &fresh {
+                        r = r.interact(Sense::drag());
+                        if r.drag_started() {
+                            page.drag = Some(Drag {
+                                key,
+                                from: rect_of(p),
+                                grab: pos2(p.width / 2.0, p.height / 2.0),
+                                corner: None,
+                            });
+                            page.refused = None;
+                            page.note = None;
                         }
-                        // Only an exposure that can still be placed drags onto the face, held by
-                        // its middle.
-                        if let Some(p) = &fresh {
-                            r = r.interact(Sense::drag());
-                            if r.drag_started() {
-                                page.drag = Some(Drag {
-                                    key,
-                                    from: rect_of(p),
-                                    grab: pos2(p.width / 2.0, p.height / 2.0),
-                                    corner: None,
-                                });
-                                page.refused = None;
-                                page.note = None;
-                            }
-                        }
-                        if r.clicked() {
-                            // A refusal keeps the draft and shows its reason in `page.note`.
-                            let _ = page.add(editor.state(), key);
-                        }
-                    });
+                    }
+                    if r.clicked() {
+                        // A refusal keeps the draft and shows its reason in `page.note`.
+                        let _ = page.add(editor.state(), key);
+                    }
                 }
                 kit::section(ui, st, "Displays");
                 for (leaf, name) in displays(editor.state(), page.id) {
                     let hit = format!("design:display:{leaf}");
-                    if row(ui, st, view, name, page.display_of(leaf).is_some(), hit) {
+                    if row(ui, st, view, name, page.display_of(leaf).is_some(), hit).clicked() {
                         // A refusal keeps the draft and shows its reason in `page.note`.
                         let _ = page.add_display(editor.state(), leaf);
                     }
@@ -1692,7 +1681,7 @@ fn palette(
                 kit::section(ui, st, "Buttons");
                 for (source, name) in buttons(editor.state(), page.id) {
                     let (placed, hit) = (page.button_of(&source).is_some(), button_hit(&source));
-                    if row(ui, st, view, name, placed, hit) {
+                    if row(ui, st, view, name, placed, hit).clicked() {
                         // A refusal keeps the draft and shows why.
                         page.note = page.add_button(editor.state(), source).err();
                     }
@@ -1706,18 +1695,18 @@ fn palette(
                 for (id, name) in snaps {
                     let source = Source::Snapshot { id };
                     let (placed, hit) = (page.button_of(&source).is_some(), button_hit(&source));
-                    if row(ui, st, view, format!("Snapshot · {name}"), placed, hit) {
+                    if row(ui, st, view, format!("Snapshot · {name}"), placed, hit).clicked() {
                         page.note = page.add_button(editor.state(), source).err();
                     }
                 }
                 kit::section(ui, st, "Blocks");
                 let hit = "design:block:snapshots".to_string();
-                if row(ui, st, view, "Snapshot strip", page.strip().is_some(), hit) {
+                if row(ui, st, view, "Snapshot strip", page.strip().is_some(), hit).clicked() {
                     page.note = page.add_strip(editor.state()).err();
                 }
                 for (kind, leaf, name) in blocks(editor.state(), page.id) {
                     let hit = format!("design:block:{leaf}.{kind:?}");
-                    if row(ui, st, view, name, page.block_of(kind, leaf).is_some(), hit) {
+                    if row(ui, st, view, name, page.block_of(kind, leaf).is_some(), hit).clicked() {
                         page.note = page.add_block(editor.state(), kind, leaf).err();
                     }
                 }
@@ -1796,7 +1785,11 @@ fn inspector(
                     for i in row {
                         let name = ["x", "y", "w", "h"][i];
                         kit::label(ui, st, Role::Caption, Tone::Text3, name);
-                        let (resp, v) = num_field(ui, st, &format!("{key}-{name}"), r[i]);
+                        // In a scope of its own, so the next label starts after the field's
+                        // frame, not after the narrower text edit in it.
+                        let (resp, v) = ui
+                            .scope(|ui| num_field(ui, st, &format!("{key}-{name}"), r[i]))
+                            .inner;
                         view.record(format!("design:{name}"), resp.rect);
                         if let Some(v) = v {
                             r[i] = v;

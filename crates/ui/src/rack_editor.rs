@@ -398,7 +398,8 @@ fn external_dependencies(p: &PatchState, id: CompositeId) -> Vec<String> {
 }
 
 /// Centred near the top, from the width alone: a stable origin that follows a resized window
-/// (Area's previous content size must not cap new content).
+/// (Area's previous content size must not cap new content). Not constrained to the margin: an
+/// Area clips its painting to that rect, and the modal's backdrop is painted inside it.
 pub(crate) fn focused_area(ctx: &egui::Context, id: Id, width: f32) -> egui::Area {
     let bounds = ctx.content_rect().shrink(12.);
     let pos = pos2(bounds.center().x - width * 0.5, bounds.top() + 36.);
@@ -407,7 +408,6 @@ pub(crate) fn focused_area(ctx: &egui::Context, id: Id, width: f32) -> egui::Are
         .order(egui::Order::Foreground)
         .sense(Sense::hover())
         .fixed_pos(pos)
-        .constrain_to(bounds)
 }
 pub(crate) fn focused_height(ui: &mut egui::Ui) {
     ui.set_max_height((ui.ctx().content_rect().bottom() - ui.min_rect().top() - 24.).max(64.));

@@ -10,6 +10,8 @@ Synthesised drum voices and a MIDI-note trigger. Analog-style (808 and 909 terri
 | `drum.snap` | Snap | `gate`, `accent`, `velocity` | `out` |
 | `drum.clap` | Clap | `gate`, `accent`, `velocity` | `out` |
 | `drum.hat` | Hi-Hat | `closed`, `open`, `accent`, `velocity` | `out` |
+| `drum.cymbal` | Cymbal | `gate`, `accent`, `velocity` | `out` |
+| `drum.ride` | Ride | `gate`, `accent`, `velocity` | `out` |
 | `drum.tom` | Tom | `gate`, `accent`, `velocity` | `out` |
 | `drum.shaker` | Shaker | `gate`, `accent`, `velocity` | `out` |
 | `drum.cowbell` | Cowbell | `gate`, `accent`, `velocity` | `out` |
@@ -45,6 +47,8 @@ General MIDI drum map, one `midi.note` per drum, patched to the voice's `gate` a
 | Clap | 39 | `drum.clap` `gate` |
 | Closed hat | 42 | `drum.hat` `closed` |
 | Open hat | 46 | `drum.hat` `open` |
+| Cymbal | 49 | `drum.cymbal` `gate` |
+| Ride | 51 | `drum.ride` `gate` |
 | Tom | 45 | `drum.tom` `gate` |
 | Shaker | 54 | `drum.shaker` `gate` |
 | Cowbell | 56 | `drum.cowbell` `gate` |
@@ -66,6 +70,8 @@ Decay times are the time to fall 60 dB. Each envelope is one multiply per sample
 - **Snap.** White noise through a band-pass at `tune`; `tone` lowers its resonance from hollow to airy. The envelope is a 30 ms burst, a second, softer one 9 ms later, and a quiet tail of `decay_ms`. `body` adds a 25 ms sine at 0.45 times `tune`, the knock of the finger on the palm. Bounded with `tanh`.
 - **Clap.** White noise through a band-pass (`tone`, 600 Hz to 3 kHz, Q about 1.7). The envelope is `bursts - 1` short bursts, each falling to 5 % in `spread_ms`, then a tail of `decay_ms`. Bounded with `tanh`.
 - **Hat.** Six square waves at the 808's frequencies (205.3, 304.4, 369.6, 522.7, 540 and 800 Hz, shifted by `tune_st`), summed and high-passed at `tone` (4.5 to 11.7 kHz). *Why squares and not FM or filtered noise:* the six detuned squares give the inharmonic, metallic lattice a real 808 hat has, and one voice is six phase accumulators; FM needs tuned ratio pairs to sound as dense, and noise through filters is a shaker. The squares use PolyBLEP, so they do not fold back at 44.1 kHz. `closed_ms` / `open_ms` set the two decays.
+- **Cymbal.** Six square waves (263, 391.5, 487, 619, 742.3 and 977 Hz, shifted by `tune_st`), each bending the frequency of the next by up to 22 %. *Why bent:* six steady squares are a chord with a few loud lines; bent, every line becomes a dense cluster, like the many modes of a struck plate. The voice uses the slope of their average, which keeps the harmonics level up to the treble. `wash` crossfades from this metal to white noise. Two band-passes at 3.2 and 8 kHz (scaled by `tone`) follow; the high one dies in 45 % of `decay_ms`, so the crash darkens as it rings. The oscillators run on between hits, so no two hits are quite the same, yet a render repeats exactly.
+- **Ride.** The same metal on six other frequencies (318, 467, 583.7, 811, 1049 and 1283 Hz) with a little white noise, through one band-pass at 5.5 kHz (scaled by `tone`): the ring. `ping` adds two sines at 3120 and 4710 Hz and a 3 ms tick of noise, and lowers the ring under them. The metal shakes the phase of the sines, so the ping is part of the ring and not a small bell on top of it.
 
 ## Faces and displays
 
@@ -77,6 +83,7 @@ Faces use the current layout: display above the knobs, jacks lower. The display 
 - clap: the bursts and the tail;
 - shaker: the rise, then the decay;
 - cowbell: the decay of the body;
+- cymbal, ride: a plain decay of `decay_ms`;
 - hat: the closed and the open decay, the bright one being the hit that last played.
 
 While audio runs a playhead rides the curve at the time since the last hit (`Module::view().position`, from the face taps). Low zoom follows the other displays: frame only below 45 %, plain trace to 70 %, full from 70 %. `midi.note` has no display (a note-name readout on its `note` knob).
@@ -92,6 +99,7 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 
 - `crates/modules/tests/drums.rs`: level and exact silence at the end of a hit, starts on the sample of the edge (edge at 1, 37, 63, 64, 100), block size 1, 7, 64 and 128 render the same, retrigger steps no more than a fresh hit, velocity and accent, unpatched velocity, hat choke, every param at min and max at 44.1, 48, 96 and 192 kHz and blocks 1, 64 and 333 stay finite and bounded, NaN and huge inputs, no allocation on the audio path; `midi.note` edge, velocity, channel, retrigger gap, pulse length, queue limits.
 - `crates/modules/tests/percussion.rs`: the shaker's and cowbell's level, length and brightness, and that every knob changes the hit.
+- `crates/modules/tests/drum_cymbals.rs`: the cymbal's and ride's level, length and brightness, that no single tone stands out, that hits vary but stay as loud, that every knob changes the hit, and that the metal frequencies are not the hat's.
 - `crates/engine/tests/drums.rs`: MIDI notes through the real engine start the right voice on the sample, velocity travels with the note, a `midi.in` patch is undisturbed, the kick ducks a pad through the sidechain, no allocation, deterministic render.
 - `crates/ui/tests/drum_demos.rs`: committed demos equal the builders, the pump ducks the pad by at least 8 dB more than the same patch with ratio 1, the groove has a hit on every beat.
 
@@ -107,11 +115,13 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 | Snap | 1.8 (0.009 %) | 28.8 (0.14 %) |
 | Clap | 3.3 (0.016 %) | 15.6 (0.075 %) |
 | Hat | 4.6 (0.022 %) | 47.2 (0.23 %) |
+| Cymbal | 1.8 (0.009 %) | 112.8 (0.54 %) |
+| Ride | 1.8 (0.009 %) | 129.7 (0.62 %) |
 | Tom | 3.8 (0.018 %) | 85.8 (0.41 %) |
 | Shaker | 2.5 (0.012 %) | 20.8 (0.10 %) |
 | Cowbell | 2.4 (0.011 %) | 55.7 (0.27 %) |
 
-The kick and tom pay for a `sin` and a `tanh` per sample.
+The kick and tom pay for a `sin` and a `tanh` per sample. The cymbal and ride were measured later, while the machine ran slower: the kick took 172.7 ns busy in that run, so they cost 0.65 and 0.75 of a kick.
 
 ## Clips and captures (`media/`)
 
@@ -131,6 +141,7 @@ Captures: `A-` (Satin) and `B-` (Lacquer), `light` and `dark`: `*-all50.webp` is
 ```
 cargo test -p kabl-modules --test drums
 cargo test -p kabl-modules --test percussion
+cargo test -p kabl-modules --test drum_cymbals
 cargo test -p kabl-engine --test drums
 cargo test -p kabl-ui --test drum_demos
 cargo test -p kabl-engine --test drum_clips -- --ignored    # target/drum-clips/*.wav

@@ -16,6 +16,8 @@ struct H {
     /// The filter as a composite with no panel, and the oscillator as one with an authored face.
     plain: CompositeId,
     authored: CompositeId,
+    /// What the last frame painted.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 fn param(id: u64, param: &str) -> PortRef {
@@ -73,6 +75,7 @@ impl H {
             events: Vec::new(),
             plain,
             authored,
+            shapes: Vec::new(),
         };
         h.frames(3);
         h
@@ -95,8 +98,7 @@ impl H {
                 egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
             );
             show(&mut self.editor, &mut self.ui, &mut root);
-            // Nothing is painted: the tests read the page state and hit rects.
-            let _ = self.ctx.end_pass();
+            self.shapes = self.ctx.end_pass().shapes;
         }
     }
 
@@ -781,4 +783,139 @@ fn elements_crossing_the_fold_are_marked_and_block_apply_until_moved() {
     h.click("design:apply");
     let applied = h.editor.state().composites[&h.plain].panel.clone().unwrap();
     assert_eq!(applied.compact_width, Some(180.0));
+}
+
+/// `shape` with its groups opened.
+fn flat(shape: &egui::Shape) -> Vec<&egui::Shape> {
+    match shape {
+        egui::Shape::Vec(v) => v.iter().flat_map(flat).collect(),
+        s => vec![s],
+    }
+}
+
+impl H {
+    /// The rects of the painted texts that `want` accepts.
+    fn texts(&self, want: impl Fn(&str) -> bool) -> Vec<Rect> {
+        self.shapes
+            .iter()
+            .flat_map(|c| flat(&c.shape))
+            .filter_map(|s| match s {
+                egui::Shape::Text(t) if want(t.galley.text()) => {
+                    Some(t.galley.rect.translate(t.pos.to_vec2()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The smallest box painted around `r` and wider than it.
+    fn frame_of(&self, r: Rect) -> Rect {
+        self.shapes
+            .iter()
+            .flat_map(|c| flat(&c.shape))
+            .filter_map(|s| match s {
+                egui::Shape::Rect(s) if s.rect.contains_rect(r) && s.rect.width() > r.width() => {
+                    Some(s.rect)
+                }
+                _ => None,
+            })
+            .min_by(|a, b| a.area().total_cmp(&b.area()))
+            .expect("a box around it")
+    }
+}
+
+/// On the module whose palette rows are longest, by parameter and module name.
+#[test]
+fn palette_rows_share_a_left_edge_and_keep_the_chip_in_the_column() {
+    let longest = |i: &kabl_modules::ModuleInfo| {
+        i.params.iter().map(|p| p.name.len()).max().unwrap_or(0) + i.name.len()
+    };
+    let info = kabl_modules::registry::KNOWN_KINDS
+        .iter()
+        .filter_map(|k| kabl_modules::registry::info_for(k))
+        .max_by_key(|i| longest(i))
+        .unwrap();
+    let mut params: Vec<&str> = info.params.iter().map(|p| p.name).collect();
+    params.sort_by_key(|p| std::cmp::Reverse(p.len()));
+    let mut h = H::new();
+    let m = h
+        .editor
+        .add_module(info.kind, kabl_core::Vec2 { x: 24.0, y: 20.0 });
+    let id =
+        composites::encapsulate(&mut h.editor, [m].into(), Default::default(), "Long").unwrap();
+    for p in params.iter().take(4) {
+        composites::add_exposure(&mut h.editor, id, param(m, p), true).unwrap();
+    }
+    composites::add_exposure(&mut h.editor, id, port(m, info.ports[0].name), false).unwrap();
+    h.open(id);
+    let keys = h.keys(id);
+    for key in &keys[..3] {
+        h.click(&format!("design:palette:{key}"));
+    }
+    // Past the hover fades, the pointer off the rows.
+    h.events.push(Event::PointerMoved(egui::pos2(720.0, 890.0)));
+    h.frames(30);
+    let first = h.hit(&format!("design:palette:{}", keys[0]));
+    // The column's own fill: the 260 point wide box the rows are in.
+    let column = h
+        .shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Rect(s) if s.rect.width() == 260.0 && s.rect.contains(first.min) => {
+                Some(s.rect)
+            }
+            _ => None,
+        })
+        .expect("the palette column");
+    let rows: Vec<Rect> = keys
+        .iter()
+        .map(|k| h.hit(&format!("design:palette:{k}")))
+        .collect();
+    for r in &rows {
+        assert!(column.shrink(12.0).contains_rect(*r), "{column:?} {r:?}");
+    }
+    let mut names = h.texts(|t| t.ends_with(&format!(" · {}", info.name)));
+    names.retain(|r| rows.iter().any(|row| row.contains(r.center())));
+    names.sort_by(|a, b| a.top().total_cmp(&b.top()));
+    assert_eq!(names.len(), keys.len());
+    for n in &names {
+        assert_eq!(n.left(), names[0].left(), "one left edge: {names:?}");
+    }
+    let chips: Vec<Rect> = h
+        .texts(|t| t == "placed")
+        .into_iter()
+        .map(|t| h.frame_of(t))
+        .collect();
+    assert_eq!(chips.len(), 3);
+    for (chip, (row, name)) in chips.iter().zip(rows.iter().zip(&names)) {
+        assert!(chip.right() <= column.right() - 12.0, "{column:?} {chip:?}");
+        assert!(name.right() < chip.left(), "{name:?} {chip:?}");
+        assert!(row.contains_rect(*chip), "the row holds its chip");
+    }
+
+    // A cut name shows in full while the pointer rests on its row. The names start with the
+    // kind, which the labels on the face leave out.
+    let full = format!(" · {} · {}", params[0], info.name);
+    assert_eq!(h.texts(|t| t.ends_with(&full)).len(), 1, "{full}");
+    h.events.push(Event::PointerMoved(names[0].center()));
+    h.frames(60);
+    assert_eq!(h.texts(|t| t.ends_with(&full)).len(), 2, "{full}");
+}
+
+#[test]
+fn the_position_and_size_labels_stay_clear_of_their_fields() {
+    let (mut h, knob, _) = H::with_jack();
+    h.click(&format!("design:palette:{knob}"));
+    let fields: Vec<Rect> = ["x", "y", "w", "h"]
+        .iter()
+        .map(|n| h.frame_of(h.hit(&format!("design:{n}"))))
+        .collect();
+    for (i, n) in ["x", "y", "w", "h"].into_iter().enumerate() {
+        let label = h.texts(|t| t == n);
+        assert_eq!(label.len(), 1, "{n}");
+        assert!(label[0].right() <= fields[i].left(), "{n}: {label:?}");
+        for f in &fields {
+            assert!(!f.intersects(label[0]), "{n}: {f:?} {label:?}");
+        }
+    }
 }

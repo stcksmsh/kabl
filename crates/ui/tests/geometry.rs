@@ -885,6 +885,39 @@ fn geometry_report() {
     );
 }
 
+#[test]
+fn the_clock_values_stay_clear_of_its_buttons() {
+    let ctx = egui::Context::default();
+    kabl_ui::theme::install_fonts(&ctx);
+    let _ = ctx.run_ui(Default::default(), |_| {});
+    let mut st = line_solid_default(true);
+    st.fonts_ready = true;
+    let m = place("clock");
+    let Decor::Transport(buttons) = m.decor else {
+        panic!("the clock draws its buttons")
+    };
+    let jacks = m.tray.or(m.plate).expect("a jack plate");
+    assert!(m.face.contains_rect(buttons), "{buttons:?}");
+    assert!(buttons.bottom() <= jacks.top(), "{buttons:?} {jacks:?}");
+    // Below the full tier a face draws no values.
+    for z in ZOOMS.into_iter().filter(|&z| z >= FULL_FROM) {
+        // The whole line, as drawn, not the ruler's shorter glyph extent.
+        let text_h = ctx.fonts_mut(|f| f.row_height(&font(&st, Role::Value, (12.0 * z).max(11.0))));
+        for c in &m.ctls {
+            let Geo::Knob { c: at, r } = c.geo else {
+                continue;
+            };
+            let bottom = at.y * z + rack::knob_text_dy(r, z, text_h) + text_h / 2.0;
+            assert!(
+                bottom <= buttons.top() * z,
+                "{} at zoom {z}: value ends at {bottom}, buttons start at {}",
+                c.param.name,
+                buttons.top() * z
+            );
+        }
+    }
+}
+
 /// A part's face, placed alone in row 0, referring to `preset`.
 fn place_part(preset: &str) -> Placed {
     use kabl_core::sound_ref::{SoundRef, SOUND_KIND};
