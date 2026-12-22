@@ -238,6 +238,8 @@ pub struct UiState {
     /// drawn so far (`send_push`). Never in the document.
     push: Option<(ModuleId, Push)>,
     pushing: Option<(ModuleId, Push)>,
+    /// Where that line was drawn at the press: the hand lets go when it is drawn elsewhere.
+    pushed_line: Rect,
     /// When the last frame ended.
     frame_end: Instant,
     /// The sound library (`None` until `main.rs` opens it, or in tests that don't need it).
@@ -608,6 +610,7 @@ impl Default for UiState {
             moving: None,
             push: None,
             pushing: None,
+            pushed_line: Rect::NOTHING,
             frame_end: Instant::now(),
             library: None,
             doc: None,
@@ -813,13 +816,11 @@ impl UiState {
         }
     }
 
-    /// Lets go when the window that drew the hand is gone: a plugin's can close with the button
-    /// down, and nothing draws the frame that would see it. While a hand holds the line frames
-    /// come at least every `HAND_FRAME`.
-    fn let_go_if_abandoned(&mut self) {
-        if self.frame_end.elapsed() > 10 * HAND_FRAME {
-            self.let_go();
-        }
+    /// Whether the window that drew the hand no longer draws: a plugin's can close with the
+    /// button down, the app's can be minimised or covered, and no frame sees the button go up.
+    /// While a hand holds the line frames come at least every `HAND_FRAME`.
+    pub fn hand_abandoned(&self) -> bool {
+        self.push.is_some() && self.frame_end.elapsed() > 10 * HAND_FRAME
     }
 
     /// A page chip click: pins the page, or, on the pinned page, lets it follow playback again.
@@ -3475,7 +3476,8 @@ fn note_face(
 }
 
 /// A hand on the line of Shape `id`, drawn in `line`: from the press until the button is up,
-/// wherever the pointer goes meanwhile. A click still selects the module.
+/// wherever the pointer goes meanwhile, or until the line is drawn elsewhere. A click still
+/// selects the module.
 fn hold_line(
     ui_state: &mut UiState,
     ui: &egui::Ui,
@@ -3489,17 +3491,27 @@ fn hold_line(
         ui_state.selected_module = Some(id);
         ui_state.selected_composite = None;
     }
-    let holding = ui_state.push.is_some_and(|(module, _)| module == id);
-    let pointer = ui.input(|i| {
+    let (pointer, pressed, down) = ui.input(|i| {
         let p = &i.pointer;
-        let held = p.primary_pressed() || holding && p.primary_down();
-        p.interact_pos().filter(|_| held)
+        let down = p.primary_down() && !p.primary_released();
+        (p.interact_pos(), p.primary_pressed(), down)
     });
-    if hit.is_pointer_button_down_on() && canvas.intersects(line) {
-        if let Some(p) = pointer {
-            ui_state.pushing = Some((id, displays::push_at(p, line)));
-            ui.ctx().request_repaint_after(HAND_FRAME);
-        }
+    let pressed = pressed && hit.is_pointer_button_down_on();
+    if pressed {
+        ui_state.pushed_line = line;
+    }
+    // Not egui's "down on": it forgets the press when the pointer leaves the window.
+    let held = ui_state
+        .push
+        .filter(|&(module, _)| module == id && down)
+        .map(|(_, at)| at);
+    let moved = (line.min - ui_state.pushed_line.min).abs().max_elem() > 0.5
+        || (line.max - ui_state.pushed_line.max).abs().max_elem() > 0.5;
+    if (pressed || held.is_some()) && !moved && canvas.intersects(line) {
+        // Outside the window there is no pointer: the hand stays where it was.
+        let at = pointer.map(|p| displays::push_at(p, line)).or(held);
+        ui_state.pushing = at.map(|at| (id, at));
+        ui.ctx().request_repaint_after(HAND_FRAME);
     }
     hit
 }

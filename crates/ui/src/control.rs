@@ -597,7 +597,9 @@ impl Drop for Delivery {
 /// then queued launches, previews, inspection and transport commands. A command the queue
 /// refuses is reported, never counted as done.
 pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Delivery) -> Outcome {
-    ui_state.let_go_if_abandoned();
+    if ui_state.hand_abandoned() {
+        ui_state.let_go();
+    }
     // A recall morphs only when every one of its parts fits behind what already waits; one
     // that does not is not skipped, so `sync` sends its values (a jump). Nothing else queues
     // an action between here and the parts.

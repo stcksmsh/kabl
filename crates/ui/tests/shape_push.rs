@@ -152,6 +152,9 @@ impl H {
 #[test]
 fn a_drag_on_the_line_pushes_it_where_the_pointer_is() {
     let mut h = H::new();
+    // The drag selects it, which must not move the line from under the hand.
+    h.ui.selected_module = None;
+    h.frames(20);
     let log = format!("{:?}", h.editor.log());
     let place = h.place();
     let path = [(20, 0.0), (20, 0.8), (64, -0.5), (127, 1.0), (0, -1.0)];
@@ -237,6 +240,60 @@ fn a_window_that_loses_the_focus_lets_go() {
     h.events.push(Event::WindowFocused(false));
     h.frames(1);
     h.assert_let_go();
+}
+
+/// X11 and others report the pointer gone when it leaves the window with the button down.
+#[test]
+fn a_pointer_that_leaves_the_window_still_holds() {
+    let mut h = H::new();
+    h.hold();
+    h.move_to(pos2(h.point(64, 0.0).x, -1.0));
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    assert_eq!(sent[0].unwrap().height, 1.0);
+    h.events.push(Event::PointerGone);
+    h.frames(10);
+    assert_eq!(h.sent(), [], "held where it was");
+
+    // Back with the button still down.
+    let place = h.place();
+    h.move_to(h.point(20, -0.5));
+    h.frames(2);
+    let sent = h.sent();
+    assert_eq!(sent.len(), 1, "{sent:?}");
+    let push = sent[0].expect("held");
+    assert!((push.place - 20.0 / 128.0).abs() < 1.0 / 128.0);
+    assert!((push.height + 0.5).abs() < 0.02);
+
+    // The button goes up outside.
+    h.events.push(Event::PointerGone);
+    h.frames(2);
+    assert_eq!(h.sent(), []);
+    h.pointer = pos2(-20.0, -20.0);
+    h.release();
+    assert_eq!(h.sent(), [None]);
+    h.move_to(h.point(64, 0.5));
+    assert_eq!(h.sent(), []);
+    assert_eq!((h.place().x, h.place().y), (place.x, place.y));
+}
+
+#[test]
+fn a_wheel_pan_lets_go() {
+    let mut h = H::new();
+    h.hold();
+    let line = h.line();
+    h.events.push(Event::MouseWheel {
+        unit: egui::MouseWheelUnit::Point,
+        delta: vec2(0.0, -30.0),
+        phase: egui::TouchPhase::Move,
+        modifiers: Default::default(),
+    });
+    h.frames(20);
+    assert_ne!(h.line(), line, "the rack moved");
+    assert!(h.ui.rack_canvas().intersects(h.line()));
+    h.assert_let_go();
+    // A new press holds it where it is now.
+    h.hold();
 }
 
 #[test]

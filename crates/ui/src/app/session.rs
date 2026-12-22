@@ -36,7 +36,8 @@ pub(crate) enum AudioPhase {
 }
 
 /// The control thread: applies MIDI CCs (mappings, pickup, buttons) and cue pad taps, and
-/// retries whatever waits for the audio queue, without an editor frame. Woken by the MIDI input
+/// retries whatever waits for the audio queue, and lets go of a line whose window stopped
+/// drawing, without an editor frame. Woken by the MIDI input
 /// for each CC or tap, and every few milliseconds while something waits.
 pub(crate) fn pump(
     core: Arc<Mutex<Core>>,
@@ -103,7 +104,8 @@ pub(crate) fn pump(
                 }
             }
         }
-        if !fresh.is_empty() || !tapped.is_empty() {
+        // A minimised or covered window draws no frame that would let go of Shape's line.
+        if !fresh.is_empty() || !tapped.is_empty() || ui.hand_abandoned() {
             let starting = progress
                 .as_ref()
                 .is_some_and(|p| p.failure.is_none() && p.gate.load(Ordering::Relaxed) != u64::MAX);
@@ -205,5 +207,105 @@ impl CompileNotice {
             self.awaiting_rev = None;
         }
         changed
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::{pos2, Event, PointerButton, RawInput, Rect};
+    use kabl_engine::patch_engine::Command;
+    use kabl_engine::runtime::ToAudio;
+
+    /// The window is minimised with the button down on Shape's line: no frame and no delivery
+    /// from the UI follows, no MIDI arrives, and the control thread alone lets go.
+    #[test]
+    fn a_minimised_window_lets_go_of_the_line() {
+        let mut editor = PatchEditor::seed_from(&Default::default());
+        let shape = editor.add_module("shape", kabl_core::Vec2 { x: 300.0, y: 0.0 });
+        editor.take_dirty();
+        let mut ui = UiState::default();
+        let ctx = egui::Context::default();
+        let screen = Rect::from_min_size(pos2(0.0, 0.0), egui::vec2(1440.0, 900.0));
+        let frame = |editor: &mut PatchEditor, ui: &mut UiState, events| {
+            ctx.begin_pass(RawInput {
+                screen_rect: Some(screen),
+                events,
+                ..Default::default()
+            });
+            let builder = egui::UiBuilder::new().max_rect(screen);
+            let mut root = egui::Ui::new(ctx.clone(), egui::Id::new("root"), builder);
+            kabl_ui::show(editor, ui, &mut root);
+            let _ = ctx.end_pass();
+        };
+        for _ in 0..3 {
+            frame(&mut editor, &mut ui, Vec::new());
+        }
+        (ui.zoom, ui.pan) = (1.0, egui::Vec2::ZERO);
+        for _ in 0..2 {
+            frame(&mut editor, &mut ui, Vec::new());
+        }
+        let pos = ui.hits[&format!("shape-line:{shape}")].center();
+        frame(&mut editor, &mut ui, vec![Event::PointerMoved(pos)]);
+        let press = Event::PointerButton {
+            pos,
+            button: PointerButton::Primary,
+            pressed: true,
+            modifiers: Default::default(),
+        };
+        frame(&mut editor, &mut ui, vec![press]);
+
+        let (tx, mut audio) = rtrb::RingBuffer::new(control::QUEUE);
+        let collector = basedrop::Collector::new();
+        let mut delivery = Delivery::new(
+            Some(tx),
+            collector.handle(),
+            Arc::new(Feedback::default()),
+            48000.0,
+            8,
+            Some(editor.state()),
+        );
+        control::deliver(&mut editor, &mut ui, &mut delivery);
+        let mut next_push = || loop {
+            match audio.pop() {
+                Ok(ToAudio::Command(Command::Push { module, at })) => {
+                    assert_eq!(module, shape);
+                    return Some(at.is_some());
+                }
+                Ok(_) => {}
+                Err(_) => return None,
+            }
+        };
+        assert_eq!(next_push(), Some(true), "held");
+
+        let core = Arc::new(Mutex::new(Core {
+            editor,
+            ui,
+            delivery,
+            latency: None,
+            progress: None,
+            record_finish: None,
+            record_dir: String::new(),
+            record_last: None,
+            cc_cutoff: f64::NEG_INFINITY,
+            stale_cc: 0,
+        }));
+        let (_cc, cc_rx) = rtrb::RingBuffer::new(1);
+        let (_taps, taps_rx) = rtrb::RingBuffer::new(1);
+        let stop = Arc::new(AtomicBool::new(false));
+        let thread = std::thread::spawn({
+            let (core, stop) = (core.clone(), stop.clone());
+            move || pump(core, cc_rx, taps_rx, stop)
+        });
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let mut push = None;
+        while push.is_none() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            push = next_push();
+        }
+        stop.store(true, Ordering::Release);
+        thread.join().unwrap();
+        assert_eq!(push, Some(false), "let go");
+        assert_eq!(next_push(), None, "once");
     }
 }
