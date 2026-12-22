@@ -3,7 +3,7 @@
 //!
 //! **The start patch.** It has to sound good untouched (a clock drives a sequencer, so it plays
 //! by itself), have one obvious modulated knob (the filter's cutoff, opened by the envelope on
-//! every note: the teal arc lesson 00 points at) and show the living rack (sequencer lane, beads
+//! every note: the envelope's arc on the knob, which lesson 00 points at) and show the living rack (sequencer lane, beads
 //! on the cables, scopes). Three candidates are built here from one recipe; `START` picks the one
 //! the app ships. `tools/examples/first_run_candidates.rs` renders each for the listening gate.
 

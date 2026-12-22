@@ -440,3 +440,30 @@ fn every_step_rings_its_anchor_on_screen_the_sounds_tab_included() {
         h.click("start-next");
     }
 }
+
+/// The label painted on the card's forward button.
+fn next_label(h: &H) -> String {
+    let r = h.rect("start-next");
+    h.shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(t) if r.contains(t.visual_bounding_rect().center()) => {
+                Some(t.galley.text().to_string())
+            }
+            _ => None,
+        })
+        .expect("the button has a label")
+}
+
+#[test]
+fn the_last_step_says_done_and_the_closing_page_follows() {
+    let mut h = H::fresh();
+    let n = lessons::all().iter().find(|l| l.card).unwrap().steps.len();
+    for k in 0..n {
+        assert_eq!(h.step(), Some(k));
+        assert_eq!(next_label(&h), if k + 1 == n { "Done" } else { "Next" });
+        h.click("start-next");
+    }
+    assert_eq!(h.step(), Some(n), "the closing page");
+    assert!(h.ui.hits.contains_key("start-card"));
+}

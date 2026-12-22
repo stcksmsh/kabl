@@ -12,7 +12,8 @@ use std::sync::Arc;
 
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use basedrop::Collector;
-use kabl_core::{ModuleId, ParamTarget, PatchState, PortRef};
+use kabl_core::sound_ref::{SoundRef, DRY, SOUND_KIND};
+use kabl_core::{ModuleId, Op, ParamTarget, PatchState, PortRef, Vec2};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::patch_engine::{Command, Launch, PatchEngine, Timing};
 use kabl_engine::runtime::{Feedback, ToAudio};
@@ -290,6 +291,66 @@ fn comparison_restore_and_recipe_like_edits_converge_on_the_document() {
     assert_eq!(h.deliver(), Outcome::Compiled);
     h.settle();
     h.assert_engine_matches_document();
+}
+
+/// The Sound a part refers to is part of the reference: removed with its part, changed,
+/// re-stamped, cleared or added since, one restore brings back exactly what was captured.
+#[test]
+fn a_restore_brings_back_the_sounds_of_parts() {
+    let sound = |name: &str, hash: &str| SoundRef {
+        preset: format!("factory:presets/{name}"),
+        hash: hash.repeat(32),
+        name: name.into(),
+    };
+    let set = |id, value| Op::SetSound { id, value };
+    let mut e = PatchEditor::seed_from(&PatchState::new());
+    let mut ui = UiState::default();
+    let [removed, changed, stamped, cleared, empty] =
+        [(); 5].map(|_| e.add_module(SOUND_KIND, Vec2::default()));
+    // References are not tied to the `sound` kind.
+    let other = e.add_module("mixer", Vec2::default());
+    e.connect(
+        PortRef::Module {
+            id: removed,
+            port: "out".into(),
+        },
+        PortRef::Module {
+            id: other,
+            port: "in1".into(),
+        },
+    );
+    e.edit(
+        [removed, changed, stamped, cleared, other]
+            .map(|id| set(id, Some(sound("afterglow", "ab"))))
+            .to_vec(),
+    );
+    e.set_param(removed, DRY, 1.0);
+    let captured = e.state().clone();
+    assert_eq!(captured.sounds.len(), 5);
+    ui.compare.capture(&e, "test");
+
+    e.remove_module(removed);
+    let added = e.add_module(SOUND_KIND, Vec2::default());
+    e.edit(vec![
+        set(changed, Some(sound("balcony", "ab"))),
+        set(stamped, Some(sound("afterglow", "cd"))),
+        set(cleared, None),
+        set(empty, Some(sound("balcony", "ab"))),
+        set(other, None),
+        set(added, Some(sound("balcony", "ab"))),
+    ]);
+    let edited = e.state().clone();
+
+    let note = compare::restore(&mut e, &mut ui);
+    assert_eq!(e.state(), &captured, "{note}");
+    assert_eq!(
+        compare::restore(&mut e, &mut ui),
+        "already the same as the reference"
+    );
+    assert!(e.undo());
+    assert_eq!(e.state(), &edited);
+    assert!(e.redo());
+    assert_eq!(e.state(), &captured);
 }
 
 #[test]
