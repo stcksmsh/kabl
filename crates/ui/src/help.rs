@@ -8,6 +8,7 @@
 use kabl_modules::builtins::seq;
 use kabl_modules::{ParamInfo, Taper};
 
+use crate::drum_displays::is_voice;
 use crate::routing;
 
 /// What a parameter does, in one or two sentences. `None` only for a kind/param this table
@@ -456,13 +457,13 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         ("drum.kick" | "drum.tom" | "drum.snare", "drive_db") => {
             "Pushes the drum into soft clipping: more weight and harmonics, same peak level."
         }
-        ("drum.kick" | "drum.tom" | "drum.snare" | "drum.clap" | "drum.hat", "level_db") => {
+        (k, "level_db") if is_voice(k) => {
             "Output level of the drum."
         }
-        ("drum.kick" | "drum.tom" | "drum.snare" | "drum.clap" | "drum.hat", "vel_sens") => {
+        (k, "vel_sens") if is_voice(k) => {
             "How much the velocity input changes the hit: 0 ignores it, 1 follows it fully."
         }
-        ("drum.kick" | "drum.tom" | "drum.snare" | "drum.clap" | "drum.hat", "accent_db") => {
+        (k, "accent_db") if is_voice(k) => {
             "How many dB louder a full accent makes the hit."
         }
         ("drum.snare", "tune_hz") => "The pitch of the drum shell under the rattle.",
@@ -519,17 +520,17 @@ pub fn port_help(kind: &str, port: &str) -> Option<&'static str> {
             "Sidechain: when patched, this sound (not the input) decides how much to turn down."
         }
         ("compressor", "gr") => "How many dB it is turning down right now (0 = none).",
-        ("drum.kick" | "drum.tom" | "drum.snare" | "drum.clap", "gate") => {
+        (k, "gate") if is_voice(k) => {
             "A rising edge fires the drum. Patch a sequencer, clock or MIDI Note gate here."
         }
         ("drum.hat", "closed") => {
             "A rising edge plays a short closed hit, and cuts off an open one."
         }
         ("drum.hat", "open") => "A rising edge plays a long open hit.",
-        ("drum.kick" | "drum.tom" | "drum.snare" | "drum.clap" | "drum.hat", "accent") => {
+        (k, "accent") if is_voice(k) => {
             "High on a hit makes it louder by Accent dB. Read when the drum fires."
         }
-        ("drum.kick" | "drum.tom" | "drum.snare" | "drum.clap" | "drum.hat", "velocity") => {
+        (k, "velocity") if is_voice(k) => {
             "How hard the hit is, 0 to 1. Unpatched means full. Read when the drum fires."
         }
         ("midi.note", "gate") => "A short pulse on each press of the chosen note.",
@@ -688,7 +689,7 @@ pub fn module_title(kind: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use kabl_modules::registry;
+    use kabl_modules::{registry, PortDirection};
 
     /// Every parameter of every built-in kind has authored help, and every module a
     /// description. A new module or param added without help fails here.
@@ -703,6 +704,25 @@ mod tests {
             for p in info.params {
                 assert!(
                     param_help(info.kind, p.name).is_some(),
+                    "{}.{} has no help",
+                    info.kind,
+                    p.name
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn every_drum_voice_input_has_help() {
+        let voices: Vec<_> = registry::all_infos()
+            .iter()
+            .filter(|i| is_voice(i.kind))
+            .collect();
+        assert!(voices.len() >= 5, "only {} drum voices", voices.len());
+        for info in voices {
+            for p in info.ports {
+                assert!(
+                    p.direction == PortDirection::Output || port_help(info.kind, p.name).is_some(),
                     "{}.{} has no help",
                     info.kind,
                     p.name

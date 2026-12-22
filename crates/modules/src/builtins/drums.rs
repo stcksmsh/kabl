@@ -39,33 +39,33 @@ use crate::view::ModuleView;
 
 use super::fx::{param, port};
 
-const TAU: f32 = std::f32::consts::TAU;
+pub(super) const TAU: f32 = std::f32::consts::TAU;
 /// ln(1000): 60 dB as a neper ratio.
-const LN_1000: f32 = 6.907_755;
+pub(super) const LN_1000: f32 = 6.907_755;
 /// Below this envelope level (relative to the drive gain) a voice is finished.
-const FLOOR: f32 = 1e-4;
+pub(super) const FLOOR: f32 = 1e-4;
 /// Raised-cosine crossfade from the last output into a new hit, in ms (`Declick`).
 const ATTACK_MS: f32 = 0.4;
 
 /// The attack ramp length in samples.
 #[inline]
-fn attack_len(sr: f32) -> u32 {
+pub(super) fn attack_len(sr: f32) -> u32 {
     ((ATTACK_MS * 0.001 * sr).round() as u32).max(2)
 }
 
-const fn input(name: &'static str, t: PortType) -> PortInfo {
+pub(super) const fn input(name: &'static str, t: PortType) -> PortInfo {
     port(name, t, true)
 }
 
-const OUT: PortInfo = port("out", PortType::Audio, false);
+pub(super) const OUT: PortInfo = port("out", PortType::Audio, false);
 
-const NO_QUALITY: QualitySupport = QualitySupport {
+pub(super) const NO_QUALITY: QualitySupport = QualitySupport {
     oversampling: false,
     anti_aliasing: false,
     interpolation: false,
 };
 
-const fn lin(
+pub(super) const fn lin(
     name: &'static str,
     min: f32,
     max: f32,
@@ -75,7 +75,7 @@ const fn lin(
     param(name, min, max, default, unit, Taper::Linear)
 }
 
-const fn exp(
+pub(super) const fn exp(
     name: &'static str,
     min: f32,
     max: f32,
@@ -86,18 +86,18 @@ const fn exp(
 }
 
 /// The three params every voice ends with.
-const LEVEL: ParamInfo = lin("level_db", -24.0, 6.0, -3.0, "dB");
-const VEL_SENS: ParamInfo = lin("vel_sens", 0.0, 1.0, 0.6, "");
-const ACCENT: ParamInfo = lin("accent_db", 0.0, 12.0, 4.0, "dB");
+pub(super) const LEVEL: ParamInfo = lin("level_db", -24.0, 6.0, -3.0, "dB");
+pub(super) const VEL_SENS: ParamInfo = lin("vel_sens", 0.0, 1.0, 0.6, "");
+pub(super) const ACCENT: ParamInfo = lin("accent_db", 0.0, 12.0, 4.0, "dB");
 
 // ---- shared state ----------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy)]
-struct Rng(u32);
+pub(super) struct Rng(pub(super) u32);
 
 impl Rng {
     #[inline]
-    fn white(&mut self) -> f32 {
+    pub(super) fn white(&mut self) -> f32 {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 17;
         self.0 ^= self.0 << 5;
@@ -107,11 +107,11 @@ impl Rng {
 
 /// Rising edge through 0.5.
 #[derive(Debug, Clone, Copy, Default)]
-struct Edge(bool);
+pub(super) struct Edge(pub(super) bool);
 
 impl Edge {
     #[inline]
-    fn rising(&mut self, g: f32) -> bool {
+    pub(super) fn rising(&mut self, g: f32) -> bool {
         let high = g > 0.5;
         let r = high && !self.0;
         self.0 = high;
@@ -124,7 +124,7 @@ impl Edge {
 /// at its last value while the new hit rises, so the first sample does not step and the new
 /// hit's steep first slope does not land on the old signal as a kink.
 #[derive(Debug, Clone, Copy, Default)]
-struct Declick {
+pub(super) struct Declick {
     /// The output when the hit began, held while it fades out.
     from: f32,
     last: f32,
@@ -136,13 +136,13 @@ struct Declick {
 
 impl Declick {
     #[inline]
-    fn hit(&mut self) {
+    pub(super) fn hit(&mut self) {
         self.pending = true;
     }
     /// `x` crossfaded in over `ramp` samples after a hit; call once per sample, silent samples
     /// included.
     #[inline]
-    fn apply(&mut self, x: f32, ramp: u32) -> f32 {
+    pub(super) fn apply(&mut self, x: f32, ramp: u32) -> f32 {
         if self.pending {
             self.pending = false;
             self.from = self.last;
@@ -166,30 +166,37 @@ impl Declick {
 
 /// Per-sample retention for a 60 dB decay in `ms`.
 #[inline]
-fn t60(ms: f32, sr: f32) -> f32 {
+pub(super) fn t60(ms: f32, sr: f32) -> f32 {
     (-LN_1000 / (ms.max(0.05) * 0.001 * sr)).exp()
 }
 
 #[inline]
-fn max_hz(sr: f32) -> f32 {
+pub(super) fn max_hz(sr: f32) -> f32 {
     0.45 * sr
 }
 
 /// `x` limited to `lo..=hi`, a NaN becoming `lo` (`clamp` would pass the NaN on).
 #[allow(clippy::manual_clamp)]
 #[inline]
-fn bound(x: f32, lo: f32, hi: f32) -> f32 {
+pub(super) fn bound(x: f32, lo: f32, hi: f32) -> f32 {
     x.max(lo).min(hi)
 }
 
 #[inline]
-fn db(x: f32) -> f32 {
+pub(super) fn db(x: f32) -> f32 {
     10f32.powf(x / 20.0)
 }
 
 /// Hit gain from the velocity and accent inputs at the trigger sample.
 #[inline]
-fn hit_gain(vel: Signal, accent: Signal, gate: f32, i: usize, sens: f32, accent_db: f32) -> f32 {
+pub(super) fn hit_gain(
+    vel: Signal,
+    accent: Signal,
+    gate: f32,
+    i: usize,
+    sens: f32,
+    accent_db: f32,
+) -> f32 {
     let v = vel.at(i);
     // An unpatched velocity is a held 0: the gate's own level above the 0.5 threshold sets the
     // velocity (`drum.grid` encodes it there), so a plain gate of 1 is full velocity.
@@ -204,18 +211,18 @@ fn hit_gain(vel: Signal, accent: Signal, gate: f32, i: usize, sens: f32, accent_
 
 /// `tanh` drive normalised to unit peak: `g` is the linear drive gain (at least 1).
 #[inline]
-fn drive(x: f32, g: f32, norm: f32) -> f32 {
+pub(super) fn drive(x: f32, g: f32, norm: f32) -> f32 {
     (x * g).tanh() * norm
 }
 
-fn drive_consts(drive_db: f32) -> (f32, f32) {
+pub(super) fn drive_consts(drive_db: f32) -> (f32, f32) {
     let g = db(bound(drive_db, 0.0, 36.0));
     (g, 1.0 / g.tanh())
 }
 
 /// A param read once per block, with a finite fallback.
 #[inline]
-fn p(io: &ProcessIo, i: usize, lo: f32, hi: f32) -> f32 {
+pub(super) fn p(io: &ProcessIo, i: usize, lo: f32, hi: f32) -> f32 {
     let v = io.param(i).at(0);
     if v.is_finite() {
         v.clamp(lo, hi)
@@ -238,7 +245,7 @@ const T_LEVEL: usize = 7;
 const T_VEL: usize = 8;
 const T_ACCENT: usize = 9;
 
-const THUMP_PORTS: &[PortInfo] = &[
+pub(super) const THUMP_PORTS: &[PortInfo] = &[
     input("gate", PortType::Gate),
     input("accent", PortType::UnipolarCv),
     input("velocity", PortType::UnipolarCv),
@@ -871,7 +878,7 @@ const HAT_HZ: [f32; 6] = [205.3, 304.4, 369.6, 522.7, 540.0, 800.0];
 
 /// Square wave with PolyBLEP corrections at both edges; `p` in 0..1, `dt` the phase step.
 #[inline]
-fn square(p: f32, dt: f32) -> f32 {
+pub(super) fn square(p: f32, dt: f32) -> f32 {
     #[inline]
     fn blep(t: f32, dt: f32) -> f32 {
         if t < dt {
