@@ -108,10 +108,19 @@ fn compile(p: &PatchState) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
-fn commit(editor: &mut PatchEditor, candidate: PatchState) -> Result<(), String> {
+fn commit(editor: &mut PatchEditor, mut candidate: PatchState) -> Result<(), String> {
     compile(&candidate)?;
-    let ops = crate::compare::diff(editor.state(), &candidate)
+    // `compare::diff` refuses states whose `sounds` differ, so the references the candidate adds
+    // are set after its ops, once their modules exist. No candidate here removes one.
+    let have = &editor.state().sounds;
+    let want = std::mem::replace(&mut candidate.sounds, have.clone());
+    let mut ops = crate::compare::diff(editor.state(), &candidate)
         .ok_or("Cannot construct atomic composite transaction")?;
+    ops.extend(
+        want.into_iter()
+            .filter(|(id, r)| have.get(id) != Some(r))
+            .map(|(id, r)| Op::SetSound { id, value: Some(r) }),
+    );
     editor.restore_to(ops);
     Ok(())
 }
@@ -520,6 +529,7 @@ fn snapshot(p: &PatchState, root: CompositeId) -> Result<Package, String> {
     let mut snapshot = p.clone();
     snapshot.modules.retain(|id, _| leaves.contains(id));
     snapshot.labels.retain(|id, _| leaves.contains(id));
+    snapshot.sounds.retain(|id, _| leaves.contains(id));
     let keep: Vec<kabl_core::CableId> = snapshot
         .cables
         .iter()
@@ -769,6 +779,9 @@ fn inserted(
         p.modules.insert(modules[&id], m);
         if let Some(labels) = pkg.patch.labels.get(&id) {
             p.labels.insert(modules[&id], labels.clone());
+        }
+        if let Some(sound) = pkg.patch.sounds.get(&id) {
+            p.sounds.insert(modules[&id], sound.clone());
         }
     }
     for c in pkg.patch.cables.values() {

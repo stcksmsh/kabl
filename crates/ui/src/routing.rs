@@ -730,6 +730,8 @@ pub fn short_name(kind: &str) -> &'static str {
         "audio.in" => "Audio in",
         "drum.kick" => "Kick",
         "drum.snare" => "Snare",
+        "drum.rim" => "Rim",
+        "drum.snap" => "Snap",
         "drum.clap" => "Clap",
         "drum.hat" => "Hat",
         "drum.tom" => "Tom",
@@ -2579,6 +2581,18 @@ mod tests {
                 assert!(lane_radius(r, k, 1.0) > r + RING_OUTER);
                 assert!(lane_radius(r, k, 0.5) < lane_radius(r, k, 1.0));
             }
+        }
+    }
+
+    #[test]
+    fn every_drum_kind_has_a_short_name() {
+        let drums: Vec<_> = kabl_modules::registry::KNOWN_KINDS
+            .iter()
+            .filter(|k| k.starts_with("drum."))
+            .collect();
+        assert!(drums.len() >= 6, "only {} drum kinds", drums.len());
+        for kind in drums {
+            assert_ne!(short_name(kind), "?", "{kind} has no short name");
         }
     }
 
