@@ -7,10 +7,10 @@ All directories are resolved in `crates/ui/src/paths.rs`. An environment variabl
 | User library (`sounds/`, `composites/`, `library.json`, installed modules) | `KABL_USER_DIR` | `$XDG_DATA_HOME/kabl`, else `~/.local/share/kabl` | `<Documents>\kabl` |
 | Config and themes (`settings.toml`, `themes/`) | `KABL_CONFIG_DIR` | `$XDG_CONFIG_HOME/kabl`, else `~/.config/kabl` | `<Documents>\kabl` |
 | Logs (`kabl.log`) | `KABL_LOG_DIR`, else `KABL_USER_DIR\logs` | `$XDG_STATE_HOME/kabl/logs`, else `~/.local/state/kabl/logs` | `%LOCALAPPDATA%\kabl\logs` |
-| Factory sounds | `KABL_FACTORY_DIR` | `<exe>/../share/kabl/patches`, then each `$XDG_DATA_DIRS/kabl/patches` (default `/usr/local/share:/usr/share`), then the checkout's packed `patches/` (development builds) | `<exe dir>\share\kabl\patches`, then the checkout's packed `patches/` |
-| Factory composites | `KABL_FACTORY_COMPOSITES_DIR` | `<exe>/../share/kabl/factory-composites`, then each `$XDG_DATA_DIRS/kabl/factory-composites`, then the checkout's `composites/` | `<exe dir>\share\kabl\factory-composites`, then the checkout's `composites/` |
+| Factory sounds | `KABL_FACTORY_DIR` | `<exe>/../share/kabl/patches`, then each `$XDG_DATA_DIRS/kabl/patches` (default `/usr/local/share:/usr/share`), then the checkout's packed `patches/` (development builds), then `$XDG_DATA_HOME/kabl/patches`, then `~/.local/share/kabl/patches` | `<exe dir>\share\kabl\patches`, then the checkout's packed `patches/`, then `<Program Files>\kabl\share\kabl\patches` |
+| Factory composites | `KABL_FACTORY_COMPOSITES_DIR` | `<exe>/../share/kabl/factory-composites`, then each `$XDG_DATA_DIRS/kabl/factory-composites`, then the checkout's `composites/`, then `$XDG_DATA_HOME/kabl/factory-composites`, then `~/.local/share/kabl/factory-composites` | `<exe dir>\share\kabl\factory-composites`, then the checkout's `composites/`, then `<Program Files>\kabl\share\kabl\factory-composites` |
 
-The first factory candidate that is a directory wins.
+The first factory candidate that is a directory wins, so with both a system copy (`/usr/share/kabl`) and a home copy, the system copy wins. `<Program Files>` is `%ProgramW6432%`, else `%ProgramFiles%`. A variable that is unset adds no candidate.
 
 ## Documents
 
@@ -36,9 +36,14 @@ Builds before this kept both folders in `%APPDATA%\kabl`. The first `user_dir()`
 - Windows without the Known Folder: `%USERPROFILE%\Documents`. Without `%LOCALAPPDATA%`: `%USERPROFILE%\AppData\Local`. The copy's source without `%APPDATA%`: `%USERPROFILE%\AppData\Roaming\kabl`.
 - Windows without `USERPROFILE` as well: the lookup returns a `PathsError` ("cannot locate the Documents folder"). The plain functions (`user_dir`, `config_dir`, `log_dir`) report it on stderr and through `log::error!`, then use `<temp dir>\kabl` instead of panicking. The current directory is not used: it may be `System32` or the host's folder.
 
-## Plugins on Windows
+## Plugins
 
-In a plugin DLL, `current_exe()` is the host's binary (the DAW), not kabl, so factory content next to the executable is never found there. Until the installer (W9) decides the layout (a fixed install directory, or the DLL's own path), only the `KABL_FACTORY_DIR` and `KABL_FACTORY_COMPOSITES_DIR` overrides find factory content in a plugin.
+In a plugin, `current_exe()` is the host's binary (the DAW), not kabl, so nothing is found next to the executable. A plugin finds the factory content where kabl's own installs put it:
+
+- Linux: under `/usr/local/share` or `/usr/share` (`$XDG_DATA_DIRS`), or in `$XDG_DATA_HOME/kabl`, then `~/.local/share/kabl`, where `install.sh` puts it by default (it does not read `XDG_DATA_HOME`, so both are searched). With another `--prefix`, only the overrides find it.
+- Windows: `<Program Files>\kabl\share\kabl`. The installer always installs there (`DisableDirPage=yes`); plugins copied by hand from the portable zip need `share\kabl` copied there too.
+
+Elsewhere, set `KABL_FACTORY_DIR` and `KABL_FACTORY_COMPOSITES_DIR`. The checkout's copy comes before the install locations, so a development build on a machine with kabl installed keeps using the checkout.
 
 ## Microsoft Store app
 

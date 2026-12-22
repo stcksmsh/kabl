@@ -24,6 +24,10 @@ AppPublisher=Kosta Vukićević
 AppPublisherURL=https://github.com/stcksmsh/kabl
 AppCopyright=Copyright (C) 2026 Kosta Vukićević
 DefaultDirName={autopf}\kabl
+; The plugins run inside the DAW and look for the factory content in Program Files\kabl
+; (docs/windows/PATHS.md), so the folder cannot be chosen, nor taken over from an earlier install.
+DisableDirPage=yes
+UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 PrivilegesRequired=admin
 ArchitecturesAllowed=x64compatible

@@ -6,8 +6,9 @@ use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 
 use kabl_ui::library::paths::{
-    appdata_migration_in, config_dir_in, factory_candidates_in, log_dir_in, migrate, move_new,
-    or_temp, publish, rebase, user_dir_in, verbatim_wide, Os, PathsError, MIGRATED,
+    appdata_migration_in, config_dir_in, factory_candidates_in, factory_search_in, log_dir_in,
+    migrate, move_new, or_temp, publish, rebase, user_dir_in, verbatim_wide, Os, PathsError,
+    MIGRATED,
 };
 
 fn env(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
@@ -160,6 +161,101 @@ fn unix_factory_candidates_match_the_old_search_order() {
             p("/usr/share/kabl/patches")
         ]
     );
+}
+
+#[test]
+fn a_plugin_finds_the_home_install() {
+    // The host's folder, not kabl's.
+    let daw = Some(Path::new("/opt/daw/bin"));
+    for sub in ["patches", "factory-composites"] {
+        for (pairs, want) in [
+            (("HOME", "/h"), "/h/.local/share/kabl"),
+            (("XDG_DATA_HOME", "/d"), "/d/kabl"),
+        ] {
+            let e = env(&[pairs]);
+            let got = factory_search_in(Os::Unix, &e, daw, sub, p("/src"));
+            assert_eq!(got.last(), Some(&p(want).join(sub)), "{pairs:?}");
+        }
+        // install.sh ignores XDG_DATA_HOME, so both are searched; the same folder once.
+        for (xdg, want) in [
+            ("/d", &["/d", "/h/.local/share"][..]),
+            ("/h/.local/share", &["/h/.local/share"][..]),
+        ] {
+            let e = env(&[("HOME", "/h"), ("XDG_DATA_HOME", xdg)]);
+            let got = factory_search_in(Os::Unix, &e, None, sub, p("/src"));
+            let after_dev: Vec<_> = got.into_iter().skip_while(|d| d != &p("/src")).collect();
+            let mut expected = vec![p("/src")];
+            expected.extend(want.iter().map(|d| p(d).join("kabl").join(sub)));
+            assert_eq!(after_dev, expected, "{xdg}");
+        }
+    }
+}
+
+#[test]
+fn a_plugin_finds_the_program_files_install() {
+    let pf = Path::new(r"C:\Program Files");
+    for key in ["ProgramW6432", "ProgramFiles"] {
+        let e = env(&[(key, r"C:\Program Files")]);
+        for sub in ["patches", "factory-composites"] {
+            let want = pf.join("kabl").join("share").join("kabl").join(sub);
+            for exe in [None, Some(Path::new(r"C:\Daw"))] {
+                let got = factory_search_in(Os::Windows, &e, exe, sub, p("src"));
+                assert_eq!(got.last(), Some(&want), "{key} {exe:?}");
+            }
+        }
+    }
+    // A 32-bit host's ProgramFiles is the x86 folder; kabl is installed in the 64-bit one.
+    let e = env(&[("ProgramW6432", "64"), ("ProgramFiles", "86")]);
+    assert_eq!(
+        factory_search_in(Os::Windows, &e, None, "patches", p("src")),
+        [p("src"), p("64").join("kabl/share/kabl/patches")]
+    );
+}
+
+#[test]
+fn the_checkout_wins_over_the_install() {
+    let e = env(&[("XDG_DATA_DIRS", "/sys"), ("HOME", "/h")]);
+    assert_eq!(
+        factory_search_in(
+            Os::Unix,
+            &e,
+            Some(Path::new("/x/bin")),
+            "patches",
+            p("/src")
+        ),
+        [
+            p("/x/bin/../share/kabl/patches"),
+            p("/sys/kabl/patches"),
+            p("/src"),
+            p("/h/.local/share/kabl/patches"),
+        ]
+    );
+    let e = env(&[("ProgramFiles", "pf")]);
+    assert_eq!(
+        factory_search_in(Os::Windows, &e, Some(Path::new("x")), "patches", p("src")),
+        [
+            p("x").join("share/kabl/patches"),
+            p("src"),
+            p("pf").join("kabl/share/kabl/patches"),
+        ]
+    );
+    // Unset and empty variables add nothing.
+    let empty = [
+        ("HOME", ""),
+        ("XDG_DATA_HOME", ""),
+        ("ProgramW6432", ""),
+        ("ProgramFiles", ""),
+    ];
+    for e in [env(&[]), env(&empty)] {
+        assert_eq!(
+            factory_search_in(Os::Windows, &e, None, "patches", p("src")),
+            [p("src")]
+        );
+        assert_eq!(
+            factory_search_in(Os::Unix, &e, None, "patches", p("/src")).last(),
+            Some(&p("/src"))
+        );
+    }
 }
 
 #[test]
