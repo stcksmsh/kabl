@@ -734,6 +734,8 @@ pub fn short_name(kind: &str) -> &'static str {
         "drum.snap" => "Snap",
         "drum.clap" => "Clap",
         "drum.hat" => "Hat",
+        "drum.cymbal" => "Cymbal",
+        "drum.ride" => "Ride",
         "drum.tom" => "Tom",
         "drum.shaker" => "Shaker",
         "drum.cowbell" => "Cowbell",
