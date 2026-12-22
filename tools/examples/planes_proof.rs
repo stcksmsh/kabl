@@ -708,6 +708,13 @@ struct Map {
 }
 
 impl Map {
+    fn toward(self, b: Map, t: f32) -> Map {
+        Map {
+            o: self.o.lerp(b.o, t),
+            x: self.x + (b.x - self.x) * t,
+            y: self.y + (b.y - self.y) * t,
+        }
+    }
     fn dir(&self, v: Vec2) -> Vec2 {
         self.x * v.x + self.y * v.y
     }
@@ -807,10 +814,11 @@ impl Pen<'_> {
                 .text(self.map.at(at), align, s, FontId::new(px, f), c);
         }
     }
-    /// A name that stays readable when the plane is small, as long as it fits in `room`.
-    fn title(&self, at: Pos2, room: f32, s: &str, c: Color32, f: FontFamily) {
+    /// A name that stays readable when the plane is small, as long as it fits in `room`. Returns
+    /// where it stands.
+    fn title(&self, at: Pos2, room: f32, s: &str, c: Color32, f: FontFamily) -> Option<Rect> {
         if !self.flat() || self.s() < FAR {
-            return;
+            return None;
         }
         let mut px = (13.5 * self.s() * 2.0).round().max(21.0) / 2.0;
         while px >= 8.0 {
@@ -819,11 +827,13 @@ impl Pen<'_> {
                 .layout_no_wrap(s.to_owned(), FontId::new(px, f.clone()), c);
             if g.size().x <= room * self.s() {
                 let at = self.map.at(at) - vec2(0.0, g.size().y / 2.0);
+                let r = Rect::from_min_size(at, g.size());
                 self.p.galley(at, g, c);
-                return;
+                return Some(r);
             }
             px -= 0.5;
         }
+        None
     }
     /// A stand-in image: a few rings, different for each module.
     fn image(&self, r: Rect, m: &Module) {
@@ -866,6 +876,9 @@ struct App {
     turn: (f32, f64, Plane),
     /// 0 is sound in front, 1 is picture in front.
     mix: f32,
+    /// The time of the last frame, and when the Tilted view was last left for a front view.
+    now: f64,
+    left: f64,
     behind: f32,
     see: See,
     canvas: Rect,
@@ -891,6 +904,12 @@ struct App {
     marks: Vec<(String, Plane, Pos2)>,
     /// The modules the last frame drew, on each plane.
     drawn: Vec<(usize, Plane)>,
+    /// What a tag must not cover: the sockets and the names on the planes the hand works on.
+    spots: Vec<(Sock, Pos2)>,
+    names: Vec<Rect>,
+    /// What a tag covers only when there is no other place near: knobs and socket names.
+    spare: Vec<Rect>,
+    tags: Vec<Rect>,
     capture: Option<Capture>,
     /// Captures only: hold the flip at this point.
     freeze: Option<f32>,
@@ -907,6 +926,8 @@ impl App {
             peek: false,
             turn: (0.0, 0.0, Sound),
             mix: 0.0,
+            now: 0.0,
+            left: f64::NEG_INFINITY,
             behind: 0.3,
             see: See::All,
             canvas: Rect::NOTHING,
@@ -926,6 +947,10 @@ impl App {
             labels: Vec::new(),
             marks: Vec::new(),
             drawn: Vec::new(),
+            spots: Vec::new(),
+            names: Vec::new(),
+            spare: Vec::new(),
+            tags: Vec::new(),
             capture: None,
             freeze: None,
         }
@@ -947,12 +972,20 @@ impl App {
     fn live(&self, p: Plane) -> bool {
         !self.one_plane() || p == self.shown()
     }
-    /// How far plane `p` is in front, 0 to 1.
+    /// How far a flip has turned plane `p` to the front, 0 to 1.
+    fn turned(&self, p: Plane) -> f32 {
+        match p {
+            Picture => ease(self.mix),
+            Sound => 1.0 - ease(self.mix),
+        }
+    }
+    /// How far plane `p` is in front, 0 to 1. In the Tilted view both are.
     fn weight(&self, p: Plane) -> f32 {
-        match (self.one_plane(), p) {
-            (false, _) => 1.0,
-            (_, Picture) => ease(self.mix),
-            (_, Sound) => 1.0 - ease(self.mix),
+        if self.one_plane() {
+            let w = self.turned(p);
+            w + (1.0 - w) * self.tilt()
+        } else {
+            1.0
         }
     }
     fn opacity(&self, p: Plane) -> f32 {
@@ -988,27 +1021,41 @@ impl App {
         r
     }
     fn scale(&self) -> f32 {
-        self.zoom * self.pane(Sound).height() / self.canvas.height()
+        match self.view {
+            // A pane keeps a margin, so that its divider does not cut the last eyelets.
+            View::Split => self.zoom * (self.pane(Sound).height() - 12.0) / self.canvas.height(),
+            _ => self.zoom,
+        }
     }
+    /// Where the pillars and the eyelets are. A front view that was opened from the Tilted one
+    /// starts in its pose.
     fn map(&self, p: Plane) -> Map {
         self.map_in(self.view, p)
+            .toward(self.map_in(View::Tilted, p), self.tilt())
+    }
+    /// What is left of the Tilted pose after leaving it for a front view, 1 to 0.
+    fn tilt(&self) -> f32 {
+        match self.view {
+            View::Front => ease((1.0 - (self.now - self.left) / FLIP).clamp(0.0, 1.0) as f32),
+            _ => 0.0,
+        }
     }
     /// How far a flip has tipped the planes over, 0 to 1. A glance is too short to tip.
     fn lean(&self) -> f32 {
         match self.view {
-            View::Front => ease(1.0 - (2.0 * self.mix - 1.0).abs()),
+            View::Front => ease(1.0 - (2.0 * self.mix - 1.0).abs()).max(self.tilt()),
             _ => 0.0,
         }
+    }
+    /// No animation is running.
+    fn settled(&self) -> bool {
+        self.mix == self.shown() as usize as f32 && self.lean() == 0.0
     }
     /// Where the plane itself is: a flip tips it through the tilted view, while the pillars and
     /// eyelets stay where `map` has them.
     fn tipped(&self, p: Plane) -> Map {
-        let (a, b, t) = (self.map(p), self.map_in(View::Tilted, p), self.lean());
-        Map {
-            o: a.o.lerp(b.o, t),
-            x: a.x + (b.x - a.x) * t,
-            y: a.y + (b.y - a.y) * t,
-        }
+        self.map_in(self.view, p)
+            .toward(self.map_in(View::Tilted, p), self.lean())
     }
     fn map_in(&self, view: View, p: Plane) -> Map {
         let z = self.scale();
@@ -1072,7 +1119,8 @@ impl App {
             .filter(|_| any)
             .find(inside)
     }
-    /// The nearest socket within reach of `s`.
+    /// The nearest socket within reach of `s`. One that lies under another panel cannot be seen,
+    /// so it cannot be hit.
     fn socket_at(&self, s: Pos2, reach: f32, ok: impl Fn(Sock) -> bool) -> Option<Sock> {
         let seen = |k: &Sock| {
             let p = self.patch.sock(*k).plane;
@@ -1082,8 +1130,12 @@ impl App {
             .all_socks()
             .filter(seen)
             .map(|k| (k, self.sock_at(k).distance(s)))
-            .filter(|&(_, d)| d <= reach)
-            .min_by(|a, b| a.1.total_cmp(&b.1))
+            .filter(|&(k, d)| {
+                let top = || self.module_at(self.patch.sock(k).plane, self.sock_at(k));
+                d <= reach && top().is_none_or(|top| top <= k.0)
+            })
+            // Of two that are equally near, the later one is drawn on top.
+            .reduce(|a, b| if b.1 <= a.1 { b } else { a })
             .map(|(k, _)| k)
     }
     fn grab_reach(&self) -> f32 {
@@ -1099,16 +1151,22 @@ impl App {
             let m = self.module_at(p, s)?;
             let map = self.module_map(m, p);
             let at = map.back(s);
-            let hit = |k: &Knob| {
-                let near = map.at(k.off.to_pos2()).distance(s) < 8.0;
-                k.plane.is_none_or(|x| x == p)
-                    && if k.bar > 0.0 {
-                        k.bar_rect().contains(at)
-                    } else {
-                        near || at.distance(k.off.to_pos2()) < k.r + 4.0
-                    }
+            let hit = |(i, k): (usize, &Knob)| {
+                let d = map.at(k.off.to_pos2()).distance(s);
+                let inside = if k.bar > 0.0 {
+                    k.bar_rect().contains(at)
+                } else {
+                    d < 8.0 || at.distance(k.off.to_pos2()) < k.r + 4.0
+                };
+                (inside && k.plane.is_none_or(|x| x == p)).then_some((i, d))
             };
-            Some((m, self.patch.mods[m].knobs.iter().position(hit)?))
+            let knobs = self.patch.mods[m].knobs.iter().enumerate();
+            // The tilt brings the rows of knobs closer than their hit areas: the nearest wins,
+            // and of two equally near the one drawn on top.
+            let near = knobs
+                .filter_map(hit)
+                .reduce(|a, b| if b.1 <= a.1 { b } else { a })?;
+            Some((m, near.0))
         })
     }
     fn title_at(&self, s: Pos2) -> Option<(usize, Plane)> {
@@ -1146,8 +1204,14 @@ impl App {
     // ------------------------------------------------------------ the hand
 
     fn set_view(&mut self, v: View) {
-        self.view = v;
         self.peek = false;
+        if self.view == View::Tilted && v == View::Front {
+            // Lands from the pose on screen, without a flip through the other plane first.
+            self.left = self.now;
+            self.mix = self.front as usize as f32;
+            self.turn = (self.mix, self.now, self.front);
+        }
+        self.view = v;
         if v != View::Front {
             self.both = v;
         }
@@ -1159,6 +1223,8 @@ impl App {
             front: self.front,
             turn: self.turn,
             mix: self.mix,
+            now: self.now,
+            left: self.left,
             behind: self.behind,
             see: self.see,
             freeze: self.freeze,
@@ -1300,8 +1366,9 @@ impl App {
                 let by = 1.0 / self.scale();
                 self.zoom_at(mid, by);
                 if self.view == View::Split {
-                    // At full size a pane holds one rack row: start on the first.
-                    self.pane_y = [ROW0 + PH / 2.0 + 8.0 - self.centre.y; 2];
+                    // At full size a pane holds one rack row: start on the first, with the
+                    // eyelets under it.
+                    self.pane_y = [ROW0 + (EYELET + 10.0) / 2.0 - self.centre.y; 2];
                 }
             }
             Key::Plus | Key::Equals => self.zoom_at(mid, 1.15),
@@ -1391,9 +1458,13 @@ impl App {
         if self.fitted {
             self.zoom_to_fit();
         }
-        self.input(&ctx);
-
         let now = ctx.input(|i| i.time);
+        self.now = now;
+        // A still must not depend on where the pointer happens to be.
+        if self.capture.is_none() {
+            self.input(&ctx);
+        }
+
         let to = self.shown();
         if self.turn.2 != to {
             self.turn = (self.mix, now, to);
@@ -1409,7 +1480,7 @@ impl App {
             Picture => (self.turn.0 + step).min(1.0),
         };
         self.mix = self.freeze.unwrap_or(self.mix);
-        if self.mix != to as usize as f32 {
+        if !self.settled() {
             ctx.request_repaint();
         }
 
@@ -1418,6 +1489,10 @@ impl App {
         self.labels.clear();
         self.marks.clear();
         self.drawn.clear();
+        self.spots.clear();
+        self.names.clear();
+        self.spare.clear();
+        self.tags.clear();
         ui.painter().rect_filled(full, 0.0, RACK);
         let painter = ui.painter().with_clip_rect(self.canvas);
         match self.view {
@@ -1450,12 +1525,28 @@ impl App {
         });
     }
 
-    /// Fades everything but the lit wire and its two modules.
-    fn dim(&self, m: usize) -> f32 {
-        match self.lit.map(|w| self.patch.wires[w]) {
-            Some((a, b)) if a.0 != m && b.0 != m => 0.45,
-            _ => 1.0,
+    /// A wire is lit and `m` is not one of its two modules.
+    fn faded(&self, m: usize) -> bool {
+        let lit = self.lit.map(|w| self.patch.wires[w]);
+        lit.is_some_and(|(a, b)| a.0 != m && b.0 != m)
+    }
+    /// The painter for module `m`. A faded module gets a dark ground first, so that it is dim but
+    /// nothing shows through it.
+    fn dim(&self, p: &Painter, m: usize, plane: Plane) -> Painter {
+        let mut p = p.clone();
+        if self.faded(m) {
+            let x = &self.patch.mods[m];
+            let round = match x.home {
+                None => 4.0,
+                Some(Sound) => 2.0,
+                Some(Picture) => 9.0,
+            };
+            let r = Rect::from_min_size(Pos2::ZERO, x.size);
+            let map = self.module_map(m, plane);
+            Pen { p: &p, map }.rect(r, round, RACK, 0.0, RACK);
+            p.multiply_opacity(0.45);
         }
+        p
     }
 
     fn paint_ground(&self, p: &Painter, plane: Plane) {
@@ -1482,7 +1573,8 @@ impl App {
         }
     }
 
-    fn paint_socket(&self, pen: &Pen, k: Sock) {
+    /// Returns where on screen the socket is drawn.
+    fn paint_socket(&self, pen: &Pen, k: Sock) -> Pos2 {
         let s = self.patch.sock(k);
         let (at, c) = (s.off.to_pos2(), kind_color(s.kind));
         let used = self.patch.wires.iter().any(|w| w.0 == k || w.1 == k);
@@ -1512,6 +1604,7 @@ impl App {
             }
             _ => pen.circle(at, 6.5, fill, 2.0, c),
         }
+        pen.map.at(at)
     }
 
     fn paint_knobs(&self, pen: &Pen, m: usize, side: Option<Plane>) {
@@ -1595,7 +1688,8 @@ impl App {
         cap.max.y = CAP;
         pen.rect(cap, 3.0, STEEL, 1.0, STEEL);
         let name = pos2(12.0, CAP / 2.0);
-        pen.title(name, x.size.x - 18.0, x.name, CAP_INK, mono());
+        let name = pen.title(name, x.size.x - 18.0, x.name, CAP_INK, mono());
+        self.names.extend(name);
         if x.size.x >= 240.0 {
             let image = Rect::from_min_size(pos2(12.0, 41.0), vec2(134.0, 140.0));
             pen.image(image, x);
@@ -1625,14 +1719,18 @@ impl App {
         self.paint_labels(&pen, m, plane);
     }
 
-    fn paint_sockets(&self, p: &Painter, m: usize, plane: Plane) {
+    fn paint_sockets(&mut self, p: &Painter, m: usize, plane: Plane) {
         let pen = Pen {
             p,
             map: self.module_map(m, plane),
         };
-        for (s, x) in self.patch.mods[m].socks.iter().enumerate() {
-            if x.plane == plane {
-                self.paint_socket(&pen, Sock(m, s));
+        for s in 0..self.patch.mods[m].socks.len() {
+            let k = Sock(m, s);
+            if self.patch.sock(k).plane == plane {
+                let at = self.paint_socket(&pen, k);
+                if self.live(plane) {
+                    self.spots.push((k, at));
+                }
             }
         }
     }
@@ -1648,9 +1746,10 @@ impl App {
             map: self.module_map(m, plane),
         };
         let (r, w) = (Rect::from_min_size(Pos2::ZERO, x.size), x.size.x);
+        let name;
         if plane == Sound {
             pen.rect(r, 2.0, PANEL, 1.0, LINE);
-            pen.title(pos2(12.0, 25.0), w - 16.0, x.name, x.hue, mono());
+            name = pen.title(pos2(12.0, 25.0), w - 16.0, x.name, x.hue, mono());
             let scope = Rect::from_min_size(pos2(12.0, 50.0), vec2(w - 24.0, 60.0));
             pen.rect(scope, 2.0, INSET, 1.0, rgb(0x2A2C31));
             let seed = x.name.len() as f32;
@@ -1665,12 +1764,15 @@ impl App {
             pen.line(&[pos2(8.0, 266.0), pos2(w - 8.0, 266.0)], 1.0, RAIL);
         } else {
             pen.rect(r, 9.0, SURF, 1.0, LINE);
-            pen.title(pos2(12.0, 15.0), w - 18.0, x.name, TX, sans());
+            name = pen.title(pos2(12.0, 15.0), w - 18.0, x.name, TX, sans());
             let image = Rect::from_min_size(pos2(1.0, 30.0), vec2(w - 2.0, w * 9.0 / 16.0));
             pen.image(image, x);
         }
         self.paint_knobs(&pen, m, Some(plane));
         self.paint_labels(&pen, m, plane);
+        if self.live(plane) {
+            self.names.extend(name);
+        }
         self.paint_sockets(p, m, plane);
     }
 
@@ -1681,6 +1783,21 @@ impl App {
         let size = vec2(x.size.x * map.x.x, (h * map.y.y).max(18.0));
         let r = Rect::from_min_size(map.at(Pos2::ZERO), size);
         self.titles.push((m, plane, r.intersect(self.pane(plane))));
+        let on = |r: Rect| Rect::from_two_pos(map.at(r.left_top()), map.at(r.right_bottom()));
+        for k in x.knobs.iter().filter(|k| k.plane != Some(plane.other())) {
+            let round = Rect::from_center_size(k.off.to_pos2(), vec2(40.0, 2.0 * k.r + 30.0));
+            self.spare
+                .push(on(if k.bar > 0.0 { k.bar_rect() } else { round }));
+        }
+        for s in x.socks.iter().filter(|s| s.plane == plane) {
+            let (by, size) = match (plane, s.out) {
+                (Sound, _) => (vec2(0.0, -19.0), vec2(38.0, 13.0)),
+                (_, true) => (vec2(-37.0, 0.0), vec2(48.0, 13.0)),
+                (_, false) => (vec2(37.0, 0.0), vec2(48.0, 13.0)),
+            };
+            self.spare
+                .push(on(Rect::from_center_size((s.off + by).to_pos2(), size)));
+        }
     }
 
     /// The strokes a wire is drawn with, from its output to its input: the plane each one lies
@@ -1711,8 +1828,12 @@ impl App {
         if plane(a) == plane(b) {
             let p = plane(a);
             if p == Sound {
-                let sag = vec2(0.0, (24.0 + across * 0.14).min(120.0));
-                return vec![curve(p, sa, sag, sb, sag)];
+                // The lowest point hangs three quarters of the sag below the sockets, and it
+                // stays on the plane: below the last row there is only the edge of the window.
+                let low = |k: Sock| self.patch.mods[k.0].pos.y + self.patch.sock(k).off.y;
+                let room = (self.patch.extent.max.y - low(a).max(low(b)) - 6.0) / 0.75;
+                let sag = (24.0 + across * 0.14).min(120.0).min(room.max(0.0));
+                return vec![curve(p, sa, vec2(0.0, sag), sb, vec2(0.0, sag))];
             }
             return vec![curve(p, sa, side(a, across), sb, side(b, across))];
         }
@@ -1726,7 +1847,7 @@ impl App {
             -((end.y - high.y).abs() / self.map(Picture).y.y * 0.4).min(120.0),
         );
         let mut out = vec![(Some(Sound), vec![self.sock_at(s), low])];
-        if !self.one_plane() {
+        if !self.one_plane() || self.tilt() > 0.0 {
             out.push((None, vec![low, high]));
         }
         out.push(curve(Picture, high, rise, end, side(t, far)));
@@ -1775,11 +1896,13 @@ impl App {
         }
     }
 
-    /// Takes the first of `at` that no other label occupies.
-    fn place(&mut self, p: &Painter, size: Vec2, at: &[Pos2]) -> Option<Rect> {
-        let room = p.clip_rect().expand(3.0);
-        let free =
-            |r: &Rect| room.contains_rect(*r) && !self.labels.iter().any(|l| l.intersects(*r));
+    /// Takes the first of `at` that no other label and nothing of `keep` occupies.
+    fn place(&mut self, p: &Painter, size: Vec2, at: &[Pos2], keep: &[Rect]) -> Option<Rect> {
+        let room = p.clip_rect();
+        let free = |r: &Rect| {
+            let mut taken = self.labels.iter().chain(keep);
+            room.contains_rect(*r) && !taken.any(|l| l.intersects(*r))
+        };
         let r = at
             .iter()
             .map(|&p| Rect::from_min_size(p, size))
@@ -1815,31 +1938,66 @@ impl App {
             let at = pen.map.at(self.eyelet(s));
             let far = self.patch.label(if plane == Sound { t } else { s });
             let far = if late { format!("{far}  +64 ms") } else { far };
-            self.tag(p, at, &far, plane.other().color());
+            // An eyelet scrolled out of view would put its tag beside something else.
+            if self.pane(plane).contains(at) {
+                self.tag(p, at, &far, plane.other().color());
+            }
         }
     }
 
+    /// A tag beside `at`. It never covers a module name or a socket; where there is no room beside
+    /// `at` it stands a little away, on a short line.
     fn tag(&mut self, p: &Painter, at: Pos2, text: &str, c: Color32) {
         let g = p.layout_no_wrap(text.to_owned(), FontId::new(11.0, sans()), TX);
         let size = g.size() + vec2(12.0, 4.0);
         let (y, r) = (-size.y / 2.0, 8.0 + 6.0 * self.scale());
-        let spots = [
+        let mut spots = vec![
             at + vec2(r, y),
             at + vec2(-r - size.x, y),
             at + vec2(-size.x / 2.0, r),
             at + vec2(-size.x / 2.0, -r - size.y),
         ];
-        if let Some(r) = self.place(p, size, &spots) {
+        let far = |v: Pos2| Rect::from_min_size(v, size).distance_to_pos(at);
+        let mut around: Vec<Pos2> = (-15..=15)
+            .flat_map(|j| (-12..=6).map(move |i| (i as f32, j as f32)))
+            .map(|(i, j)| at + vec2(i * size.x / 6.0, y + j * 6.0))
+            .filter(|&v| far(v) >= r.min(12.0) && far(v) <= 90.0)
+            .collect();
+        around.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
+        spots.extend(around);
+
+        let near = Rect::from_center_size(at, Vec2::splat(300.0 + 2.0 * size.x));
+        let socket = Vec2::splat((22.0 * self.scale()).max(9.0));
+        let sockets = self
+            .spots
+            .iter()
+            .map(|s| Rect::from_center_size(s.1, socket));
+        let mut keep: Vec<Rect> = self.names.iter().copied().chain(sockets).collect();
+        let must = keep.len();
+        keep.extend(&self.spare);
+        let most: Vec<Rect> = keep
+            .iter()
+            .copied()
+            .filter(|k| k.intersects(near))
+            .collect();
+        let spot = self
+            .place(p, size, &spots, &most)
+            .or_else(|| self.place(p, size, &spots, &keep[..must]));
+        if let Some(r) = spot {
             let st = Stroke::new(1.0, c.gamma_multiply(0.7));
+            if r.distance_to_pos(at) > 20.0 {
+                p.line_segment([at, r.clamp(at)], Stroke::new(1.0, c));
+            }
             p.rect(r, 4.0, RACK.lerp_to_gamma(c, 0.13), st, StrokeKind::Inside);
             p.galley(r.min + vec2(6.0, 2.0), g, TX);
+            self.tags.push(r);
         }
     }
 
     /// A name drawn upright on a small plate; it stays the same size at every zoom.
     fn plate(&mut self, p: &Painter, at: Pos2, text: &str, c: Color32, fill: Color32) {
         let g = p.layout_no_wrap(text.to_owned(), FontId::new(11.0, cond()), c);
-        if let Some(r) = self.place(p, g.size() + vec2(10.0, 4.0), &[at]) {
+        if let Some(r) = self.place(p, g.size() + vec2(10.0, 4.0), &[at], &[]) {
             p.rect_filled(r, 3.0, fill);
             p.galley(r.min + vec2(5.0, 2.0), g, c);
         }
@@ -1856,6 +2014,7 @@ impl App {
     fn paint_front(&mut self, p: &Painter) {
         let top = if self.mix < 0.5 { Sound } else { Picture };
         let count = self.patch.mods.len();
+        let tilt = self.tilt();
         for plane in [top.other(), top] {
             let mut p = p.clone();
             p.set_opacity(self.opacity(plane));
@@ -1868,36 +2027,43 @@ impl App {
             self.paint_ground(&p, plane);
             for m in 0..count {
                 if self.patch.mods[m].home == Some(plane) {
-                    p.set_opacity(fade * self.dim(m));
-                    self.paint_plain(&p, m, plane);
+                    self.paint_plain(&self.dim(&p, m, plane), m, plane);
                 }
             }
-            p.set_opacity(fade);
             if plane != top {
                 self.paint_wires(&p, Some(plane), |_, _| true);
-                continue;
             }
+            // The frame and core of a pillar are painted once, at full strength: only the lower
+            // half changes from one side to the other. While the Tilted pose closes, a pillar
+            // still has two ends, and the far one fades as it comes in under the near one.
+            let far = tilt.max((2.0 * self.turned(plane)).min(1.0));
             for m in 0..count {
-                if self.patch.mods[m].home.is_some() {
+                if self.patch.mods[m].home.is_some() || plane != top && tilt == 0.0 {
                     continue;
                 }
-                // The frame and core are painted once, at full strength: only the lower half
-                // changes from one side to the other.
-                p.set_opacity(self.dim(m));
-                self.paint_pillar_frame(&p, m, top);
-                for side in [Sound, Picture] {
-                    // One side is gone before the other comes: two at once cannot be read.
-                    let a = (2.0 * self.weight(side) - 1.0).max(0.0);
-                    p.set_opacity(self.dim(m) * a);
-                    if a > 0.0 {
-                        self.paint_pillar_side(&p, m, side);
-                        self.paint_sockets(&p, m, side);
-                    }
+                p.set_opacity(if plane == top { 1.0 } else { far });
+                let mut q = self.dim(&p, m, plane);
+                self.paint_pillar_frame(&q, m, plane);
+                // One side is gone before the other comes: two at once cannot be read.
+                q.multiply_opacity(tilt.max(2.0 * self.turned(plane) - 1.0));
+                if q.opacity() > 0.0 {
+                    self.paint_pillar_side(&q, m, plane);
+                    self.paint_sockets(&q, m, plane);
                 }
-                self.note_title(m, self.shown());
+                if plane == top {
+                    self.note_title(m, self.shown());
+                } else {
+                    p.set_opacity(tilt);
+                    self.paint_column(&p, m);
+                }
             }
-            p.set_opacity(fade);
-            self.paint_wires(&p, Some(plane), |_, _| true);
+            if plane == top {
+                p.set_opacity(fade);
+                self.paint_wires(&p, Some(plane), |_, _| true);
+            } else if tilt > 0.0 {
+                self.paint_eyelets(&p, plane, false);
+                self.paint_wires(&p, None, |_, _| true);
+            }
         }
         for m in 0..count {
             if self.patch.mods[m].home == Some(self.shown()) {
@@ -1912,17 +2078,11 @@ impl App {
         if far && self.lean() == 0.0 {
             self.paint_plates(p, top);
         }
-        self.paint_eyelets(p, top, !far);
+        self.paint_eyelets(p, top, !far && tilt == 0.0);
         if self.peek {
             let c = self.shown().color();
             let r = self.canvas.shrink(1.5);
             p.rect_stroke(r, 0.0, Stroke::new(3.0, c), StrokeKind::Inside);
-            let s = "Peeking: let go of Space to go back".to_owned();
-            let g = p.layout_no_wrap(s, FontId::new(13.0, cond()), CAP_INK);
-            let at = self.canvas.center_top() + vec2(0.0, 2.0);
-            let r = Align2::CENTER_TOP.anchor_size(at, g.size());
-            p.rect_filled(r.expand2(vec2(10.0, 3.0)), 3.0, c);
-            p.galley(r.min, g, CAP_INK);
         }
     }
 
@@ -1957,12 +2117,11 @@ impl App {
     }
 
     fn paint_plane(&mut self, p: &Painter, plane: Plane) {
-        let mut q = p.clone();
         for m in 0..self.patch.mods.len() {
             if !self.patch.mods[m].on(plane) {
                 continue;
             }
-            q.set_opacity(self.dim(m));
+            let q = self.dim(p, m, plane);
             if self.patch.mods[m].home.is_none() {
                 self.paint_pillar_frame(&q, m, plane);
                 self.paint_pillar_side(&q, m, plane);
@@ -2100,7 +2259,9 @@ impl App {
     /// behind it can still be seen, and solid in the gap.
     fn paint_column(&self, p: &Painter, m: usize) {
         let mut p = p.clone();
-        p.set_opacity(self.dim(m));
+        if self.faded(m) {
+            p.multiply_opacity(0.45);
+        }
         let x = &self.patch.mods[m];
         let (lo, hi) = (self.map(Sound), self.map(Picture));
         let foot = x.rect();
@@ -2126,9 +2287,11 @@ impl App {
     fn gap(&self, m: usize) -> Rect {
         let (lo, hi) = (self.map(Sound), self.map(Picture));
         let (x, ext) = (self.patch.mods[m].rect(), self.patch.extent);
+        let top = hi.at(ext.left_bottom()).y + 7.0;
         Rect::from_min_max(
-            pos2(lo.at(x.left_bottom()).x, hi.at(ext.left_bottom()).y + 7.0),
-            pos2(lo.at(x.right_bottom()).x, lo.at(ext.left_top()).y),
+            pos2(lo.at(x.left_bottom()).x, top),
+            // There is no gap left once the planes overlap.
+            pos2(lo.at(x.right_bottom()).x, lo.at(ext.left_top()).y.max(top)),
         )
     }
 
@@ -2233,7 +2396,6 @@ impl App {
                 self.patch.label(k),
             )
         });
-        self.labels.clear();
         for (at, plane, text) in ends {
             if self.pane(plane).contains(at) {
                 self.tag(p, at, &text, c);
@@ -2261,7 +2423,7 @@ impl App {
         if s.plane == Sound && self.plane_at(self.ptr) == Some(Picture) {
             let hole = self.eyelet(from);
             let mut holes = vec![self.map(Sound).at(hole)];
-            if !self.one_plane() {
+            if !self.one_plane() || self.tilt() > 0.0 {
                 holes.push(self.map(Picture).at(hole));
             }
             for &h in &holes {
@@ -2290,7 +2452,9 @@ impl App {
                 }
                 let k = self.socket_at(self.ptr, self.grab_reach(), |k| k != from)?;
                 let (a, b) = (self.patch.sock(from), self.patch.sock(k));
-                let s = if a.out == b.out {
+                let s = if from.0 == k.0 {
+                    format!("both ends are on {}", self.patch.mods[k.0].name)
+                } else if a.out == b.out {
                     format!("both are {}s", if a.out { "output" } else { "input" })
                 } else {
                     format!("{} does not fit {}", kind_name(a.kind), kind_name(b.kind))
@@ -2371,6 +2535,16 @@ impl App {
                 ui.colored_label(TX2, format!("{:.0} %", self.scale() * 100.0));
             });
         });
+        if self.peek {
+            // In the bar: over the plane it would cover a pillar or a wire.
+            let p = ui.painter();
+            let s = "Peeking: let go of Space to go back".to_owned();
+            let g = p.layout_no_wrap(s, FontId::new(13.0, cond()), CAP_INK);
+            let r =
+                Align2::RIGHT_CENTER.anchor_size(bar.right_center() - vec2(24.0, 0.0), g.size());
+            p.rect_filled(r.expand2(vec2(10.0, 3.0)), 3.0, self.shown().color());
+            p.galley(r.min, g, CAP_INK);
+        }
         let foot = Rect::from_min_max(pos2(full.min.x, full.max.y - FOOT), full.max);
         ui.painter().rect_filled(foot, 0.0, rgb(0x17181B));
         if self.one_plane() {
@@ -2524,6 +2698,7 @@ fn shots() -> Vec<Shot> {
 
 fn hold(a: &mut App, from: &str, to: &str) {
     a.zoom_to_fit();
+    a.mix = a.front as usize as f32;
     a.held = Some(Held::Wire(a.patch.find(from)));
     a.moved = true;
     a.ptr = a.sock_at(a.patch.find(to));
@@ -2563,7 +2738,10 @@ impl App {
             self.zoom_to_fit();
             (shot.set)(self);
         }
-        // Well after the flip has ended.
+        // The still waits for the settled view, however fast the frames come.
+        if cap.frame == 40 && !self.settled() && self.freeze.is_none() {
+            cap.frame -= 1;
+        }
         if cap.frame == 40 {
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(egui::UserData::default()));
         }
@@ -2736,8 +2914,10 @@ mod tests {
             let mut rig = Rig::new(which);
             rig.tap(Key::Num3);
             let app = &rig.app;
-            for k in app.patch.all_socks() {
-                let hit = app.socket_at(app.sock_at(k), app.grab_reach(), |_| true);
+            // Where the frame drew each socket, not where pointing expects it.
+            assert_eq!(app.spots.len(), app.patch.all_socks().count());
+            for &(k, painted) in &app.spots {
+                let hit = app.socket_at(painted, app.grab_reach(), |_| true);
                 assert_eq!(hit, Some(k), "{}", app.patch.label(k));
             }
         }
@@ -2946,6 +3126,197 @@ mod tests {
                     let over = a.rect().shrink(1.0).intersects(b.rect().shrink(1.0));
                     assert!(!(share && over), "{} is on {}", a.name, b.name);
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn the_nearest_knob_turns() {
+        for which in [0, 1] {
+            for view in [Key::Num1, Key::Num2, Key::Num3, Key::Num4] {
+                let mut rig = Rig::new(which);
+                rig.tap(view);
+                rig.rest();
+                let app = &rig.app;
+                for p in [Sound, Picture].into_iter().filter(|&p| app.live(p)) {
+                    for (m, x) in app.patch.mods.iter().enumerate().filter(|m| m.1.on(p)) {
+                        for (i, k) in x.knobs.iter().enumerate() {
+                            if k.plane.is_some_and(|side| side != p) {
+                                continue;
+                            }
+                            let mid = if k.bar > 0.0 {
+                                k.bar_rect().center()
+                            } else {
+                                k.off.to_pos2()
+                            };
+                            let hit = app.knob_at(app.module_map(m, p).at(mid));
+                            assert_eq!(hit, Some((m, i)), "{view:?}: {} {}", x.name, k.name);
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn v_from_tilted_lands_without_a_jump() {
+        for which in [0, 1] {
+            for (onto, again) in [(Sound, 0), (Picture, 0), (Sound, 5), (Picture, 5)] {
+                let mut rig = Rig::new(which);
+                rig.tap(Key::Num3);
+                rig.rest();
+                let over = rig.app.map(onto).at(rig.app.patch.extent.center());
+                rig.go(over);
+                let seen =
+                    |a: &App| -> Vec<Pos2> { a.patch.all_socks().map(|k| a.sock_at(k)).collect() };
+                let mut was = seen(&rig.app);
+                for i in 0..60 {
+                    // The second press comes while the first is still landing.
+                    rig.key(Key::V, i == 0 || i == again);
+                    let now = seen(&rig.app);
+                    for (k, (a, b)) in rig.app.patch.all_socks().zip(was.iter().zip(&now)) {
+                        let d = a.distance(*b);
+                        let name = rig.app.patch.label(k);
+                        // A landing sweeps up to 45 px a frame; the old jump was 300.
+                        assert!(d <= 60.0, "onto {onto:?}, frame {i}: {name} jumped {d}");
+                    }
+                    was = now;
+                }
+                let end = if again == 0 { onto } else { onto.other() };
+                assert_eq!((rig.app.view, rig.app.front), (View::Front, end));
+                assert_eq!((rig.app.mix, rig.app.lean()), (end as usize as f32, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn a_covered_socket_is_not_hit() {
+        let mut rig = Rig::new(0);
+        let under = rig.app.patch.find("ADSR ENVELOPE/Out");
+        let shape = rig.app.patch.find("SHAPE/Out").0;
+        let at = rig.app.sock_at(under);
+        let hit = |a: &App| a.socket_at(at, a.grab_reach(), |_| true);
+        assert_eq!(hit(&rig.app), Some(under));
+        let title = rig.app.titles.iter().find(|t| t.0 == shape).unwrap().2;
+        rig.button(title.center(), true);
+        rig.go(title.center() - vec2(200.0, 0.0));
+        rig.button(rig.app.ptr, false);
+        assert_eq!(rig.app.module_at(Sound, at), Some(shape));
+        assert_eq!(hit(&rig.app), None);
+        rig.button(at, true);
+        assert!(!matches!(rig.app.held, Some(Held::Wire(_))));
+    }
+
+    #[test]
+    fn a_refused_drop_names_the_real_reason() {
+        for (key, from, to, want) in [
+            (
+                Key::Num2,
+                "Field~Light",
+                "Field~Drift",
+                "both ends are on Field",
+            ),
+            // Wrong in two ways: the module is the one a user understands first.
+            (
+                Key::Num2,
+                "Field~Picture",
+                "Field~Drift",
+                "both ends are on Field",
+            ),
+            (Key::Num1, "VCA/Out", "SVF FILTER/LP", "both are outputs"),
+            (
+                Key::Num1,
+                "ADSR ENVELOPE/Out",
+                "VCA/In",
+                "level does not fit sound",
+            ),
+        ] {
+            let mut rig = Rig::new(0);
+            rig.tap(key);
+            rig.rest();
+            let (a, b) = (rig.app.patch.find(from), rig.app.patch.find(to));
+            rig.button(rig.app.sock_at(a), true);
+            rig.go(rig.app.sock_at(b));
+            assert_eq!(rig.app.hint().map(|h| h.0).as_deref(), Some(want));
+        }
+    }
+
+    /// The app at the moment capture mode takes the still, at `rate` frames a second.
+    fn still(shot: Shot, rate: f64) -> App {
+        let (ctx, size, name) = (egui::Context::default(), shot.size, shot.name.clone());
+        setup(&ctx);
+        let mut app = App::new(0);
+        app.capture = Some(Capture {
+            dir: PathBuf::new(),
+            shots: vec![shot],
+            at: 0,
+            frame: 0,
+        });
+        for i in 0..2000 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                time: Some(1.0 + i as f64 / rate),
+                ..Default::default()
+            };
+            let out = ctx.run_ui(input, |ui| {
+                app.capture(&ui.ctx().clone());
+                app.ui(ui);
+            });
+            let shoots =
+                |c: &egui::ViewportCommand| matches!(c, egui::ViewportCommand::Screenshot(_));
+            if out
+                .viewport_output
+                .values()
+                .any(|v| v.commands.iter().any(shoots))
+            {
+                return app;
+            }
+        }
+        panic!("{name} was never taken");
+    }
+
+    #[test]
+    fn stills_wait_for_the_flip() {
+        // At 200 frames a second a count of frames is over long before the flip is.
+        for shot in shots() {
+            let name = shot.name.clone();
+            let app = still(shot, 200.0);
+            let end = app.shown() as usize as f32;
+            assert_eq!(
+                app.mix == end && app.lean() == 0.0,
+                !name.contains("flip-"),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn stills_are_tidy() {
+        for shot in shots() {
+            let name = shot.name.clone();
+            let app = still(shot, 60.0);
+            for t in &app.tags {
+                let hidden = app.names.iter().any(|n| n.intersects(*t));
+                assert!(!hidden, "{name}: a tag covers a module name");
+                for &(k, at) in &app.spots {
+                    let k = app.patch.label(k);
+                    assert!(t.distance_to_pos(at) > 3.0, "{name}: a tag covers {k}");
+                }
+            }
+            let across = app.patch.wires.iter().filter(|w| app.patch.crosses(**w));
+            let across = across.count();
+            if app.one_plane() {
+                assert!(app.tags.len() >= across, "{name}: a tag is missing");
+            }
+            if name.contains("full-size") {
+                continue;
+            }
+            for (w, plane, pts) in &app.paths {
+                let room = plane.map_or(app.canvas, |p| app.pane(p));
+                let out = pts.iter().any(|&v| !room.contains(v));
+                let (a, b) = app.patch.wires[*w];
+                let (a, b) = (app.patch.label(a), app.patch.label(b));
+                assert!(!out, "{name}: {a} to {b} leaves the canvas");
             }
         }
     }
