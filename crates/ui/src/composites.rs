@@ -104,8 +104,8 @@ pub fn validate(p: &PatchState) -> Result<(), String> {
 }
 fn compile(p: &PatchState) -> Result<(), String> {
     validate(p)?;
-    let p = kabl_engine::sound_ref::expand(p, &crate::library::linker());
-    kabl_engine::compile::compile(&p, 48000.0, kabl_standalone::DEFAULT_VOICE_COUNT)
+    let p = &crate::library::without_presets(p);
+    kabl_engine::compile::compile(p, 48000.0, kabl_standalone::DEFAULT_VOICE_COUNT)
         .map(|_| ())
         .map_err(|e| e.to_string())
 }

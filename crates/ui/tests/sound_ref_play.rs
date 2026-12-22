@@ -632,3 +632,76 @@ fn slot_jacks_do_not_stop_a_patch_from_opening() {
     assert_eq!(log.state().cables[&route].to, to);
     assert_eq!(kabl_ui::inspect::engine_output(log.state()), Ok(Some(OUT)));
 }
+
+/// Runs `body` in a process of its own, for the test `name`, whose user library holds the preset
+/// `BROKEN`: it links, but has a module of an unknown kind. The linker of a process keeps the
+/// library it first saw, so the other tests here cannot share it.
+fn with_a_broken_preset(name: &str, body: impl FnOnce(PatchEditor)) {
+    const CHILD: &str = "KABL_TEST_BROKEN_PRESET";
+    if std::env::var_os(CHILD).is_some() {
+        let doc = reference(BROKEN, "Broken", 0.5);
+        let linked = kabl_ui::library::linker().link(BROKEN).unwrap();
+        assert!(linked.supported);
+        return body(PatchEditor::seed_from(&doc));
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut p = PatchState::new();
+    add(&mut p, 1, "no.such.kind", 0.0);
+    add(&mut p, 2, "out", 100.0);
+    connect(&mut p, 1, jack(1, "out"), jack(2, "in"));
+    let sounds = dir.path().join("sounds");
+    std::fs::create_dir(&sounds).unwrap();
+    let file = sounds.join("broken.kabl");
+    kabl_core::format::save_kabl(&file, PatchEditor::seed_from(&p).log()).unwrap();
+    let out = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([name, "--exact", "--nocapture"])
+        .env(CHILD, "1")
+        .env("KABL_USER_DIR", dir.path())
+        .output()
+        .unwrap();
+    let text = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        out.status.success() && text.contains("1 passed"),
+        "{text}{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+}
+
+const BROKEN: &str = "user:broken";
+
+#[test]
+fn a_piece_on_a_preset_that_does_not_compile_opens() {
+    with_a_broken_preset("a_piece_on_a_preset_that_does_not_compile_opens", |e| {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("piece.kabl");
+        kabl_core::format::save_kabl(&file, e.log()).unwrap();
+        let log = kabl_ui::library::read_patch(&file, &Default::default()).unwrap();
+        assert_eq!(log.state(), e.state());
+
+        // The first delivery reports the preset, and removing the part clears the error.
+        let mut editor = PatchEditor::from_log(log);
+        let mut h = H::new(Some(editor.state()));
+        let mut ui = UiState::default();
+        control::deliver(&mut editor, &mut ui, &mut h.d);
+        let error = h.d.compile_error.clone().unwrap();
+        assert!(error.contains("no.such.kind"), "{error}");
+        editor.edit(vec![Op::RemoveModule { id: 1 }]);
+        control::deliver(&mut editor, &mut ui, &mut h.d);
+        assert_eq!(h.d.compile_error, None);
+    });
+}
+
+#[test]
+fn a_composite_edit_works_beside_a_preset_that_does_not_compile() {
+    with_a_broken_preset(
+        "a_composite_edit_works_beside_a_preset_that_does_not_compile",
+        |mut e| {
+            let vca = e.add_module("vca", Vec2::default());
+            let id =
+                kabl_ui::composites::encapsulate(&mut e, [vca].into(), Default::default(), "Level")
+                    .unwrap();
+            kabl_ui::composites::duplicate(&mut e, id).unwrap();
+            assert_eq!(e.state().composites.len(), 2);
+        },
+    );
+}

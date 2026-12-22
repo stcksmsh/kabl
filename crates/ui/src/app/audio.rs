@@ -343,7 +343,9 @@ impl AudioHost {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30);
 
-        let song = &kabl_engine::sound_ref::expand(patch, &kabl_ui::library::linker());
+        // The first `deliver` compiles the parts and kits: a preset that fails then is reported,
+        // and the audio runs.
+        let song = &kabl_ui::library::without_presets(patch);
         let mut engine = match PatchEngine::new(&handle, song, sample_rate, DEFAULT_VOICE_COUNT) {
             Ok(e) => e,
             Err(err) => {
