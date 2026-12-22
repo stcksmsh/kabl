@@ -199,7 +199,8 @@ impl Module {
     fn grid(&mut self, spec: &'static str, plane: Option<Plane>, x: f32, y: f32, r: f32) {
         let names: Vec<_> = spec.split(',').filter(|s| !s.is_empty()).collect();
         let room = self.size.x - x - 6.0;
-        let cols = ((room / 50.0) as usize).clamp(1, names.len().max(1));
+        // At most two rows: a third would stand under the strip that names a pillar's side.
+        let cols = ((room / 50.0) as usize).clamp(names.len().div_ceil(2), names.len().max(1));
         for (i, name) in names.into_iter().enumerate() {
             let cell = room / cols as f32;
             self.knobs.push(Knob {
@@ -815,7 +816,7 @@ impl Pen<'_> {
         }
     }
     /// A name that stays readable when the plane is small, as long as it fits in `room`. Returns
-    /// where it stands.
+    /// where it can be seen.
     fn title(&self, at: Pos2, room: f32, s: &str, c: Color32, f: FontFamily) -> Option<Rect> {
         if !self.flat() || self.s() < FAR {
             return None;
@@ -829,7 +830,8 @@ impl Pen<'_> {
                 let at = self.map.at(at) - vec2(0.0, g.size().y / 2.0);
                 let r = Rect::from_min_size(at, g.size());
                 self.p.galley(at, g, c);
-                return Some(r);
+                let r = r.intersect(self.p.clip_rect());
+                return r.is_positive().then_some(r);
             }
             px -= 0.5;
         }
@@ -853,6 +855,27 @@ impl Pen<'_> {
             self.line(&pts, 1.6, c);
         }
     }
+}
+
+/// The line through `pts` touches `r`.
+fn runs_through(pts: &[Pos2], r: Rect) -> bool {
+    let near = Rect::from_points(pts).intersects(r);
+    near && pts.windows(2).any(|w| {
+        let side = |c: Pos2| (w[1] - w[0]).rot90().dot(c - w[0]) > 0.0;
+        let c = [r.min, r.right_top(), r.max, r.left_bottom()].map(side);
+        Rect::from_two_pos(w[0], w[1]).intersects(r) && c != [c[0]; 4]
+    })
+}
+
+/// A tag to place. It must touch its wire: at `at`, the eyelet or socket it belongs to, or on the
+/// upright stretch from there to `top`.
+struct Tag {
+    wire: usize,
+    plane: Plane,
+    at: Pos2,
+    top: f32,
+    text: String,
+    c: Color32,
 }
 
 enum Held {
@@ -909,7 +932,10 @@ struct App {
     names: Vec<Rect>,
     /// What a tag covers only when there is no other place near: knobs and socket names.
     spare: Vec<Rect>,
-    tags: Vec<Rect>,
+    /// Each tag: its wire, the eyelet or socket it belongs to, on which plane, and its box.
+    tags: Vec<(usize, Plane, Pos2, Rect)>,
+    /// The names of the two planes.
+    corners: Vec<Rect>,
     capture: Option<Capture>,
     /// Captures only: hold the flip at this point.
     freeze: Option<f32>,
@@ -951,6 +977,7 @@ impl App {
             names: Vec::new(),
             spare: Vec::new(),
             tags: Vec::new(),
+            corners: Vec::new(),
             capture: None,
             freeze: None,
         }
@@ -1041,11 +1068,14 @@ impl App {
         }
     }
     /// How far a flip has tipped the planes over, 0 to 1. A glance is too short to tip.
-    fn lean(&self) -> f32 {
+    fn turning(&self) -> f32 {
         match self.view {
-            View::Front => ease(1.0 - (2.0 * self.mix - 1.0).abs()).max(self.tilt()),
+            View::Front => ease(1.0 - (2.0 * self.mix - 1.0).abs()),
             _ => 0.0,
         }
+    }
+    fn lean(&self) -> f32 {
+        self.turning().max(self.tilt())
     }
     /// No animation is running.
     fn settled(&self) -> bool {
@@ -1493,6 +1523,7 @@ impl App {
         self.names.clear();
         self.spare.clear();
         self.tags.clear();
+        self.corners.clear();
         ui.painter().rect_filled(full, 0.0, RACK);
         let painter = ui.painter().with_clip_rect(self.canvas);
         match self.view {
@@ -1500,7 +1531,12 @@ impl App {
             View::Split => self.paint_split(&painter),
             _ => self.paint_front(&painter),
         }
-        self.paint_lit(&painter);
+        // Placed together, so that the tag of a riser leaves room for the ends of the lit wire.
+        let mut tags = self.paint_lit(&painter);
+        if self.view == View::Tilted {
+            tags.extend(self.risers());
+        }
+        self.paint_tags(&painter, tags);
         self.paint_held(&painter);
         self.paint_hint(&painter);
         self.paint_bars(ui, full);
@@ -1875,6 +1911,19 @@ impl App {
         p.line(pts.to_vec(), Stroke::new(w, c));
     }
 
+    /// Where wire `w` passes the plane `p`, if it is a through-wire.
+    fn hole(&self, w: usize, p: Plane) -> Option<Pos2> {
+        let (a, b) = self.patch.wires[w];
+        let s = if self.patch.sock(a).plane == Sound {
+            a
+        } else {
+            b
+        };
+        self.patch
+            .crosses((a, b))
+            .then(|| self.map(p).at(self.eyelet(s)))
+    }
+
     fn paint_wires(&mut self, p: &Painter, on: Option<Plane>, only: impl Fn(&App, usize) -> bool) {
         let mut p = p.clone();
         if p.opacity() < 0.05 {
@@ -1896,34 +1945,25 @@ impl App {
         }
     }
 
-    /// Takes the first of `at` that no other label and nothing of `keep` occupies.
-    fn place(&mut self, p: &Painter, size: Vec2, at: &[Pos2], keep: &[Rect]) -> Option<Rect> {
-        let room = p.clip_rect();
-        let free = |r: &Rect| {
-            let mut taken = self.labels.iter().chain(keep);
-            room.contains_rect(*r) && !taken.any(|l| l.intersects(*r))
-        };
-        let r = at
-            .iter()
-            .map(|&p| Rect::from_min_size(p, size))
-            .find(free)?;
-        self.labels.push(r);
-        Some(r)
-    }
-
     /// The eyelets of plane `plane`, each with a tag that names the far end.
     fn paint_eyelets(&mut self, p: &Painter, plane: Plane, tags: bool) {
-        let mut holes: Vec<(Sock, Sock, bool)> = Vec::new();
-        for &w in self.patch.wires.iter().filter(|w| self.patch.crosses(**w)) {
+        let mut holes: Vec<(usize, Sock, Sock, bool)> = Vec::new();
+        for (i, &w) in self
+            .patch
+            .wires
+            .iter()
+            .enumerate()
+            .filter(|w| self.patch.crosses(*w.1))
+        {
             let late = self.patch.sock(w.0).plane == Picture;
             let (s, t) = if late { (w.1, w.0) } else { w };
-            holes.push((s, t, late));
+            holes.push((i, s, t, late));
         }
         let pen = Pen {
             p,
             map: self.map(plane),
         };
-        for &(s, _, _) in &holes {
+        for &(_, s, _, _) in &holes {
             let hole = self.eyelet(s);
             let at = pen.map.at(hole);
             let r = 9.0 * (5.5 / (9.0 * pen.s())).max(1.0);
@@ -1934,81 +1974,178 @@ impl App {
                 .push(Rect::from_center_size(at, Vec2::splat(r * 2.2 * pen.s())));
             self.marks.push((self.patch.label(s), plane, at));
         }
-        for (s, t, late) in holes.into_iter().filter(|_| tags) {
+        let mut want = Vec::new();
+        for (wire, s, t, late) in holes.into_iter().filter(|_| tags) {
             let at = pen.map.at(self.eyelet(s));
             let far = self.patch.label(if plane == Sound { t } else { s });
-            let far = if late { format!("{far}  +64 ms") } else { far };
-            // An eyelet scrolled out of view would put its tag beside something else.
-            if self.pane(plane).contains(at) {
-                self.tag(p, at, &far, plane.other().color());
-            }
+            let text = if late { format!("{far}  +64 ms") } else { far };
+            want.push(Tag {
+                wire,
+                plane,
+                at,
+                top: at.y,
+                text,
+                c: plane.other().color(),
+            });
         }
+        self.paint_tags(p, want);
     }
 
-    /// A tag beside `at`. It never covers a module name or a socket; where there is no room beside
-    /// `at` it stands a little away, on a short line.
-    fn tag(&mut self, p: &Painter, at: Pos2, text: &str, c: Color32) {
-        let g = p.layout_no_wrap(text.to_owned(), FontId::new(11.0, sans()), TX);
-        let size = g.size() + vec2(12.0, 4.0);
-        let (y, r) = (-size.y / 2.0, 8.0 + 6.0 * self.scale());
-        let mut spots = vec![
-            at + vec2(r, y),
-            at + vec2(-r - size.x, y),
-            at + vec2(-size.x / 2.0, r),
-            at + vec2(-size.x / 2.0, -r - size.y),
-        ];
-        let far = |v: Pos2| Rect::from_min_size(v, size).distance_to_pos(at);
-        let mut around: Vec<Pos2> = (-15..=15)
-            .flat_map(|j| (-12..=6).map(move |i| (i as f32, j as f32)))
-            .map(|(i, j)| at + vec2(i * size.x / 6.0, y + j * 6.0))
-            .filter(|&v| far(v) >= r.min(12.0) && far(v) <= 90.0)
-            .collect();
-        around.sort_by(|a, b| far(*a).total_cmp(&far(*b)));
-        spots.extend(around);
-
-        let near = Rect::from_center_size(at, Vec2::splat(300.0 + 2.0 * size.x));
+    /// Tags for a set of wires. A tag touches its own wire, stands nearer to its own eyelet than to
+    /// any other, and no other through-wire runs into it; it covers no name and no socket. Where
+    /// there is no such place, as when the hand has zoomed or panned, there is no tag.
+    fn paint_tags(&mut self, p: &Painter, want: Vec<Tag>) {
         let socket = Vec2::splat((22.0 * self.scale()).max(9.0));
-        let sockets = self
-            .spots
-            .iter()
-            .map(|s| Rect::from_center_size(s.1, socket));
-        let mut keep: Vec<Rect> = self.names.iter().copied().chain(sockets).collect();
-        let must = keep.len();
-        keep.extend(&self.spare);
-        let most: Vec<Rect> = keep
-            .iter()
-            .copied()
-            .filter(|k| k.intersects(near))
-            .collect();
-        let spot = self
-            .place(p, size, &spots, &most)
-            .or_else(|| self.place(p, size, &spots, &keep[..must]));
-        if let Some(r) = spot {
-            let st = Stroke::new(1.0, c.gamma_multiply(0.7));
-            if r.distance_to_pos(at) > 20.0 {
-                p.line_segment([at, r.clamp(at)], Stroke::new(1.0, c));
+        let mut keep: Vec<Rect> = self.labels.iter().chain(&self.names).copied().collect();
+        keep.extend(&self.corners);
+        keep.extend(
+            self.spots
+                .iter()
+                .map(|s| Rect::from_center_size(s.1, socket)),
+        );
+        let mut open = Vec::new();
+        for t in want {
+            // An eyelet scrolled out of view would put its tag beside something else.
+            let room = p.clip_rect().intersect(self.pane(t.plane));
+            if t.at.x < room.min.x || t.at.x > room.max.x || t.at.y > room.max.y {
+                continue;
             }
-            p.rect(r, 4.0, RACK.lerp_to_gamma(c, 0.13), st, StrokeKind::Inside);
-            p.galley(r.min + vec2(6.0, 2.0), g, TX);
-            self.tags.push(r);
+            let top = t.top.max(room.min.y);
+            if t.at.y < top {
+                continue;
+            }
+            let (through, plain): (Vec<_>, Vec<_>) = self
+                .paths
+                .iter()
+                .filter(|x| x.0 != t.wire && x.1.is_none_or(|on| on == t.plane || self.one_plane()))
+                .partition(|x| {
+                    x.1.is_none_or(|on| on == t.plane) && self.patch.crosses(self.patch.wires[x.0])
+                });
+            let holes: Vec<Pos2> = (0..self.patch.wires.len())
+                .filter(|&w| w != t.wire)
+                .filter_map(|w| self.hole(w, t.plane))
+                .collect();
+            let mut spots = Vec::new();
+            let set = |s: &str| p.layout_no_wrap(s.to_owned(), FontId::new(11.0, sans()), TX);
+            let mut texts = vec![t.text.clone()];
+            // On one line, or broken between words to fit a narrower place.
+            for wide in [70.0, 48.0, 36.0, 0.0] {
+                let mut lines: Vec<String> = Vec::new();
+                for w in t.text.split_whitespace() {
+                    match lines.last_mut() {
+                        Some(l) if set(&format!("{l} {w}")).size().x <= wide => {
+                            *l += &format!(" {w}")
+                        }
+                        _ => lines.push(w.to_owned()),
+                    }
+                }
+                texts.push(lines.join("\n"));
+            }
+            texts.dedup();
+            for text in texts {
+                let g = set(&text);
+                let size = g.size() + vec2(10.0, 2.0);
+                // Clear of the eyelet's ring, or close to the bare upright stretch.
+                let ring = 3.0 + 9.9 * self.scale().max(5.5 / 9.0);
+                let mut at = Vec::new();
+                let up = (t.at.y - top + 12.0) as i32;
+                for i in (-12..=12).step_by(2).chain((18..=up).step_by(6)) {
+                    let (far, y) = ((i as f32).abs(), t.at.y - i as f32 - size.y / 2.0);
+                    let off = if y + size.y < t.at.y - ring {
+                        4.0
+                    } else {
+                        ring
+                    };
+                    at.push((pos2(t.at.x + off, y), far));
+                    at.push((pos2(t.at.x - off - size.x, y), far + 1.0));
+                }
+                for i in -8..=8 {
+                    let x = t.at.x + (i as f32 / 16.0 - 0.5) * size.x;
+                    let far = 10.0 + (i as f32).abs();
+                    at.push((pos2(x, t.at.y + ring), far));
+                    if t.top == t.at.y {
+                        at.push((pos2(x, t.at.y - ring - size.y), far + 2.0));
+                    }
+                }
+                for (min, far) in at {
+                    let r = Rect::from_min_size(min, size);
+                    let near = r.distance_to_pos(t.at);
+                    if !room.contains_rect(r)
+                        || (t.top < t.at.y && r.min.y < top)
+                        || keep.iter().any(|k| k.intersects(r))
+                        || holes.iter().any(|h| r.distance_to_pos(*h) <= near + 2.0)
+                        || through.iter().any(|x| runs_through(&x.2, r.expand(2.0)))
+                    {
+                        continue;
+                    }
+                    let lines = 40.0 * (g.rows.len() as f32 - 1.0).powi(2);
+                    let busy = self.spare.iter().any(|k| k.intersects(r)) as i32 as f32;
+                    let wired = plain.iter().any(|x| runs_through(&x.2, r)) as i32 as f32;
+                    spots.push((far + lines + 60.0 * busy + 100.0 * wired, r, g.clone()));
+                }
+            }
+            spots.sort_by(|a, b| a.0.total_cmp(&b.0));
+            open.push((t, spots));
+        }
+        // The tag with the fewest places goes first, and takes the best one that leaves every
+        // other tag a place.
+        while !open.is_empty() {
+            open.sort_by_key(|o| std::cmp::Reverse(o.1.len()));
+            let (t, spots) = open.pop().unwrap();
+            let leaves = |r: Rect| {
+                let free = |o: &(Tag, Vec<(f32, Rect, _)>)| {
+                    o.1.is_empty() || o.1.iter().any(|s| !s.1.intersects(r))
+                };
+                open.iter().all(free)
+            };
+            let best = spots.iter().find(|s| leaves(s.1)).or(spots.first());
+            let Some((_, r, g)) = best.cloned() else {
+                continue;
+            };
+            for o in &mut open {
+                o.1.retain(|s| !s.1.intersects(r));
+            }
+            let st = Stroke::new(1.0, t.c.gamma_multiply(0.7));
+            p.rect(
+                r,
+                4.0,
+                RACK.lerp_to_gamma(t.c, 0.13),
+                st,
+                StrokeKind::Inside,
+            );
+            p.galley(r.min + vec2(5.0, 1.0), g, TX);
+            self.labels.push(r);
+            self.tags.push((t.wire, t.plane, t.at, r));
         }
     }
 
     /// A name drawn upright on a small plate; it stays the same size at every zoom.
     fn plate(&mut self, p: &Painter, at: Pos2, text: &str, c: Color32, fill: Color32) {
         let g = p.layout_no_wrap(text.to_owned(), FontId::new(11.0, cond()), c);
-        if let Some(r) = self.place(p, g.size() + vec2(10.0, 4.0), &[at], &[]) {
+        let r = Rect::from_min_size(at, g.size() + vec2(10.0, 4.0));
+        if p.clip_rect().contains_rect(r) && !self.labels.iter().any(|l| l.intersects(r)) {
+            self.labels.push(r);
             p.rect_filled(r, 3.0, fill);
             p.galley(r.min + vec2(5.0, 2.0), g, c);
         }
     }
 
-    fn plane_name(&self, p: &Painter, at: Pos2, align: Align2, plane: Plane) {
+    /// The name of a plane, at `at` or as far to the left of it as it takes to cover no module
+    /// name and no tag.
+    fn plane_name(&mut self, p: &Painter, at: Pos2, align: Align2, plane: Plane) {
         let f = FontId::new(16.0, cond());
         let g = p.layout_no_wrap(plane.name().to_owned(), f, plane.color());
-        let r = align.anchor_size(at, g.size());
-        p.rect_filled(r.expand2(vec2(5.0, 1.0)), 3.0, RACK);
-        p.galley(r.min, g, plane.color());
+        let taken: Vec<Rect> = self.names.iter().chain(&self.labels).copied().collect();
+        let r = (0..80)
+            .map(|i| align.anchor_size(at - vec2(12.0 * i as f32, 0.0), g.size()))
+            .map(|r| r.expand2(vec2(5.0, 1.0)))
+            .find(|r| !taken.iter().any(|t| t.intersects(*r)));
+        let Some(r) = r else {
+            return;
+        };
+        p.rect_filled(r, 3.0, RACK);
+        p.galley(r.min + vec2(5.0, 1.0), g, plane.color());
+        self.corners.push(r);
     }
 
     fn paint_front(&mut self, p: &Painter) {
@@ -2030,7 +2167,14 @@ impl App {
                     self.paint_plain(&self.dim(&p, m, plane), m, plane);
                 }
             }
-            if plane != top {
+            // On the plane in front wires lie over the pillars. In a flip they sink under them, as
+            // the plane tips away and the pillars stand.
+            let over = if plane == top {
+                1.0 - self.turning()
+            } else {
+                0.0
+            };
+            if over < 1.0 {
                 self.paint_wires(&p, Some(plane), |_, _| true);
             }
             // The frame and core of a pillar are painted once, at full strength: only the lower
@@ -2058,7 +2202,7 @@ impl App {
                 }
             }
             if plane == top {
-                p.set_opacity(fade);
+                p.set_opacity(fade * over);
                 self.paint_wires(&p, Some(plane), |_, _| true);
             } else if tilt > 0.0 {
                 self.paint_eyelets(&p, plane, false);
@@ -2197,7 +2341,6 @@ impl App {
             self.paint_handle(p, m);
         }
         self.paint_wires(p, None, |_, _| true);
-        let mut risers = Vec::new();
         for (a, b) in self.patch.wires.clone() {
             if let Some((_, pts)) = self.strokes(a, b).iter().find(|s| s.0.is_none()) {
                 let mid = pts[0].lerp(pts[1], 0.5);
@@ -2208,14 +2351,7 @@ impl App {
                 p.add(Shape::convex_polygon(d, RACK, Stroke::new(1.4, c)));
                 self.labels
                     .push(Rect::from_center_size(mid, Vec2::splat(12.0)));
-                risers.push((mid, a));
             }
-        }
-        // The tags stay clear of the picture plane, which is drawn over them.
-        let mut gap = self.canvas;
-        gap.min.y = self.map(Picture).at(self.patch.extent.left_bottom()).y + 11.0;
-        for (mid, a) in risers {
-            self.tag(&p.with_clip_rect(gap), mid, &self.patch.label(a), STEEL);
         }
 
         self.paint_slab(p, Picture);
@@ -2228,6 +2364,23 @@ impl App {
             let at = self.map(plane).at(self.patch.extent.right_bottom()) + vec2(18.0, 6.0);
             self.plane_name(p, at, Align2::LEFT_BOTTOM, plane);
         }
+    }
+
+    /// The tags of the upright stretches in Tilted. They stay below the picture plane.
+    fn risers(&self) -> Vec<Tag> {
+        let top = self.map(Picture).at(self.patch.extent.left_bottom()).y + 11.0;
+        let wires = self.patch.wires.iter().enumerate();
+        wires
+            .filter(|w| self.patch.crosses(*w.1))
+            .map(|(wire, &(a, _))| Tag {
+                wire,
+                plane: Sound,
+                at: self.hole(wire, Sound).unwrap(),
+                top,
+                text: self.patch.label(a),
+                c: STEEL,
+            })
+            .collect()
     }
 
     fn paint_slab(&self, p: &Painter, plane: Plane) {
@@ -2353,7 +2506,8 @@ impl App {
     }
 
     /// The clicked wire from end to end, over everything, with the module at each end.
-    fn paint_lit(&mut self, p: &Painter) {
+    /// Returns the tags of its two ends.
+    fn paint_lit(&mut self, p: &Painter) -> Vec<Tag> {
         if let Some(m) = self.sel {
             for plane in [Sound, Picture] {
                 if self.patch.mods[m].on(plane) && self.live(plane) {
@@ -2368,7 +2522,7 @@ impl App {
             }
         }
         let Some((a, b)) = self.lit.map(|w| self.patch.wires[w]) else {
-            return;
+            return Vec::new();
         };
         let clip = |p: &Painter, plane: Option<Plane>| match plane {
             Some(x) => p.with_clip_rect(self.pane(x)),
@@ -2390,17 +2544,17 @@ impl App {
             self.paint_socket(&pen, k);
         }
         let ends = [a, b].map(|k| {
-            (
-                self.sock_at(k),
-                self.patch.sock(k).plane,
-                self.patch.label(k),
-            )
-        });
-        for (at, plane, text) in ends {
-            if self.pane(plane).contains(at) {
-                self.tag(p, at, &text, c);
+            let at = self.sock_at(k);
+            Tag {
+                wire: self.lit.unwrap(),
+                plane: self.patch.sock(k).plane,
+                at,
+                top: at.y,
+                text: self.patch.label(k),
+                c,
             }
-        }
+        });
+        ends.into()
     }
 
     fn paint_held(&mut self, p: &Painter) {
@@ -2824,7 +2978,8 @@ mod tests {
             rig.frame(0.1, vec![]);
             rig
         }
-        fn frame(&mut self, later: f64, events: Vec<Event>) {
+        /// One frame, `later` seconds after the last. Returns what it drew.
+        fn frame(&mut self, later: f64, events: Vec<Event>) -> Vec<egui::epaint::ClippedShape> {
             self.time += later;
             let input = egui::RawInput {
                 screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1440.0, 900.0))),
@@ -2834,7 +2989,7 @@ mod tests {
                 ..Default::default()
             };
             let app = &mut self.app;
-            let _ = self.ctx.run_ui(input, |ui| app.ui(ui));
+            self.ctx.run_ui(input, |ui| app.ui(ui)).shapes
         }
         fn key(&mut self, key: Key, pressed: bool) {
             let e = Event::Key {
@@ -3121,6 +3276,11 @@ mod tests {
             assert_eq!(p.wires.iter().filter(|w| p.crosses(**w)).count(), across);
             for (i, a) in p.mods.iter().enumerate() {
                 assert!(p.extent.contains_rect(a.rect()), "{}", a.name);
+                for k in a.knobs.iter().filter(|k| k.plane.is_none()) {
+                    // The strip that names a pillar's side starts at 192.
+                    let low = k.off.y + k.r + 14.0;
+                    assert!(low < 192.0, "{} {} is under the strip", a.name, k.name);
+                }
                 for b in &p.mods[i + 1..] {
                     let share = [Sound, Picture].iter().any(|&x| a.on(x) && b.on(x));
                     let over = a.rect().shrink(1.0).intersects(b.rect().shrink(1.0));
@@ -3177,14 +3337,40 @@ mod tests {
                     for (k, (a, b)) in rig.app.patch.all_socks().zip(was.iter().zip(&now)) {
                         let d = a.distance(*b);
                         let name = rig.app.patch.label(k);
-                        // A landing sweeps up to 45 px a frame; the old jump was 300.
-                        assert!(d <= 60.0, "onto {onto:?}, frame {i}: {name} jumped {d}");
+                        // At its fastest a landing sweeps the far corner of the big patch 28.5 px
+                        // a frame. Pillars never move faster. A flip tips the planes there and
+                        // back in the time of one landing, so what lies on them moves up to
+                        // twice as fast: 55.6 px. The old jump was 300.
+                        let pillar = rig.app.patch.mods[k.0].home.is_none();
+                        let most = if pillar || again == 0 { 29.0 } else { 57.0 };
+                        assert!(d <= most, "onto {onto:?}, frame {i}: {name} jumped {d}");
                     }
                     was = now;
                 }
                 let end = if again == 0 { onto } else { onto.other() };
                 assert_eq!((rig.app.view, rig.app.front), (View::Front, end));
                 assert_eq!((rig.app.mix, rig.app.lean()), (end as usize as f32, 0.0));
+            }
+        }
+    }
+
+    #[test]
+    fn pillars_stand_over_wires_in_a_flip() {
+        for which in [0, 1] {
+            let mut rig = Rig::new(which);
+            let mut order = |mix: Option<f32>| {
+                rig.app.freeze = mix;
+                let drawn = rig.frame(0.0, vec![]);
+                let wire = |s: &Shape| matches!(s, Shape::Path(p) if p.points.len() == 29);
+                let pillar = |s: &Shape| matches!(s, Shape::Rect(r) if r.fill == rgb(0x15171A));
+                let last = |f: &dyn Fn(&Shape) -> bool| drawn.iter().rposition(|s| f(&s.shape));
+                (last(&wire).unwrap(), last(&pillar).unwrap())
+            };
+            let (wire, pillar) = order(None);
+            assert!(wire > pillar, "at rest a wire hangs in front of a pillar");
+            for mix in [0.5, 0.501] {
+                let (wire, pillar) = order(Some(mix));
+                assert!(wire < pillar, "patch {which} at {mix}");
             }
         }
     }
@@ -3290,12 +3476,95 @@ mod tests {
         }
     }
 
+    /// What is wrong with the tags of the last frame.
+    fn bad_tags(app: &App) -> Vec<String> {
+        let p = &app.patch;
+        let name = |w: usize| format!("{} to {}", p.label(p.wires[w].0), p.label(p.wires[w].1));
+        let mut bad = Vec::new();
+        for (i, &(w, plane, own, t)) in app.tags.iter().enumerate() {
+            let mine = [p.wires[w].0, p.wires[w].1].map(|k| (p.sock(k).plane, app.sock_at(k)));
+            assert!(app.hole(w, plane) == Some(own) || mine.contains(&(plane, own)));
+            let near = t.distance_to_pos(own);
+            let paths = |w: usize| app.paths.iter().filter(move |x| x.0 == w);
+            if !(near <= 16.0
+                || paths(w).any(|x| x.1.is_none() && runs_through(&x.2, t.expand(6.0))))
+            {
+                bad.push(format!("the tag of {} stands away from it", name(w)));
+            }
+            for other in (0..p.wires.len()).filter(|&o| o != w) {
+                if !p.crosses(p.wires[other]) {
+                    continue;
+                }
+                let hole = app.hole(other, plane).unwrap();
+                if t.distance_to_pos(hole) <= near {
+                    bad.push(format!(
+                        "the tag of {} is nearer to {}",
+                        name(w),
+                        name(other)
+                    ));
+                }
+                let here =
+                    |x: &&(usize, Option<Plane>, Vec<Pos2>)| x.1.is_none_or(|on| on == plane);
+                if paths(other).filter(here).any(|x| runs_through(&x.2, t)) {
+                    bad.push(format!(
+                        "{} runs through the tag of {}",
+                        name(other),
+                        name(w)
+                    ));
+                }
+            }
+            for (o, _, _, u) in &app.tags[..i] {
+                if t.intersects(*u) {
+                    bad.push(format!("the tags of {} and {} overlap", name(w), name(*o)));
+                }
+            }
+        }
+        bad
+    }
+
+    #[test]
+    fn a_tag_belongs_to_one_wire() {
+        let mut bad = Vec::new();
+        let mut look = |what: &str, app: &App| {
+            bad.extend(bad_tags(app).iter().map(|b| format!("{what}: {b}")));
+        };
+        for shot in shots() {
+            let name = shot.name.clone();
+            look(&name, &still(shot, 60.0));
+        }
+        for which in [0, 1] {
+            for view in [Key::Num1, Key::Num2, Key::Num3, Key::Num4] {
+                // As fitted, at about half size and at full size.
+                for zoom in [0.0, 0.48, 1.0] {
+                    let mut rig = Rig::new(which);
+                    rig.tap(view);
+                    rig.rest();
+                    if zoom > 0.0 {
+                        rig.app.fitted = false;
+                        rig.app.zoom *= zoom / rig.app.scale();
+                        rig.rest();
+                    }
+                    for lit in std::iter::once(None).chain((0..rig.app.patch.wires.len()).map(Some))
+                    {
+                        rig.app.lit = lit;
+                        rig.rest();
+                        look(
+                            &format!("{which} {view:?} at {zoom}, lit {lit:?}"),
+                            &rig.app,
+                        );
+                    }
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{} faults:\n{}", bad.len(), bad.join("\n"));
+    }
+
     #[test]
     fn stills_are_tidy() {
         for shot in shots() {
             let name = shot.name.clone();
             let app = still(shot, 60.0);
-            for t in &app.tags {
+            for (_, _, _, t) in &app.tags {
                 let hidden = app.names.iter().any(|n| n.intersects(*t));
                 assert!(!hidden, "{name}: a tag covers a module name");
                 for &(k, at) in &app.spots {
@@ -3303,11 +3572,25 @@ mod tests {
                     assert!(t.distance_to_pos(at) > 3.0, "{name}: a tag covers {k}");
                 }
             }
+            // One in the bar for a front view, else one on each plane.
+            let planes = if app.one_plane() { 1 } else { 2 };
+            assert_eq!(app.corners.len(), planes, "{name}");
+            for c in &app.corners {
+                let tags = app.tags.iter().map(|t| &t.3);
+                let over = app.names.iter().chain(tags).any(|n| n.intersects(*c));
+                assert!(!over, "{name}: the name of a plane covers another");
+            }
             let across = app.patch.wires.iter().filter(|w| app.patch.crosses(**w));
             let across = across.count();
-            if app.one_plane() {
-                assert!(app.tags.len() >= across, "{name}: a tag is missing");
-            }
+            let want = match app.view {
+                // Panned, or too small for tags.
+                View::Split if !app.fitted || app.scale() < FAR => 0,
+                View::Split => 2 * across,
+                // And the sound end of a lit wire, whose module may have no room for its name.
+                View::Tilted if app.lit.is_some() => across + 1,
+                _ => across,
+            };
+            assert!(app.tags.len() >= want, "{name}: a tag is missing");
             if name.contains("full-size") {
                 continue;
             }
