@@ -145,17 +145,19 @@ is played on an audio device.
 
 - `knob-wide`, `knob-vertical` (bars 35-43.1): the Climb knob turns up, the camera follows its
   cables down the rack, comes back to the knob while the light goes down, and on the Drop the
-  whole rack lights up; then the knob's jacks, their cables pulsing.
+  rack lights up; then closer on the cables, pulsing: where they land in the mix (wide) or at
+  the jacks they leave from (vertical).
 - `signal-wide`, `signal-vertical` (bars 36-44.1): the drum grid with the camera riding its
   playhead, then its gates, the kick, the mix and the sequencers in ever shorter cuts, the Drop
-  pad waiting, and the whole rack on the Drop.
+  pad waiting, and the rack on the Drop.
 
 They are offline renders like the rest: the patch, its cables and every knob, meter and playhead
 are the song's at that bar. What is added is the camera, the cuts, the light
 going down before the Drop in the knob cuts, one caption and the end card.
 
-A cut with a `film` (`size`, and `over`: how many times larger the rack is drawn) has a camera
-instead of `push`, `pull` and `mark`:
+A cut with a `film` (`size`, `over`: how many times larger the rack is drawn, and `caption`: the
+height of the caption's middle, as a share of the picture) has a camera instead of `push`, `pull`
+and `mark`:
 
 - `camera` is a path of keys: at `bar` it looks at the place `at` (a hit name of the rack, such as
   `knob:1.m1`) moved `by` world units, seeing `high` world units from top to bottom, with the rack

@@ -267,6 +267,8 @@ struct Cut {
 struct Film {
     size: (u32, u32),
     over: u32,
+    /// Where the caption's middle is, as a share of the picture's height.
+    caption: f32,
 }
 
 impl Film {
@@ -1190,9 +1192,8 @@ impl Video {
             if (*s..*e).contains(&frame) {
                 let a = ((frame - s) as f32 / fade).min((e - frame) as f32 / fade);
                 let galley = painter.layout_no_wrap(text.clone(), word(u * 6.4), Color32::WHITE);
-                // On a tall picture above the bottom fifth, where a phone's player has its text.
-                let y = size.y * if size.y > size.x { 0.74 } else { 0.86 };
-                let at = Pos2::new(size.x / 2.0, y);
+                let y = self.film.map_or(0.86, |f| f.caption);
+                let at = Pos2::new(size.x / 2.0, size.y * y);
                 let plate = Rect::from_center_size(at, galley.size() + egui::vec2(6.0, 3.2) * u);
                 painter.rect_filled(plate, 0.0, GROUND.gamma_multiply(0.92 * ease(a)));
                 painter.galley_with_override_text_color(
@@ -2826,6 +2827,9 @@ mod tests {
                 (1080, 1920)
             };
             assert_eq!(film.size, size, "{name}");
+            // On a tall picture above the bottom fifth, where a phone's player has its text.
+            let lowest = if size.1 > size.0 { 0.75 } else { 0.9 };
+            assert!((0.2..=lowest).contains(&film.caption), "{name}");
             let (a, b) = (cut.bars.0, cut.bars.1.unwrap());
             let secs = g.time(b) - g.time(a);
             assert!((12.0..=15.0).contains(&secs), "{name}: {secs} s");
