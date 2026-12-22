@@ -1049,6 +1049,57 @@ fn the_tallest_focused_view_fits_a_small_window_and_closes() {
 }
 
 #[test]
+fn the_oscillator_restart_words_fit_their_control() {
+    let mut t = H::new(960.0, 600.0);
+    let id = t
+        .editor
+        .add_module("osc.va", kabl_core::Vec2 { x: 24.0, y: 20.0 });
+    t.ui.expanded.insert(id);
+    for _ in 0..30 {
+        t.frame();
+    }
+    // Each word in its own half of the control.
+    for (k, word) in ["ALIGNED", "SPREAD"].into_iter().enumerate() {
+        let half = t.ui.hits[&format!("sel:{id}.restart.{k}")];
+        let (text, clip) = painted(&t, word);
+        assert!(half.contains_rect(text), "{word}: {half:?} {text:?}");
+        assert!(clip.contains_rect(text), "{word}: {clip:?} {text:?}");
+    }
+    // Pinned to the face, where the control is narrower.
+    t.click(&format!("more:pin:{id}:restart"));
+    t.click("more:done");
+    for _ in 0..30 {
+        t.frame();
+    }
+    assert!(t.ui.expanded.is_empty());
+    for (value, word) in [(0.0, "ALIGNED"), (1.0, "SPREAD")] {
+        t.editor.set_param(id, "restart", value);
+        t.frame();
+        let control = t.ui.hits[&format!("knob:{id}.restart")];
+        let (text, clip) = painted(&t, word);
+        // By width: at this zoom the 10 px text's line box is a hair taller than the control.
+        let room = control.intersect(clip);
+        assert!(
+            room.left() <= text.left() && text.right() <= room.right(),
+            "{word}: {room:?} {text:?}"
+        );
+    }
+}
+
+/// Where `word` is painted, uncut, and what clips it.
+fn painted(t: &H, word: &str) -> (Rect, Rect) {
+    t.shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(s) if s.galley.text() == word && !s.galley.elided => {
+                Some((s.galley.rect.translate(s.pos.to_vec2()), c.clip_rect))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{word} is not painted whole"))
+}
+
+#[test]
 fn focused_view_keeps_existing_native_jack_and_parameter_cables() {
     let mut t = H::new(1440., 900.);
     t.editor.connect_route(

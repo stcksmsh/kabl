@@ -138,9 +138,6 @@ impl<'a> Button<'a> {
 impl Button<'_> {
     /// The width the button takes: label, icon and padding.
     pub fn width(&self, ui: &Ui) -> f32 {
-        if let Some((w, _)) = self.row {
-            return w;
-        }
         let st = self.st;
         let font = match self.g4 {
             Some(h) => egui::FontId::new(
