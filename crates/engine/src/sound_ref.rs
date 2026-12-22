@@ -28,6 +28,8 @@
 //!
 //! A reference that cannot be linked (missing file, unsupported Sound) keeps only R, which is
 //! silent; routes into its values are dropped so the rest of the patch compiles.
+//!
+//! Drum kits are expanded in the same pass (`kit.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -38,10 +40,11 @@ use kabl_modules::builtins::{GAIN_INFO, OUT_INFO, SOUND_PITCH_INFO};
 use kabl_modules::{registry, ParamInfo, PortDirection, PortType};
 
 use crate::compile::DEFAULT_ROUTE_AMOUNT;
+use crate::kit::expand_kits;
 
 const NAMESPACE: u64 = 1 << 62;
 /// References at or above this id are not expanded: `R << 24` must stay below the namespace bit.
-const MAX_REF_ID: ModuleId = 1 << 38;
+pub(crate) const MAX_REF_ID: ModuleId = 1 << 38;
 // Inner ids of what the expansion inserts, above every id a supported Sound uses
 // (`sound_ref::MAX_INNER_ID`). Each is used once as a module id and, where named, as a cable id.
 /// Inner id of the inserted `pan`.
@@ -51,8 +54,9 @@ pub const PITCH: u64 = PAN - 1;
 const GATE: u64 = PAN - 2;
 const VELOCITY: u64 = PAN - 3;
 /// Inner id of the cable from the dry point to the gain in dry mode.
-const DRY_CABLE: u64 = PAN - 4;
-const NOTE_JACKS: [(&str, u64); 3] = [("gate", GATE), ("pitch", PITCH), ("velocity", VELOCITY)];
+pub(crate) const DRY_CABLE: u64 = PAN - 4;
+pub(crate) const NOTE_JACKS: [(&str, u64); 3] =
+    [("gate", GATE), ("pitch", PITCH), ("velocity", VELOCITY)];
 
 /// The id inner module or cable `inner` of reference `r` gets in the expanded patch.
 pub fn namespaced(r: ModuleId, inner: u64) -> u64 {
@@ -87,6 +91,7 @@ pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> 
             }
         }
     }
+    expand_kits(&mut out, doc, linker, keys);
     out
 }
 
@@ -97,14 +102,19 @@ pub fn expands(doc: &PatchState, linker: &Linker, r: ModuleId) -> bool {
 }
 
 /// Every id in `doc` is below the namespace the expansion uses.
-fn fits(doc: &PatchState) -> bool {
+pub(crate) fn fits(doc: &PatchState) -> bool {
     doc.modules
         .keys()
         .chain(doc.cables.keys())
         .all(|&id| id < NAMESPACE)
 }
 
-fn linked(doc: &PatchState, linker: &Linker, r: ModuleId, fits: bool) -> Option<Arc<Linked>> {
+pub(crate) fn linked(
+    doc: &PatchState,
+    linker: &Linker,
+    r: ModuleId,
+    fits: bool,
+) -> Option<Arc<Linked>> {
     doc.sounds
         .get(&r)
         .filter(|_| fits && r < MAX_REF_ID)
@@ -223,27 +233,27 @@ pub fn has_partition(l: &Linked) -> bool {
     matches!(partition(&l.state), Ok(Some(_)))
 }
 
-fn disconnect(p: &mut PatchState, ids: Vec<CableId>) {
+pub(crate) fn disconnect(p: &mut PatchState, ids: Vec<CableId>) {
     p.apply(&Op::Group {
         ops: ids.into_iter().map(|id| Op::Disconnect { id }).collect(),
     });
 }
 
-fn jack(id: ModuleId, port: &str) -> PortRef {
+pub(crate) fn jack(id: ModuleId, port: &str) -> PortRef {
     PortRef::Module {
         id,
         port: port.into(),
     }
 }
 
-fn param(id: ModuleId, param: &str) -> PortRef {
+pub(crate) fn param(id: ModuleId, param: &str) -> PortRef {
     PortRef::Param {
         id,
         param: param.into(),
     }
 }
 
-fn module(kind: &str, r: &ModuleState, params: &[(&str, f32)]) -> ModuleState {
+pub(crate) fn module(kind: &str, r: &ModuleState, params: &[(&str, f32)]) -> ModuleState {
     ModuleState {
         kind: kind.into(),
         pos: r.pos,
@@ -251,7 +261,7 @@ fn module(kind: &str, r: &ModuleState, params: &[(&str, f32)]) -> ModuleState {
     }
 }
 
-fn cable(from: PortRef, to: PortRef) -> CableState {
+pub(crate) fn cable(from: PortRef, to: PortRef) -> CableState {
     CableState {
         from,
         to,
@@ -262,7 +272,7 @@ fn cable(from: PortRef, to: PortRef) -> CableState {
 
 /// Keeps a route's depth in the target's units when it moves from a `from` param to a `to`
 /// param (both linear): routes add normalised travel, so the amount scales by the span ratio.
-fn rescale(c: &mut CableState, from: &ParamInfo, to: &ParamInfo) {
+pub(crate) fn rescale(c: &mut CableState, from: &ParamInfo, to: &ParamInfo) {
     let amount = c
         .params
         .get("amount")
@@ -287,7 +297,13 @@ fn exposed(l: &Linked, key: &str) -> Option<(ModuleId, String)> {
     }
 }
 
-fn expand_one(out: &mut PatchState, r: ModuleId, rm: &ModuleState, l: &Linked, keyless: bool) {
+pub(crate) fn expand_one(
+    out: &mut PatchState,
+    r: ModuleId,
+    rm: &ModuleState,
+    l: &Linked,
+    keyless: bool,
+) {
     let ns = |inner: u64| namespaced(r, inner);
     let st = &l.state;
     let value = |k: &str| rm.params.get(k).copied();

@@ -20,6 +20,15 @@ use crate::{ModuleId, PatchState};
 /// The kind of the module that stands for a referenced Sound.
 pub const SOUND_KIND: &str = "sound";
 
+/// The kind of the module that stands for a drum kit.
+pub const KIT_KIND: &str = "kit";
+
+/// The kind of the module that stands for one slot of a kit. Its side-table entry names its hit.
+pub const SLOT_KIND: &str = "kit.slot";
+
+/// The kind of the entry module of a drum hit.
+pub const PAD_KIND: &str = "drum.pad";
+
 /// Inner module and cable ids of a Sound must stay below this, so they fit the namespace the
 /// engine expands them into and leave room for the modules it inserts.
 pub const MAX_INNER_ID: u64 = (1 << 24) - 16;
@@ -64,8 +73,12 @@ pub struct Linked {
     /// The modules marked as the FX partition ([`fx_modules`]); the engine checks the rules.
     pub fx: BTreeSet<ModuleId>,
     /// False when the Sound cannot be expanded: it has tables, embedded code, a nested `sound`
-    /// module, not exactly one `out`, more than one `midi.in`, or an id past [`MAX_INNER_ID`].
+    /// module, a kit, not exactly one `out`, more than one `midi.in`, or an id past
+    /// [`MAX_INNER_ID`].
     pub supported: bool,
+    /// Whether the Sound is a drum hit, which a kit slot can play: supported, with exactly one
+    /// `drum.pad` and no `midi.in`.
+    pub hit: bool,
 }
 
 /// SHA-256 of the state as `format::save` writes it to `checkpoint.json`, in lower-case hex.
@@ -164,7 +177,9 @@ impl Linked {
         let count = |kind: &str| state.modules.values().filter(|m| m.kind == kind).count();
         let supported = !has_code
             && state.tables.is_empty()
-            && count(SOUND_KIND) == 0
+            && [SOUND_KIND, KIT_KIND, SLOT_KIND]
+                .iter()
+                .all(|k| count(k) == 0)
             && count("out") == 1
             && count("midi.in") <= 1
             && state
@@ -172,6 +187,7 @@ impl Linked {
                 .keys()
                 .chain(state.cables.keys())
                 .all(|&id| id < MAX_INNER_ID);
+        let hit = supported && count(PAD_KIND) == 1 && count("midi.in") == 0;
         let pins = state
             .modules
             .iter()
@@ -200,6 +216,7 @@ impl Linked {
             pins,
             macros,
             supported,
+            hit,
         }
     }
 
@@ -305,6 +322,30 @@ mod tests {
         let marked = Linked::new(state, "Marked".into(), false);
         assert_eq!(marked.fx, BTreeSet::from([2, 3]));
         assert!(marked.marks_fx());
+    }
+
+    #[test]
+    fn a_hit_has_one_pad_and_no_midi_in() {
+        let link = |kinds: &[&str]| {
+            let mut state = PatchState::new();
+            for (id, kind) in (1..).zip(kinds) {
+                state.apply(&Op::AddModule {
+                    id,
+                    kind: kind.to_string(),
+                    pos: Vec2::default(),
+                });
+            }
+            let l = Linked::new(state, "Hit".into(), false);
+            (l.supported, l.hit)
+        };
+        assert_eq!(link(&[PAD_KIND, "drum.kick", "out"]), (true, true));
+        assert_eq!(link(&["drum.kick", "out"]), (true, false));
+        assert_eq!(link(&[PAD_KIND, PAD_KIND, "out"]), (true, false));
+        assert_eq!(link(&[PAD_KIND, "midi.in", "out"]), (true, false));
+        assert_eq!(link(&[PAD_KIND, "drum.kick"]), (false, false));
+        for kind in [KIT_KIND, SLOT_KIND] {
+            assert_eq!(link(&[PAD_KIND, kind, "out"]), (false, false));
+        }
     }
 
     #[test]
