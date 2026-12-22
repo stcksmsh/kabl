@@ -1,11 +1,13 @@
 # Drum voices
 
-Five synthesised drum voices and a MIDI-note trigger. Analog-style (808 and 909 territory), made for four-on-the-floor grooves and for pumping a pad against the kick through the compressor's sidechain.
+Synthesised drum voices and a MIDI-note trigger. Analog-style (808 and 909 territory), made for four-on-the-floor grooves and for pumping a pad against the kick through the compressor's sidechain.
 
 | Kind | Name | Inputs | Output |
 |---|---|---|---|
 | `drum.kick` | Kick | `gate`, `accent`, `velocity` | `out` |
 | `drum.snare` | Snare | `gate`, `accent`, `velocity` | `out` |
+| `drum.rim` | Rim | `gate`, `accent`, `velocity` | `out` |
+| `drum.snap` | Snap | `gate`, `accent`, `velocity` | `out` |
 | `drum.clap` | Clap | `gate`, `accent`, `velocity` | `out` |
 | `drum.hat` | Hi-Hat | `closed`, `open`, `accent`, `velocity` | `out` |
 | `drum.tom` | Tom | `gate`, `accent`, `velocity` | `out` |
@@ -36,6 +38,8 @@ General MIDI drum map, one `midi.note` per drum, patched to the voice's `gate` a
 |---|---|---|
 | Kick | 36 | `drum.kick` `gate` |
 | Snare | 38 | `drum.snare` `gate` |
+| Rim | 37 | `drum.rim` `gate` |
+| Snap | 40 | `drum.snap` `gate` |
 | Clap | 39 | `drum.clap` `gate` |
 | Closed hat | 42 | `drum.hat` `closed` |
 | Open hat | 46 | `drum.hat` `open` |
@@ -52,6 +56,8 @@ Decay times are the time to fall 60 dB. Each envelope is one multiply per sample
 - **Kick.** A sine whose frequency falls from `tune * 2^(sweep_st/12)` to `tune` with a time of `sweep_ms` (frequency decays exponentially, as the 808's bridged-T does), times an exponential body (`decay_ms`). `click` adds a 2.5 ms noise burst at the start (the beater), `tone` is a one-pole low-pass (350 Hz to 17 kHz), `drive_db` a `tanh` stage normalised to unit peak (weight and harmonics, same peak).
 - **Tom.** The kick's core with tom ranges and defaults (60 to 500 Hz, small sweep).
 - **Snare.** Two sines (shell tone and an inharmonic 1.78x partial) with a short pitch drop, plus white noise high-passed at `tone` (1.2 to 7.2 kHz) and rolled off at three times that. `snappy` crossfades equal-power from the drum (0) to the noise (1). `decay_ms` is the rattle; the body decays in 40 % of it. `drive_db` as for the kick.
+- **Rim.** Two sines, `tune` and an inharmonic 2.27x partial that dies in 55 % of `decay_ms`; `tone` is the level of the partial. `tick` adds a 4 ms burst of white noise through a band-pass at 3.5 kHz (the stick). `drive_db` as for the kick.
+- **Snap.** White noise through a band-pass at `tune`; `tone` lowers its resonance from hollow to airy. The envelope is a 30 ms burst, a second, softer one 9 ms later, and a quiet tail of `decay_ms`. `body` adds a 25 ms sine at 0.45 times `tune`, the knock of the finger on the palm. Bounded with `tanh`.
 - **Clap.** White noise through a band-pass (`tone`, 600 Hz to 3 kHz, Q about 1.7). The envelope is `bursts - 1` short bursts, each falling to 5 % in `spread_ms`, then a tail of `decay_ms`. Bounded with `tanh`.
 - **Hat.** Six square waves at the 808's frequencies (205.3, 304.4, 369.6, 522.7, 540 and 800 Hz, shifted by `tune_st`), summed and high-passed at `tone` (4.5 to 11.7 kHz). *Why squares and not FM or filtered noise:* the six detuned squares give the inharmonic, metallic lattice a real 808 hat has, and one voice is six phase accumulators; FM needs tuned ratio pairs to sound as dense, and noise through filters is a shaker. The squares use PolyBLEP, so they do not fold back at 44.1 kHz. `closed_ms` / `open_ms` set the two decays.
 
@@ -61,6 +67,7 @@ Faces use the current layout: display above the knobs, jacks lower. The display 
 
 - kick, tom: the body envelope filled, the pitch curve dashed;
 - snare: the rattle filled, the drum tone as a line (their balance follows `snappy`);
+- rim, snap: a plain decay of `decay_ms`;
 - clap: the bursts and the tail;
 - hat: the closed and the open decay, the bright one being the hit that last played.
 
@@ -87,6 +94,8 @@ Both follow the factory level rule: four-floor -18.7 dBFS loudness, pump -18.8 (
 |---|---|---|
 | Kick | 3.3 ns/sample (0.016 % core) | 90.6 (0.44 %) |
 | Snare | 3.7 (0.018 %) | 46.1 (0.22 %) |
+| Rim | 2.3 (0.011 %) | 28.1 (0.14 %) |
+| Snap | 1.8 (0.009 %) | 28.8 (0.14 %) |
 | Clap | 3.3 (0.016 %) | 15.6 (0.075 %) |
 | Hat | 4.6 (0.022 %) | 47.2 (0.23 %) |
 | Tom | 3.8 (0.018 %) | 85.8 (0.41 %) |

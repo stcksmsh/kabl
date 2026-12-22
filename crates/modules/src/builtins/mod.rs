@@ -43,6 +43,7 @@ mod delay;
 mod drive;
 mod drum_grid;
 mod drum_pad;
+mod drum_rim_snap;
 mod drums;
 mod env_adsr;
 mod eq;
@@ -98,6 +99,7 @@ pub use drum_grid::{
     STEPS as GRID_STEPS, VELOCITY,
 };
 pub use drum_pad::{DrumPad, DRUM_PAD_INFO};
+pub use drum_rim_snap::{Rim, Snap, RIM_INFO, SNAP_INFO};
 pub use drums::{
     clap_curve, hat_corner_hz, snare_decays, thump_curve, Clap, Hat, Kick, Snare, Tom, CLAP_INFO,
     HAT_INFO, KICK_INFO, SNARE_INFO, TOM_INFO,

@@ -2485,3 +2485,72 @@ fn use_this_version_keeps_the_fx_mode() {
     assert!(!t.has("part-changed:2"), "the part was re-stamped");
     assert_eq!(dry(&t, 2), Some(1.0));
 }
+
+#[test]
+fn a_sound_in_use_lists_what_uses_it() {
+    let user = tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap();
+    let sounds = user.path().join("sounds");
+    std::fs::create_dir_all(&sounds).unwrap();
+    let long = "A very long name that cannot fit the detail column";
+    for (file, name, category, clock, preset) in [
+        ("a", long, "Groove", true, AFTERGLOW),
+        ("b", "B Song", "Piece", true, AFTERGLOW),
+        ("c", "C Plain", "Bass", false, AFTERGLOW),
+        ("d", "D Riff", "Groove", true, AFTERGLOW),
+        ("e", "E Riff", "Groove", true, "factory:presets/brick-dust"),
+        ("f", "F Riff", "Groove", true, "factory:presets/brick-dust"),
+        ("g", "G Riff", "Groove", true, "factory:presets/brick-dust"),
+    ] {
+        let mut log = sound(if clock {
+            &[(1, "out"), (2, "clock"), (3, SOUND_KIND)]
+        } else {
+            &[(1, "out"), (3, SOUND_KIND)]
+        });
+        log.append_new(
+            Op::SetSound {
+                id: 3,
+                value: Some(SoundRef {
+                    preset: preset.into(),
+                    hash: String::new(),
+                    name: "part".into(),
+                }),
+            },
+            0,
+            kabl_core::Source::User,
+        );
+        let meta = format!("name = \"{name}\"\ncategory = \"{category}\"");
+        let path = sounds.join(format!("{file}.kabl"));
+        kabl_core::format::save_kabl_meta(&path, &log, Some(&meta)).unwrap();
+    }
+    let mut t = H::with_user(1280.0, 800.0, user);
+
+    t.click(&format!("sound:{AFTERGLOW}"));
+    for key in ["used-by:user:a", "used-by:user:b", "used-by:user:c"] {
+        assert!(t.has(key), "{key}");
+    }
+    assert!(!t.has("used-by:user:d"));
+    assert!(scroll_body_to(&mut t, "used-by-more"));
+    let body = t.ui.hits["browser-body"];
+    assert!(t.ui.hits["used-by:user:a"].right() <= body.right());
+    let texts = t.texts();
+    let joined = texts.concat();
+    assert!(joined.contains("USED BY"), "{texts:?}");
+    for line in [
+        &format!("{long} (Loop)"),
+        "B Song (Piece)",
+        "C Plain",
+        "... 1 more",
+    ] {
+        assert!(texts.iter().any(|x| x == line), "{line} in {texts:?}");
+    }
+    assert!(!joined.contains("D Riff") && !joined.contains("C Plain ("));
+
+    // Exactly three: no "more" line.
+    t.click("sound:factory:presets/brick-dust");
+    assert!(t.has("used-by:user:g") && !t.has("used-by-more"));
+
+    t.click("sound:factory:presets/corduroy");
+    assert!(!t.ui.hits.keys().any(|k| k.starts_with("used-by")));
+    let joined = t.texts().concat();
+    assert!(!joined.contains("USED BY") && !joined.contains("Used by"));
+}
