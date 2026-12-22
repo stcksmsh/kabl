@@ -4,8 +4,8 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 
-use crate::record::{Kind, Record, Role};
 use crate::source::Bytes;
+use kabl_telemetry::{Kind, Record, Role};
 
 /// Array sizes of the uniform block; `gpu.rs` writes the same numbers into the shaders.
 pub const ROWS: usize = 32;

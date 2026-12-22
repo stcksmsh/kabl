@@ -6,7 +6,7 @@ use std::sync::mpsc::{sync_channel, Receiver};
 use std::time::{Duration, Instant};
 
 use crate::monotonic_ns;
-use crate::record::{Kind, Record, Role, RECORD_BYTES};
+use kabl_telemetry::{Kind, Record, Role, RECORD_BYTES};
 
 pub type Bytes = [u8; RECORD_BYTES];
 
