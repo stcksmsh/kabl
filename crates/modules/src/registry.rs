@@ -32,8 +32,8 @@ use crate::builtins::{
     FILTER_LADDER_INFO, MACRO_INFO, NOISE_INFO,
 };
 use crate::builtins::{
-    Clap, DrumGrid, Hat, Kick, MidiNote, Snare, Tom, CLAP_INFO, DRUM_GRID_INFO, HAT_INFO,
-    KICK_INFO, MIDI_NOTE_INFO, SNARE_INFO, TOM_INFO,
+    Clap, DrumGrid, DrumPad, Hat, Kick, MidiNote, Snare, Tom, CLAP_INFO, DRUM_GRID_INFO,
+    DRUM_PAD_INFO, HAT_INFO, KICK_INFO, MIDI_NOTE_INFO, SNARE_INFO, TOM_INFO,
 };
 use crate::builtins::{
     Clock, ClockDiv, Delay, Out, Reverb, Seq, CLOCK_DIV_INFO, CLOCK_INFO, DELAY_INFO, OUT_INFO,
@@ -181,6 +181,8 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "midi.note" => Box::new(MidiNote::new()),
         "drum.grid" => Box::new(DrumGrid::new()),
         "tempo" => Box::new(Tempo::default()),
+        // Not in the catalog yet: it has no face in the rack.
+        "drum.pad" => Box::new(DrumPad::new()),
         // Not a catalog kind: see `builtins::sound`.
         "sound" => Box::new(SoundStub),
         "sound.pitch" => Box::new(SoundPitch),
@@ -268,7 +270,7 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .copied()
         .find(|info| info.kind == kind)
         .or_else(|| {
-            [&SOUND_INFO, &SOUND_PITCH_INFO]
+            [&SOUND_INFO, &SOUND_PITCH_INFO, &DRUM_PAD_INFO]
                 .into_iter()
                 .find(|i| i.kind == kind)
         })
