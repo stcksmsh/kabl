@@ -6,7 +6,7 @@
 //! [`SLOT_PARAMS`] says what a slot stores.
 //!
 //! `kit.strip`: one slot's channel, inserted by the expansion only. The hit comes in on `in` and
-//! goes out on `out` after choke and mute, and panned onto the `bus` that runs through the strips.
+//! goes out on `out` after choke and mute, and panned on `bus`.
 //!
 //! **Choke.** `mask` is the end of the kit's `drum.pad` chain: on every sample it has the bit of
 //! each slot that hits. A bit in `choked_by` fades the slot linearly to silence over 5 ms, and it
@@ -18,7 +18,10 @@
 //! **Pan** is constant power scaled to exactly 1 on both sides at the centre, so a hard pan is
 //! 3 dB up on its side (`pan` is 3 dB down at the centre).
 //!
-//! None of the three is in the catalog (`registry::KNOWN_KINDS`).
+//! `kit.sum`: adds the panned outs of two strips to the sum so far, inserted by the expansion only.
+//! The sum is not in the strips, so no slot depends on another slot's audio.
+//!
+//! None of the four is in the catalog (`registry::KNOWN_KINDS`).
 
 use std::f32::consts::{FRAC_PI_4, SQRT_2};
 
@@ -150,6 +153,13 @@ impl Module for KitStub {
     fn reset(&mut self) {}
 }
 
+const fn stereo(name: &'static str, input: bool) -> PortInfo {
+    PortInfo {
+        width: 2,
+        ..port(name, PortType::Audio, input)
+    }
+}
+
 const STRIP_PARAMS: &[ParamInfo] = &[
     param("index", 0.0, 23.0, 0.0, "", Taper::Stepped),
     param("choked_by", 0.0, 16_777_215.0, 0.0, "", Taper::Stepped),
@@ -167,16 +177,9 @@ pub static KIT_STRIP_INFO: ModuleInfo = ModuleInfo {
     requires: &[],
     ports: &[
         port("in", PortType::Audio, true),
-        PortInfo {
-            width: 2,
-            ..port("bus", PortType::Audio, true)
-        },
         port("mask", PortType::Cv, true),
         port("out", PortType::Audio, false),
-        PortInfo {
-            width: 2,
-            ..port("bus", PortType::Audio, false)
-        },
+        stereo("bus", false),
     ],
     params: STRIP_PARAMS,
     quality: NO_QUALITY,
@@ -255,7 +258,7 @@ impl Module for KitStrip {
         }
         let fall = 1.0 / (FADE_S * self.sample_rate);
         let rise = 1.0 / (RISE_S * self.sample_rate);
-        let (input, bus, mask) = (io.input(0), [io.input(1), io.input(2)], io.input(3));
+        let (input, mask) = (io.input(0), io.input(1));
         for i in 0..n {
             let hits = mask.at(i) as u32;
             if hits & own != 0 {
@@ -275,8 +278,8 @@ impl Module for KitStrip {
             }
             let y = input.at(i) * (self.choke * self.mute);
             io.output(0)[i] = y;
-            io.output(1)[i] = bus[0].at(i) + y * left;
-            io.output(2)[i] = bus[1].at(i) + y * right;
+            io.output(1)[i] = y * left;
+            io.output(2)[i] = y * right;
         }
     }
 
@@ -294,6 +297,57 @@ impl Module for KitStrip {
     }
 }
 
+pub static KIT_SUM_INFO: ModuleInfo = ModuleInfo {
+    kind: "kit.sum",
+    name: "Kit Sum",
+    category: Category::Utility,
+    rate: Rate::Global,
+    explain: "Adds two drums of a kit to its sum.",
+    lesson: None,
+    requires: &[],
+    ports: &[
+        stereo("bus", true),
+        stereo("a", true),
+        stereo("b", true),
+        STEREO_OUT,
+    ],
+    params: &[],
+    quality: NO_QUALITY,
+    skin: None,
+    width_units: 4,
+    advanced: &[],
+};
+
+pub struct KitSum;
+
+impl Module for KitSum {
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+
+    fn info(&self) -> &'static ModuleInfo {
+        &KIT_SUM_INFO
+    }
+
+    fn prepare(&mut self, _sample_rate: f32, _max_block: usize, _quality: &QualityConfig) {}
+
+    #[inline]
+    fn process(&mut self, io: &mut ProcessIo) {
+        let n = io.block_len();
+        for ch in 0..2 {
+            let [bus, a, b] = [0, 2, 4].map(|k| io.input(k + ch));
+            for (i, y) in io.output(ch)[..n].iter_mut().enumerate() {
+                *y = bus.at(i) + a.at(i) + b.at(i);
+            }
+        }
+    }
+
+    fn reset(&mut self) {}
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -304,7 +358,7 @@ mod tests {
         let mut out = [[0f32; 64]; 3];
         let mut own = Vec::new();
         for _ in 0..len / 64 {
-            let ins = [1.0, 0.0, 0.0, mask].map(Signal::Scalar);
+            let ins = [1.0, mask].map(Signal::Scalar);
             let ps = params.map(Signal::Scalar);
             let mut refs: Vec<&mut [f32]> = out.iter_mut().map(|b| &mut b[..]).collect();
             m.process(&mut ProcessIo::new(&ins, &mut refs, &ps, 64));

@@ -82,9 +82,9 @@ impl Compare {
     }
 }
 
-/// Ops that turn `from` into `to` exactly (modules, params, labels, positions, cables with
-/// their settings and step patterns). `None` if the result would differ (never expected;
-/// checked so a restore can refuse rather than land somewhere else).
+/// Ops that turn `from` into `to` exactly (modules, params, labels, positions, the Sounds parts
+/// refer to, cables with their settings and step patterns). `None` if the result would differ
+/// (never expected; checked so a restore can refuse rather than land somewhere else).
 pub fn diff(from: &PatchState, to: &PatchState) -> Option<Vec<Op>> {
     let mut ops = Vec::new();
     let mut s = from.clone();
@@ -164,6 +164,24 @@ pub fn diff(from: &PatchState, to: &PatchState) -> Option<Vec<Op>> {
                     id,
                     key: k.clone(),
                     text: None,
+                },
+            );
+        }
+    }
+    // Only once every module exists: a reference needs its module, and goes with it.
+    for id in from
+        .sounds
+        .keys()
+        .chain(to.sounds.keys())
+        .copied()
+        .collect::<std::collections::BTreeSet<_>>()
+    {
+        if s.sounds.get(&id) != to.sounds.get(&id) {
+            push(
+                &mut s,
+                Op::SetSound {
+                    id,
+                    value: to.sounds.get(&id).cloned(),
                 },
             );
         }
