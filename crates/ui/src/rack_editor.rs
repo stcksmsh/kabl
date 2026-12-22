@@ -103,6 +103,24 @@ pub(crate) fn layout(p: &PatchState, view: &UiState) -> Layout {
             }
         }
     }
+    // What else `rack::layout` reads: the cables out of a macro (jacks off its face) and the
+    // parts' Sounds (their cards' widths). This runs several times a frame, so copy only those.
+    let modules = &visible.modules;
+    visible.cables = p
+        .cables
+        .iter()
+        .filter(|(_, c)| {
+            let from = c.from.module_id().and_then(|id| modules.get(&id));
+            from.is_some_and(|m| m.kind == "macro")
+        })
+        .map(|(&id, c)| (id, c.clone()))
+        .collect();
+    visible.sounds = p
+        .sounds
+        .iter()
+        .filter(|(id, _)| modules.contains_key(id))
+        .map(|(&id, r)| (id, r.clone()))
+        .collect();
     let mut lay = rack::layout(&visible, &view.view());
     let mut items = Vec::new();
     for m in &mut lay.mods {
@@ -1839,6 +1857,63 @@ mod tests {
                 }
                 let title = title.expect("title painted");
                 assert!(title.right() < fallback.left(), "{case}: title {title:?}");
+            }
+        }
+    }
+    /// Every patch folder under `patches/`.
+    fn factory_pieces() -> Vec<std::path::PathBuf> {
+        let mut dirs = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches")];
+        let mut pieces = Vec::new();
+        while let Some(dir) = dirs.pop() {
+            if dir.join("log.jsonl").exists() {
+                pieces.push(dir);
+                continue;
+            }
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                if path.is_dir() {
+                    dirs.push(path);
+                }
+            }
+        }
+        pieces
+    }
+    #[test]
+    fn every_scope_of_every_factory_piece_places_each_item_once_without_overlap() {
+        let pieces = factory_pieces();
+        assert!(pieces.len() > 100, "{} pieces", pieces.len());
+        for dir in pieces {
+            let log = kabl_core::load(&dir).unwrap();
+            let p = log.state();
+            for scope in std::iter::once(None).chain(p.composites.keys().copied().map(Some)) {
+                let view = UiState {
+                    scope,
+                    ..Default::default()
+                };
+                let at = format!("{} in {scope:?}", dir.display());
+                let owner = |id| {
+                    let mut c = p.composites.iter();
+                    c.find(|(_, c)| c.members.contains(id)).map(|(&c, _)| c)
+                };
+                let modules = p.modules.keys().filter(|id| owner(id) == scope);
+                let cards = p.composites.iter().filter(|(_, c)| c.parent == scope);
+                let want: Vec<_> = modules
+                    .map(|&id| Item::Module(id))
+                    .chain(cards.map(|(&id, _)| Item::Composite(id)))
+                    .collect();
+                let mut placed = items(&layout(p, &view));
+                placed.sort_by_key(|(item, _)| *item);
+                let got: Vec<_> = placed.iter().map(|(item, _)| *item).collect();
+                assert_eq!(got, want, "{at}");
+                for (i, (a, ra)) in placed.iter().enumerate() {
+                    for (b, rb) in &placed[i + 1..] {
+                        let o = ra.intersect(*rb);
+                        assert!(
+                            o.width() <= 0.01 || o.height() <= 0.01,
+                            "{at}: {a:?} {ra:?} overlaps {b:?} {rb:?}"
+                        );
+                    }
+                }
             }
         }
     }
