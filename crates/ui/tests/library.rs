@@ -1809,6 +1809,84 @@ fn used_by_follows_saves_renames_and_rescans() {
     assert!(dependants(&lib, &sound).is_empty());
 }
 
+#[test]
+fn delete_order_puts_every_user_before_what_it_uses() {
+    let user = scratch();
+    let u = user.path().join("sounds");
+    let write = |stem: &str, uses: &[&str]| {
+        write_patch(
+            &u,
+            stem,
+            &patch_log(&["out"], uses),
+            &format!("name = \"{stem}\""),
+        );
+    };
+    write("x", &["user:x"]);
+    write("a-both", &["user:x", "user:layer"]);
+    write("layer", &["user:x", "user:x"]);
+    write("set", &["user:layer"]);
+    write("other", &["user:gone"]);
+    write("ping", &["user:pong"]);
+    write("pong", &["user:ping"]);
+    let lib = Library::open(None, user.path().to_path_buf());
+
+    let order = lib.delete_order("user:x");
+    let at = |id: &str| order.iter().position(|o| o == id).unwrap();
+    assert_eq!(order.len(), 4, "{order:?}");
+    assert_eq!(at("user:x"), 3);
+    assert!(at("user:a-both") < at("user:layer"), "{order:?}");
+    assert!(at("user:set") < at("user:layer"), "{order:?}");
+    assert_eq!(lib.delete_order("user:set"), ["user:set"]);
+    assert_eq!(lib.delete_order("user:ping"), ["user:pong", "user:ping"]);
+}
+
+#[test]
+fn delete_removes_a_user_sound_and_its_favorites() {
+    let user = scratch();
+    let mut lib = open(user.path());
+    let log = patch_log(&["out"], &[]);
+    let id = lib.save(&log, sound_meta("Tone", "Bass"), None).unwrap();
+    let kept = lib.save(&log, sound_meta("Kept", "Bass"), None).unwrap();
+    let file = lib.get(&id).unwrap().dir.clone();
+    for id in [&id, &kept] {
+        lib.toggle_favorite(id);
+        lib.touch(id);
+    }
+
+    library::fail_saves_at(Some("delete:tone"));
+    assert!(lib.delete(&id).is_err());
+    library::fail_saves_at(None);
+    assert!(file.exists() && lib.prefs.favorites.contains(&id));
+
+    lib.delete(&id).unwrap();
+    assert!(!file.exists());
+    lib.delete(&id)
+        .expect("a file that is gone counts as deleted");
+    lib.rescan();
+    assert!(lib.get(&id).is_none());
+    lib.delete(&id).unwrap();
+    let again = open(user.path());
+    for prefs in [&lib.prefs, &again.prefs] {
+        assert_eq!(prefs.favorites.iter().collect::<Vec<_>>(), [&kept]);
+        assert_eq!(prefs.recents, [kept.as_str()]);
+    }
+    assert!(lib.get(&kept).unwrap().dir.exists());
+
+    let factory = lib.entries[0].clone();
+    assert_eq!(factory.origin, library::Origin::Factory);
+    assert!(matches!(
+        lib.delete(&factory.id),
+        Err(library::LibError::Factory)
+    ));
+    assert!(factory.dir.exists());
+
+    fs::write(&file, "not a patch").unwrap();
+    lib.rescan();
+    assert!(lib.get(&id).unwrap().unreadable && !lib.get(&kept).unwrap().unreadable);
+    lib.delete(&id).unwrap();
+    assert!(!file.exists(), "an unreadable sound can be deleted");
+}
+
 /// Steps 1 and 2 of ORGANISATION.md 5.3: every reference in a factory preset must resolve to a
 /// factory preset with the stored hash. A dependant is updated through its log.
 fn reference_problems(factory: &Path) -> Vec<String> {
