@@ -13,6 +13,9 @@
 //!   requested before it. At most `MAX_GRAPHS_QUEUED` graphs are in the queue at once. No
 //!   waiting value is lost: `flush` retries it, and past `MAX_HELD` targets a compile replaces
 //!   them. A command past `MAX_HELD_ACTIONS` is refused and reported.
+//! - **A hand always lets go.** `Command::Push` waits apart from the other commands: only the
+//!   newest per module, never refused, and kept until the queue takes it. So a drag cannot fill
+//!   the queue, and however long a compile or a full queue lasts, the last word is the release.
 //! - **MIDI without the editor.** `midi` applies CC mappings, pickup and buttons and delivers
 //!   the result; `main.rs` calls it from its control thread, never from a frame.
 //! - **Sound references.** What the audio side plays is the document with every Sound
@@ -34,6 +37,7 @@ use kabl_engine::compile::{compile_scoped, CompiledPatch};
 use kabl_engine::patch_engine::Command;
 use kabl_engine::runtime::{runtime_changes, Feedback, ParamSet, RuntimeTarget, ToAudio};
 use kabl_modules::builtins::Transport;
+use kabl_modules::module::Push;
 
 use crate::snapshots::MorphRequest;
 use crate::{perform, PatchEditor, UiState};
@@ -105,6 +109,8 @@ pub struct Delivery {
     /// Commands and transport in request order, each with the revision current when it was
     /// requested: it goes after every waiting value up to that revision.
     held_actions: VecDeque<(u64, ToAudio)>,
+    /// The newest push per module (`None`: a release), until the queue takes it.
+    held_pushes: BTreeMap<ModuleId, Option<Push>>,
     graphs_sent: u64,
     values_sent: u64,
     actions_sent: u64,
@@ -165,6 +171,7 @@ impl Delivery {
             held: BTreeMap::new(),
             held_stopped: false,
             held_actions: VecDeque::new(),
+            held_pushes: BTreeMap::new(),
             graphs_sent: 0,
             values_sent: 0,
             actions_sent: 0,
@@ -416,6 +423,7 @@ impl Delivery {
             self.held_graph = None;
             self.held.clear();
             self.held_actions.clear();
+            self.held_pushes.clear();
             return 0;
         };
         if let Some(g) = self.held_graph.take() {
@@ -463,6 +471,16 @@ impl Delivery {
                 self.held.remove(&s.target);
             }
         }
+        while let Some((&module, &at)) = self.held_pushes.first_key_value() {
+            if tx
+                .push(ToAudio::Command(Command::Push { module, at }))
+                .is_err()
+            {
+                break;
+            }
+            self.actions_sent += 1;
+            self.held_pushes.pop_first();
+        }
         self.waiting()
     }
 
@@ -481,6 +499,7 @@ impl Delivery {
         self.held_graph.is_some() as usize
             + self.held.len()
             + self.held_actions.len()
+            + self.held_pushes.len()
             + (self.compiling.is_some() || self.next_compile.is_some()) as usize
     }
 
@@ -494,8 +513,13 @@ impl Delivery {
     }
 
     /// Queues a runtime command behind everything requested before it (`flush` sends it);
-    /// false when there is no audio or `MAX_HELD_ACTIONS` already wait.
+    /// false when there is no audio or `MAX_HELD_ACTIONS` already wait. A push is never refused:
+    /// it replaces the one waiting for its module.
     pub fn command(&mut self, c: Command) -> bool {
+        if let Command::Push { module, at } = c {
+            self.held_pushes.insert(module, at);
+            return true;
+        }
         self.action(ToAudio::Command(c))
     }
 
@@ -573,6 +597,7 @@ impl Drop for Delivery {
 /// then queued launches, previews, inspection and transport commands. A command the queue
 /// refuses is reported, never counted as done.
 pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Delivery) -> Outcome {
+    ui_state.let_go_if_abandoned();
     // A recall morphs only when every one of its parts fits behind what already waits; one
     // that does not is not skipped, so `sync` sends its values (a jump). Nothing else queues
     // an action between here and the parts.

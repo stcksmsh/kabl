@@ -12,6 +12,7 @@ use egui::{pos2, Pos2, Rect, Stroke};
 use kabl_core::{ModuleId, PatchState, PortRef};
 use kabl_engine::facetap::{FaceTarget, FaceTargets, MAX_FACE_TAPS};
 use kabl_engine::patch_engine::Command;
+use kabl_modules::module::Push;
 use kabl_modules::{registry, ModuleInfo, ModuleView, PortDirection};
 
 use crate::fx_displays;
@@ -391,6 +392,17 @@ pub(crate) fn param(state: &PatchState, m: &Shown, name: &str) -> f32 {
         .map_or(0.0, |q| routing::base_value(state, m.id, q))
 }
 
+/// Where a display of `r` (on screen) draws its trace.
+fn inner(r: Rect, z: f32) -> Rect {
+    r.shrink((5.0 * z).max(3.0))
+}
+
+/// Where a hand can hold the line in a display of `r` (world units): where it is drawn, once the
+/// face is large enough to show it in full.
+pub(crate) fn line_rect(xf: Xf, r: Rect) -> Option<Rect> {
+    (detail(xf.zoom) == Detail::Full).then(|| inner(xf.r(r), xf.zoom))
+}
+
 /// Draws the display of module `id` of `info` in `r` (world units).
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn draw(
@@ -413,7 +425,7 @@ pub(crate) fn draw(
     if d == Detail::Frame {
         return;
     }
-    let inner = r.shrink((5.0 * z).max(3.0));
+    let inner = inner(r, z);
     match m.info.kind {
         "osc.va" => osc_va(state, st, live, now, painter, m, inner, z, d),
         "osc.wt" | "osc.fm" | "osc.fm6" | "shape" => {
@@ -509,6 +521,16 @@ fn cycle_points(c: &[f32], r: Rect) -> Vec<Pos2> {
             )
         })
         .collect()
+}
+
+/// Where `p`, or the point of `r` nearest to it, is on a line drawn in `r`: `cycle_points` the
+/// other way round.
+pub(crate) fn push_at(p: Pos2, r: Rect) -> Push {
+    let p = r.clamp(p);
+    Push {
+        place: (p.x - r.left()) / r.width(),
+        height: (r.center().y - p.y) / (r.height() * 0.5),
+    }
 }
 
 /// The resulting cycle of a table or FM oscillator, with the table position under it, or the line
@@ -1060,6 +1082,23 @@ mod tests {
                 let jump = |w: &[Pos2]| (w[1].y - w[0].y).abs();
                 let jump = line.windows(2).map(jump).fold(0.0, f32::max);
                 assert!(jump <= largest * scale + 0.01, "{jump}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_hand_on_a_painted_point_holds_that_point() {
+        let cycle: [i8; 128] = std::array::from_fn(|i| (i as i32 * 2 - 127) as i8);
+        for zoom in [0.7, 1.0, 1.7] {
+            let origin = pos2(30.0, 20.0);
+            let line = line_rect(Xf { origin, zoom }, shape().1).unwrap();
+            for painted in painted(Some(cycle), zoom).0 {
+                for (i, &p) in painted.iter().enumerate() {
+                    let push = push_at(p, line);
+                    let height = f32::from(cycle[i % 128]) / 127.0;
+                    assert!((push.place - i as f32 / 128.0).abs() < 1e-3, "{i}");
+                    assert!((push.height - height).abs() < 0.01, "{i}");
+                }
             }
         }
     }
