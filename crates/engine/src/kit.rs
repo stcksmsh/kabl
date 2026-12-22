@@ -1,5 +1,6 @@
-//! Expansion of drum kits, part of [`crate::sound_ref::expand_for`]. A `kit.slot` cabled from its
-//! `out` to a `kit`'s `slots` belongs to that kit, and its side-table entry names the hit it plays
+//! Expansion of drum kits, the second stage of [`crate::sound_ref::expand_for`]: the document's own
+//! and those that parts on a drum kit preset brought in. A `kit.slot` cabled from its `out` to a
+//! `kit`'s `slots` belongs to that kit, and its side-table entry names the hit it plays
 //! (`Linked::hit`). Slots go by module id.
 //!
 //! Per kit K and slot S with a hit:
@@ -34,8 +35,8 @@ use kabl_modules::builtins::{
 use kabl_modules::ParamInfo;
 
 use crate::sound_ref::{
-    cable, disconnect, expand_one, fits, jack, linked, module, namespaced, param, rescale,
-    DRY_CABLE, MAX_REF_ID, NOTE_JACKS, PITCH,
+    cable, disconnect, expand_one, in_range, jack, linked, module, namespaced, param, part_of,
+    rescale, DRY_CABLE, NOTE_JACKS, PITCH,
 };
 
 // Inner ids next to the ones `sound_ref` inserts. Under a slot: the strip and the cable into it,
@@ -114,28 +115,28 @@ fn membership(doc: &PatchState, c: &CableState) -> Option<(ModuleId, ModuleId)> 
     }
 }
 
-/// Replaces every kit of `doc` in `out`, its expansion so far, by the hits of its slots. `keys`
-/// as in [`crate::sound_ref::expand_for`]. A document without a kit or slot is left as it is.
+/// Replaces every kit of `out`, a document with its parts expanded, by the hits of its slots.
+/// `keys` as in [`crate::sound_ref::expand_for`]: a part's kit goes by the part's id. `fits` is
+/// that of the document before the parts were expanded. Without a kit or slot nothing changes.
 pub(crate) fn expand_kits(
     out: &mut PatchState,
-    doc: &PatchState,
     linker: &Linker,
     keys: Option<ModuleId>,
+    fits: bool,
 ) {
-    let stub = |id: &ModuleId| {
-        let m = doc.modules.get(id);
-        m.is_some_and(|m| m.kind == KIT_KIND || m.kind == SLOT_KIND)
-    };
-    if !doc.modules.keys().any(stub) {
+    let is_stub = |m: &ModuleState| m.kind == KIT_KIND || m.kind == SLOT_KIND;
+    if !out.modules.values().any(is_stub) {
         return;
     }
+    let doc = &out.clone();
+    let stub = |id: &ModuleId| doc.modules.get(id).is_some_and(is_stub);
     let ties = doc.cables.iter();
     let ties = ties.filter(|(_, c)| membership(doc, c).is_some());
     disconnect(out, ties.map(|(&id, _)| id).collect());
-    let fits = fits(doc);
     for (k, slots) in members(doc) {
-        if fits && k < MAX_REF_ID {
-            expand_kit(out, doc, linker, k, &slots, keys.is_none_or(|x| x == k));
+        if fits && in_range(k) {
+            let keyed = keys.is_none_or(|x| x == part_of(k).unwrap_or(k));
+            expand_kit(out, doc, linker, k, &slots, keyed);
         }
     }
     let routes = out

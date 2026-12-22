@@ -4,8 +4,8 @@
 //! `compile`; it reads files through the linker and allocates.
 //!
 //! Per linked reference R:
-//! - The Sound's modules and cables come in under ids `(1 << 62) | (R << 24) | inner`. They are
-//!   deterministic, so a recompile carries voices and state over.
+//! - The Sound's modules and cables come in under ids of R and their own ([`namespaced`]). They
+//!   are deterministic, so a recompile carries voices and state over.
 //! - The stored values on R (`k.<inner>.<param>` for a pinned knob, `mN` for a named macro)
 //!   are written onto the copies; a key the Sound does not expose is ignored.
 //! - What fed the Sound's `out` goes through a `gain` (R's `level_db` plus the Sound's own out
@@ -25,26 +25,41 @@
 //!   partition's modules and every cable at them are left out, and the dry point is cabled
 //!   straight to the gain at unity. A mono dry point reaches both sides of the stereo stage.
 //!   An unmarked Sound or a partition that breaks the rules plays full.
+//! - A drum kit preset (`Linked::kit`) brings its kit and slots, with the hits they name, for
+//!   `kit.rs` to expand next. R's note jacks are the kit's, and `gate.S`, `open.S`, `velocity.S`,
+//!   `accent.S` and `out.S` are the jacks of slot S. The values `k.S.level_db`, `.pan`,
+//!   `.transpose`, `.mute` and `.solo` need no pin.
 //!
 //! A reference that cannot be linked (missing file, unsupported Sound) keeps only R, which is
-//! silent; routes into its values are dropped so the rest of the patch compiles.
+//! silent; routes into its values are dropped so the rest of the patch compiles. So is every
+//! cable left at a jack no `sound` has, say of a slot the preset does not have.
 //!
-//! Drum kits are expanded in the same pass (`kit.rs`).
+//! Drum kits, a part's included, are expanded in a second stage (`kit.rs`).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kabl_core::sound_ref::{fx_modules, Linked, Linker, DRY, SOUND_KIND};
+use kabl_core::sound_ref::{fx_modules, Linked, Linker, DRY, KIT_KIND, SLOT_KIND, SOUND_KIND};
 use kabl_core::{CableId, CableState, ModuleId, ModuleState, Op, PatchState, PortRef};
-use kabl_modules::builtins::{GAIN_INFO, OUT_INFO, SOUND_PITCH_INFO};
+use kabl_modules::builtins::{GAIN_INFO, KIT_SLOT_INFO, OUT_INFO, SOUND_INFO, SOUND_PITCH_INFO};
 use kabl_modules::{registry, ParamInfo, PortDirection, PortType};
 
 use crate::compile::DEFAULT_ROUTE_AMOUNT;
 use crate::kit::expand_kits;
 
+// The ids of the expanded patch, which never meet:
+// - A document's own are below bit 62 ([`fits`]).
+// - A copy in reference R is `NAMESPACE | R << 24 | inner`: bit 62 set, and bit 63 clear since R
+//   is below `MAX_REF_ID`.
+// - What a kit or slot S of a part R brings in is `NESTED | R << 40 | S << 24 | inner`: bit 63 set,
+//   and bit 62 clear since R is below `MAX_KIT_PART_ID`.
+// `inner` is below `1 << 24` and S below `MAX_KIT_ID`, so the fields do not overlap either.
 const NAMESPACE: u64 = 1 << 62;
+const NESTED: u64 = 1 << 63;
 /// References at or above this id are not expanded: `R << 24` must stay below the namespace bit.
-pub(crate) const MAX_REF_ID: ModuleId = 1 << 38;
+const MAX_REF_ID: ModuleId = 1 << 38;
+/// Nor are parts on a drum kit preset at or above this id: `R << 40` must stay below it too.
+const MAX_KIT_PART_ID: ModuleId = 1 << 22;
 // Inner ids of what the expansion inserts, above every id a supported Sound uses
 // (`sound_ref::MAX_INNER_ID`). Each is used once as a module id and, where named, as a cable id.
 /// Inner id of the inserted `pan`.
@@ -58,9 +73,24 @@ pub(crate) const DRY_CABLE: u64 = PAN - 4;
 pub(crate) const NOTE_JACKS: [(&str, u64); 3] =
     [("gate", GATE), ("pitch", PITCH), ("velocity", VELOCITY)];
 
-/// The id inner module or cable `inner` of reference `r` gets in the expanded patch.
+/// The id inner module or cable `inner` of reference `r` gets in the expanded patch. `r` can be
+/// the copy of a kit or slot in a part.
 pub fn namespaced(r: ModuleId, inner: u64) -> u64 {
-    NAMESPACE | (r << 24) | inner
+    match part_of(r) {
+        Some(part) => NESTED | (part << 40) | ((r & 0xFF_FFFF) << 24) | inner,
+        None => NAMESPACE | (r << 24) | inner,
+    }
+}
+
+/// The part whose Sound brought module `id` in, `None` for a module of the document.
+pub(crate) fn part_of(id: ModuleId) -> Option<ModuleId> {
+    (id >= NAMESPACE).then_some((id & !NAMESPACE) >> 24)
+}
+
+/// Whether the engine expands a reference or kit with this id, in a document that [`fits`]: a
+/// part's kits and slots have the part's id checked already.
+pub(crate) fn in_range(r: ModuleId) -> bool {
+    r < MAX_REF_ID || part_of(r).is_some()
 }
 
 /// `doc` with every linked reference replaced by the Sound it names.
@@ -71,6 +101,7 @@ pub fn expand(doc: &PatchState, linker: &Linker) -> PatchState {
 /// [`expand`], with the keyboard given to one part: with `Some(k)`, every reference other than
 /// `k` whose note jacks are uncabled is expanded as if sequenced with nothing cabled in, so it
 /// drops its `midi.in` and stays gated off. `None` leaves every uncabled reference on the keys.
+/// A drum kit hears them when `k` is its own id, or that of the part it is in.
 pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> PatchState {
     let mut out = doc.clone();
     let fits = fits(doc);
@@ -91,7 +122,19 @@ pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> 
             }
         }
     }
-    expand_kits(&mut out, doc, linker, keys);
+    // A cable at a slot jack no part took: the compiler would refuse the patch for it.
+    let astray = |p: &PortRef| match p {
+        PortRef::Module { id, port } => {
+            out.modules.get(id).is_some_and(|m| m.kind == SOUND_KIND)
+                && !SOUND_INFO.ports.iter().any(|q| q.name == port)
+        }
+        _ => false,
+    };
+    let cables = out.cables.iter();
+    let cables = cables.filter(|(_, c)| astray(&c.from) || astray(&c.to));
+    let cables = cables.map(|(&id, _)| id).collect();
+    disconnect(&mut out, cables);
+    expand_kits(&mut out, linker, keys, fits);
     out
 }
 
@@ -117,9 +160,9 @@ pub(crate) fn linked(
 ) -> Option<Arc<Linked>> {
     doc.sounds
         .get(&r)
-        .filter(|_| fits && r < MAX_REF_ID)
+        .filter(|_| fits && in_range(r))
         .and_then(|s| linker.link(&s.preset))
-        .filter(|l| l.supported)
+        .filter(|l| l.supported && (l.kit.is_none() || r < MAX_KIT_PART_ID))
 }
 
 /// A Sound's FX partition that passes the rules of 5.1.1.
@@ -134,7 +177,8 @@ pub struct Partition {
 /// Why a marked FX partition breaks the rules.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PartitionError {
-    /// The module is an `out`, `midi.in`, `sound`, an unknown kind, or not in the Sound.
+    /// The module is an `out`, `midi.in`, `sound`, `kit`, `kit.slot`, an unknown kind, or not in
+    /// the Sound.
     Marked(ModuleId),
     /// No audio cable enters the partition.
     NoDryPoint,
@@ -182,7 +226,8 @@ pub fn partition(state: &PatchState) -> Result<Option<Partition>, PartitionError
     for &id in &modules {
         let kind = state.modules.get(&id).map(|m| m.kind.as_str());
         if !kind.is_some_and(|k| {
-            !matches!(k, "out" | "midi.in" | SOUND_KIND) && registry::KNOWN_KINDS.contains(&k)
+            !matches!(k, "out" | "midi.in" | SOUND_KIND | KIT_KIND | SLOT_KIND)
+                && registry::KNOWN_KINDS.contains(&k)
         }) {
             return Err(PartitionError::Marked(id));
         }
@@ -289,12 +334,32 @@ fn exposed(l: &Linked, key: &str) -> Option<(ModuleId, String)> {
     if let Some(rest) = key.strip_prefix("k.") {
         let (id, p) = rest.split_once('.')?;
         let id = id.parse().ok()?;
-        l.pins
-            .contains(&(id, p.to_string()))
+        let unpinned = matches!(p, "level_db" | "pan" | "transpose" | "mute" | "solo");
+        ((unpinned && has_slot(l, id)) || l.pins.contains(&(id, p.to_string())))
             .then(|| (id, p.to_string()))
     } else {
         l.macros.get(key).map(|&id| (id, key.to_string()))
     }
+}
+
+fn has_slot(l: &Linked, id: ModuleId) -> bool {
+    let m = l.state.modules.get(&id);
+    m.is_some_and(|m| m.kind == SLOT_KIND)
+}
+
+/// The inner jack that jack `port` of a part on a drum kit preset stands for: a note jack of the
+/// kit, or `<jack>.<slot>`.
+fn kit_jack(l: &Linked, port: &str, direction: PortDirection) -> Option<(ModuleId, String)> {
+    let kit = l.kit?;
+    if direction == PortDirection::Input && NOTE_JACKS.iter().any(|(j, _)| *j == port) {
+        return Some((kit, port.to_string()));
+    }
+    let (name, slot) = port.split_once('.')?;
+    let slot = slot.parse().ok().filter(|&s| has_slot(l, s))?;
+    let mut jacks = KIT_SLOT_INFO.ports.iter();
+    jacks
+        .any(|p| p.direction == direction && p.name == name)
+        .then(|| (slot, name.to_string()))
 }
 
 pub(crate) fn expand_one(
@@ -353,6 +418,8 @@ pub(crate) fn expand_one(
             out.modules.insert(ns(id), m);
         }
     }
+    let hits = st.sounds.iter().map(|(&id, s)| (ns(id), s.clone()));
+    out.sounds.extend(hits);
 
     let gain = ns(out_id);
     let level = own_level + value("level_db").unwrap_or(0.0);
@@ -463,6 +530,18 @@ pub(crate) fn expand_one(
                 c.to = jack(ns(a), "in");
             }
         }
+        for (end, direction) in [
+            (&mut c.from, PortDirection::Output),
+            (&mut c.to, PortDirection::Input),
+        ] {
+            let inner = match end {
+                PortRef::Module { id, port } if *id == r => kit_jack(l, port, direction),
+                _ => None,
+            };
+            if let Some((id, port)) = inner {
+                *end = jack(ns(id), &port);
+            }
+        }
         let PortRef::Param { id, param: key } = c.to.clone() else {
             continue;
         };
@@ -478,10 +557,13 @@ pub(crate) fn expand_one(
             "transpose" => midi.map(|_| (ns(PITCH), "transpose".to_string())),
             _ => exposed(l, &key).map(|(id, p)| (ns(id), p)),
         };
-        // The target must be a copied module that has the param (a pin may name a button).
+        // The target must be a copied module that has the param (a pin may name a button). A kit
+        // and its slots declare none; `kit.rs` moves or drops the routes into them.
         let target = target.filter(|(id, p)| {
             out.modules.get(id).is_some_and(|m| {
-                registry::info_for(&m.kind).is_some_and(|i| i.params.iter().any(|q| q.name == p))
+                matches!(m.kind.as_str(), KIT_KIND | SLOT_KIND)
+                    || registry::info_for(&m.kind)
+                        .is_some_and(|i| i.params.iter().any(|q| q.name == p))
             })
         });
         match target {
@@ -507,5 +589,37 @@ pub(crate) fn expand_one(
         for id in gone {
             out.cables.remove(&id);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use kabl_core::sound_ref::MAX_KIT_ID;
+
+    #[test]
+    fn nested_ids_do_not_collide() {
+        let inners = [0, 1, PAN - 1, PAN];
+        let mut ids = vec![0, 1, MAX_REF_ID - 1, MAX_REF_ID, NAMESPACE - 1];
+        for r in [0, 1, MAX_KIT_PART_ID - 1, MAX_KIT_PART_ID, MAX_REF_ID - 1] {
+            for inner in inners.into_iter().chain([MAX_KIT_ID - 1, MAX_KIT_ID]) {
+                let id = namespaced(r, inner);
+                assert_eq!(id >> 62, 0b01, "{id:#x}");
+                assert_eq!(part_of(id), Some(r));
+                ids.push(id);
+            }
+        }
+        for r in [0, 1, MAX_KIT_PART_ID - 1] {
+            for s in [0, 1, MAX_KIT_ID - 1] {
+                for inner in inners {
+                    let id = namespaced(namespaced(r, s), inner);
+                    assert_eq!(id >> 62, 0b10, "part {r}, slot {s}, inner {inner}: {id:#x}");
+                    ids.push(id);
+                }
+            }
+        }
+        let unique: BTreeSet<u64> = ids.iter().copied().collect();
+        assert_eq!(unique.len(), ids.len());
+        assert!(!unique.contains(&u64::MAX));
     }
 }

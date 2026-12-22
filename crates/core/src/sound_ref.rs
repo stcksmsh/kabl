@@ -3,8 +3,9 @@
 //! A module of kind `sound` stands for the referenced Sound; its side-table entry
 //! ([`PatchState::sounds`], set by `Op::SetSound`) names the Sound, and the values a part changes
 //! are params on that module: `k.<inner id>.<param>` for a pinned knob, `m1`..`m8` for a named
-//! macro, and `transpose`, `level_db` and `pan`. The Sound's own modules never enter the log; the
-//! engine expands them in place of the reference before it compiles.
+//! macro, and `transpose`, `level_db` and `pan`. On a drum kit preset the `level_db`, `pan`,
+//! `transpose`, `mute` and `solo` of a slot need no pin. The Sound's own modules never enter the
+//! log; the engine expands them in place of the reference before it compiles.
 //!
 //! [`Linker`] turns a preset id into the Sound's state. It runs on the UI/control thread (it
 //! reads files), never on the audio thread.
@@ -32,6 +33,10 @@ pub const PAD_KIND: &str = "drum.pad";
 /// Inner module and cable ids of a Sound must stay below this, so they fit the namespace the
 /// engine expands them into and leave room for the modules it inserts.
 pub const MAX_INNER_ID: u64 = (1 << 24) - 16;
+
+/// The module ids of a preset's kit and slots must stay below this: the hits come in under ids
+/// that hold the part's, the slot's and their own.
+pub const MAX_KIT_ID: ModuleId = 1 << 16;
 
 /// The label key that marks a module of a Sound as part of its FX partition (5.1.1).
 pub const FX_LABEL: &str = "fx";
@@ -72,12 +77,15 @@ pub struct Linked {
     pub macros: BTreeMap<String, ModuleId>,
     /// The modules marked as the FX partition ([`fx_modules`]); the engine checks the rules.
     pub fx: BTreeSet<ModuleId>,
+    /// The `kit` of a drum kit preset: a Sound with exactly one.
+    pub kit: Option<ModuleId>,
     /// False when the Sound cannot be expanded: it has tables, embedded code, a nested `sound`
-    /// module, a kit, not exactly one `out`, more than one `midi.in`, or an id past
-    /// [`MAX_INNER_ID`].
+    /// module, not exactly one `out`, more than one `midi.in`, or an id past [`MAX_INNER_ID`]; or
+    /// it has slots without a kit, two kits, or a kit with a `midi.in` or with an id of its own or
+    /// of a slot past [`MAX_KIT_ID`].
     pub supported: bool,
     /// Whether the Sound is a drum hit, which a kit slot can play: supported, with exactly one
-    /// `drum.pad` and no `midi.in`.
+    /// `drum.pad`, no `midi.in` and no kit.
     pub hit: bool,
 }
 
@@ -175,11 +183,24 @@ impl Linker {
 impl Linked {
     fn new(state: PatchState, name: String, has_code: bool) -> Self {
         let count = |kind: &str| state.modules.values().filter(|m| m.kind == kind).count();
+        let of_kind = |kind: &str| -> Vec<ModuleId> {
+            let all = state.modules.iter();
+            all.filter(|(_, m)| m.kind == kind)
+                .map(|(&id, _)| id)
+                .collect()
+        };
+        let (kits, slots) = (of_kind(KIT_KIND), of_kind(SLOT_KIND));
+        let kit = kits.first().copied().filter(|_| kits.len() == 1);
+        let kit_fits = match kit {
+            Some(k) => {
+                count("midi.in") == 0 && k < MAX_KIT_ID && slots.iter().all(|&s| s < MAX_KIT_ID)
+            }
+            None => kits.is_empty() && slots.is_empty(),
+        };
         let supported = !has_code
             && state.tables.is_empty()
-            && [SOUND_KIND, KIT_KIND, SLOT_KIND]
-                .iter()
-                .all(|k| count(k) == 0)
+            && count(SOUND_KIND) == 0
+            && kit_fits
             && count("out") == 1
             && count("midi.in") <= 1
             && state
@@ -187,7 +208,7 @@ impl Linked {
                 .keys()
                 .chain(state.cables.keys())
                 .all(|&id| id < MAX_INNER_ID);
-        let hit = supported && count(PAD_KIND) == 1 && count("midi.in") == 0;
+        let hit = supported && kit.is_none() && count(PAD_KIND) == 1 && count("midi.in") == 0;
         let pins = state
             .modules
             .iter()
@@ -215,6 +236,7 @@ impl Linked {
             name,
             pins,
             macros,
+            kit,
             supported,
             hit,
         }
@@ -343,8 +365,51 @@ mod tests {
         assert_eq!(link(&[PAD_KIND, PAD_KIND, "out"]), (true, false));
         assert_eq!(link(&[PAD_KIND, "midi.in", "out"]), (true, false));
         assert_eq!(link(&[PAD_KIND, "drum.kick"]), (false, false));
-        for kind in [KIT_KIND, SLOT_KIND] {
-            assert_eq!(link(&[PAD_KIND, kind, "out"]), (false, false));
+        assert_eq!(link(&[PAD_KIND, KIT_KIND, "out"]), (true, false));
+        assert_eq!(link(&[PAD_KIND, SLOT_KIND, "out"]), (false, false));
+    }
+
+    #[test]
+    fn a_preset_with_one_kit_is_supported() {
+        let link = |modules: &[(ModuleId, &str)]| {
+            let mut state = PatchState::new();
+            for &(id, kind) in modules {
+                state.apply(&Op::AddModule {
+                    id,
+                    kind: kind.into(),
+                    pos: Vec2::default(),
+                });
+            }
+            let l = Linked::new(state, "Kit".into(), false);
+            assert!(!l.hit, "{modules:?}");
+            l.supported.then_some(l.kit)
+        };
+        let (kit, slot, out) = (KIT_KIND, SLOT_KIND, "out");
+        let last = MAX_KIT_ID - 1;
+        assert_eq!(link(&[(1, kit), (2, out)]), Some(Some(1)));
+        assert_eq!(
+            link(&[(9, kit), (2, out), (3, slot), (last, slot)]),
+            Some(Some(9))
+        );
+        assert_eq!(link(&[(last, kit), (2, out), (3, slot)]), Some(Some(last)));
+        // Only the kit and its slots need a low id.
+        assert_eq!(link(&[(1, kit), (1 << 16, out)]), Some(Some(1)));
+        assert_eq!(
+            link(&[(1, kit), (2, out), (3, slot), (4, PAD_KIND)]),
+            Some(Some(1))
+        );
+        assert_eq!(link(&[(2, out)]), Some(None));
+
+        for refused in [
+            &[(1, kit), (2, out), (3, slot), (4, kit)][..],
+            &[(2, out), (3, slot)],
+            &[(1, kit), (2, out), (3, slot), (4, "midi.in")],
+            &[(1, kit), (2, out), (3, slot), (4, SOUND_KIND)],
+            &[(1, kit), (3, slot)],
+            &[(1, kit), (2, out), (1 << 16, slot)],
+            &[(1 << 16, kit), (2, out), (3, slot)],
+        ] {
+            assert_eq!(link(refused), None, "{refused:?}");
         }
     }
 
