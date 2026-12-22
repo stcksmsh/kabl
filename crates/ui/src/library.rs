@@ -220,7 +220,7 @@ impl std::fmt::Display for LibError {
             LibError::Factory => write!(f, "factory sounds can't be overwritten: use Save As"),
             LibError::SameId(files) => write!(
                 f,
-                "{} count as the same sound; rename one of them first",
+                "{} count as the same sound; rename one of the files outside kabl first",
                 files.join(" and ")
             ),
             LibError::ReplaceMismatch { target, name } => write!(
@@ -276,8 +276,8 @@ pub struct Library {
     pub notes: Vec<String>,
 }
 
-/// The factory sound directory: `KABL_FACTORY_DIR`, else the installed layout's `patches`
-/// (`paths::factory_candidates_in`), else the source checkout's `patches/` (a development build).
+/// The factory sound directory: `KABL_FACTORY_DIR`, else the first `patches` of
+/// `paths::factory_search_in`, where a development build's own is `built_factory_dir`.
 pub fn find_factory_dir() -> Option<PathBuf> {
     paths::find_factory("KABL_FACTORY_DIR", "patches", built_factory_dir(), true)
 }
