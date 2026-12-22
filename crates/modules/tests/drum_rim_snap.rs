@@ -8,7 +8,7 @@ use common::{centroid, check_voice, fall_ms, rms, Rig, SR};
 /// Half the window of `centroid`.
 const HIT: usize = 2048;
 
-/// 1 s of a full-velocity hit at sample `HIT`.
+/// 1 s of a hit at sample `HIT`, at velocity 0.
 fn hit(kind: &str, set: &[(&str, f32)]) -> Vec<f32> {
     Rig::new(kind, set, SR).render(SR as usize, 0, |k, t| {
         f32::from(u8::from(k == 0 && (HIT..HIT + 480).contains(&t)))
