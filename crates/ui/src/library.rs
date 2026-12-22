@@ -187,6 +187,9 @@ pub enum LibError {
     NameTaken(String),
     /// Factory sounds are never written.
     Factory,
+    /// These files share one sound id ("rope.kabl", "rope.KABL"), so which one it means is
+    /// not known.
+    SameId(Vec<String>),
     /// A replacement names a sound whose name isn't the one being saved (a stale
     /// confirmation): nothing is written.
     ReplaceMismatch {
@@ -215,6 +218,11 @@ impl std::fmt::Display for LibError {
             LibError::BadName(why) => write!(f, "{why}"),
             LibError::NameTaken(_) => write!(f, "a sound with that name already exists"),
             LibError::Factory => write!(f, "factory sounds can't be overwritten: use Save As"),
+            LibError::SameId(files) => write!(
+                f,
+                "{} count as the same sound; rename one of them first",
+                files.join(" and ")
+            ),
             LibError::ReplaceMismatch { target, name } => write!(
                 f,
                 "\"{target}\" is not called \"{name}\", so it was not replaced"
@@ -240,6 +248,7 @@ impl LibError {
             LibError::BadName(_) => "bad-name".into(),
             LibError::NameTaken(_) => "name-taken".into(),
             LibError::Factory => "factory".into(),
+            LibError::SameId(_) => "same-id".into(),
             LibError::ReplaceMismatch { .. } => "replace-mismatch".into(),
             LibError::Io(e) => format!("io ({})", reason(e)),
             LibError::Interrupted(e) => format!("interrupted ({})", reason(e)),
@@ -653,12 +662,27 @@ impl Library {
         order
     }
 
-    /// Removes the file of user sound `id` for good and drops it from favorites and recents. A
-    /// file that is already gone counts as deleted. `entries` keeps it until the next
-    /// [`Library::rescan`], so several deletes need only one.
-    pub fn delete(&mut self, id: &str) -> Result<(), LibError> {
-        let stem = id.strip_prefix("user:").ok_or(LibError::Factory)?;
-        fail_point(&format!("delete:{stem}"))?;
+    /// Why `id` can't be deleted, known before its file is touched: check a whole
+    /// [`Library::delete_order`] with this before deleting any of it.
+    pub fn check_delete(&self, id: &str) -> Result<(), LibError> {
+        if !id.starts_with("user:") {
+            return Err(LibError::Factory);
+        }
+        let files: Vec<String> = (self.entries.iter().filter(|e| e.id == id))
+            .filter_map(|e| Some(e.dir.file_name()?.to_string_lossy().into_owned()))
+            .collect();
+        match files.len() {
+            0 | 1 => Ok(()),
+            _ => Err(LibError::SameId(files)),
+        }
+    }
+
+    /// Removes the file of user sound `id` for good and drops it from favorites and recents;
+    /// returns the note of [`Library::forget`]. A file that is already gone counts as deleted.
+    /// `entries` keeps it until the next [`Library::rescan`], so several deletes need only one.
+    pub fn delete(&mut self, id: &str) -> Result<Option<String>, LibError> {
+        self.check_delete(id)?;
+        fail_point(&id.replacen("user", "delete", 1))?;
         if let Some(e) = self.get(id) {
             match fs::remove_file(&e.dir) {
                 Err(err) if err.kind() != std::io::ErrorKind::NotFound => {
@@ -667,8 +691,7 @@ impl Library {
                 _ => {}
             }
         }
-        self.forget(id);
-        Ok(())
+        Ok(self.forget(id))
     }
 
     pub fn get(&self, id: &str) -> Option<&Entry> {

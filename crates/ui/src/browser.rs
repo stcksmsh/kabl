@@ -124,10 +124,12 @@ pub enum Dialog {
         error: Option<String>,
     },
     /// Delete a user sound and everything using it: the ids in the order they go
-    /// ([`Library::delete_order`]), the sound itself last.
+    /// ([`Library::delete_order`]), the sound itself last. `open_deleted`: a try that failed
+    /// half way already deleted the open patch's file.
     DeleteSound {
         order: Vec<String>,
         error: Option<String>,
+        open_deleted: bool,
     },
 }
 
@@ -2737,6 +2739,7 @@ fn detail_column(
                         if r.clicked() {
                             *open = Some(e.id.clone());
                             ui_state.browser_open = false;
+                            ui_state.perform_open = false;
                         }
                         let blocked = part_blocked(ui_state, e);
                         let r = ui
@@ -2784,7 +2787,7 @@ fn detail_column(
                                 hit(ui_state, "delete", &r);
                                 if r.clicked() {
                                     ui_state.browser.dialog =
-                                        delete_prompt(ui_state, &e.id, &e.meta.name, None);
+                                        delete_prompt(ui_state, &e.id, &e.meta.name, None, false);
                                 }
                             }
                         });
@@ -3894,9 +3897,11 @@ pub fn dialogs(editor: &mut PatchEditor, ui_state: &mut UiState, ctx: &egui::Con
                 }),
             }
         }
-        Dialog::DeleteSound { order, error } => {
-            delete_dialog(editor, ui_state, ctx, st, order, error)
-        }
+        Dialog::DeleteSound {
+            order,
+            error,
+            open_deleted,
+        } => delete_dialog(editor, ui_state, ctx, st, order, error, open_deleted),
         Dialog::Restore => {
             let mut next = Some(Dialog::Restore);
             let redo = editor.can_redo();
@@ -3982,33 +3987,76 @@ fn sound_name(ui: &UiState, id: &str) -> String {
     )
 }
 
-/// Whether the open patch is library sound `id`, opened from the list or by its path.
+/// Whether the open patch is library sound `id`, opened from the list or by its path. Holds
+/// after the file is gone, when only its folder can still be resolved.
 fn is_open(ui: &UiState, id: &str) -> bool {
-    let abs = |p: &std::path::Path| p.canonicalize().unwrap_or_else(|_| p.to_path_buf());
-    match ui.doc.as_ref().map(|d| &d.origin) {
-        Some(DocOrigin::Library(open)) => open == id,
-        Some(DocOrigin::Folder(path)) => ui
-            .library
-            .as_ref()
-            .and_then(|l| l.get(id))
-            .is_some_and(|e| abs(&e.dir) == abs(std::path::Path::new(path))),
+    use std::path::Path;
+    let abs = |p: &Path| {
+        let gone = || Some(p.parent()?.canonicalize().ok()?.join(p.file_name()?));
+        (p.canonicalize().ok().or_else(gone)).unwrap_or_else(|| p.to_path_buf())
+    };
+    match (ui.doc.as_ref().map(|d| &d.origin), &ui.library) {
+        (Some(DocOrigin::Library(open)), _) => open == id,
+        (Some(DocOrigin::Folder(path)), Some(lib)) => {
+            let path = abs(Path::new(path));
+            match (lib.get(id), id.strip_prefix("user:")) {
+                (Some(e), _) => path == abs(&e.dir),
+                (None, Some(stem)) => {
+                    crate::library::is_kabl_path(&path)
+                        && path.with_extension("") == abs(&lib.sounds_dir().join(stem))
+                }
+                _ => false,
+            }
+        }
         _ => false,
     }
 }
 
+/// What the message after a delete says: `text`, that the rack holds a deleted patch, and that
+/// `library.json` could not be written.
+fn delete_message(ui: &mut UiState, mut text: String, open_deleted: bool, note: Option<String>) {
+    if open_deleted {
+        text += "; the open patch is still in the rack, not saved anywhere";
+    }
+    if let Some(note) = note {
+        text += &format!("; {note}");
+    }
+    message(ui, text);
+}
+
 /// The delete prompt for user sound `id` (called `name`), from what is on disk now. `None`,
 /// with a message, when its file is gone and nothing refers to it.
-fn delete_prompt(ui: &mut UiState, id: &str, name: &str, error: Option<String>) -> Option<Dialog> {
+fn delete_prompt(
+    ui: &mut UiState,
+    id: &str,
+    name: &str,
+    error: Option<String>,
+    open_deleted: bool,
+) -> Option<Dialog> {
     let lib = ui.library.as_mut()?;
     lib.rescan();
     let order = lib.delete_order(id);
     if lib.get(id).is_none() && order.len() == 1 {
-        forget_deleted(ui, id);
-        message(ui, format!("\"{name}\" is already gone"));
+        // Nothing is left to remove: this lets go of the sound as any delete does.
+        match delete_sound(ui, id) {
+            Ok((open, note)) => {
+                let text = format!("\"{name}\" is already gone");
+                delete_message(ui, text, open || open_deleted, note);
+            }
+            Err(e) => message(ui, e.to_string()),
+        }
         return None;
     }
     ui.browser.delete_notes = delete_notes(ui, &order, name);
-    Some(Dialog::DeleteSound { order, error })
+    let error = error.map(|e| match open_deleted {
+        true => format!("{e} The open patch is still in the rack, not saved anywhere."),
+        false => e,
+    });
+    Some(Dialog::DeleteSound {
+        order,
+        error,
+        open_deleted,
+    })
 }
 
 /// The lines of `Browser::delete_notes` for a delete of `order`, whose last sound is `name`.
@@ -4083,8 +4131,14 @@ fn delete_notes(ui: &UiState, order: &[String], name: &str) -> Vec<String> {
     notes
 }
 
-/// Drops what the browser remembers of the deleted sound `id`: a new sound may take its id.
-fn forget_deleted(ui: &mut UiState, id: &str) {
+/// Deletes user sound `id` and drops what the app remembers of it: a new sound may take its
+/// id. Returns whether it was the open patch, and the note of [`Library::forget`].
+fn delete_sound(ui: &mut UiState, id: &str) -> Result<(bool, Option<String>), LibError> {
+    let open = is_open(ui, id);
+    let note = match ui.library.as_mut() {
+        Some(lib) => lib.delete(id)?,
+        None => None,
+    };
     let b = &mut ui.browser;
     if b.clips.busy(id) {
         b.clips.stop();
@@ -4094,38 +4148,40 @@ fn forget_deleted(ui: &mut UiState, id: &str) {
     if b.selected.as_deref() == Some(id) {
         b.selected = None;
     }
+    if let Some(d) = ui.doc.as_mut().filter(|_| open) {
+        // Save would otherwise write the deleted file again, or over a new sound with its id.
+        d.origin = DocOrigin::New;
+    }
+    Ok((open, note))
 }
 
 /// Deletes the sounds the prompt showed. Returns the prompt again when what is on disk no
 /// longer matches it (nothing is deleted) or a file could not be removed (the rest stays).
-fn delete_sounds(ui: &mut UiState, shown: &[String]) -> Option<Dialog> {
+fn delete_sounds(ui: &mut UiState, shown: &[String], mut open_deleted: bool) -> Option<Dialog> {
     let id = shown.last()?;
     let names: Vec<String> = shown.iter().map(|id| sound_name(ui, id)).collect();
     let name = names.last()?;
     let changed = "What uses it has changed. Check the list.";
-    let prompt = delete_prompt(ui, id, name, Some(changed.into()));
+    let prompt = delete_prompt(ui, id, name, Some(changed.into()), open_deleted);
     if !matches!(&prompt, Some(Dialog::DeleteSound { order, .. }) if order == shown) {
         return prompt;
     }
-    // A factory sound can't be removed: find out before anything is.
-    let user = |id: &String| id.starts_with("user:");
-    let mut failed = (shown.iter().position(|id| !user(id))).map(|at| (at, LibError::Factory));
+    // What can never be removed is found out before anything is.
+    let lib = ui.library.as_ref()?;
+    let mut failed =
+        (shown.iter().enumerate()).find_map(|(at, id)| lib.check_delete(id).err().map(|e| (at, e)));
     let mut done = 0;
-    let mut in_rack = false;
+    let mut note = None;
     while failed.is_none() && done < shown.len() {
-        let open = is_open(ui, &shown[done]);
-        match ui.library.as_mut()?.delete(&shown[done]) {
-            Ok(()) => {
-                in_rack |= open;
-                forget_deleted(ui, &shown[done]);
+        match delete_sound(ui, &shown[done]) {
+            Ok((open, n)) => {
+                open_deleted |= open;
+                // Each delete writes the whole file, so the last note is the one that holds.
+                note = n;
                 done += 1;
             }
             Err(e) => failed = Some((done, e)),
         }
-    }
-    if let Some(d) = ui.doc.as_mut().filter(|_| in_rack) {
-        // Save would otherwise write the deleted file again, or over a new sound with its id.
-        d.origin = DocOrigin::New;
     }
     if let Some((at, e)) = failed {
         log::warn!(target: "library", "delete failed deleted={done} of={} error={}", shown.len(), e.log_text());
@@ -4133,7 +4189,10 @@ fn delete_sounds(ui: &mut UiState, shown: &[String]) -> Option<Dialog> {
         if done > 0 {
             text = format!("Deleted: {}. {text}", names[..done].join(", "));
         }
-        return delete_prompt(ui, id, name, Some(text));
+        if let Some(n) = note {
+            message(ui, n);
+        }
+        return delete_prompt(ui, id, name, Some(text), open_deleted);
     }
     log::info!(target: "library", "delete ok deleted={done}");
     ui.library.as_mut()?.rescan();
@@ -4141,10 +4200,7 @@ fn delete_sounds(ui: &mut UiState, shown: &[String]) -> Option<Dialog> {
     if done > 1 {
         text += &format!(" and {} more", done - 1);
     }
-    if in_rack {
-        text += "; the open patch is still in the rack, not saved anywhere";
-    }
-    message(ui, text);
+    delete_message(ui, text, open_deleted, note);
     None
 }
 
@@ -4157,6 +4213,7 @@ fn delete_dialog(
     st: &Style,
     order: Vec<String>,
     error: Option<String>,
+    open_deleted: bool,
 ) -> Option<Dialog> {
     let name = order
         .last()
@@ -4195,12 +4252,17 @@ fn delete_dialog(
             "Delete sound in use?"
         },
         |ui| {
+            // Each part that grows with the library scrolls, so the footer stays on screen.
             if let Some(e) = &error {
-                g4::banner(ui, st, Sev::Bad, "Not deleted", Some(e));
+                egui::ScrollArea::vertical()
+                    .id_salt(("dlg-delete-error", e))
+                    .max_height(110.0)
+                    .show_owned(ui, |ui| {
+                        g4::banner(ui, st, Sev::Bad, "Not deleted", Some(e));
+                    });
                 kit::gap(ui, st, 2);
             }
             if !rows.is_empty() {
-                // The footer stays on screen however many sounds are listed.
                 egui::ScrollArea::vertical()
                     .id_salt("dlg-delete-rows")
                     .max_height(240.0)
@@ -4240,9 +4302,16 @@ fn delete_dialog(
                 ),
             };
             kit::paragraph(ui, st, Role::Body, Tone::Text, text);
-            for note in &ui_state.browser.delete_notes {
-                kit::gap(ui, st, 1);
-                kit::paragraph(ui, st, Role::Body, Tone::Warn, note);
+            if !ui_state.browser.delete_notes.is_empty() {
+                egui::ScrollArea::vertical()
+                    .id_salt("dlg-delete-notes")
+                    .max_height(110.0)
+                    .show_owned(ui, |ui| {
+                        for note in &ui_state.browser.delete_notes {
+                            kit::gap(ui, st, 1);
+                            kit::paragraph(ui, st, Role::Body, Tone::Warn, note);
+                        }
+                    });
             }
             kit::gap(ui, st, 1);
             kit::paragraph(
@@ -4274,6 +4343,7 @@ fn delete_dialog(
     }
     if let Some(id) = edit {
         ui_state.browser_open = false;
+        ui_state.perform_open = false;
         // Loading the open patch again would drop its unsaved edits.
         if !is_open(ui_state, &id) {
             request(editor, ui_state, Pending::Open(id));
@@ -4282,9 +4352,13 @@ fn delete_dialog(
     } else if cancel || closed {
         None
     } else if ok {
-        delete_sounds(ui_state, &order)
+        delete_sounds(ui_state, &order, open_deleted)
     } else {
-        Some(Dialog::DeleteSound { order, error })
+        Some(Dialog::DeleteSound {
+            order,
+            error,
+            open_deleted,
+        })
     }
 }
 

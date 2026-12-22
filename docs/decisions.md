@@ -3105,9 +3105,11 @@ Owner decision of 2026-12-21, which settles Still open item 2 of ORGANISATION.md
 
 **Files are removed for good.** There is no trash, no copy and no undo, and the prompt says so. What survives is the patch in the rack: when the open patch is itself deleted it stays there as a new, unsaved-anywhere document, and Save asks for a name. Its origin is cleared because a stale one would write the deleted file back, or overwrite a new Sound that took the same id. Undo in the rack can bring back a part whose Sound was deleted; it shows as a missing part.
 
-**Order.** Each dependant is deleted before everything it uses, the Sound itself last (`Library::delete_order`). A failure stops the delete, so what remains still has every Sound it refers to; the prompt then stays open with what was deleted, what failed and the remaining list. The exception is two presets that refer to each other: no order is safe for a cycle, and a failure in the middle of one can leave a broken reference.
+**Order.** Each dependant is deleted before everything it uses, the Sound itself last (`Library::delete_order`). A failure stops the delete, so what remains still has every Sound it refers to; the prompt then stays open with what was deleted, what failed, whether the open patch was among the deleted, and the remaining list. The exception is two presets that refer to each other: no order is safe for a cycle, and a failure in the middle of one can leave a broken reference.
 
 **Only what was shown is deleted.** The library is read again when the prompt opens and when the delete is confirmed. If the list has changed in between, nothing is deleted and the prompt shows the new list.
+
+**Two files, one id.** On a case-sensitive disk `rope.kabl` and `rope.KABL` get the same id, so a reference to it does not say which file is meant. While any listed Sound has such a twin the whole delete is refused before the first removal, and the prompt names both files.
 
 **The open patch is never changed.** While the patch in the rack, saved or not, has a part on a listed preset, the prompt offers no delete and asks to make the part local, remove it or open another patch. One rule covers an unsaved part, an open dependant, a patch opened by path and the plugin, where the rack is the DAW project's patch.
 

@@ -3116,3 +3116,249 @@ fn the_delete_prompt_names_composites_that_use_the_sound() {
     assert_eq!(user_ids(&t), ["user:lead"]);
     assert_eq!(bytes(), before, "composite files are untouched");
 }
+
+fn delete_error(t: &H) -> String {
+    match &t.ui.browser.dialog {
+        Some(Dialog::DeleteSound { error, .. }) => error.clone().unwrap(),
+        other => panic!("{other:?}"),
+    }
+}
+
+#[test]
+fn a_sound_removed_outside_is_let_go_like_a_deleted_one() {
+    let files: [UserFile; 2] = [
+        ("soft-bass", "Soft Bass", "Bass", &[]),
+        ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+    ];
+    // Alone it is "already gone"; with something left that uses it, the delete goes on.
+    for used in [false, true] {
+        for by_path in [false, true] {
+            let mut t = with_sounds(1440.0, 900.0, &files[..1 + usize::from(used)]);
+            let file = user_file(&t, "soft-bass");
+            let open = match by_path {
+                true => Pending::OpenFolder(file.display().to_string()),
+                false => Pending::Open(SOFT.into()),
+            };
+            kabl_ui::browser::perform(&mut t.editor, &mut t.ui, open);
+            assert_ne!(t.doc_origin(), DocOrigin::New);
+            t.ui.library.as_mut().unwrap().toggle_favorite(SOFT);
+            ask_delete(&mut t, SOFT);
+            std::fs::remove_file(&file).unwrap();
+            t.click("dlg:delete");
+            assert!(t.ui.browser.dialog.is_none());
+            assert_eq!(t.doc_origin(), DocOrigin::New);
+            let lib = t.ui.library.as_ref().unwrap();
+            assert!(!lib.prefs.favorites.contains(SOFT));
+            assert!(!lib.prefs.recents.iter().any(|r| r == SOFT));
+            assert!(user_ids(&t).is_empty());
+            let said = t.ui.last_message.clone().unwrap();
+            assert_eq!(said.contains("is already gone"), !used, "{said}");
+            assert!(said.contains("still in the rack, not saved"), "{said}");
+            t.click("save");
+            assert!(matches!(t.ui.browser.dialog, Some(Dialog::SaveAs { .. })));
+            assert!(!file.exists());
+        }
+    }
+}
+
+/// Two files can share an id only where names differ by case.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_delete_is_refused_when_two_files_share_an_id() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope", "Alpha", "Bass", &[]),
+            ("top", "Top", "Piece", &["user:rope"]),
+        ],
+    );
+    let root = t.ui.library.as_ref().unwrap().user_root.clone();
+    let twin = root.join("sounds/rope.KABL");
+    std::fs::rename(user_file(&t, "rope"), &twin).unwrap();
+    write_sounds(&root, &[("rope", "Rope", "Groove", &[SOFT])]);
+    t.ui.library.as_mut().unwrap().rescan();
+    let refused = |t: &mut H, id: &str, order: &[&str]| {
+        ask_delete(t, id);
+        assert_eq!(delete_order(t).unwrap(), order);
+        t.click("dlg:delete");
+        let error = delete_error(t);
+        assert!(
+            error.contains("rope.kabl") && error.contains("rope.KABL"),
+            "{error}"
+        );
+        assert!(!error.contains("Deleted"), "{error}");
+        for stem in ["soft-bass", "rope", "top"] {
+            assert!(user_file(t, stem).exists(), "{stem}");
+        }
+        assert!(twin.exists());
+        t.click("dlg:cancel");
+    };
+    refused(&mut t, SOFT, &["user:top", "user:rope", SOFT]);
+    refused(&mut t, "user:rope", &["user:top", "user:rope"]);
+
+    std::fs::remove_file(&twin).unwrap();
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:delete");
+    assert!(t.ui.browser.dialog.is_none() && user_ids(&t).is_empty());
+}
+
+#[test]
+fn a_delete_is_refused_when_a_factory_sound_is_in_the_list() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("top", "Top", "Piece", &["factory:sounds/odd"]),
+        ],
+    );
+    let root = t.ui.library.as_ref().unwrap().user_root.clone();
+    let shipped = root.join("shipped");
+    write_sounds(&shipped, &[("odd", "Odd", "Groove", &[SOFT])]);
+    t.ui.library = Some(Library::open(Some(shipped.clone()), root));
+    ask_delete(&mut t, SOFT);
+    let order = delete_order(&t).unwrap();
+    assert_eq!(order, ["user:top", "factory:sounds/odd", SOFT]);
+    t.click("dlg:delete");
+    let error = delete_error(&t);
+    assert!(error.starts_with("Couldn't delete Odd: factory"), "{error}");
+    assert!(user_file(&t, "top").exists() && user_file(&t, "soft-bass").exists());
+    assert!(shipped.join("sounds/odd.kabl").exists());
+}
+
+#[test]
+fn edit_and_open_in_rack_leave_perform() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+        ],
+    );
+    t.ui.perform_open = true;
+    ask_delete(&mut t, SOFT);
+    t.click("dlg:edit:user:rope-walk");
+    assert_eq!(t.doc_origin(), DocOrigin::Library("user:rope-walk".into()));
+    assert!(!t.ui.browser_open && !t.ui.perform_open);
+
+    t.ui.browser_open = true;
+    t.ui.perform_open = true;
+    t.frame();
+    t.click(&format!("sound:{SOFT}"));
+    t.click("open-rack");
+    assert_eq!(t.doc_origin(), DocOrigin::Library(SOFT.into()));
+    assert!(!t.ui.browser_open && !t.ui.perform_open);
+}
+
+#[test]
+fn the_delete_prompt_keeps_its_buttons_on_screen() {
+    let long: Vec<_> = (0..80)
+        .map(|n| (format!("z{n:02}"), format!("Quite A Long Name {n:02}")))
+        .collect();
+    let mut files: Vec<UserFile> = vec![("soft-bass", "Soft Bass", "Bass", &[])];
+    files.extend(long.iter().map(|(s, n)| (&**s, &**n, "Bass", &[SOFT][..])));
+    let mut t = with_sounds(1280.0, 800.0, &files);
+    for n in 0..120 {
+        std::fs::write(user_file(&t, &format!("unreadable-{n:03}")), "no").unwrap();
+    }
+    let on_screen = |t: &mut H| {
+        let texts = t.texts().concat();
+        assert!(texts.contains("Couldn't read unreadable-"), "{texts}");
+        let screen = Rect::from_min_size(Pos2::ZERO, t.size);
+        for key in ["dlg:delete", "dlg:cancel"] {
+            let r = t.ui.hits[key];
+            assert!(screen.contains_rect(r), "{key} {r:?}");
+        }
+    };
+    ask_delete(&mut t, SOFT);
+    on_screen(&mut t);
+    // Half of them go, so the error lists 60 names above the rows that are left.
+    kabl_ui::library::fail_saves_at(Some("delete:z60"));
+    t.click("dlg:delete");
+    kabl_ui::library::fail_saves_at(None);
+    assert!(delete_error(&t).contains("Quite A Long Name 59. Couldn't delete"));
+    for _ in 0..3 {
+        t.frame();
+    }
+    assert!(!edit_rows(&t).is_empty());
+    assert!(t.texts().iter().any(|x| x == "Not deleted"));
+    on_screen(&mut t);
+}
+
+#[test]
+fn a_failed_delete_says_the_open_patch_is_unsaved() {
+    let mut t = with_sounds(
+        1440.0,
+        900.0,
+        &[
+            ("soft-bass", "Soft Bass", "Bass", &[]),
+            ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+        ],
+    );
+    kabl_ui::browser::perform(
+        &mut t.editor,
+        &mut t.ui,
+        Pending::Open("user:rope-walk".into()),
+    );
+    let part = *t.editor.state().sounds.keys().next().unwrap();
+    t.editor.remove_module(part);
+    ask_delete(&mut t, SOFT);
+    kabl_ui::library::fail_saves_at(Some("delete:soft-bass"));
+    // It is still said when the next try deletes nothing more.
+    for _ in 0..2 {
+        t.click("dlg:delete");
+        let error = delete_error(&t);
+        assert!(error.contains("Couldn't delete Soft Bass"), "{error}");
+        assert!(
+            error.ends_with(" The open patch is still in the rack, not saved anywhere."),
+            "{error}"
+        );
+        t.frame();
+        t.frame();
+    }
+    kabl_ui::library::fail_saves_at(None);
+    assert_eq!(t.doc_origin(), DocOrigin::New);
+    t.click("dlg:delete");
+    assert_eq!(
+        t.ui.last_message.as_deref(),
+        Some("deleted \"Soft Bass\"; the open patch is still in the rack, not saved anywhere")
+    );
+}
+
+#[test]
+fn a_delete_reports_favorites_it_could_not_save() {
+    let files: [UserFile; 2] = [
+        ("soft-bass", "Soft Bass", "Bass", &[]),
+        ("rope-walk", "Rope Walk", "Groove", &[SOFT]),
+    ];
+    let mut t = with_sounds(1440.0, 900.0, &files);
+    let root = t.ui.library.as_ref().unwrap().user_root.clone();
+    // A directory in its place: the file can't be written.
+    let prefs = root.join("library.json");
+    let _ = std::fs::remove_file(&prefs);
+    std::fs::create_dir(&prefs).unwrap();
+    let said = |t: &mut H, start: &str| {
+        let text = t.ui.last_message.take().unwrap();
+        assert!(text.starts_with(start), "{text}");
+        assert!(text.contains("favorites/recents not saved: "), "{text}");
+    };
+    ask_delete(&mut t, SOFT);
+    kabl_ui::library::fail_saves_at(Some("delete:soft-bass"));
+    t.click("dlg:delete");
+    kabl_ui::library::fail_saves_at(None);
+    said(&mut t, "favorites/recents");
+    t.frame();
+    t.frame();
+    t.click("dlg:delete");
+    said(&mut t, "deleted \"Soft Bass\"; ");
+
+    write_sounds(&root, &files[..1]);
+    t.ui.library.as_mut().unwrap().rescan();
+    ask_delete(&mut t, SOFT);
+    std::fs::remove_file(user_file(&t, "soft-bass")).unwrap();
+    t.click("dlg:delete");
+    said(&mut t, "\"Soft Bass\" is already gone; ");
+}
