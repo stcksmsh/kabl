@@ -28,6 +28,8 @@ jobs:
       - name: Clippy, warnings are errors
         # Every workspace target, including tools/ (not in default-members, so compiled here once).
         run: .github/scripts/clippy.sh
+      - name: Clippy with the telemetry feed
+        run: cargo clippy -p kabl-engine -p kabl-telemetry --all-targets --features kabl-engine/av -- -D warnings
 
   audio-defects:
     runs-on: ubuntu-24.04
@@ -136,6 +138,10 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y $APT_DEPS
       - name: Workspace tests
         run: cargo test --workspace
+      - name: Telemetry feed tests
+        run: |
+          cargo test -p kabl-telemetry
+          cargo test -p kabl-engine --features av --test telemetry --test golden_renders
 
   perf:
     # Audio-thread cost gate. Whole patches with 8 and 16 voices sounding, 64-sample blocks

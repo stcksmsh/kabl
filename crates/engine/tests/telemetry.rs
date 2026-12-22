@@ -157,6 +157,13 @@ impl Rig {
         assert_no_alloc(|| self.e.receive_swap(g));
     }
 
+    /// A swap whose document replaces the one playing.
+    fn load(&mut self, p: &PatchState, generation: u64) {
+        let mut g = self.e.build_swap(&self.c.handle(), p).unwrap();
+        (g.generation, g.fresh) = (generation, true);
+        assert_no_alloc(|| self.e.receive_swap(g));
+    }
+
     fn drain(&mut self) -> Vec<Record> {
         std::iter::from_fn(|| self.rx.pop().ok()).collect()
     }
@@ -520,6 +527,113 @@ fn a_new_graph_and_a_reset_start_over() {
     rig.run(1);
     let got = rig.drain();
     assert_eq!(edges(&got, slot(&got, MIDI, 0)), [(130, false, 0, 0)]);
+}
+
+/// The clock and the sequencer of `beat()` rose on the first sample after the last table.
+fn starts_on_the_beat(got: &[Record], generation: u64) {
+    let table = *of(got, Kind::Table).last().unwrap();
+    assert_eq!(table.data, generation);
+    for (module, pitch) in [(CLOCK, 0.0), (SEQ, 3.0)] {
+        let source = slot(got, module, 0);
+        let first = got
+            .iter()
+            .find(|r| r.pos >= table.pos && r.source == source && is_gate(r));
+        let r = first.expect("an edge");
+        assert_eq!((r.kind, r.pos, r.held), (Kind::GateOn, table.pos, 1));
+        assert_eq!((r.index, r.aux), (0, pitch));
+    }
+}
+
+#[test]
+fn a_load_reports_its_first_beat() {
+    let mut rig = Rig::new(&beat(), 4, 1 << 12);
+    rig.run(20);
+    rig.drain();
+    rig.load(&beat(), 1);
+    rig.run(1);
+    starts_on_the_beat(&rig.drain(), 1);
+    // This one waits for the fade above to end.
+    rig.load(&beat(), 2);
+    rig.run(100);
+    let got = rig.drain();
+    assert!(of(&got, Kind::Table)[0].pos > 21 * BLOCK as u64);
+    starts_on_the_beat(&got, 2);
+    // A ring attached between the load and its first block misses nothing either.
+    rig.load(&beat(), 3);
+    let (tx, rx) = RingBuffer::new(1 << 12);
+    rig.e.telemetry(Some(tx));
+    rig.rx = rx;
+    rig.run(1);
+    starts_on_the_beat(&rig.drain(), 3);
+}
+
+/// Runs 100 blocks that start with a table: right after it, the sequencer and the grid each say
+/// where they stand, and from then on each move is told once.
+fn says_where_it_stands(rig: &mut Rig, what: &str) {
+    let start = rig.e.rendered_samples();
+    let mut got = Vec::new();
+    let mut want = [(SEQ, Vec::new()), (GRID, Vec::new())];
+    for _ in 0..100 {
+        let pos = rig.e.rendered_samples();
+        rig.run(1);
+        got.extend(rig.drain());
+        rig.e.seqs(|id, step, bank, _| {
+            let (_, told) = want.iter_mut().find(|w| w.0 == id).unwrap();
+            let now = (step as u16, bank as f32);
+            if told.last().is_none_or(|&(_, last)| last != now) {
+                told.push((pos, now));
+            }
+        });
+    }
+    let tables: Vec<u64> = of(&got, Kind::Table).iter().map(|r| r.pos).collect();
+    assert_eq!(tables, [start], "{what}");
+    let after = got.iter().rposition(|r| r.kind == Kind::Source).unwrap() + 1;
+    for r in &got[after..after + 2] {
+        assert_eq!((r.kind, r.pos), (Kind::Step, start), "{what}");
+    }
+    for (module, want) in want {
+        assert!(want.len() > 2, "{what}: it moves");
+        let source = slot(&got, module, 0);
+        let told: Vec<_> = of(&got, Kind::Step)
+            .iter()
+            .filter(|r| r.source == source)
+            .map(|r| (r.pos, (r.index, r.aux)))
+            .collect();
+        assert_eq!(told, want, "{what}: {module}");
+    }
+}
+
+#[test]
+fn sequencers_say_where_they_stand() {
+    let mut p = beat();
+    for (id, param, bank) in [(SEQ, "bank", 1.0), (GRID, "pattern", 2.0)] {
+        let m = p.modules.get_mut(&id).unwrap();
+        m.params.insert(param.into(), bank);
+    }
+    let mut rig = Rig::new(&p, 4, 1 << 12);
+    says_where_it_stands(&mut rig, "from the start");
+    rig.swap(&p, 1);
+    says_where_it_stands(&mut rig, "an edit");
+    let (tx, rx) = RingBuffer::new(1 << 12);
+    rig.e.telemetry(Some(tx));
+    rig.rx = rx;
+    says_where_it_stands(&mut rig, "attached half way");
+    rig.load(&p, 2);
+    says_where_it_stands(&mut rig, "a load");
+    rig.e.reset();
+    says_where_it_stands(&mut rig, "a reset");
+
+    // The table waits until the steps fit too, wherever in a step that happens.
+    for wait in 1..60 {
+        let mut rig = Rig::new(&p, 4, 40);
+        (0..28).for_each(|i| rig.e.telemetry_clock(i));
+        rig.run(wait);
+        let got = rig.drain();
+        assert!(got
+            .iter()
+            .all(|r| matches!(r.kind, Kind::Clock | Kind::Drops)));
+        says_where_it_stands(&mut rig, &format!("after {wait} full blocks"));
+    }
 }
 
 /// Keys and swaps against `rig`, its consumer gone half way if `leave`. Every audio-thread call
