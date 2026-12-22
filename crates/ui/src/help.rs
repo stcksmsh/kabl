@@ -495,8 +495,14 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         ("drum.hat", "tone") => "Low cut of the metal: higher is thinner and sizzlier.",
         ("drum.hat", "closed_ms") => "Tick: how long a closed hit rings.",
         ("drum.hat", "open_ms") => "Ring: how long an open hit rings.",
+        ("drum.cymbal" | "drum.ride", "tune_st") => "The size of the cymbal, in semitones: lower is bigger and heavier.",
+        ("drum.cymbal", "decay_ms") => "How long the crash rings (time to fall 60 dB). The brightest part dies in about half of it.",
+        ("drum.cymbal" | "drum.ride", "tone") => "Low is dark and thick, high is bright and thin.",
+        ("drum.cymbal", "wash") => "Low is ringing metal, high is a rush of air.",
+        ("drum.ride", "decay_ms") => "How long the shimmer rings (time to fall 60 dB). The ping dies in half of it.",
+        ("drum.ride", "ping") => "The stroke of the stick: 0 is only the shimmer, 1 is a clear ping on top of a softer one.",
         ("midi.note", "note") => {
-            "The MIDI note number that fires this gate: 36 kick, 38 snare, 39 clap, 42 closed hat, 46 open hat, 45 tom."
+            "The MIDI note number that fires this gate: 36 kick, 37 rim, 38 snare, 39 clap, 40 snap, 42 closed hat, 45 tom, 46 open hat, 49 crash, 51 ride, 54 shaker, 56 cowbell."
         }
         ("midi.note", "channel") => "Which MIDI channel it listens to: ALL, or 1 to 16 (drums are 10).",
         _ => return None,
