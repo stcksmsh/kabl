@@ -12,6 +12,9 @@ it shares no history with `master` and holds only the site.
 - `publication.json` is the only file stcksmsh.github.io reads from this branch (its project
   index links here). `visibility: "unlisted"` hides kabl from that index without taking the
   site down.
-- Content comes from `master`'s README; images in `public/media/` are copies from `master`'s
-  `docs/design/` and `packaging/linux/logo/` (licences in `master`'s `ASSET-LICENSES.md`).
-  Update them here when they change there.
+- Content comes from the README at the tag of the published release (now `v1.0.0-rc.2`), not
+  from `master`, which can be ahead of what people can download. Update the page, the download
+  links and the module list in `src/main.js` when a release is published.
+- Images in `public/media/` are copies from that tag's `docs/readme-v1/` and
+  `packaging/linux/logo/` (licences in its `ASSET-LICENSES.md`). `og.png` (1200 x 630, the
+  link preview) is composed from the lockup and the rack screenshot.

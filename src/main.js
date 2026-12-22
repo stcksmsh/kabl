@@ -29,23 +29,25 @@ function addScene(scene, node) {
   new IntersectionObserver(([e]) => { scene.visible = e.isIntersecting; if (scene.visible) wake(); }).observe(node);
 }
 
-// ── Module rack: the 24 module kinds from kabl's README, grouped by family.
-const families = [
-  ["Oscillators", ["Analog-style", "FM, two-operator", "FM, six-operator", "Wavetable"]],
-  ["Filters", ["State-variable", "Ladder"]],
-  ["Modulation", ["ADSR", "LFO", "Noise"]],
-  ["Time", ["Clock", "Clock divider", "Step sequencer"]],
-  ["Level & mix", ["VCA", "Gain", "Mixer", "Ring modulator"]],
-  ["Effects", ["Drive", "Chorus", "Delay", "Reverb"]],
-  ["Control & I/O", ["Macros", "Cues", "MIDI in", "Output"]],
-];
+// ── Module rack: the 53 built-in kinds of v1.0.0-rc.2 (KNOWN_KINDS in kabl's
+// crates/modules/src/registry.rs), keyed by kind and grouped by family.
+const families = {
+  Oscillators: { "osc.va": "Analog-style", "osc.fm": "FM, two-operator", "osc.fm6": "FM, six-operator", "osc.wt": "Wavetable" },
+  Filters: { "filter.svf": "State-variable", "filter.ladder": "Ladder", "filter.comb": "Comb", "filter.formant": "Formant" },
+  Modulation: { "env.adsr": "ADSR", lfo: "LFO", noise: "Noise", random: "Random", "sample.hold": "Sample and hold", slew: "Slew" },
+  "Time & logic": { clock: "Clock", "clock.div": "Clock divider", seq: "Step sequencer", arp: "Arpeggiator", quantizer: "Quantizer", logic: "Logic", comparator: "Comparator" },
+  Drums: { "drum.kick": "Kick", "drum.snare": "Snare", "drum.clap": "Clap", "drum.hat": "Hat", "drum.tom": "Tom", "drum.grid": "Drum grid" },
+  "Level & mix": { vca: "VCA", gain: "Gain", mixer: "Mixer", pan: "Pan", crossfade: "Crossfade", ringmod: "Ring modulator", attenuverter: "Attenuverter", split: "Split", join: "Join" },
+  Effects: { drive: "Drive", bitcrusher: "Bitcrusher", chorus: "Chorus", phaser: "Phaser", flanger: "Flanger", delay: "Delay", reverb: "Reverb", eq: "EQ", compressor: "Compressor", limiter: "Limiter", vocoder: "Vocoder" },
+  "Control & I/O": { macro: "Macros", cues: "Cues", "midi.in": "MIDI in", "midi.note": "MIDI note", "audio.in": "Audio in", out: "Output" },
+};
 {
   const rack = document.getElementById("rack");
   let n = 0;
-  for (const [family, kinds] of families) {
+  for (const [family, kinds] of Object.entries(families)) {
     const g = document.createElement("div");
     g.className = "family";
-    g.innerHTML = `<h3 class="mono">${family}</h3><ul>${kinds
+    g.innerHTML = `<h3 class="mono">${family}</h3><ul>${Object.values(kinds)
       .map((k) => `<li><span class="led" aria-hidden="true"></span><span class="idx mono">${String(++n).padStart(2, "0")}</span>${k}</li>`)
       .join("")}</ul>`;
     rack.append(g);
@@ -174,15 +176,17 @@ const families = [
 {
   const crates = {
     core: "Op log, patch state, file format. No audio dependencies.",
-    modules: "The module kinds.",
+    modules: "Built-in kinds and the code-module host.",
     cables: "Functional cables: pattern, probability, morph, glide.",
     engine: "Graph compiler, scheduler, voices.",
-    standalone: "Audio and MIDI I/O.",
+    standalone: "App support for kabl-ui, and the kabl CLI: .kabl file tools and a test render.",
     ui: "The egui rack and sound browser; the kabl-ui app.",
     clap: "The CLAP instrument plugin, kabl.clap.",
+    "cargo-kabl": "The module build tool.",
   };
-  const edges = [["core", "engine"], ["modules", "engine"], ["cables", "engine"], ["engine", "standalone"], ["standalone", "ui"], ["ui", "clap"]];
-  const columns = [["core", "modules", "cables"], ["engine"], ["standalone"], ["ui"], ["clap"]];
+  const edges = [["core", "engine"], ["modules", "engine"], ["cables", "engine"], ["engine", "standalone"], ["standalone", "ui"], ["ui", "clap"], ["engine", "cargo-kabl"]];
+  const columns = [["core", "modules", "cables"], ["engine"], ["standalone", "cargo-kabl"], ["ui"], ["clap"]];
+  const pkg = (name) => (name === "cargo-kabl" ? name : `kabl-${name}`);
   const graph = document.getElementById("graph");
   const readout = document.getElementById("readout");
   let vertical = null, svg, W, H, bw, bh = 44, pos = {}, cables = [], nodes = {}, drag = null;
@@ -212,7 +216,7 @@ const families = [
     for (const [n, g] of Object.entries(nodes)) g.classList.toggle("on", n === name);
     for (const c of cables) c.g.classList.toggle("on", !!name && (c.a === name || c.b === name));
     if (!name) { readout.textContent = "Click, or tab to a crate and press Enter, to pin it. Drag to move."; return; }
-    readout.replaceChildren(`kabl-${name} — ${crates[name]} `);
+    readout.replaceChildren(`${pkg(name)} — ${crates[name]} `);
     const a = document.createElement("a");
     a.href = SRC + name;
     a.textContent = `crates/${name} →`;
@@ -249,7 +253,7 @@ const families = [
     });
     nodes = {};
     for (const [name, desc] of Object.entries(crates)) {
-      const g = el("g", { class: "crate", tabindex: "0", role: "button", "aria-label": `kabl-${name}: ${desc}` });
+      const g = el("g", { class: "crate", tabindex: "0", role: "button", "aria-label": `${pkg(name)}: ${desc}` });
       g.append(el("rect", { x: -bw / 2, y: -bh / 2, width: bw, height: bh, rx: 6 }));
       const t = el("text", { y: 5, "text-anchor": "middle", "font-size": vertical ? 14 : 16 });
       t.textContent = name;
@@ -520,7 +524,7 @@ if (!RM && "IntersectionObserver" in window) {
     if (!e.isIntersecting) return;
     io.disconnect();
     rack.querySelectorAll(".led").forEach((l, i) => setTimeout(() => l.classList.add("lit"), RM ? 0 : 60 * i));
-  }, { threshold: 0.3 });
+  }, { threshold: 0.1 }); // low: on a phone the rack is several screens tall
   io.observe(rack);
 }
 

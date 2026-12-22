@@ -20,7 +20,7 @@ a:hover { color: #fff; }
 .skip:focus { left: 16px; top: 8px; background: var(--yellow); color: #000; padding: 6px 10px; z-index: 9; }
 code { font-family: var(--mono); font-size: .88em; background: #1c1d1f; padding: 1px 5px; border-radius: 3px; overflow-wrap: anywhere; }
 pre { background: #111213; border: 1px solid var(--edge); border-radius: 6px; padding: 14px; overflow-x: auto; font-size: 13.5px; line-height: 1.55; }
-pre code { background: none; padding: 0; overflow-wrap: normal; }
+pre code { background: none; padding: 0; white-space: pre-wrap; }
 
 /* Rack rails behind the panels. */
 .rail { position: fixed; inset: 0 auto 0 0; width: clamp(4px, 1.4vw, 18px); background: repeating-linear-gradient(#26272a 0 22px, #111 22px 26px); z-index: -1; }
