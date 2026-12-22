@@ -2583,6 +2583,18 @@ mod tests {
     }
 
     #[test]
+    fn every_drum_kind_has_a_short_name() {
+        let drums: Vec<_> = kabl_modules::registry::KNOWN_KINDS
+            .iter()
+            .filter(|k| k.starts_with("drum."))
+            .collect();
+        assert!(drums.len() >= 6, "only {} drum kinds", drums.len());
+        for kind in drums {
+            assert_ne!(short_name(kind), "?", "{kind} has no short name");
+        }
+    }
+
+    #[test]
     fn pitch_labels_match_the_played_semitone() {
         let p = kabl_modules::registry::info_for("seq").unwrap().params[0];
         for (v, want) in [

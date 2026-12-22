@@ -759,24 +759,35 @@ fn place_local(
             .or_else(|| util::decor(info.kind));
         if let Some(d) = family {
             decor = d;
-        } else {
-            match info.kind {
-                // The picture goes above the knobs when the knobs, the selectors and the jacks
-                // still fit under it; else the module keeps its plain layout.
-                "osc.va" | "osc.wt" | "osc.fm" | "filter.svf" | "filter.ladder" | "lfo"
-                | "env.adsr" | "mixer" | "phaser" | "flanger" | "compressor" | "eq" | "limiter"
-                | "bitcrusher" | "filter.comb" | "filter.formant" | "vocoder" | "drum.kick"
-                | "drum.snare" | "drum.clap" | "drum.hat" | "drum.tom"
-                    if ZONE_TOP_WELL + rows_h <= zone_bottom =>
-                {
-                    decor = Decor::Display(Rect::from_min_size(
-                        pos2(SIDE, DISPLAY_TOP),
-                        vec2(fw - 2.0 * SIDE, DISPLAY_H),
-                    ));
-                    zone_top = ZONE_TOP_WELL;
-                }
-                _ => {}
-            }
+        } else if (matches!(
+            info.kind,
+            "osc.va"
+                | "osc.wt"
+                | "osc.fm"
+                | "filter.svf"
+                | "filter.ladder"
+                | "lfo"
+                | "env.adsr"
+                | "mixer"
+                | "phaser"
+                | "flanger"
+                | "compressor"
+                | "eq"
+                | "limiter"
+                | "bitcrusher"
+                | "filter.comb"
+                | "filter.formant"
+                | "vocoder"
+        ) || crate::drum_displays::is_voice(info.kind))
+            && ZONE_TOP_WELL + rows_h <= zone_bottom
+        {
+            // The picture goes above the knobs when the knobs, the selectors and the jacks
+            // still fit under it; else the module keeps its plain layout.
+            decor = Decor::Display(Rect::from_min_size(
+                pos2(SIDE, DISPLAY_TOP),
+                vec2(fw - 2.0 * SIDE, DISPLAY_H),
+            ));
+            zone_top = ZONE_TOP_WELL;
         }
         if part.is_some() {
             decor = Decor::Part(Rect::from_min_max(
