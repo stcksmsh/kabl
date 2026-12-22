@@ -110,6 +110,16 @@ impl StateReader for StateBuf {
     }
 }
 
+/// Where a hand holds what a module shows, for `Module::push`. Any value may arrive; the module
+/// makes it safe.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Push {
+    /// Across the picture, 0..1.
+    pub place: f32,
+    /// From -1 at its bottom to 1 at its top.
+    pub height: f32,
+}
+
 /// brief section 8. `prepare` may allocate (called on the control thread when a graph compiles);
 /// `process` may not (audio thread, brief section 3's RT rules).
 ///
@@ -134,6 +144,9 @@ pub trait Module: Send + std::any::Any {
     /// What an interface can draw of this voice (see `view.rs`); `out.valid` stays false for
     /// modules with nothing to show. Audio thread: no allocation.
     fn view(&self, _out: &mut ModuleView) {}
+    /// A hand holds the module's picture at `at` until the next call; `None` lets go. It reaches
+    /// every voice, playing or not. Audio thread: no allocation.
+    fn push(&mut self, _at: Option<Push>) {}
 
     fn as_any(&self) -> &dyn std::any::Any;
     fn as_any_mut(&mut self) -> &mut dyn std::any::Any;

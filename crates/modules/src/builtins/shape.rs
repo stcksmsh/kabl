@@ -10,6 +10,9 @@
 //! moving: the module sees the gate, not the envelope behind it, so it cannot tell when a
 //! released note has died away. The next note plucks the line where it is; nothing is reset.
 //!
+//! A hand can hold the line (`Module::push`): it pulls the points near it towards its height
+//! until it lets go, and the springs take the line back.
+//!
 //! Not in the catalog (`registry::KNOWN_KINDS`) yet.
 
 use std::f32::consts::TAU;
@@ -18,7 +21,7 @@ use crate::info::{
     Category, ModuleInfo, ParamInfo, PortDirection, PortInfo, PortType, QualitySupport, Rate, Taper,
 };
 use crate::io::ProcessIo;
-use crate::module::Module;
+use crate::module::{Module, Push};
 use crate::view::{ModuleView, VIEW_CYCLE};
 
 const PORTS: &[PortInfo] = &[
@@ -102,6 +105,12 @@ const REST: [(f32, f64); 5] = [
 /// How far above the rest line a note lifts the ring where it plucks it.
 const PLUCK: f32 = 0.5;
 
+/// A hand's pull towards its height, its grip on the points it holds, and its half width in
+/// points.
+const HAND_PULL: f32 = 2500.0;
+const HAND_GRIP: f32 = 60.0;
+const HAND_WIDTH: f32 = 2.0;
+
 /// Harmonics fade out over the last `BAND_EDGE_HZ` below this, so a high note does not fold back.
 const BAND_HZ: f32 = 20000.0;
 const BAND_EDGE_HZ: f32 = 5000.0;
@@ -117,6 +126,13 @@ fn read(line: &[f32], phase: f32) -> f32 {
     let t = p - i as f32;
     let [a, b, c, d] = [n - 1, 0, 1, 2].map(|k| line[(i + k) % n]);
     b + 0.5 * t * (c - a + t * (2.0 * a - 5.0 * b + 4.0 * c - d + t * (3.0 * (b - c) + d - a)))
+}
+
+/// How strongly something `width` points wide at `place` (0..1) reaches ring point `i`: 1 there,
+/// falling off both ways round the ring.
+fn near(i: usize, place: f32, width: f32) -> f32 {
+    let d = ((i as f32 / RING as f32 - place + 0.5).rem_euclid(1.0) - 0.5) * RING as f32;
+    (-0.5 * (d / width).powi(2)).exp()
 }
 
 /// Takes the mean out: an offset of the whole line is nothing to hear.
@@ -151,6 +167,8 @@ struct State {
     plucked: bool,
     /// A note has been played.
     awake: bool,
+    /// The hand on the line, its values made safe.
+    push: Option<Push>,
 }
 
 impl State {
@@ -168,6 +186,7 @@ impl State {
         gate_high: false,
         plucked: false,
         awake: false,
+        push: None,
     };
 
     /// The line the ring is pulled towards now.
@@ -192,8 +211,7 @@ impl State {
         let place = (note * 0.29).rem_euclid(1.0);
         let lift = PLUCK + read(&self.rest(cos), place) - read(&self.ring, place);
         for (i, (y, v)) in self.ring.iter_mut().zip(&mut self.speed).enumerate() {
-            let d = ((i as f32 / RING as f32 - place + 0.5).rem_euclid(1.0) - 0.5) * RING as f32;
-            let near = (-0.5 * (d / width).powi(2)).exp();
+            let near = near(i, place, width);
             *y += lift * near;
             *v *= 1.0 - near;
         }
@@ -208,10 +226,14 @@ impl State {
         let (y, v) = (self.ring, self.speed);
         for i in 0..RING {
             let (l, r) = ((i + RING - 1) % RING, (i + 1) % RING);
-            let a = TENSION * (y[l] - 2.0 * y[i] + y[r])
+            let mut a = TENSION * (y[l] - 2.0 * y[i] + y[r])
                 + SMOOTH * (v[l] - 2.0 * v[i] + v[r])
                 + HOME * (rest[i] - y[i])
                 - LOSS * v[i];
+            if let Some(p) = self.push {
+                a += near(i, p.place, HAND_WIDTH)
+                    * (HAND_PULL * (p.height - y[i]) - HAND_GRIP * v[i]);
+            }
             self.speed[i] = v[i] + a * dt;
             self.ring[i] = (y[i] + self.speed[i] * dt).clamp(-1.0, 1.0);
         }
@@ -370,6 +392,15 @@ impl Module for Shape {
             out.position = (self.s.held as f64 / self.sample_rate as f64) as f32;
             out.cycle = self.s.ring;
         }
+    }
+
+    fn push(&mut self, at: Option<Push>) {
+        self.s.push = at
+            .filter(|p| p.place.is_finite() && p.height.is_finite())
+            .map(|p| Push {
+                height: p.height.clamp(-1.0, 1.0),
+                ..p
+            });
     }
 
     fn reset(&mut self) {

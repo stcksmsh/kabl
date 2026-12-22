@@ -41,6 +41,7 @@ use crate::runtime::{Feedback, ParamSet, ToAudio};
 use crate::swap::CROSSFADE_MS;
 use kabl_modules::builtins::KeySettings;
 use kabl_modules::code::CodeScope;
+use kabl_modules::module::Push;
 
 pub struct PatchEngine {
     active: Owned<CompiledPatch>,
@@ -215,6 +216,11 @@ pub enum Command {
     Inspect(Option<ProbeTarget>),
     /// Read these outputs for the live displays on module faces (`None`: stop). View only.
     Faces(Option<FaceTargets>),
+    /// A hand holds what this module shows, in every voice (`None`: it lets go).
+    Push {
+        module: kabl_core::ModuleId,
+        at: Option<Push>,
+    },
 }
 
 const NO_LAUNCH: PendingLaunch = PendingLaunch {
@@ -910,9 +916,24 @@ impl PatchEngine {
             }
             Command::Inspect(t) => self.inspect(*t),
             Command::Faces(t) => self.face_taps(*t),
+            Command::Push { module, at } => self.push(*module, *at),
         }
         // At once, so the land table only ever holds what one command or one clear drops.
         self.write_lands();
+    }
+
+    /// Audio-thread call: a hand on every voice of module `id`; a live edit carries it along. In
+    /// the graphs before a fresh Load the id may name another module: there it lets go. No
+    /// allocation.
+    fn push(&mut self, id: kabl_core::ModuleId, mut at: Option<Push>) {
+        let incoming = self.incoming.as_mut().map(|(g, _)| g);
+        for g in [self.pending.as_mut(), incoming, Some(&mut self.active)] {
+            let Some(g) = g else { continue };
+            g.push(id, at);
+            if g.fresh {
+                at = None;
+            }
+        }
     }
 
     /// Audio-thread call: drops the pending launch and the arm of sequencer `seq`, or of every
