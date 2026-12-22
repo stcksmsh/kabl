@@ -3034,7 +3034,12 @@ fn a_new_sound_with_a_deleted_name_starts_clean() {
     t.click(&format!("sound:{SOFT}"));
     assert!(t.texts().iter().any(|x| x == "Old Knob"));
     t.click(&format!("play:{SOFT}"));
-    assert!(t.ui.browser.clips.busy(SOFT));
+    // Nothing is cabled to `out`, so the render fails on its worker, maybe before this line.
+    let failed = matches!(
+        t.ui.browser.clips.look(SOFT),
+        sound_preview::ClipLook::Failed(_)
+    );
+    assert!(failed || t.ui.browser.clips.busy(SOFT), "play was taken");
     let idle = |t: &H| matches!(t.ui.browser.clips.look(SOFT), sound_preview::ClipLook::Idle);
     assert!(!idle(&t));
 
