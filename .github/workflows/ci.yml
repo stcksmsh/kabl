@@ -10,7 +10,7 @@ concurrency:
   cancel-in-progress: true
 env:
   CARGO_TERM_COLOR: always
-  APT_DEPS: libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libgl1-mesa-dri xvfb
+  APT_DEPS: libasound2-dev libxkbcommon-dev libxkbcommon-x11-0 libdbus-1-dev libgl1-mesa-dri mesa-vulkan-drivers xvfb
 jobs:
   lint:
     runs-on: ubuntu-24.04
