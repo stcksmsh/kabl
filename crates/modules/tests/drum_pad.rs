@@ -9,7 +9,9 @@ fn assert_no_alloc<T>(f: impl FnOnce() -> T) -> T {
     f()
 }
 use kabl_modules::builtins::DrumPad;
-use kabl_modules::{registry, Module, PortDirection, ProcessIo, Signal};
+use kabl_modules::{
+    registry, Module, PortDirection, ProcessIo, QualityConfig, QualityTier, Signal,
+};
 
 #[cfg(debug_assertions)]
 #[global_allocator]
@@ -169,23 +171,29 @@ fn a_patched_pitch_filters_the_gate() {
 #[test]
 fn the_mask_marks_each_hit_on_its_sample() {
     const LEN: usize = 1024;
-    let hits: [(f32, u8, &[usize]); 3] = [
-        (0.0, 36, &[10, 200, 900]),
-        (5.0, 38, &[10, 77]),
+    // No note: the hits come in on the gate jack.
+    let hits: [(f32, Option<u8>, &[usize]); 3] = [
+        (0.0, Some(36), &[10, 200, 900]),
+        // The second hit comes exactly as the first one's pulse ends.
+        (5.0, None, &[10, 10 + PULSE, 600]),
         // The second hit lands on the high pulse: a dip there, the edge one sample later.
-        (23.0, 40, &[10, 300]),
+        (23.0, Some(40), &[10, 300]),
     ];
     for block in [1, 7, 64] {
         let mut mask = vec![0f32; LEN];
         let mut want = vec![0f32; LEN];
         for &(index, note, at) in &hits {
-            let mut p = Pad::new(&[("index", index), ("note", f32::from(note))]);
-            for &t in at {
-                p.m.note_on(t, note, 100);
+            let mut p = Pad::new(&[("index", index), ("note", note.map_or(-1.0, f32::from))]);
+            let mut jack = vec![0f32; LEN];
+            match note {
+                Some(n) => at.iter().for_each(|&t| p.m.note_on(t, n, 100)),
+                None => jack = gate(LEN, at, 1.0),
             }
-            let o = p.run(&[(MASK, &mask)], LEN, block);
+            let o = p.run(&[(GATE, &jack), (MASK, &mask)], LEN, block);
             for (k, &t) in at.iter().enumerate() {
-                let high = k > 0 && t - at[k - 1] <= PULSE;
+                // A jack hit also dips right after the pulse, a note only on it.
+                let reach = PULSE + usize::from(note.is_none());
+                let high = k > 0 && t - at[k - 1] < reach;
                 want[t + usize::from(high)] += 2f32.powi(index as i32);
             }
             mask = o[OUT_MASK].clone();
@@ -193,6 +201,34 @@ fn the_mask_marks_each_hit_on_its_sample() {
         assert_eq!(mask, want, "blocks of {block}");
         assert_eq!(mask[10], 1.0 + 32.0 + 8_388_608.0);
         assert_eq!((mask[200], mask[201]), (0.0, 1.0));
+    }
+}
+
+#[test]
+fn a_jack_hit_as_the_last_pulse_ends_still_makes_an_edge() {
+    for (rate, pulse) in [(48000.0, 480), (44100.0, 441)] {
+        // The second pulse is one sample longer for its dip, so the third hit is on its end too.
+        let at = [10, 10 + pulse, 10 + 2 * pulse + 1];
+        let g = gate(2048, &at, 1.0);
+        for (jack, out) in [(GATE, OUT_GATE), (OPEN, OUT_OPEN)] {
+            for block in [1, 7, 64] {
+                let mut p = Pad::new(&[("index", 2.0)]);
+                p.m.prepare(
+                    rate,
+                    64,
+                    &QualityConfig {
+                        tier: QualityTier::Live,
+                    },
+                );
+                let o = p.run(&[(jack, &g)], 2048, block);
+                let want = [at[0], at[1] + 1, at[2] + 1];
+                assert_eq!(edges(&o[out]), want, "{rate} Hz, jack {jack}");
+                assert_eq!(edges(&o[OUT_MASK]), want, "{rate} Hz, jack {jack}");
+                // Only the dips are low, up to the end of the last pulse.
+                let high = o[out].iter().filter(|&&v| v == 1.0).count();
+                assert_eq!(high, 3 * pulse, "{rate} Hz, jack {jack}");
+            }
+        }
     }
 }
 

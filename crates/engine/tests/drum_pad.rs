@@ -153,6 +153,62 @@ fn the_wheel_picks_open_when_any_key_plays() {
     assert_eq!(play(&reset, 60), closed);
 }
 
+/// The voices a hit sounds after the controller turned the wheel up and `after` came in, and the
+/// peak of a noise the pad's `wheel` output opens.
+fn hit_and_wheel(after: &[MidiEvent]) -> ((bool, bool), f32) {
+    let c = Collector::new();
+    let mut e = PatchEngine::new(&c.handle(), &any_key(), SR, 8).unwrap();
+    let events = |e: &mut PatchEngine| {
+        key(e, KeyEvent::Wheel(127), 0);
+        after.iter().for_each(|&x| e.key_at(x, 0));
+    };
+    events(&mut e);
+    let hit = render(&mut e, 40, |e, b| {
+        if b == 2 {
+            note(e, 60, 110, 9);
+        }
+    });
+
+    let mut p = PatchState::default();
+    p.modules.insert(1, module("drum.pad", &[]));
+    p.modules.insert(2, module("noise", &[]));
+    p.modules.insert(3, module("vca", &[("gain", 0.0)]));
+    p.modules.insert(4, module("out", &[]));
+    wire(&mut p, (2, "out"), (3, "in"));
+    wire(&mut p, (1, "wheel"), (3, "cv"));
+    wire(&mut p, (3, "out"), (4, "in"));
+    let mut e = PatchEngine::new(&c.handle(), &p, SR, 8).unwrap();
+    events(&mut e);
+    render(&mut e, 40, |_, _| {});
+    (sounds(&hit), peak(&render(&mut e, 40, |_, _| {})[0]))
+}
+
+#[test]
+fn losing_the_source_that_set_the_wheel_brings_it_to_rest() {
+    let lost = |source| MidiEvent::new(source, 0, KeyEvent::SourceLost);
+    let (voices, wheel) = hit_and_wheel(&[lost(Source::Controller)]);
+    assert_eq!(voices, (true, false));
+    assert!(wheel < 1e-6, "{wheel}");
+    // The host moved it last, so the controller's loss is not its end; the host's is.
+    let host = MidiEvent::new(Source::Host, 3, KeyEvent::Wheel(100));
+    let (voices, wheel) = hit_and_wheel(&[host, lost(Source::Controller)]);
+    assert_eq!(voices, (false, true));
+    assert!(wheel > 0.01, "{wheel}");
+    let (voices, wheel) = hit_and_wheel(&[host, lost(Source::Host)]);
+    assert_eq!(voices, (true, false));
+    assert!(wheel < 1e-6, "{wheel}");
+}
+
+#[test]
+fn losing_another_source_leaves_the_wheel() {
+    let (_, up) = hit_and_wheel(&[]);
+    assert!(up > 0.01, "{up}");
+    for source in [Source::Preview, Source::Host] {
+        let lost = MidiEvent::new(source, 0, KeyEvent::SourceLost);
+        assert_eq!(hit_and_wheel(&[lost]), ((false, true), up), "{source:?}");
+    }
+}
+
 #[test]
 fn a_note_and_the_wheel_reach_the_graph_that_fades_in() {
     let patch = any_key();

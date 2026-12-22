@@ -82,6 +82,8 @@ pub struct PatchEngine {
     /// both the controller and the preview on one channel is released only when both have
     /// let go (docs/find-play-save/README.md, docs/midi-timing/design.md section 7).
     held_preview: u128,
+    /// Who last moved the mod wheel the `drum.pad`s follow: only its loss brings it to rest.
+    pad_wheel_from: Option<Source>,
     /// Blocks until the preview's notes release; 0 = no preview running.
     preview_blocks: u32,
     /// The selected signal (D03): measured in the graph fading in, else the active one.
@@ -283,6 +285,7 @@ impl PatchEngine {
             packed: [NO_LAUNCH; MAX_PENDING],
             keyboards: Default::default(),
             held_preview: 0,
+            pad_wheel_from: None,
             preview_blocks: 0,
             probe: None,
             probe_window: 1,
@@ -320,6 +323,7 @@ impl PatchEngine {
             packed: [NO_LAUNCH; MAX_PENDING],
             keyboards: Default::default(),
             held_preview: 0,
+            pad_wheel_from: None,
             preview_blocks: 0,
             probe: None,
             probe_window: 1,
@@ -409,6 +413,7 @@ impl PatchEngine {
             keyboards,
             active,
             incoming,
+            pad_wheel_from,
             ..
         } = self;
         for kb in keyboards.iter_mut().flatten() {
@@ -416,13 +421,22 @@ impl PatchEngine {
             kb.at(ms);
             kb.midi(e, &mut |a| act(active, incoming, id, a, offset));
         }
+        let pad_wheel = match e.event {
+            KeyEvent::Wheel(v) => {
+                *pad_wheel_from = Some(e.source);
+                Some(v)
+            }
+            KeyEvent::ResetControllers => Some(0),
+            KeyEvent::SourceLost if *pad_wheel_from == Some(e.source) => Some(0),
+            _ => None,
+        };
         active.for_each_arp(|a| arp_key(a, e));
         active.for_each_midi_note(|d| note_key(d, e, offset));
-        active.for_each_drum_pad(|d| pad_key(d, e, offset));
+        active.for_each_drum_pad(|d| pad_key(d, e, offset, pad_wheel));
         if let Some((g, _)) = incoming.as_mut() {
             g.for_each_arp(|a| arp_key(a, e));
             g.for_each_midi_note(|d| note_key(d, e, offset));
-            g.for_each_drum_pad(|d| pad_key(d, e, offset));
+            g.for_each_drum_pad(|d| pad_key(d, e, offset, pad_wheel));
         }
     }
 
@@ -1193,13 +1207,18 @@ fn note_key(d: &mut kabl_modules::builtins::MidiNote, e: MidiEvent, offset: usiz
     }
 }
 
-/// Every `drum.pad` hears every source on every channel.
-fn pad_key(d: &mut kabl_modules::builtins::DrumPad, e: MidiEvent, offset: usize) {
-    match e.event {
-        KeyEvent::On { note, velocity } => d.note_on(offset, note, velocity),
-        KeyEvent::Wheel(v) => d.set_wheel(v),
-        KeyEvent::ResetControllers => d.set_wheel(0),
-        _ => {}
+/// Every `drum.pad` hears every source on every channel. `wheel` is what `e` sets the wheel to.
+fn pad_key(
+    d: &mut kabl_modules::builtins::DrumPad,
+    e: MidiEvent,
+    offset: usize,
+    wheel: Option<u8>,
+) {
+    if let KeyEvent::On { note, velocity } = e.event {
+        d.note_on(offset, note, velocity);
+    }
+    if let Some(v) = wheel {
+        d.set_wheel(v);
     }
 }
 

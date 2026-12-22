@@ -157,7 +157,7 @@ pub(super) struct Pulse {
     /// Gate samples left.
     high: u32,
     /// A hit landed on the high pulse: this sample is low.
-    dip: bool,
+    pub(super) dip: bool,
 }
 
 impl Pulse {

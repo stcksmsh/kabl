@@ -9,9 +9,10 @@
 //! fires `open`. A number set for both outputs is a closed hit.
 //!
 //! **Output.** The pulses are `midi.note`'s: 10 ms, with a one-sample dip before a hit that lands on
-//! a high pulse. `velocity` and `accent` take the hit's values on its sample and hold them. When
-//! several hits share a sample the held values are the `gate` jack's, else the `open` jack's, else
-//! the last note's.
+//! a high pulse. A jack hit right as a pulse ends dips too, or the two pulses would join without an
+//! edge; a note there joins them, as in `midi.note`. `velocity` and `accent` take the hit's values
+//! on its sample and hold them. When several hits share a sample the held values are the `gate`
+//! jack's, else the `open` jack's, else the last note's.
 //!
 //! **Mask.** Pads chain their `mask` jacks: each adds `2^index` on the sample its pulse rises, so
 //! the end of the chain says which pads hit on every sample (24 bits, exact in an `f32`).
@@ -161,6 +162,13 @@ impl DrumPad {
         self.wheel = f32::from(value.min(127)) / 127.0;
     }
 
+    /// A hit from a jack on output `out`.
+    #[inline]
+    fn jack_hit(&mut self, out: usize, samples: u32) {
+        self.pulses[out].dip |= self.up[out];
+        self.pulses[out].hit(samples);
+    }
+
     /// The output MIDI key `key` fires, if it is one of this pad's.
     fn pick(&self, key: i32) -> Option<usize> {
         if !(0..=127).contains(&key) {
@@ -224,7 +232,7 @@ impl Module for DrumPad {
             }
             let (gate, open) = (inputs[IN_GATE].at(i), inputs[IN_OPEN].at(i));
             if rising(&mut self.jacks[OPEN], open) {
-                self.pulses[OPEN].hit(pulse);
+                self.jack_hit(OPEN, pulse);
                 hit = Some(2.0 * open - 1.0);
             }
             if rising(&mut self.jacks[GATE], gate) {
@@ -240,7 +248,7 @@ impl Module for DrumPad {
                     })
                 };
                 if let Some(out) = out {
-                    self.pulses[out].hit(pulse);
+                    self.jack_hit(out, pulse);
                     hit = Some(2.0 * gate - 1.0);
                 }
             }
