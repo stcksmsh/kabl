@@ -10,8 +10,12 @@
 //! - The gain feeds a `kit.strip` for choke, mute, solo and pan. Every other cable from S's `out`
 //!   reads the strip, before the pan.
 //! - The pads' `mask` jacks form a chain, and its end feeds every strip. The strips' `bus` jacks
-//!   form another, which goes through a `gain` for K's `level_db` to wherever K's `out` was
-//!   cabled. Both are always wired, so an edit of a slot's values never needs a compile.
+//!   go two by two into a chain of `kit.sum`, and that through a `gain` for K's `level_db` to
+//!   wherever K's `out` was cabled. Both are always wired, so an edit of a slot's values never
+//!   needs a compile.
+//! - No strip reads another strip, so a cable from one slot's `out` that ducks or pans another
+//!   closes no loop. One into another slot's pad (its jacks and `transpose`) does close one,
+//!   through the chain of the pads, and chokes can then come a block late.
 //! - With K's `gate` cabled, K's note jacks go through one `attenuverter` or `sound.pitch` each to
 //!   every slot whose own `gate` and `open` are uncabled. The pads hear the keys only when nothing
 //!   is cabled to K's note jacks or a slot's `gate` or `open`.
@@ -25,7 +29,7 @@ use std::sync::Arc;
 use kabl_core::sound_ref::{Linked, Linker, DRY, KIT_KIND, MAX_INNER_ID, PAD_KIND, SLOT_KIND};
 use kabl_core::{CableId, CableState, ModuleId, ModuleState, PatchState, PortRef};
 use kabl_modules::builtins::{
-    GAIN_INFO, KIT_SLOTS, KIT_STRIP_INFO, OUT_INFO, SLOT_PARAMS, SOUND_PITCH_INFO,
+    GAIN_INFO, KIT_SLOTS, KIT_STRIP_INFO, KIT_SUM_INFO, OUT_INFO, SLOT_PARAMS, SOUND_PITCH_INFO,
 };
 use kabl_modules::ParamInfo;
 
@@ -35,13 +39,15 @@ use crate::sound_ref::{
 };
 
 // Inner ids next to the ones `sound_ref` inserts. Under a slot: the strip and the cable into it,
-// then cables. Under a kit: its gain and the cable into it. The relays' ids are a kit's modules and
-// a slot's cables from them.
+// then cables, and under every other slot a sum and the cable into it from the sum before. Under a
+// kit: its gain and the cable into it. The relays' ids are a kit's modules and a slot's cables from
+// them.
 const STRIP: u64 = DRY_CABLE - 1;
 const PAD_MASK: u64 = DRY_CABLE - 2;
 const STRIP_MASK: u64 = DRY_CABLE - 3;
 const BUS: u64 = DRY_CABLE - 4;
-const KIT_GAIN: u64 = DRY_CABLE - 5;
+const SUM: u64 = DRY_CABLE - 5;
+const KIT_GAIN: u64 = DRY_CABLE - 6;
 const _: () = assert!(KIT_GAIN >= MAX_INNER_ID);
 
 fn slot_param(name: &str) -> &'static ParamInfo {
@@ -174,8 +180,8 @@ fn expand_kit(
         .filter(|(j, _)| cabled(out, k, "gate") && (*j != "velocity" || cabled(out, k, j)))
         .collect();
 
-    // The pad and the strip of the slot before.
-    let mut before: Option<(ModuleId, ModuleId)> = None;
+    // The pad of the slot before.
+    let mut before: Option<ModuleId> = None;
     let mut strips = Vec::new();
     for (i, (s, l)) in playing.iter().enumerate() {
         let (s, sm) = (*s, &doc.modules[s]);
@@ -250,26 +256,37 @@ fn expand_kit(
             let from = jack(namespaced(k, relay), "out");
             feed(out, ns(relay), from, jack(pad, j));
         }
-        if let Some((pad_before, strip_before)) = before {
+        if let Some(pad_before) = before {
             feed(
                 out,
                 ns(PAD_MASK),
                 jack(pad_before, "mask"),
                 jack(pad, "mask"),
             );
-            feed(out, ns(BUS), jack(strip_before, "bus"), jack(strip, "bus"));
         }
-        before = Some((pad, strip));
-        strips.push((ns(STRIP_MASK), strip));
+        before = Some(pad);
+        strips.push((s, strip));
     }
 
-    let (last_pad, last_strip) = before.expect("a slot plays");
-    for (id, strip) in strips {
-        feed(out, id, jack(last_pad, "mask"), jack(strip, "mask"));
+    let last_pad = before.expect("a slot plays");
+    let mut last_sum: Option<ModuleId> = None;
+    for pair in strips.chunks(2) {
+        let sum = namespaced(pair[0].0, SUM);
+        out.modules.insert(sum, module(KIT_SUM_INFO.kind, kit, &[]));
+        if let Some(sum_before) = last_sum {
+            feed(out, sum, jack(sum_before, "out"), jack(sum, "bus"));
+        }
+        for (&(s, strip), port) in pair.iter().zip(["a", "b"]) {
+            let id = namespaced(s, STRIP_MASK);
+            feed(out, id, jack(last_pad, "mask"), jack(strip, "mask"));
+            feed(out, namespaced(s, BUS), jack(strip, "bus"), jack(sum, port));
+        }
+        last_sum = Some(sum);
     }
+    let last_sum = last_sum.expect("a slot plays");
     let level = [("gain_db", stored(kit, "level_db"))];
     out.modules.insert(gain, module("gain", kit, &level));
-    let to_gain = cable(jack(last_strip, "bus"), jack(gain, "in"));
+    let to_gain = cable(jack(last_sum, "out"), jack(gain, "in"));
     out.cables.insert(gain, to_gain);
     move_routes(out, (k, "level_db"), (gain, "gain_db"), |c| {
         rescale(c, slot_param("level_db"), &GAIN_INFO.params[0])
