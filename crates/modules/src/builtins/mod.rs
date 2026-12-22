@@ -65,6 +65,7 @@ mod osc_fm6;
 mod osc_va;
 mod osc_wt;
 mod out;
+mod percussion;
 mod phaser;
 mod quantizer;
 mod random;
@@ -121,6 +122,7 @@ pub use osc_fm6::{OscFm6, ALGORITHMS, ALGORITHM_LABELS, FEEDBACK_RAD, MOD_RAD, O
 pub use osc_va::{OscVa, OSC_VA_INFO};
 pub use osc_wt::{OscWt, OSC_WT_INFO};
 pub use out::{Out, OUT_INFO};
+pub use percussion::{shaker_curve, Cowbell, Shaker, COWBELL_INFO, SHAKER_INFO};
 pub use phaser::{Phaser, PHASER_INFO};
 pub use quantizer::{snap, Quantizer, QUANTIZER_INFO, SCALE_LABELS};
 pub use random::{Random, BIPOLAR_LABELS, RANDOM_INFO};
