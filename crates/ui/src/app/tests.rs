@@ -1360,3 +1360,24 @@ fn a_midi_note_wakes_the_editor_when_a_shape_is_shown() {
     assert_eq!(frames("shape", &[0x80, 60, 0]), 0, "a note-off does not");
     assert_eq!(frames("osc", &[0x90, 60, 100]), 0, "no Shape in view");
 }
+
+/// A computer key is seen as a pass starts and sent as it ends: its note keeps the first time.
+#[test]
+fn a_computer_key_keeps_the_time_it_was_seen() {
+    let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+    let (midi, _cc, _taps) = Midi::new(notes);
+    let mut ui = UiState::default();
+    for note in [60, 62] {
+        let before = std::time::Instant::now();
+        ui.keys.strip_to(Some(note));
+        let seen = std::time::Instant::now();
+        std::thread::sleep(std::time::Duration::from_millis(5));
+        midi.send_keys(&mut ui);
+        let mut sent = 0;
+        while let Ok((at, _)) = notes_rx.pop() {
+            assert!((before..=seen).contains(&at), "stamped as it was sent");
+            sent += 1;
+        }
+        assert!(sent > 0);
+    }
+}

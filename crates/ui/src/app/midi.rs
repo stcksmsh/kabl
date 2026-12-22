@@ -287,11 +287,9 @@ impl Midi {
             if let (KeyEvent::On { .. }, true, Some(l)) = (e, ui_state.wants.shape(), &line) {
                 l.lock().unwrap().note(clock_at(seen));
             }
+            // The time the key was seen, not now: the frame drawn in between is no part of the note.
             notes
-                .push((
-                    std::time::Instant::now(),
-                    MidiEvent::new(Source::Host, 0, e),
-                ))
+                .push((seen, MidiEvent::new(Source::Host, 0, e)))
                 .expect("checked free slots");
         }
     }
