@@ -9,8 +9,9 @@ Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role
 
 ## Remaining, in order
 1. `claude/kit-presets-2`: receive the builder, `slice verify`, review, `nonslop ci <n> --timeout 7200` (no pipe), merge with the full sha, clean up. Send Kosta its solo clip per kit.
-2. `kit-card-2.md`: facts checked at 77b160f7; register and dispatch.
-3. "raw-names-2" (STATE, In flight): write the brief, dispatch.
+2. `help-flag.md` (approved by Kosta 12-23): register and dispatch.
+3. `kit-card-2.md`: facts checked at 77b160f7; register and dispatch.
+4. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
 Briefs are in `.claude/tmp/coord1221/` of this worktree. Every builder prompt says: no new lint suppressions without Kosta's approval.
 
