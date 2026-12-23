@@ -1,0 +1,118 @@
+{
+  "modules": {
+    "1": {
+      "kind": "drum.pad",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {}
+    },
+    "2": {
+      "kind": "drum.kick",
+      "pos": {
+        "x": 214.0,
+        "y": 20.0
+      },
+      "params": {
+        "pin.decay_ms": 1.0,
+        "pin.drive_db": 2.0,
+        "pin.tune_hz": 0.0
+      }
+    },
+    "3": {
+      "kind": "out",
+      "pos": {
+        "x": 404.0,
+        "y": 20.0
+      },
+      "params": {
+        "level_db": -1.0
+      }
+    }
+  },
+  "cables": {
+    "1": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "gate"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "gate"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "2": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "velocity"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "velocity"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "3": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "accent"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "accent"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "4": {
+      "from": {
+        "Module": {
+          "id": 2,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 3,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "5": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "pitch"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 2,
+          "param": "tune_hz"
+        }
+      },
+      "params": {
+        "amount": 2.5
+      },
+      "steps": []
+    }
+  }
+}

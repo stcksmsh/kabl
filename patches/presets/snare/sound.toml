@@ -1,0 +1,9 @@
+name = "Snare"
+category = "Percussion"
+tags = [
+    "punchy",
+    "bright",
+]
+description = "A snare drum on one key: a short tuned body under a burst of noise. Decay sets how long its rattle rings after the hit."
+keys = false
+sequence = false

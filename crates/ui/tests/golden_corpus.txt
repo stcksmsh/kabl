@@ -34,6 +34,7 @@ presets/cellar-door a5269337b67b2e9a
 presets/chandelier dd43e1cf7911b450
 presets/checkerboard 5b84e0fa94be8d89
 presets/cinder-block 8040b564bdac71ad
+presets/clap e43d684dba1c5cfd
 presets/cold-cut 0b60366fbd79db6c
 presets/concrete-cloud 701ac025da0f5791
 presets/copper-mile 1b9a15719d3b4f1a
@@ -60,8 +61,10 @@ presets/gossamer a643274f38b62fd7
 presets/gumdrop 504e5f4b4cc1bc2f
 presets/gutter 54e8562d96d538ff
 presets/hand-bell 719c43e0a97c8bbe
+presets/hat def1d4f0393bc2ad
 presets/horn-section 41777543bafe73dd
 presets/hot-wire 22dff63d48120a8b
+presets/kick b565866406110681
 presets/lamp-oil 38eaf886af21754e
 presets/lantern 19ca75f972f7ea1e
 presets/laundromat 47a5cde750c87601
@@ -97,6 +100,7 @@ presets/scrap-metal b495fd7df33f3b9e
 presets/short-circuit 1e10bdaf9604be06
 presets/slab-city 5f6968c41540f6d7
 presets/slate-roof 814298bc0156f721
+presets/snare 011a72cd1333fe05
 presets/snowmelt 4bb81c27eadc4f28
 presets/sock-puppet 9468c9145ae92312
 presets/soft-sine 224169d4f5587486
@@ -114,6 +118,7 @@ presets/temple-bowl fa0b4161229c3ec0
 presets/tidepool fbc4713ea4abaaac
 presets/tin-roof c0b96f2ac2db5e17
 presets/tin-voice 6af2cba8d7e61ad4
+presets/tom a77918ccaa67b809
 presets/turnstile 24e11d59ca3de446
 presets/undertow 077fe61e66a7759d
 presets/updraft 92ad901cf4fd0a8d

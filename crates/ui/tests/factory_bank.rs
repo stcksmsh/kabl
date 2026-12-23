@@ -2,11 +2,12 @@
 #[path = "support/factory_bank.rs"]
 mod bank;
 
-use kabl_core::PatchState;
+use kabl_core::{sound_ref::Linker, PatchState};
 use kabl_engine::{
     graph::BLOCK,
     keyboard::KeyEvent,
     patch_engine::{Launch, PatchEngine, Timing},
+    sound_ref::expand,
 };
 use kabl_modules::{builtins::Transport, registry};
 use kabl_ui::{
@@ -286,6 +287,9 @@ fn render_raw(
     secs: usize,
     hot: u8,
 ) -> (Vec<f32>, serde_json::Value) {
+    // What plays is the expansion: a kit's hits are references.
+    let state = &expand(state, &Linker::new(Some(root()), None));
+    let pads = state.modules.values().any(|m| m.kind == "drum.pad");
     let collector = basedrop::Collector::new();
     let mut engine = PatchEngine::new(&collector.handle(), state, 48000.0, 8).unwrap();
     let clocks: Vec<_> = state
@@ -350,6 +354,16 @@ fn render_raw(
         if keys && [4, 9, 17, 25, 33, 41, 49, 57].contains(&(t / 48000)) && t.is_multiple_of(48000)
         {
             engine.key(KeyEvent::AllOff);
+        }
+        // No chord reaches a drum pad by itself: strike it every half second.
+        if pads && (48000..stop * 48000).contains(&t) && t.is_multiple_of(24000) {
+            let strikes: [&[u8]; 4] = [&[36, 42], &[38, 39], &[45], &[46]];
+            for &note in strikes[(t - 48000) / 24000 % 4] {
+                engine.key(KeyEvent::On {
+                    note,
+                    velocity: 127,
+                });
+            }
         }
         if t == 6 * 48000 && !seqs.is_empty() {
             engine.launch(&Launch::new(clocks[0], Timing::NextBar, &seqs));
@@ -685,9 +699,12 @@ const LOUD_WINDOW: f64 = 5.5;
 /// gain is set by the -1 dBFS rule on the audit clip and the loudness sits about 1.4 dB under the window.
 /// Cold Cut: Ring on a sparse line peaks 2.8 dB over the stored level, so the -1 dBFS rule leaves
 /// its loudness about 0.2 dB under the window.
-const LOUD_EXCEPTIONS: [&str; 4] = [
+/// Hat: a short noise hit, -29.25 dBFS at a peak of -2.37, so the ceiling leaves at most 1 dB
+/// of the 4.75 dB it lacks.
+const LOUD_EXCEPTIONS: [&str; 5] = [
     "presets/cold-cut",
     "presets/deep-field",
+    "presets/hat",
     "presets/salt-flat",
     "presets/velvet-tine",
 ];

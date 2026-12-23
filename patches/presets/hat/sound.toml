@@ -1,0 +1,9 @@
+name = "Hat"
+category = "Percussion"
+tags = [
+    "metallic",
+    "bright",
+]
+description = "A closed hi-hat on one key. Push the mod wheel past halfway to open it and higher for a longer ring. Level sets its drive."
+keys = false
+sequence = false
