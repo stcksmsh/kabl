@@ -262,9 +262,12 @@ impl H {
         self
     }
 
+    /// Loads `id`, then shows Sounds again.
     fn open(&mut self, id: &str) {
         self.click(&format!("sound:{id}"));
         self.click("open");
+        self.ui.browser_open = true;
+        self.frame();
     }
 
     fn previews(&self) -> usize {
@@ -3274,7 +3277,7 @@ fn a_delete_is_refused_when_a_factory_sound_is_in_the_list() {
 }
 
 #[test]
-fn edit_and_open_in_rack_leave_perform() {
+fn edit_in_the_delete_prompt_leaves_perform() {
     let mut t = with_sounds(
         1440.0,
         900.0,
@@ -3288,14 +3291,71 @@ fn edit_and_open_in_rack_leave_perform() {
     t.click("dlg:edit:user:rope-walk");
     assert_eq!(t.doc_origin(), DocOrigin::Library("user:rope-walk".into()));
     assert!(!t.ui.browser_open && !t.ui.perform_open);
+}
 
-    t.ui.browser_open = true;
-    t.ui.perform_open = true;
-    t.frame();
+#[test]
+fn load_sound_enter_and_a_double_click_load_and_leave_sounds() {
+    for way in ["button", "Enter", "double-click"] {
+        let mut t = with_sounds(1440.0, 900.0, &[("soft-bass", "Soft Bass", "Bass", &[])]);
+        t.ui.perform_open = true;
+        t.frame();
+        let row = format!("sound:{SOFT}");
+        t.click(&row);
+        assert!(t.has("open") && !t.has("open-rack"), "one load button");
+        assert!(t.ui.browser_open, "a selection stays in Sounds");
+        match way {
+            "button" => t.click("open"),
+            "Enter" => t.key(Key::Enter, Modifiers::NONE),
+            _ => {
+                // Clear of the click that selected the row.
+                t.t += 5.0;
+                let at = t.ui.hits[&row].center();
+                t.events.push(Event::PointerMoved(at));
+                for pressed in [true, false, true, false] {
+                    t.events.push(Event::PointerButton {
+                        pos: at,
+                        button: PointerButton::Primary,
+                        pressed,
+                        modifiers: Modifiers::NONE,
+                    });
+                    t.frame();
+                }
+                t.frame();
+            }
+        }
+        assert_eq!(t.doc_origin(), DocOrigin::Library(SOFT.into()), "{way}");
+        assert!(!t.ui.browser_open && !t.ui.perform_open, "{way}");
+    }
+}
+
+#[test]
+fn a_sound_with_a_guide_loads_into_perform() {
+    for async_io in [false, true] {
+        let mut t = H::new(1440.0, 900.0);
+        t.ui.browser.async_io = async_io;
+        t.click("sound:factory:composition");
+        t.click("open");
+        wait_for_io(&mut t);
+        assert_eq!(
+            t.doc_origin(),
+            DocOrigin::Library("factory:composition".into())
+        );
+        assert!(t.ui.perform_open && !t.ui.browser_open, "{async_io}");
+    }
+}
+
+#[test]
+fn load_with_unsaved_changes_asks_over_the_rack_and_cancel_stays_there() {
+    let mut t = with_sounds(1440.0, 900.0, &[("soft-bass", "Soft Bass", "Bass", &[])]);
+    t.editor.add_module("vca", Vec2::default());
+    let before = t.editor.state().clone();
     t.click(&format!("sound:{SOFT}"));
-    t.click("open-rack");
-    assert_eq!(t.doc_origin(), DocOrigin::Library(SOFT.into()));
-    assert!(!t.ui.browser_open && !t.ui.perform_open);
+    t.click("open");
+    assert!(!t.ui.browser_open && t.ui.browser.dialog.is_some());
+    t.click("dlg:cancel");
+    assert_eq!(t.editor.state(), &before);
+    assert!(!t.ui.browser_open && t.ui.browser.dialog.is_none());
+    assert_eq!(t.ui.browser.selected.as_deref(), Some(SOFT));
 }
 
 #[test]

@@ -7019,15 +7019,19 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_text(dir, &names::exposure_label_in(&rack, e), " "),
+                &port_text(
+                    dir,
+                    &names::exposure_label_in(editor.state(), &rack, e),
+                    " ",
+                ),
                 z,
                 &th,
             );
             resp.on_hover_ui(|ui| {
                 ui.label(format!(
                     "{} · {}",
-                    names::exposure_label_in(&rack, e),
-                    names::target_text(&rack, &e.target)
+                    names::exposure_label_in(editor.state(), &rack, e),
+                    names::target_text(editor.state(), &rack, &e.target)
                 ));
             });
         } else {
@@ -7068,7 +7072,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &names::exposure_label_in(&rack, e),
+                    &names::exposure_label_in(editor.state(), &rack, e),
                     z,
                     &th,
                 );
@@ -7107,7 +7111,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &names::exposure_label_in(&rack, e),
+                    &names::exposure_label_in(editor.state(), &rack, e),
                     z,
                     &th,
                 );
@@ -7215,7 +7219,11 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &control_face_text(&names::exposure_label_in(&rack, e), info.kind, param),
+                &control_face_text(
+                    &names::exposure_label_in(editor.state(), &rack, e),
+                    info.kind,
+                    param,
+                ),
                 z,
                 &th,
             );
@@ -7329,11 +7337,8 @@ fn draw_sparse_labels(
     let z = xf.zoom;
     match m.info.kind {
         "delay" => {
-            let (lock, ms) = ui_state
-                .delay_status
-                .get(&m.id)
-                .copied()
-                .unwrap_or((DelayLock::Unlocked, f32::NAN));
+            let status = ui_state.delay_status.get(&m.id).copied();
+            let (lock, ms) = status.unwrap_or((DelayLock::Unlocked, f32::NAN));
             let time = if ms.is_finite() {
                 routing::fmt_value(&m.info.params[0], ms)
             } else {
@@ -7342,14 +7347,16 @@ fn draw_sparse_labels(
             let word = match lock {
                 DelayLock::Locked => sync.unwrap_or("sync"),
                 DelayLock::Free => "free",
-                DelayLock::Unlocked => "unlocked",
+                DelayLock::Unlocked => "no clock",
                 DelayLock::Held => "held",
             };
+            // Without a status (audio not running) nothing was measured, the lock included.
+            let line = status.map_or("...".into(), |_| format!("{word} · {time}"));
             text(
                 painter,
                 xf.p(pos2(well.right() - 8.0, well.top() + 12.0)),
                 egui::Align2::RIGHT_CENTER,
-                &format!("{word} · {time}"),
+                &line,
                 10.0 * z,
                 if lock == DelayLock::Locked {
                     th.gate
