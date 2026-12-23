@@ -300,6 +300,31 @@ fn a_harder_hit_is_brighter() {
     }
 }
 
+#[test]
+fn a_soft_hit_is_much_quieter() {
+    let peak = |x: &[f32]| x.iter().fold(0f32, |m, v| m.max(v.abs()));
+    for kind in ["drum.rim", "drum.snap"] {
+        let full = peak(&hit(kind, &[]));
+        let [soft, ghost] =
+            [0.17, 0.25].map(|v| 20.0 * (peak(&hit_with(kind, &[], 0.0, v)) / full).log10());
+        println!("{kind}: {soft:.1} dB at velocity 0.17, {ghost:.1} dB at 0.25");
+        assert!((-14.0..=-11.0).contains(&soft), "{kind}: {soft} dB");
+        assert!(ghost <= -9.0, "{kind}: {ghost} dB");
+    }
+}
+
+#[test]
+fn the_snaps_tune_moves_it_down_as_well_as_up() {
+    let tune = registry::info_for("drum.snap").unwrap().params[0];
+    assert_eq!(tune.name, "tune_hz");
+    let [lo, mid, hi] =
+        [tune.min, tune.default, tune.max].map(|v| centroid(&hit("drum.snap", &[("tune_hz", v)])));
+    let (down, up) = ((mid / lo).log2(), (hi / mid).log2());
+    println!("snap centroid {lo:.0}, {mid:.0}, {hi:.0} Hz: {down:.2} octaves down, {up:.2} up");
+    assert!((0.4..=1.1).contains(&down), "{down} octaves down");
+    assert!((0.4..=1.1).contains(&up), "{up} octaves up");
+}
+
 /// `len` samples of `r` with a rising edge at each of `at`.
 fn hits(r: &mut Rig, at: &[usize], len: usize) -> Vec<f32> {
     r.render(len, 0, |k, t| {

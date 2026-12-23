@@ -13,7 +13,7 @@ use crate::view::ModuleView;
 use super::drum_voice::{fall, Synth, Voice};
 use super::drums::{
     exp, hit_gain, lin, max_hz, p, t60, Rng, ACCENT, FLOOR, LEVEL, LN_1000, NO_QUALITY, TAU,
-    THUMP_PORTS, VEL_SENS,
+    THUMP_PORTS,
 };
 
 /// A `Voice` whose blocks are cut at every rising edge of the gate, so that a hit always starts
@@ -99,6 +99,9 @@ impl<S: Synth> Module for Struck<S> {
     }
 }
 
+/// More than the other drums have: a soft stick or finger hit is much quieter than a full one.
+const VEL_SENS: ParamInfo = lin("vel_sens", 0.0, 1.0, 0.85, "");
+
 /// How hard a hit on the first sample of the block is, 0 to 1: its velocity as far as `vel_sens`
 /// (param `sens`) lets it through.
 fn strength(io: &ProcessIo, sens: usize) -> f32 {
@@ -116,6 +119,8 @@ struct Touch {
     hz: f32,
     rough: f32,
     ms: f32,
+    /// How fast the contact goes by, at most 1: slower, it is the same contact an equal part lower.
+    pace: f32,
 }
 
 /// One resonator: its frequency, the time its ring takes to fall 60 dB, its level when the
@@ -158,6 +163,7 @@ struct Coeffs<const N: usize> {
     soft: f32,
     rough: f32,
     k_rough: f32,
+    pace: f32,
     /// Samples to hold each value of the noise for: at any rate it plays at about 48 kHz, so
     /// that its fixed part stays the same sound.
     hold: u32,
@@ -182,9 +188,10 @@ impl<const N: usize> Coeffs<N> {
             hiss: std::array::from_fn(|i| parts[i].hiss * w[i].sin()),
             first_hiss: parts.map(|q| passed(q.hz, hz) / passed(q.hz, touch.hz)),
             k_hiss: parts.map(|q| t60(q.hiss_ms, sr)),
-            soft: 1.0 - (-TAU * hz.min(max_hz(sr)) / sr).exp(),
+            soft: 1.0 - (-TAU * (hz / touch.pace).min(max_hz(sr)) / sr).exp(),
             rough: touch.rough,
             k_rough: t60(touch.ms, sr),
+            pace: touch.pace,
             hold: (sr / 48000.0).round().max(1.0) as u32,
             rate: sr / 48000.0,
             k_life: t60(life, sr),
@@ -199,6 +206,11 @@ struct Strike<const N: usize> {
     rng: Rng,
     seed: u32,
     texture: Rng,
+    /// Samples of the contact so far, the last two of them (knock and hiss), and how far the output
+    /// is from the first to the second.
+    step: u32,
+    contact: [[f32; 2]; 2],
+    phase: f32,
     noise: f32,
     /// The last two samples of the noise.
     was: [f32; 2],
@@ -221,6 +233,9 @@ impl<const N: usize> Strike<N> {
             rng,
             seed,
             texture: Rng(seed),
+            step: 0,
+            contact: [[0.0; 2]; 2],
+            phase: 0.0,
             noise: 0.0,
             was: [0.0; 2],
             rough: 1.0,
@@ -242,15 +257,13 @@ impl<const N: usize> Strike<N> {
         }
     }
 
+    /// The next sample of the contact: what it knocks the resonators with, and the hiss.
     #[inline]
-    fn next(&mut self, c: &Coeffs<N>, age: u32) -> (f32, bool) {
-        if age == 0 {
-            (self.soft, self.hiss) = (c.soft, c.first_hiss);
-        }
-        if age.is_multiple_of(c.hold) {
+    fn contact(&mut self, c: &Coeffs<N>) -> [f32; 2] {
+        if self.step.is_multiple_of(c.hold) {
             self.noise = (self.texture.white() + FRESH * self.rng.white()) / c.hold as f32;
         }
-        let force = c.rough * self.rough * self.noise + if age == 0 { 1.0 } else { 0.0 };
+        let force = c.rough * self.rough * self.noise + if self.step == 0 { 1.0 } else { 0.0 };
         self.rough = fall(self.rough, c.k_rough);
         self.lp[0] += self.soft * (force - self.lp[0]);
         self.lp[1] += self.soft * (self.lp[0] - self.lp[1]);
@@ -259,6 +272,24 @@ impl<const N: usize> Strike<N> {
         let hiss = (self.noise - self.was[1]) * c.rate;
         self.past = [self.lp[1], self.past[0]];
         self.was = [self.noise, self.was[0]];
+        self.step = self.step.wrapping_add(1);
+        [knock, hiss]
+    }
+
+    #[inline]
+    fn next(&mut self, c: &Coeffs<N>, age: u32) -> (f32, bool) {
+        if age == 0 {
+            (self.soft, self.hiss) = (c.soft, c.first_hiss);
+        }
+        self.phase = if age == 0 { 2.0 } else { self.phase + c.pace };
+        if self.phase > 1.0 {
+            self.phase -= 1.0;
+            self.contact = [self.contact[1], self.contact(c)];
+        }
+        // At a pace of 1 this is the newest sample, exactly.
+        let [knock, hiss] = std::array::from_fn(|k| {
+            c.pace * (self.contact[0][k] * (1.0 - self.phase) + self.contact[1][k] * self.phase)
+        });
 
         // Four running sums, so that the compiler can use vectors.
         let mut sum = [0.0; 4];
@@ -340,6 +371,7 @@ const RIM_TOUCH: Touch = Touch {
     hz: 19030.0,
     rough: 0.71,
     ms: 4.52,
+    pace: 1.0,
 };
 
 /// The rings of the stick and the drum: frequency over the tune, 60 dB time over `decay_ms`, and
@@ -480,6 +512,7 @@ const SNAP_TOUCH: Touch = Touch {
     hz: 17660.0,
     rough: 0.271,
     ms: 2.03,
+    pace: 1.0,
 };
 
 /// The rings of the hand, then the noise bands: frequency over the tune, quality, levels of the knock
@@ -530,6 +563,9 @@ fn snap_coeffs(b: &Knobs<SNAP_N>) -> Coeffs<SNAP_N> {
     });
     let touch = Touch {
         hz: SNAP_TOUCH.hz * tune / SNAP_TUNE * 9f32.powf(tone - 0.5),
+        // The rough part of the contact takes most of the loud ring at 4.56 times the default tune
+        // away. A lower ring needs a slower contact for that, or a low snap gets a bright top.
+        pace: (tune / SNAP_TUNE).min(1.0),
         ..SNAP_TOUCH
     };
     Coeffs::new(parts, touch, b.strength, b.sr)
