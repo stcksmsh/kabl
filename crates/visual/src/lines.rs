@@ -75,6 +75,8 @@ pub struct Lines {
     reader: LineReader,
     /// The newest note of each voice number, from any source.
     notes: [Option<(Feeder, f32)>; 256],
+    /// The voice numbers with a note since the last table.
+    played: [bool; 256],
     strands: Vec<Strand>,
     /// Light of the mark that is shown while no voice sounds.
     quiet: f32,
@@ -85,6 +87,7 @@ impl Lines {
         Lines {
             reader: LineReader::new(),
             notes: [None; 256],
+            played: [false; 256],
             strands: Vec::new(),
             quiet: 1.0,
         }
@@ -92,10 +95,17 @@ impl Lines {
 
     /// Takes every record of the stream. Returns a complete line.
     pub fn read(&mut self, rec: &Record) -> Option<Line> {
-        self.reader.read(rec).cloned()
+        self.reader.read(rec).copied()
+    }
+
+    /// After a new table the engine sends the lines of silent voices again for a second, as if
+    /// they rang.
+    pub fn table(&mut self) {
+        self.played.fill(false);
     }
 
     pub fn note(&mut self, feeder: Feeder, voice: u8, pitch: f32) {
+        self.played[voice as usize] = true;
         self.notes[voice as usize] = Some((feeder, pitch));
     }
 
@@ -103,17 +113,22 @@ impl Lines {
     ///
     /// A line does not say which source plays its voice. The newest note of the same voice number
     /// when the line starts to be held does, and later notes count only from that source.
+    ///
+    /// Only a voice that is held or has had a note since the last table comes in. One that is
+    /// shown and does not rest goes on.
     pub fn show(&mut self, module: u64, line: Line, made: Option<f64>) {
         let known = |s: &Strand| (s.module, s.line.voice) == (module, line.voice);
+        let silent = !line.held && !self.played[line.voice as usize];
         let at = match self.strands.iter().position(known) {
+            Some(at) if silent && self.strands[at].line.resting => return,
             Some(at) => at,
-            None if line.resting || self.strands.len() == LINES => return,
+            None if silent || line.resting || self.strands.len() == LINES => return,
             None => {
                 self.strands.push(Strand {
                     module,
                     line: Line {
                         held: false,
-                        ..line.clone()
+                        ..line
                     },
                     feeder: None,
                     pitch: 0.0,
@@ -435,22 +450,22 @@ mod tests {
     #[test]
     fn nothing_is_left_over() {
         let chord = [(0, true), (1, true), (2, false)];
-        type End = fn(&mut Scene);
+        let rest = |s: &mut Scene, voice| {
+            let rest = Line {
+                resting: true,
+                ..line(1, voice, false)
+            };
+            send(s, &rest);
+        };
+        type End<'a> = &'a dyn Fn(&mut Scene);
         let ends: [(&str, End); 3] = [
-            ("the stream ends", |_| {}),
-            ("a new table", table),
-            ("the voices rest", |s| {
-                for voice in 0..3 {
-                    let rest = Line {
-                        resting: true,
-                        ..line(1, voice, false)
-                    };
-                    send(s, &rest);
-                }
-            }),
+            ("the stream ends", &|_| {}),
+            ("a new table", &table),
+            ("the voices rest", &|s| (0..3).for_each(|v| rest(s, v))),
         ];
         for (name, end) in ends {
             let mut s = scene();
+            note(&mut s, 2, 0.0);
             for _ in 0..30 {
                 frame(&mut s, &chord);
             }
@@ -469,6 +484,80 @@ mod tests {
             assert!(given(&s).is_empty(), "{name}");
             // Not black: the mark is back.
             assert!(s.lines.quiet > 0.9, "{name}");
+        }
+
+        // Seven of eight voices have rung out, long ago or just now. After an edit the engine
+        // sends their lines again for a second.
+        let voices: [(u8, bool); 8] = std::array::from_fn(|v| (v as u8, v == 0));
+        for wait in [60, 1] {
+            let mut s = scene();
+            (0..8).for_each(|v| note(&mut s, v, v as f32));
+            for _ in 0..30 {
+                frame(&mut s, &voices.map(|(v, _)| (v, true)));
+            }
+            (1..8).for_each(|v| rest(&mut s, v));
+            for _ in 0..wait {
+                frame(&mut s, &voices[..1]);
+            }
+            table(&mut s);
+            for k in wait..120 {
+                let now = frame(&mut s, &voices);
+                if k >= 60 {
+                    assert_eq!(now.len(), 1, "frame {k}, edit after {wait}");
+                    assert!((now[0].height - 1.0).abs() < 1e-3);
+                }
+            }
+            // A note brings its voice back, even one that ends between two lines.
+            note(&mut s, 3, 3.0);
+            assert_eq!(frame(&mut s, &voices).len(), 2);
+        }
+    }
+
+    #[test]
+    fn a_ringing_note_stays_after_an_edit() {
+        let mut s = scene();
+        note(&mut s, 0, 0.0);
+        frame(&mut s, &[(0, true)]);
+        for k in 0..120 {
+            if k == 60 {
+                table(&mut s);
+            }
+            let now = frame(&mut s, &[(0, false)]);
+            assert!(of(&now, 0).light >= RINGING_LIGHT, "frame {k}");
+        }
+    }
+
+    #[test]
+    fn a_drum_grid_has_no_pitch() {
+        for grid in [true, false] {
+            let mut s = Scene::new();
+            let head = Record {
+                index: 4,
+                ..rec(Kind::Table, Role::None, 0)
+            };
+            let source = |slot, role, module, port| Record {
+                data: module,
+                index: port,
+                ..rec(Kind::Source, role, slot)
+            };
+            // A drum grid has a gate for each row, a sequencer has one.
+            let second = if grid { (8, 1) } else { (9, 0) };
+            for r in [
+                head,
+                source(0, Role::Key, 7, 0),
+                source(1, Role::Line, 20, 0),
+                source(2, Role::Step, 8, 0),
+                source(3, Role::Step, second.0, second.1),
+            ] {
+                s.apply(&r.to_bytes());
+            }
+            note(&mut s, 0, 12.0);
+            note(&mut s, 1, 5.0);
+            for slot in [2, 3] {
+                s.apply(&rec(Kind::GateOn, Role::Step, slot).to_bytes());
+            }
+            let now = frame(&mut s, &[(0, true), (1, true)]);
+            assert_eq!(of(&now, 0).middle > of(&now, 1).middle, grid);
         }
     }
 

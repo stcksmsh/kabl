@@ -2,7 +2,7 @@
 //! into the one uniform block the shaders read.
 
 use std::collections::btree_map::Entry;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 use crate::gpu::Look;
 use crate::lines::Lines;
@@ -97,6 +97,8 @@ pub struct Scene {
     slots: Option<u16>,
     /// Only the slots in use: a table that claims 65535 of them costs nothing by itself.
     sources: BTreeMap<u16, Source>,
+    /// Modules with more than one gate: drum grids, whose gates have no pitch.
+    grids: BTreeSet<u64>,
     pub lines: Lines,
     rows: Vec<Row>,
     hits: VecDeque<Hit>,
@@ -135,6 +137,7 @@ impl Scene {
         Scene {
             slots: None,
             sources: BTreeMap::new(),
+            grids: BTreeSet::new(),
             lines: Lines::new(),
             rows: Vec::new(),
             hits: VecDeque::new(),
@@ -166,6 +169,8 @@ impl Scene {
             Kind::Table => {
                 self.slots = Some(rec.index);
                 self.sources.clear();
+                self.grids.clear();
+                self.lines.table();
                 self.rows.clear();
                 self.hits.clear();
             }
@@ -207,6 +212,9 @@ impl Scene {
         let Entry::Vacant(slot) = self.sources.entry(rec.source) else {
             return;
         };
+        if rec.role == Role::Step && rec.index > 0 {
+            self.grids.insert(rec.data);
+        }
         let row = (rec.role == Role::Step && self.rows.len() < ROWS).then_some(self.rows.len());
         slot.insert(Source {
             module: rec.data,
@@ -274,7 +282,8 @@ impl Scene {
             return;
         }
         let pitch = bounded(rec.aux, -60.0, 60.0);
-        if matches!(source.role, Role::Key | Role::Step) {
+        let grid = self.grids.contains(&source.module);
+        if matches!(source.role, Role::Key | Role::Step) && !grid {
             let feeder = (source.module, source.port);
             self.lines.note(feeder, rec.voice, pitch);
         }

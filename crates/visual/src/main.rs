@@ -10,10 +10,10 @@ use std::collections::BTreeMap;
 use std::fmt::Write;
 use std::fs::File;
 use std::io;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::str::FromStr;
-use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::mpsc::{sync_channel, Receiver, SyncSender, TryRecvError};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -168,6 +168,47 @@ impl Times {
     }
 }
 
+/// The file for the numbers of a run. The disk can take long, so a thread writes it during the run.
+struct Metrics {
+    /// Taken for the last report, so that no older one is written after it.
+    path: Arc<Mutex<Option<PathBuf>>>,
+    reports: SyncSender<String>,
+}
+
+impl Metrics {
+    fn new(path: PathBuf) -> Metrics {
+        let path = Arc::new(Mutex::new(Some(path)));
+        let (reports, queue) = sync_channel(1);
+        let open = path.clone();
+        std::thread::spawn(move || {
+            for report in queue {
+                if let Some(path) = &*open.lock().unwrap() {
+                    write_report(path, report);
+                }
+            }
+        });
+        Metrics { path, reports }
+    }
+
+    /// While the disk is busy, reports are left out.
+    fn update(&self, report: String) {
+        let _ = self.reports.try_send(report);
+    }
+
+    fn finish(&self, report: String) -> bool {
+        let path = self.path.lock().unwrap().take();
+        path.is_none_or(|path| write_report(&path, report))
+    }
+}
+
+fn write_report(path: &Path, report: String) -> bool {
+    let result = std::fs::write(path, report);
+    if let Err(e) = &result {
+        eprintln!("kabl-visual: {}: {e}", path.display());
+    }
+    result.is_ok()
+}
+
 /// The numbers of a run. They live apart from the scene because wgpu reports a lost GPU from
 /// inside a drawing call, which borrows the scene.
 struct Stats {
@@ -182,7 +223,7 @@ struct Stats {
     line_latency: Times,
     interval: Times,
     missed: u64,
-    metrics: Option<PathBuf>,
+    metrics: Option<Metrics>,
 }
 
 /// One run: takes the input, keeps the scene and measures. The window and the headless loop
@@ -226,7 +267,7 @@ impl Player {
                 line_latency: Times::default(),
                 interval: Times::default(),
                 missed: 0,
-                metrics: args.metrics.clone(),
+                metrics: args.metrics.clone().map(Metrics::new),
             })),
             start: now,
             last: None,
@@ -275,7 +316,9 @@ impl Player {
         // Here and not in `drawn`, so that the file stays fresh while nothing can be drawn.
         if self.written.elapsed() >= Duration::from_secs(1) {
             self.written = Instant::now();
-            stats.write();
+            if let Some(metrics) = &stats.metrics {
+                metrics.update(stats.report());
+            }
         }
         result
     }
@@ -340,21 +383,11 @@ impl Stats {
         out
     }
 
-    fn write(&self) -> bool {
-        let Some(path) = &self.metrics else {
-            return true;
-        };
-        let result = std::fs::write(path, self.report());
-        if let Err(e) = &result {
-            eprintln!("kabl-visual: {}: {e}", path.display());
-        }
-        result.is_ok()
-    }
-
     /// Reports how the run went; `end` is why it is over. Returns the exit code.
     fn finish(&self, end: Result<(), String>) -> u8 {
         print!("{}", self.report());
-        let written = self.write();
+        let metrics = self.metrics.as_ref();
+        let written = metrics.is_none_or(|m| m.finish(self.report()));
         match end {
             Ok(()) => !written as u8,
             Err(e) => fail(&e),
@@ -809,13 +842,54 @@ mod tests {
         let file = std::env::temp_dir().join(format!("kabl-visual-{}", std::process::id()));
         let (_tx, rx) = std::sync::mpsc::channel();
         let mut p = player(rx);
-        p.stats.lock().unwrap().metrics = Some(file.clone());
+        p.stats.lock().unwrap().metrics = Some(Metrics::new(file.clone()));
         p.written -= Duration::from_secs(2);
         assert!(p.frame().unwrap());
         p.not_drawn();
-        let text = std::fs::read_to_string(&file).unwrap();
+        let start = Instant::now();
+        let mut text = String::new();
+        while !text.contains("missed frames: 0") {
+            assert!(start.elapsed() < Duration::from_secs(10), "{text}");
+            std::thread::sleep(Duration::from_millis(1));
+            text = match std::fs::read_to_string(&file) {
+                Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
+                read => read.unwrap(),
+            };
+        }
+
+        // The last report stays.
+        assert_eq!(p.finish(Ok(())), 0);
+        std::fs::write(&file, "last").unwrap();
+        p.written -= Duration::from_secs(2);
+        p.frame().unwrap();
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(std::fs::read_to_string(&file).unwrap(), "last");
         std::fs::remove_file(&file).unwrap();
-        assert!(text.contains("missed frames: 0"), "{text}");
+    }
+
+    /// A pipe that nobody reads stands for a disk that never answers.
+    #[cfg(unix)]
+    #[test]
+    fn a_slow_disk_does_not_hold_up_the_frame() {
+        let name = format!("kabl-visual-pipe-{}", std::process::id());
+        let file = std::env::temp_dir().join(name);
+        let made = std::process::Command::new("mkfifo").arg(&file).status();
+        assert!(made.unwrap().success());
+        let (_tx, rx) = std::sync::mpsc::channel();
+        let mut p = player(rx);
+        p.stats.lock().unwrap().metrics = Some(Metrics::new(file.clone()));
+        let (done, frames) = std::sync::mpsc::channel();
+        std::thread::spawn(move || {
+            for _ in 0..5 {
+                p.written -= Duration::from_secs(2);
+                p.frame().unwrap();
+                p.drawn();
+            }
+            done.send(()).unwrap();
+        });
+        let result = frames.recv_timeout(Duration::from_secs(10));
+        std::fs::remove_file(&file).unwrap();
+        result.expect("the frames wait for the file");
     }
 
     /// Tables that claim every slot, each with a source in the last one.

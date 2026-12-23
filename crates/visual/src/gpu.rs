@@ -52,6 +52,14 @@ impl Look {
         }
     }
 
+    /// Fragment shader that puts the trail image under the sharp layer.
+    fn copy(self) -> &'static str {
+        match self {
+            Look::Lines => "fs_mark",
+            Look::Lattice | Look::Rings => "fs_trail",
+        }
+    }
+
     /// Fragment shader and instances of the strokes that leave a trail.
     fn trail(self) -> (&'static str, u32) {
         match self {
@@ -483,7 +491,7 @@ impl Passes {
             warp: pipeline("vs_full", look.warp(), HDR),
             trail: pipeline("vs_trail", look.trail().0, HDR),
             core: pipeline("vs_core", "fs_stroke", HDR),
-            copy: pipeline("vs_full", "fs_trail", HDR),
+            copy: pipeline("vs_full", look.copy(), HDR),
             sharp: pipeline("vs_sharp", look.sharp().0, HDR),
             bright: pipeline("vs_full", "fs_bright", HDR),
             blur_x: pipeline("vs_full", "fs_blur_x", HDR),
@@ -699,6 +707,7 @@ mod tests {
                 "vs_trail",
                 "vs_sharp",
                 look.warp(),
+                look.copy(),
                 look.trail().0,
                 look.sharp().0,
             ] {
@@ -850,6 +859,28 @@ mod tests {
             let changed = quiet.iter().zip(&hit).filter(|(a, b)| a.abs_diff(**b) > 20);
             assert!(changed.count() > 100, "{look:?} ignores the event");
         }
+    }
+
+    /// Each step of a resize empties the trail image.
+    #[test]
+    fn the_mark_stays_while_the_window_is_resized() {
+        let mut gpu = Gpu::new(device(), None, TextureFormat::Rgba8Unorm, SIZE);
+        let target = gpu.offscreen();
+        let view = target.create_view(&Default::default());
+        let mut scene = Scene::new();
+        let mut draw = |frames, resize| {
+            for _ in 0..frames {
+                scene.advance(1.0 / 60.0);
+                if resize {
+                    gpu.resize(SIZE);
+                }
+                gpu.draw(&scene, &view);
+            }
+            pixels(&gpu, &target)[4 * (200 * SIZE.0 as usize + 320)]
+        };
+        let still = draw(60, false);
+        assert!((30..200).contains(&still), "{still}");
+        assert!(draw(5, true).abs_diff(still) <= 1);
     }
 
     /// Three voices with a different wave each: the bright pixels are at their points.

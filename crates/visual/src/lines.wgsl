@@ -137,11 +137,18 @@ fn fade() -> f32 {
     return pow(lines.keep, scene.step);
 }
 
-/// The last trail image, darker, and the mark: a dim line across the middle.
+/// The last trail image, darker.
 @fragment
 fn fs_fade(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let old = textureLoad(image, vec2u(at.xy), 0).rgb * fade();
+    return vec4f(min(old, vec3f(32.0)), 1.0);
+}
+
+/// The trail image and the mark: a dim line across the middle. The mark is not in the trail, which
+/// is empty after each change of the window's size.
+@fragment
+fn fs_mark(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let d = (at.y - 0.5 * scene.size.y) / unit();
-    let mark = CREAM * 0.08 * lines.quiet * exp(-d * d / 4.0) * (1.0 - fade());
-    return vec4f(min(old + mark, vec3f(32.0)), 1.0);
+    let mark = CREAM * 0.08 * lines.quiet * exp(-d * d / 4.0);
+    return vec4f(textureLoad(image, vec2u(at.xy), 0).rgb + mark, 1.0);
 }
