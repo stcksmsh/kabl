@@ -1,19 +1,20 @@
 //! Captures of a drum kit's card on the real rack (`kabl_ui::show`), in both default looks.
 //!
-//! `xvfb-run -a -s "-screen 0 2400x480x24" cargo run --release -p kabl-tools --example kit_card_capture -- OUT_DIR`
+//! `xvfb-run -a -s "-screen 0 2400x820x24" cargo run --release -p kabl-tools --example kit_card_capture -- OUT_DIR`
 //!
 //! Files: `kit__<1|5|16>__<graphite|paper>__z<100|58>.png`, and at 100 % `kit__cables`,
-//! `kit__levels`, `kit__empty` and `kit__loose` in both looks. The hits are made in a temporary
+//! `kit__stubs`, `kit__hidden`, `kit__levels`, `kit__empty` and `kit__loose` in both looks. The hits are made in a temporary
 //! library, so no user file is read or written.
 use eframe::egui;
 use egui::{Pos2, Rect};
 use image::{imageops, RgbaImage};
 use kabl_core::sound_ref::{SoundRef, KIT_KIND, SLOT_KIND, SOUND_KIND};
 use kabl_core::{Op, ParamTarget, PatchState, PortRef, Vec2};
-use kabl_ui::{show, PatchEditor, UiState};
+use kabl_ui::rack::ROW_PITCH;
+use kabl_ui::{show, CableView, PatchEditor, UiState};
 use std::path::{Path, PathBuf};
 
-const WINDOW: (f32, f32) = (2400.0, 480.0);
+const WINDOW: (f32, f32) = (2400.0, 820.0);
 const KIT: u64 = 100;
 
 /// Name, notes (note, pedal, open), level, pan, choke: the kit of the mockup
@@ -123,6 +124,46 @@ fn cables() -> PatchState {
     p
 }
 
+/// Clocks, whose cables rest as stubs: one in the rack row below into the kick, one just left of
+/// the kit into the snare and the hat's `open`.
+fn stubs() -> PatchState {
+    let mut p = kit(5);
+    add(&mut p, 201, "clock", -600.0);
+    add(&mut p, 202, "clock", -210.0);
+    p.apply(&Op::MoveModule {
+        id: 201,
+        pos: Vec2 {
+            // The clock beside the kit moves it this far.
+            x: 150.0,
+            y: ROW_PITCH,
+        },
+    });
+    connect(&mut p, jack(201, "gate"), jack(1, "gate"));
+    connect(&mut p, jack(202, "gate"), jack(2, "gate"));
+    connect(&mut p, jack(202, "gate"), jack(4, "open"));
+    p
+}
+
+/// Cables on neighbouring jacks: for the badges of the Hidden cable view.
+fn hidden() -> PatchState {
+    let mut p = kit(8);
+    add(&mut p, 201, "clock", -2.0);
+    add(&mut p, 202, "lfo", -1.0);
+    add(&mut p, 203, "mixer", 1300.0);
+    add(&mut p, 204, "out", 1600.0);
+    for id in 1..=8 {
+        connect(&mut p, jack(201, "gate"), jack(id, "gate"));
+        connect(&mut p, jack(202, "out"), jack(id, "velocity"));
+    }
+    for id in 1..=4 {
+        connect(&mut p, jack(id, "out"), jack(203, &format!("in{id}")));
+    }
+    connect(&mut p, jack(201, "gate"), jack(4, "open"));
+    connect(&mut p, jack(202, "out"), jack(4, "accent"));
+    connect(&mut p, jack(2, "out"), jack(204, "in"));
+    p
+}
+
 fn empty() -> PatchState {
     let mut p = kit(5);
     p.apply(&Op::SetSound { id: 2, value: None });
@@ -147,6 +188,7 @@ struct Job {
     zoom: f32,
     /// The kit whose "Vel / Accent" jacks show.
     levels: bool,
+    view: CableView,
 }
 
 struct App {
@@ -207,6 +249,7 @@ impl eframe::App for App {
             self.editor = PatchEditor::seed_from(&j.patch);
             self.ui.kit_levels = j.levels.then_some(KIT).into_iter().collect();
             self.ui.dark = j.dark;
+            self.ui.cable_view = j.view;
         }
         self.ui.zoom = j.zoom;
         let left = j
@@ -263,11 +306,14 @@ fn main() {
                     dark,
                     zoom,
                     levels: false,
+                    view: CableView::All,
                 });
             }
         }
         for (name, patch) in [
             ("cables", cables()),
+            ("stubs", stubs()),
+            ("hidden", hidden()),
             ("levels", kit(5)),
             ("empty", empty()),
             ("loose", loose()),
@@ -278,6 +324,11 @@ fn main() {
                 dark,
                 zoom: 1.0,
                 levels: name == "levels",
+                view: if name == "hidden" {
+                    CableView::Hidden
+                } else {
+                    CableView::All
+                },
             });
         }
     }

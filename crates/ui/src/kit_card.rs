@@ -31,6 +31,8 @@ const CHIP_GROW: f32 = 4.0;
 /// Clear space on both sides of a text in its column.
 const PAD: f32 = 2.0;
 
+/// The jacks the chip shows.
+const LEVELS: [&str; 2] = ["velocity", "accent"];
 /// A column with a jack: the port, its head.
 const OUT: (&str, &str) = ("out", "Out");
 
@@ -135,10 +137,7 @@ impl Rows {
             |id: ModuleId| value(state, id, "open_note") >= 0.0 || cabled.contains(&(id, "open"));
         Rows {
             slots: slots.iter().map(|&id| (id, has_open(id))).collect(),
-            levels: levels
-                || cabled
-                    .iter()
-                    .any(|(_, port)| matches!(*port, "velocity" | "accent")),
+            levels: levels || cabled.iter().any(|(_, port)| LEVELS.contains(port)),
         }
     }
 
@@ -382,12 +381,18 @@ pub(crate) fn draw(
         part_card::keys_tag(ui_state, ui, painter, xf.r(tag), xf.zoom, key, tip);
     }
     if m.slots.is_empty() {
-        return message(ui_state, painter, th, xf, r, "No drums in this kit");
+        let text = if kabl_engine::sound_ref::members(state).contains_key(&m.id) {
+            "Its drums are in another composite"
+        } else {
+            "No drums in this kit"
+        };
+        return message(ui_state, painter, th, xf, r, text);
     }
-    levels_chip(ui_state, ui, painter, th, xf, m, chip);
-    heads(ui_state, painter, th, xf, r, m);
+    let columns = columns_of(r, m);
+    levels_chip(state, ui_state, ui, painter, th, xf, m, chip);
+    heads(ui_state, painter, th, xf, r, m, &columns);
     for s in &m.slots {
-        row(state, ui_state, ui, painter, th, xf, s, &columns_of(r, m));
+        row(state, ui_state, ui, painter, th, xf, s, &columns);
     }
 }
 
@@ -415,7 +420,9 @@ fn columns_of(r: Rect, m: &Placed) -> Vec<(Col, f32, f32)> {
 }
 
 /// The "Vel / Accent" chip: shows every row's velocity and accent jacks, a view choice.
+#[allow(clippy::too_many_arguments)]
 fn levels_chip(
+    state: &PatchState,
     ui_state: &mut UiState,
     ui: &mut Ui,
     painter: &Painter,
@@ -449,28 +456,84 @@ fn levels_chip(
         chip.width(),
     );
     ui_state.record(format!("kit-levels:{id}"), chip);
-    let resp = ui
-        .interact(chip, Id::new(("kabl-kit-levels", id)), Sense::click())
-        .on_hover_text(
-            "Show each drum's velocity and accent jacks. They stay while one has a cable.",
-        );
+    let resp = ui.interact(chip, Id::new(("kabl-kit-levels", id)), Sense::click());
+    // A cable shows the jacks whatever the choice is, so a click has nothing to change.
+    let held = (resp.hovered() || resp.clicked()) && levels_cabled(state, m);
+    let resp = resp.on_hover_text(if held {
+        "A cable keeps the velocity and accent jacks open"
+    } else {
+        "Show each drum's velocity and accent jacks"
+    });
     resp.widget_info(|| {
         egui::WidgetInfo::selected(egui::WidgetType::Checkbox, true, on, "Vel / Accent jacks")
     });
-    if resp.clicked() && !ui_state.kit_levels.remove(&id) {
+    if resp.clicked() && !held && !ui_state.kit_levels.remove(&id) {
         ui_state.kit_levels.insert(id);
     }
 }
 
+/// Whether a drum of kit `m` has a cable at its velocity or accent jack.
+fn levels_cabled(state: &PatchState, m: &Placed) -> bool {
+    state.cables.values().any(|c| match &c.to {
+        PortRef::Module { id, port } => {
+            LEVELS.contains(&port.as_str()) && m.slots.iter().any(|s| s.id == *id)
+        }
+        _ => false,
+    })
+}
+
+/// What a stub cable (`crate::is_stub`) shows at a row's `jack` while it rests, from the jack
+/// outwards (screen points). Other jacks are 40 beside it and `ROW_H` below, so the stub of
+/// other jacks would end in another drum's gate. This one swings out to the middle between
+/// them, always to the same side: two of them never end at one spot.
+pub(crate) fn stub(jack: egui::Pos2, z: f32) -> Vec<egui::Pos2> {
+    let (bend, tip) = (vec2(-17.0, 3.0), vec2(-20.0, ROW_H / 2.0));
+    (0..=8)
+        .map(|i| {
+            let t = i as f32 / 8.0;
+            jack + (bend * (2.0 * (1.0 - t) * t) + tip * (t * t)) * z
+        })
+        .collect()
+}
+
+/// The Hidden view's badge at a row's jack, and its size: `text` without its arrow, which the
+/// column's head makes clear, small and cut to stay clear of the next jack's badge.
+pub(crate) fn badge(p: &Painter, text: &str, z: f32) -> (String, f32) {
+    let size = 0.92 * z;
+    // `routing::defer_badge`'s font and the space it adds to the text; badges are 40 apart.
+    let (font, room) = (FontId::proportional(10.5 * size), 38.0 * z - 12.0 * size);
+    let fits = |s: &String| {
+        let g = p.layout_no_wrap(s.clone(), font.clone(), egui::Color32::WHITE);
+        g.size().x <= room
+    };
+    let text = text.trim_start_matches(['<', '>', ' ']);
+    let mut text = match text.strip_suffix(" routes") {
+        Some(n) => format!("x{n}"),
+        None => text.to_string(),
+    };
+    let mut short = text.clone();
+    while !fits(&short) && text.pop().is_some() {
+        short = format!("{}\u{2026}", text.trim_end());
+    }
+    (short, size)
+}
+
 /// The column heads over each block, and a line between the rows of two blocks.
-fn heads(ui_state: &UiState, painter: &Painter, th: &Theme, xf: Xf, r: Rect, m: &Placed) {
+fn heads(
+    ui_state: &UiState,
+    painter: &Painter,
+    th: &Theme,
+    xf: Xf,
+    r: Rect,
+    m: &Placed,
+    columns: &[(Col, f32, f32)],
+) {
     let (st, z) = (&ui_state.style, xf.zoom);
     let line = Stroke::new(1.0, st.roles.line2);
     let caption = kit::face::face_font(st, Role::Caption, z);
     // Zoomed out, only the columns that still show something keep their heads.
     let full = caption.is_some();
     let font = caption.or_else(|| kit::face::face_font(st, Role::Label, z));
-    let columns = columns_of(r, m);
     let blocks = blocks(m.slots.len());
     let width = r.width() / blocks as f32;
     for b in 0..blocks {
@@ -485,7 +548,7 @@ fn heads(ui_state: &UiState, painter: &Painter, th: &Theme, xf: Xf, r: Rect, m: 
             );
         }
         let Some(font) = &font else { continue };
-        for &(col, x, w) in &columns {
+        for &(col, x, w) in columns {
             let always = matches!(col, Col::Jack(..) | Col::Note | Col::Hit | Col::MuteSolo);
             if full || always {
                 let at = xf.p(pos2(left + x + w / 2.0, r.top() + HEAD_H / 2.0));

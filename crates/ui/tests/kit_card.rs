@@ -8,8 +8,8 @@ use egui::accesskit::TreeUpdate;
 use egui::{pos2, vec2, Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::sound_ref::{SoundRef, KIT_KIND, SLOT_KIND, SOUND_KIND};
 use kabl_core::{Op, ParamTarget, PatchState, PortRef, Vec2};
-use kabl_ui::rack::{self, Placed, View, JACK_R, RACK_X, UNIT};
-use kabl_ui::{show, CableView, PatchEditor, UiState};
+use kabl_ui::rack::{self, Placed, View, JACK_R, RACK_X, ROW_PITCH, UNIT};
+use kabl_ui::{browser, names, show, CableView, PatchEditor, UiState};
 
 /// `crates/ui/tests/geometry.rs`.
 const ZOOMS: [f32; 8] = [0.5, 0.58, 0.75, 0.77, 0.91, 1.0, 1.5, 2.0];
@@ -70,6 +70,27 @@ fn piece(n: u64) -> PatchState {
         connect(&mut p, jack(id, "out"), jack(KIT, "slots"));
     }
     p
+}
+
+/// Puts `members` into the composite 1.
+fn nest(p: &mut PatchState, members: &[u64]) {
+    let composite = kabl_core::Composite {
+        name: "Face".into(),
+        help: String::new(),
+        definition: kabl_core::composite::Definition {
+            id: "1".into(),
+            version: 1,
+        },
+        parent: None,
+        members: members.iter().copied().collect(),
+        pos: Vec2 { x: 0.0, y: 370.0 },
+        ports: Default::default(),
+        controls: Default::default(),
+        next_interface: 1,
+        panel: None,
+        snapshots: Vec::new(),
+    };
+    p.composites.insert(1, composite);
 }
 
 /// The user library the hits are in: `kick`, and `tone`, a Sound that is not a hit.
@@ -165,23 +186,56 @@ impl H {
         out.shapes
     }
 
-    /// Every text one frame paints, and where.
-    fn painted(&mut self) -> Vec<(String, Rect)> {
-        fn walk(s: &egui::Shape, out: &mut Vec<(String, Rect)>) {
+    /// Every shape one frame paints.
+    fn shapes(&mut self) -> Vec<egui::Shape> {
+        fn walk(s: egui::Shape, out: &mut Vec<egui::Shape>) {
             match s {
-                egui::Shape::Text(t) if !t.galley.text().trim().is_empty() => {
-                    let shown: String = t.galley.rows.iter().map(|r| r.row.text()).collect();
-                    out.push((shown, t.galley.rect.translate(t.pos.to_vec2())));
-                }
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
-                _ => {}
+                egui::Shape::Vec(v) => v.into_iter().for_each(|s| walk(s, out)),
+                s => out.push(s),
             }
         }
         let mut out = Vec::new();
         for c in self.frame() {
-            walk(&c.shape, &mut out);
+            walk(c.shape, &mut out);
         }
         out
+    }
+
+    /// Every text one frame paints, and where.
+    fn painted(&mut self) -> Vec<(String, Rect)> {
+        let shapes = self.shapes().into_iter();
+        let texts = shapes.filter_map(|s| match s {
+            egui::Shape::Text(t) if !t.galley.text().trim().is_empty() => {
+                let shown: String = t.galley.rows.iter().map(|r| r.row.text()).collect();
+                Some((shown, t.galley.rect.translate(t.pos.to_vec2())))
+            }
+            _ => None,
+        });
+        texts.collect()
+    }
+
+    /// The badges at the rows' jacks in the Hidden cable view: the only outlines of their height.
+    fn badges(&mut self) -> Vec<Rect> {
+        let height = 15.0 * 0.92 * self.ui.zoom;
+        let shapes = self.shapes().into_iter();
+        let rects = shapes.filter_map(|s| match s {
+            egui::Shape::Rect(r) if r.stroke.width > 0.0 => Some(r.rect),
+            _ => None,
+        });
+        rects
+            .filter(|r| (r.height() - height).abs() < 0.01)
+            .collect()
+    }
+
+    /// The centres of all jacks inside `key`'s rect.
+    fn jacks_in(&self, key: &str) -> Vec<(String, Pos2)> {
+        let r = self.hit(key);
+        let hits = self.ui.hits.iter();
+        hits.filter(|(k, j)| {
+            (k.starts_with("in:") || k.starts_with("out:")) && r.contains(j.center())
+        })
+        .map(|(k, j)| (k.clone(), j.center()))
+        .collect()
     }
 
     /// The texts painted in `key`'s rect.
@@ -420,6 +474,29 @@ fn check_texts(t: &mut H, what: &str) -> Vec<String> {
     texts.into_iter().map(|t| t.0).collect()
 }
 
+/// The badges on the kit's card, checked against each other and the jacks.
+fn check_badges(t: &mut H, count: usize, what: &str) {
+    let key = format!("module:{KIT}");
+    let card = t.hit(&key);
+    let mut badges = t.badges();
+    badges.retain(|b| card.contains(b.center()));
+    assert_eq!(badges.len(), count, "{what}");
+    // The ring a jack gets with its badge.
+    let size = egui::Vec2::splat(2.0 * (JACK_R - 0.5) * t.ui.zoom);
+    for (i, b) in badges.iter().enumerate() {
+        for o in &badges[i + 1..] {
+            assert!(!b.intersects(*o), "{what}: {b:?} on {o:?}");
+        }
+        for (jack, c) in t.jacks_in(&key) {
+            let jack_rect = Rect::from_center_size(c, size);
+            assert!(
+                !b.shrink(0.01).intersects(jack_rect),
+                "{what}: {b:?} on {jack}"
+            );
+        }
+    }
+}
+
 #[test]
 fn kit_texts_never_overlap() {
     for n in [1, 5, 16] {
@@ -458,10 +535,29 @@ fn kit_texts_never_overlap() {
                     if levels {
                         t.ui.kit_levels.insert(KIT);
                     }
+                    let hidden = cables == CableView::Hidden;
+                    if hidden {
+                        // Cables on all neighbours: a row's jacks, and the next block's.
+                        let clock = t.editor.add_module("clock", Vec2 { x: 6000.0, y: 0.0 });
+                        for id in 1..=n {
+                            for port in ["gate", "open", "velocity", "accent"] {
+                                t.editor.connect(jack(clock, "gate"), jack(id, port));
+                            }
+                            let x = 6500.0 + 400.0 * id as f32;
+                            let to = t.editor.add_module("reverb", Vec2 { x, y: 0.0 });
+                            t.editor.connect(jack(id, "out"), jack(to, "in"));
+                        }
+                    }
                     t.frame();
                     t.frame();
                     let what = format!("{n} slots, zoom {zoom}, dark {dark}, levels {levels}");
                     let texts = check_texts(&mut t, &what);
+                    if hidden {
+                        check_badges(&mut t, 5 * n as usize, &what);
+                        let clocks = texts.iter().filter(|t| *t == "Clock");
+                        assert_eq!(clocks.count(), 4 * n as usize, "{what}: {texts:?}");
+                        continue;
+                    }
                     let row = t.reads("kit-row:1");
                     if zoom <= 0.5 {
                         assert!(row.is_empty(), "{what}: {row:?}");
@@ -661,23 +757,7 @@ fn loose_empty_and_missing_slots() {
 #[test]
 fn a_slot_away_from_its_kit_says_where_it_is() {
     let mut p = piece(2);
-    let composite = kabl_core::Composite {
-        name: "Face".into(),
-        help: String::new(),
-        definition: kabl_core::composite::Definition {
-            id: "1".into(),
-            version: 1,
-        },
-        parent: None,
-        members: [1].into(),
-        pos: Vec2 { x: 0.0, y: 370.0 },
-        ports: Default::default(),
-        controls: Default::default(),
-        next_interface: 1,
-        panel: None,
-        snapshots: Vec::new(),
-    };
-    p.composites.insert(1, composite);
+    nest(&mut p, &[1]);
     let mut t = H::new(&p);
     assert!(t.has("kit-row:2") && !t.has("kit-row:1"));
     let open = t.hit("composite:1:open").center();
@@ -713,4 +793,187 @@ fn the_keys_tag_follows_the_keyboard() {
     assert_eq!(tags(&p, KIT), (false, false));
     connect(&mut p, jack(9, "gate"), jack(PART, "gate.2"));
     assert_eq!(tags(&p, PART), (false, false));
+}
+
+#[test]
+fn a_resting_stub_never_points_at_another_jack() {
+    const CLOCK: u64 = 300;
+    let mut p = piece(6);
+    let below = |row: f32, x: f32| Vec2 {
+        x,
+        y: row * ROW_PITCH,
+    };
+    let kit = below(1.0, 900.0);
+    p.apply(&Op::MoveModule { id: KIT, pos: kit });
+    add(&mut p, CLOCK, "clock", 0.0);
+    // The first and the last row of a block, and the block beside it.
+    for id in [1, 2, 5, 6] {
+        for port in ["gate", "open", "velocity", "accent"] {
+            connect(&mut p, jack(CLOCK, "gate"), jack(id, port));
+        }
+    }
+    let mut t = H::sized(&p, vec2(3000.0, 1300.0), 1.0, true);
+    // The rack rows above and below, then the kit's own: near, and all the way round.
+    let mut spots: Vec<Vec2> = [-100.0, -200.0, -510.0]
+        .map(|dx| below(1.0, kit.x + dx))
+        .into();
+    for row in [0.0, 1.0, 2.0] {
+        spots.extend((0..36).map(|i| below(row, i as f32 * 2.0 * UNIT)));
+    }
+    for at in spots {
+        t.editor.move_module(CLOCK, at);
+        t.frame();
+        let jacks = t.jacks_in(&format!("module:{KIT}"));
+        assert!(jacks.len() >= 6 * 5, "{jacks:?}");
+        let shapes = t.shapes();
+        for id in [1, 2, 5, 6] {
+            for port in ["gate", "open", "velocity", "accent"] {
+                let key = format!("in:{id}.{port}");
+                let own = t.hit(&key).center();
+                let mut ends = Vec::new();
+                for s in &shapes {
+                    match s {
+                        egui::Shape::Path(l) if !l.closed && l.points[0].distance(own) < 0.1 => {
+                            ends.push(*l.points.last().unwrap());
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(!ends.is_empty(), "{at:?}: no stub at {key}");
+                for end in ends {
+                    let apart = end.distance(own);
+                    assert!(apart > JACK_R + 8.0, "{at:?}: {key} hides its stub");
+                    for (other, c) in jacks.iter().filter(|(k, _)| *k != key) {
+                        let apart = end.distance(*c);
+                        assert!(apart >= 24.0, "{at:?}: {key} ends {apart} from {other}");
+                    }
+                }
+            }
+        }
+    }
+    // The loose plug takes the pointer: the cable draws in full.
+    let cable = *t.editor.state().cables.keys().last().unwrap();
+    let loose = t.hit(&format!("cable:{cable}")).center();
+    t.point(loose);
+    t.frame();
+    let lit = t.ui.stub_audit.iter().find(|s| s.0 == cable).unwrap();
+    assert!(lit.2);
+}
+
+#[test]
+fn a_load_forgets_the_open_levels() {
+    let mut t = H::new(&piece(2));
+    let chip = t.hit(&format!("kit-levels:{KIT}")).center();
+    t.click(chip, PointerButton::Primary);
+    assert!(t.has("in:1.velocity"));
+    let log = t.editor.log().clone();
+    browser::replace_patch(&mut t.editor, &mut t.ui, log);
+    t.frame();
+    t.frame();
+    assert!(t.has("in:1.gate") && !t.has("in:1.velocity"));
+}
+
+#[test]
+fn a_kit_away_from_its_drums_says_where_they_are() {
+    let mut p = piece(2);
+    nest(&mut p, &[1, 2]);
+    let mut t = H::new(&p);
+    let card = t.reads(&format!("module:{KIT}"));
+    assert!(
+        text_of(&card, "Its drums are in another composite"),
+        "{card:?}"
+    );
+}
+
+/// The kit that plays slot 1 is in a composite; the cable to a second kit here places nothing.
+#[test]
+fn a_second_kit_here_does_not_take_the_slot() {
+    let mut p = piece(1);
+    add(&mut p, KIT + 1, KIT_KIND, 900.0);
+    connect(&mut p, jack(1, "out"), jack(KIT + 1, "slots"));
+    nest(&mut p, &[KIT]);
+    let mut t = H::new(&p);
+    assert!(!t.has("kit-row:1"));
+    let slot = t.reads("module:1");
+    assert!(
+        text_of(&slot, "Its kit is in another composite"),
+        "{slot:?}"
+    );
+    let second = t.reads(&format!("module:{}", KIT + 1));
+    assert!(text_of(&second, "No drums in this kit"), "{second:?}");
+}
+
+#[test]
+fn a_cable_holds_the_levels_chip() {
+    let mut t = H::new(&piece(2));
+    let lfo = t.editor.add_module("lfo", Vec2 { x: 0.0, y: 400.0 });
+    let cable = t.editor.connect(jack(lfo, "out"), jack(1, "accent"));
+    t.frame();
+    t.frame();
+    let chip = t.hit(&format!("kit-levels:{KIT}")).center();
+    for chosen in [false, true] {
+        if chosen {
+            t.ui.kit_levels.insert(KIT);
+        }
+        t.click(chip, PointerButton::Primary);
+        assert_eq!(t.ui.kit_levels.contains(&KIT), chosen);
+    }
+    t.ui.kit_levels.clear();
+    // A tooltip waits for the pointer to move after a click.
+    t.point(chip - vec2(0.0, 100.0));
+    t.point(chip);
+    for _ in 0..60 {
+        t.frame();
+    }
+    let texts: Vec<_> = t.painted().into_iter().map(|t| t.0).collect();
+    let tip = "A cable keeps the velocity and accent jacks open";
+    assert!(text_of(&texts, tip), "{texts:?}");
+    t.editor.disconnect(cable);
+    t.frame();
+    t.frame();
+    assert!(!t.has("in:1.velocity"));
+}
+
+#[test]
+fn a_rows_jacks_take_and_give_cables() {
+    let mut p = piece(2);
+    add(&mut p, 300, "midi.note", RACK_X + 1000.0);
+    let mut t = H::new(&p);
+    let before = t.editor.state().cables.clone();
+    let (from, to) = (t.hit("out:300.gate").center(), t.hit("in:2.gate").center());
+    t.drag(from, to - from);
+    let mut cables = t.editor.state().cables.clone();
+    cables.retain(|id, _| !before.contains_key(id));
+    let made: Vec<_> = cables.values().map(|c| (&c.from, &c.to)).collect();
+    assert_eq!(made, [(&jack(300, "gate"), &jack(2, "gate"))]);
+    // Pulled out onto the bare rack.
+    let bare = pos2(to.x, 650.0);
+    t.drag(to, bare - to);
+    assert_eq!(t.editor.state().cables, before);
+}
+
+#[test]
+fn a_removed_kit_leaves_its_slots_and_undo_brings_it_back() {
+    let mut t = H::new(&piece(2));
+    let before = t.editor.state().clone();
+    t.editor.remove_module(KIT);
+    t.frame();
+    t.frame();
+    assert!(!t.has(&format!("module:{KIT}")) && !t.has("kit-row:1"));
+    let loose = t.reads("module:1");
+    assert!(text_of(&loose, "Not in a kit"), "{loose:?}");
+    assert!(t.editor.undo());
+    assert_eq!(*t.editor.state(), before);
+    t.frame();
+    t.frame();
+    assert!(t.has("kit-row:1") && t.has("kit-row:2") && !t.has("module:1"));
+}
+
+#[test]
+fn two_slots_with_one_hit_are_numbered_in_lists() {
+    let p = piece(2);
+    test_sounds();
+    let names = names::names_of(&p, [1, 2]);
+    assert_eq!(names[&1], "Kick (1)");
+    assert_eq!(names[&2], "Kick (2)");
 }

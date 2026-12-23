@@ -5167,11 +5167,16 @@ fn jack_badge(
     dir: PortDirection,
 ) -> Option<String> {
     let state = editor.state();
+    let slot = state.modules.get(&id).is_some_and(|m| m.kind == SLOT_KIND);
     let name = |mid: ModuleId| {
         state
             .modules
             .get(&mid)
-            .map_or("?", |m| routing::short_name(&m.kind))
+            .map_or("?", |m| match routing::short_name(&m.kind) {
+                // A drum is mostly played by a clock, which has no short name.
+                "?" if slot => names::rack_name(&m.kind),
+                name => name,
+            })
     };
     let here = PortRef::Module {
         id,
@@ -5355,15 +5360,25 @@ fn draw_jacks(
                 Stroke::new(3.0 * z, th.signal(port.port_type)),
             );
         }
+        let resp = match &badge {
+            // A row's badge can be cut short.
+            Some(b) if row => resp.on_hover_text(b),
+            _ => resp,
+        };
         if let Some(b) = badge {
+            let (b, size) = if row {
+                kit_card::badge(painter, &b, z)
+            } else {
+                (b, z)
+            };
             routing::defer_badge(
                 ui_state,
                 painter,
                 // Under a row's jack there is only the gap to the next row's.
-                c + vec2(0.0, if row { 21.0 } else { 23.0 } * z),
+                c + vec2(0.0, if row { 20.0 } else { 23.0 } * z),
                 &b,
                 th.signal(port.port_type),
-                z,
+                size,
             );
         }
         if resp.drag_started() {
@@ -5802,11 +5817,28 @@ fn draw_cables(
             pts,
         });
     }
-    // Stub cables keep only their two ends at rest: one jack width out of each jack.
+    // Stub cables keep only their two ends at rest: one jack width out of each jack, and the
+    // spot on the input end that takes the pointer.
     let stub_len = JACK_R * 3.0 * z;
-    let stubs: Vec<Option<(Vec<Pos2>, Vec<Pos2>)>> = runs
+    let in_row = |to: &PortRef| match to {
+        PortRef::Module { id, .. } => lay.get(*id).is_some_and(kit_card::is_row),
+        _ => false,
+    };
+    type Stub = (Vec<Pos2>, Vec<Pos2>, Pos2);
+    let stubs: Vec<Option<Stub>> = runs
         .iter()
-        .map(|r| r.stub.then(|| cable_look::stub_ends(&r.pts, stub_len)))
+        .map(|r| {
+            r.stub.then(|| {
+                let (a, mut b) = cable_look::stub_ends(&r.pts, stub_len);
+                let mut spot = b[b.len() / 2];
+                if in_row(&r.c.to) {
+                    b = kit_card::stub(b[0], z);
+                    // Its middle is still on the jack, which has clicks of its own.
+                    spot = b[b.len() - 1];
+                }
+                (a, b, spot)
+            })
+        })
         .collect();
     let lit_modules = kit_card::Lit::new(lay, selected, hover_module.filter(|_| !pinned));
     // Whether a cable lights for a reason other than the pointer resting on it.
@@ -5836,13 +5868,12 @@ fn draw_cables(
             .zip(&lit_base)
             .map(|((r, s), &on)| match s {
                 // On a stub's own hit spot that stub wins, so hover and click agree.
-                Some((_, b))
-                    if Rect::from_center_size(b[b.len() / 2], EguiVec2::splat(12.0))
-                        .contains(p) =>
+                Some((_, _, spot))
+                    if Rect::from_center_size(*spot, EguiVec2::splat(12.0)).contains(p) =>
                 {
                     (r.id, -1.0)
                 }
-                Some((a, b)) => {
+                Some((a, b, _)) => {
                     let ends = cable_look::distance_to(a, p).min(cable_look::distance_to(b, p));
                     let full = if on || held == Some(r.id) {
                         cable_look::distance_to(&r.pts, p)
@@ -6030,7 +6061,7 @@ fn draw_cables(
         let stereo = !r.route && port_width(editor, &r.c.from) == 2;
         let bypass = r.route && r.c.params.get("bypass").is_some_and(|&b| b >= 0.5);
         let start = shape_idx(ui, layer);
-        if let (true, Some((a, b))) = (resting[i], &stubs[i]) {
+        if let (true, Some((a, b, _))) = (resting[i], &stubs[i]) {
             // A resting stub is bare: its two ends in the cable's colour, no tags.
             for end in [a, b] {
                 cable_look::paint(
@@ -6042,7 +6073,7 @@ fn draw_cables(
                 painter, &mut top, &st, &r.pts, col, w, alpha, casing, bypass, t, z, stereo,
             );
         }
-        if let (false, Some((a, b))) = (resting[i], &stubs[i]) {
+        if let (false, Some((a, b, _))) = (resting[i], &stubs[i]) {
             // A lit stub draws in full and names the cards at its ends.
             // The input end names the source card; the output end names the destination,
             // or how many stubs leave that jack.
@@ -6112,7 +6143,7 @@ fn draw_cables(
         // A stub keeps its hit spot on its input end whether it rests or draws in full, so the
         // click target stays where the pointer found it.
         let mid = match &stubs[i] {
-            Some((_, b)) => b[b.len() / 2],
+            Some((_, _, spot)) => *spot,
             None => r.pts[r.pts.len() / 2],
         };
         let len = kabl_cables::slot_value(&r.c.params, 0) as usize;
