@@ -1472,3 +1472,61 @@ fn a_midi_note_wakes_the_editor_when_a_shape_is_shown() {
     assert!(!wakes("shape", &[0x80, 60, 0]), "a note-off does not");
     assert!(!wakes("osc.wt", &[0x90, 60, 100]), "no Shape in view");
 }
+
+#[test]
+fn every_option_read_is_in_the_help() {
+    let text = options_text();
+    let mut read = 0;
+    for source in [
+        include_str!("startup.rs"),
+        include_str!("../../../standalone/src/applog.rs"),
+    ] {
+        for quoted in source.split("\"--").skip(1) {
+            let name = format!("--{}", quoted.split('"').next().unwrap());
+            if name == "--" {
+                continue; // The `starts_with("--")` of the check itself.
+            }
+            assert!(text.contains(&format!("  {name} ")), "{name} is not listed");
+            read += 1;
+        }
+    }
+    assert!(read > OPTIONS.len(), "the sources were not read");
+}
+
+#[test]
+fn unknown_options_are_refused_and_known_ones_are_not() {
+    let check = |rest: &[&str]| {
+        let args: Vec<String> = std::iter::once("kabl-ui")
+            .chain(rest.iter().copied())
+            .map(String::from)
+            .collect();
+        check_args(&args)
+    };
+    for switch in ["--perform", "--browser", "--input", "--no-rt"] {
+        assert_eq!(check(&[switch]), ArgsCheck::Run, "{switch}");
+    }
+    for option in [
+        "--patch",
+        "--size",
+        "--midi",
+        "--rate",
+        "--frames",
+        "--record-dir",
+        "--log-level",
+    ] {
+        assert_eq!(check(&[option, "x"]), ArgsCheck::Run, "{option}");
+        // A value that is missing is left to the app, as before.
+        assert_eq!(check(&[option]), ArgsCheck::Run, "{option}");
+    }
+    let hepl = ArgsCheck::Unknown("--hepl".into());
+    assert_eq!(check(&["--hepl"]), hepl);
+    assert_eq!(check(&["--no-rt", "--hepl"]), hepl);
+    assert_eq!(check(&["--rate", "--hepl"]), hepl);
+    assert_eq!(check(&["-x"]), ArgsCheck::Unknown("-x".into()));
+    assert_eq!(check(&["song.kabl", "-psn_0_12345"]), ArgsCheck::Run);
+    assert_eq!(check(&["--midi", "-odd name"]), ArgsCheck::Run);
+    assert_eq!(check(&["--help"]), ArgsCheck::Help);
+    assert_eq!(check(&["-h"]), ArgsCheck::Help);
+    assert_eq!(check(&["--patch", "--help"]), ArgsCheck::Help);
+    assert_eq!(check(&["--hepl", "--help"]), ArgsCheck::Help);
+}

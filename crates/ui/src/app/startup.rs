@@ -6,10 +6,105 @@ use kabl_ui::{record, PatchEditor, UiState};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 
-/// `kabl-ui [--patch <file.kabl>] [--size <W>x<H>]`. Without `--patch`, starts from
-/// `default_patch()`. Default window 1440×900; 1280×800 is the supported minimum.
+/// Every option the app or its log reads: name, value (empty for a switch), what it does.
+/// An option that is not here is refused.
+pub(crate) const OPTIONS: &[(&str, &str, &str)] = &[
+    ("--patch", "<folder>", "open this patch"),
+    ("--size", "<W>x<H>", "window size (default 1440x900)"),
+    ("--perform", "", "open in the Perform view"),
+    ("--browser", "", "open with the sound browser showing"),
+    (
+        "--midi",
+        "<name>",
+        "use the MIDI input whose name contains this",
+    ),
+    (
+        "--rate",
+        "<hz>",
+        "ask the audio output for this sample rate",
+    ),
+    (
+        "--frames",
+        "<n>",
+        "ask the audio output for this buffer size",
+    ),
+    ("--input", "", "open the audio input"),
+    ("--no-rt", "", "do not ask for real-time audio priority"),
+    ("--record-dir", "<folder>", "where recordings are saved"),
+    (
+        "--log-level",
+        "<level>",
+        "log detail: off, error, warn, info, debug or trace",
+    ),
+    ("--help", "", "print these options and exit (also -h)"),
+];
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum ArgsCheck {
+    Run,
+    Help,
+    Unknown(String),
+}
+
+/// What the command line asks for, decided before anything is opened. `args` includes the
+/// program name. Arguments without a dash are left alone, as is the `-psn_…` that macOS adds.
+pub(crate) fn check_args(args: &[String]) -> ArgsCheck {
+    let rest = args.get(1..).unwrap_or_default();
+    if rest.iter().any(|a| a == "--help" || a == "-h") {
+        return ArgsCheck::Help;
+    }
+    let mut is_value = false;
+    for a in rest {
+        // A value may start with one dash; two dashes there are still checked as an option.
+        if std::mem::take(&mut is_value) && !a.starts_with("--") {
+            continue;
+        }
+        if !a.starts_with('-') || a.starts_with("-psn_") {
+            continue;
+        }
+        match OPTIONS.iter().find(|o| o.0 == a) {
+            Some(o) => is_value = !o.1.is_empty(),
+            None => return ArgsCheck::Unknown(a.clone()),
+        }
+    }
+    ArgsCheck::Run
+}
+
+pub(crate) fn options_text() -> String {
+    let mut text = String::from("usage: kabl-ui [options]\n");
+    for (name, value, what) in OPTIONS {
+        let option = format!("{name} {value}");
+        text.push_str(&format!("  {option:<23}{what}\n"));
+    }
+    text
+}
+
+/// Prints the help or the refusal and ends the process; returns when the app should open.
+fn answer_args(args: &[String]) {
+    use std::io::Write;
+    // `write!`, not `print!`: a closed pipe (`| head`) must not turn the answer into a panic.
+    match check_args(args) {
+        ArgsCheck::Run => {}
+        ArgsCheck::Help => {
+            let _ = write!(std::io::stdout(), "{}", options_text());
+            std::process::exit(0);
+        }
+        ArgsCheck::Unknown(a) => {
+            let _ = write!(
+                std::io::stderr(),
+                "kabl-ui: unknown option {a}\n{}",
+                options_text()
+            );
+            std::process::exit(2);
+        }
+    }
+}
+
+/// `kabl-ui [options]`, see [`OPTIONS`]. Without `--patch`, starts from `default_patch()`.
+/// Default window 1440×900; 1280×800 is the supported minimum.
 pub(crate) fn run() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    answer_args(&args);
     let flag = |name: &str| {
         args.iter()
             .position(|a| a == name)
