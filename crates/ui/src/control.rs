@@ -523,7 +523,7 @@ fn has_references(doc: &PatchState) -> bool {
 
 /// A Sound reference or inline drum kit the keyboard may play: nothing is cabled to its note
 /// jacks, nor to the `gate` or `open` of a slot.
-fn uncabled(doc: &PatchState, id: ModuleId) -> bool {
+pub(crate) fn uncabled(doc: &PatchState, id: ModuleId) -> bool {
     let slots = match doc.modules.get(&id).map(|m| m.kind.as_str()) {
         Some(SOUND_KIND) if doc.sounds.contains_key(&id) => BTreeSet::new(),
         Some(KIT_KIND) => kabl_engine::sound_ref::members(doc)

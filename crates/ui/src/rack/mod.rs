@@ -23,10 +23,13 @@ use osc::fm6_face;
 use timing::midi_in_face;
 
 use egui::{pos2, vec2, Pos2, Rect};
+use kabl_core::sound_ref::{KIT_KIND, SLOT_KIND};
 use kabl_core::{ModuleId, ModuleState, PatchState};
 use kabl_modules::builtins::seq;
 use kabl_modules::skin::{ControlKind, ModuleSkin};
 use kabl_modules::{registry, ModuleInfo, ParamInfo, PortDirection, PortInfo, Taper};
+
+use crate::kit_card::Rows;
 
 pub const UNIT: f32 = 30.0;
 pub const PANEL_H: f32 = 340.0;
@@ -56,7 +59,7 @@ const TRAY_TOP_WIDE: f32 = 282.0;
 /// PLAN says 288; 285 lets a held 9.5 px label sit inside the plate at the compact tier.
 const PLATE_TOP: f32 = 285.0;
 const TRAY_BOTTOM: f32 = 330.0;
-const SIDE: f32 = 12.0;
+pub(crate) const SIDE: f32 = 12.0;
 /// Knob radius by the number of knobs in the row: 1-2 large, 3 medium, 4 and more small.
 const KNOB_L: f32 = 24.0;
 const KNOB_M: f32 = 20.0;
@@ -249,6 +252,8 @@ pub enum Decor {
     Grid(Rect),
     /// A part's card: its Sound's pins and named macros (`part_card`).
     Part(Rect),
+    /// A drum kit's rows, or what a slot without a kit says (`kit_card`).
+    Kit(Rect),
 }
 
 #[derive(Debug, Clone)]
@@ -276,6 +281,8 @@ pub struct Placed {
     pub decor: Decor,
     pub skin: Option<&'static ModuleSkin>,
     pub row: usize,
+    /// A kit's slots as rows of its card, in id order; empty for every other kind.
+    pub slots: Vec<Placed>,
 }
 
 impl Placed {
@@ -345,8 +352,12 @@ impl Placed {
             Decor::Cues(r) => Decor::Cues(r.translate(d)),
             Decor::Grid(r) => Decor::Grid(r.translate(d)),
             Decor::Part(r) => Decor::Part(r.translate(d)),
+            Decor::Kit(r) => Decor::Kit(r.translate(d)),
             Decor::Operators(r) => Decor::Operators(r.translate(d)),
         };
+        for s in &mut self.slots {
+            s.translate(d);
+        }
     }
 }
 
@@ -364,6 +375,8 @@ pub struct View<'a> {
     pub edit_banks: Option<&'a std::collections::HashMap<ModuleId, usize>>,
     /// Each sequencer's step page (0..4); absent = first.
     pub edit_pages: Option<&'a std::collections::HashMap<ModuleId, usize>>,
+    /// Kits whose rows show their velocity and accent jacks.
+    pub kit_levels: Option<&'a BTreeSet<ModuleId>>,
 }
 
 #[derive(Debug, Clone)]
@@ -375,8 +388,11 @@ pub struct Layout {
 }
 
 impl Layout {
+    /// The card of module `id`, or the row of a slot in its kit's card.
     pub fn get(&self, id: ModuleId) -> Option<&Placed> {
-        self.mods.iter().find(|m| m.id == id)
+        let mut rows = self.mods.iter().flat_map(|m| &m.slots);
+        let card = self.mods.iter().find(|m| m.id == id);
+        card.or_else(|| rows.find(|s| s.id == id))
     }
 }
 
@@ -431,7 +447,13 @@ pub fn short_name(kind: &str, param: &str) -> Option<&'static str> {
 
 pub fn layout(state: &PatchState, v: &View) -> Layout {
     let mut placed: Vec<(usize, f32, Placed)> = Vec::new();
+    let kits = kabl_engine::sound_ref::members(state);
+    let in_kit: BTreeSet<ModuleId> = kits.values().flatten().copied().collect();
     for (&id, m) in &state.modules {
+        // A slot is a row of its kit's card.
+        if in_kit.contains(&id) {
+            continue;
+        }
         let Some(info) = registry::info_for(&m.kind) else {
             continue;
         };
@@ -458,14 +480,23 @@ pub fn layout(state: &PatchState, v: &View) -> Layout {
                 _ => None,
             })
             .collect();
-        // A part's card is as wide as its knobs need.
+        let rows = (m.kind == KIT_KIND).then(|| {
+            let levels = v.kit_levels.is_some_and(|k| k.contains(&id));
+            Rows::of(state, kits.get(&id), levels)
+        });
+        // A part's card is as wide as its knobs need, a kit's as its rows need.
         let panel = if m.kind == kabl_core::sound_ref::SOUND_KIND {
             Some(Panel::Part(crate::part_card::count(state, id)))
+        } else if let Some(rows) = &rows {
+            Some(Panel::Kit(rows.width()))
         } else {
             skin.map(Panel::Skin)
         };
         let mut pl = place_local(info, &primary, &shown, &wired, expanded, choosing, panel);
         pl.id = id;
+        if let (Some(rows), Decor::Kit(r)) = (rows, pl.decor) {
+            pl.slots = rows.place(r);
+        }
         let order = control_order(m, info);
         // Reassign existing same-kind face slots; no parameter identity or jack position changes.
         for stepped in [false, true] {
@@ -545,6 +576,8 @@ enum Panel {
     Skin(&'static ModuleSkin),
     /// A part's card, with this many knobs.
     Part(usize),
+    /// A kit's card, this wide.
+    Kit(f32),
 }
 
 /// One module's geometry at the origin, with id 0 (the caller sets it). `wired` names the
@@ -564,6 +597,10 @@ fn place_local(
     };
     let part = match panel {
         Some(Panel::Part(n)) => Some(n),
+        _ => None,
+    };
+    let kit = match panel {
+        Some(Panel::Kit(w)) => Some(w),
         _ => None,
     };
     // A step's ratchet count is a four-position knob: eight selectors would not fit the drawer.
@@ -586,6 +623,8 @@ fn place_local(
         .ports
         .iter()
         .filter(|p| p.direction == PortDirection::Input)
+        // The card's rows stand for the cables that end there.
+        .filter(|p| info.kind != KIT_KIND || p.name != "slots")
         .collect();
     // A macro draws the outputs of the slots on its face, and every output that has a cable
     // (its ports and params share the names m1..m8), so no cable loses its anchor.
@@ -605,7 +644,9 @@ fn place_local(
         .collect();
     // A macro module is as wide as the jacks it draws need, down to the narrowest panel. Their
     // pitch stays wide enough that two jacks' pick circles (JACK_R * 1.4) never overlap.
-    let base_w = if macros {
+    let base_w = if let Some(w) = kit {
+        w
+    } else if macros {
         let need = 2.0 * SIDE + outs.len() as f32 * MACRO_PITCH;
         (need / UNIT).ceil().max(6.0) * UNIT
     } else {
@@ -790,11 +831,11 @@ fn place_local(
             ));
             zone_top = ZONE_TOP_WELL;
         }
+        let zone = Rect::from_min_max(pos2(SIDE, ZONE_TOP), pos2(fw - SIDE, zone_bottom));
         if part.is_some() {
-            decor = Decor::Part(Rect::from_min_max(
-                pos2(SIDE, ZONE_TOP),
-                pos2(fw - SIDE, zone_bottom),
-            ));
+            decor = Decor::Part(zone);
+        } else if matches!(info.kind, KIT_KIND | SLOT_KIND) {
+            decor = Decor::Kit(zone);
         } else if info.kind == "midi.in" {
             decor = midi_in_face(info, &face_knobs, &face_sels, fw, &mut ctls, &mut off_face);
         } else if info.kind == "osc.fm6" {
@@ -1021,6 +1062,7 @@ fn place_local(
         decor,
         skin,
         row: 0,
+        slots: Vec::new(),
     }
 }
 
