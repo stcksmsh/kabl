@@ -1473,24 +1473,43 @@ fn a_midi_note_wakes_the_editor_when_a_shape_is_shown() {
     assert!(!wakes("osc.wt", &[0x90, 60, 100]), "no Shape in view");
 }
 
-#[test]
-fn every_option_read_is_in_the_help() {
-    let text = options_text();
-    let mut read = 0;
-    for source in [
-        include_str!("startup.rs"),
-        include_str!("../../../standalone/src/applog.rs"),
-    ] {
-        for quoted in source.split("\"--").skip(1) {
-            let name = format!("--{}", quoted.split('"').next().unwrap());
-            if name == "--" {
-                continue; // The `starts_with("--")` of the check itself.
+/// The options named in the app's sources and in the log's, outside the table and the tests.
+fn options_read() -> std::collections::BTreeSet<String> {
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(ui.join("src/app"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| !p.ends_with("tests.rs"))
+        .collect();
+    let crates = ui.parent().unwrap();
+    files.push(crates.join("standalone/src/applog.rs"));
+    let mut read = std::collections::BTreeSet::new();
+    for file in files {
+        let mut source = std::fs::read_to_string(&file).unwrap();
+        if let Some(table) = source.find("const OPTIONS") {
+            let end = table + source[table..].find("\n];").unwrap();
+            source.replace_range(table..end, "");
+        }
+        let code = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
+        for quoted in code.split("\"--").skip(1) {
+            let name = quoted.split('"').next().unwrap();
+            // Empty is the `starts_with("--")` of the check itself.
+            if !name.is_empty() {
+                read.insert(format!("--{name}"));
             }
-            assert!(text.contains(&format!("  {name} ")), "{name} is not listed");
-            read += 1;
         }
     }
-    assert!(read > OPTIONS.len(), "the sources were not read");
+    read
+}
+
+#[test]
+fn every_option_read_is_in_the_help() {
+    let listed = OPTIONS.iter().map(|o| o.0.to_string()).collect();
+    // Both ways: an unlisted option fails, and so does a scan that no longer finds the readers.
+    assert_eq!(options_read(), listed);
+    for (name, ..) in OPTIONS {
+        assert!(options_text().contains(&format!("  {name} ")), "{name}");
+    }
 }
 
 #[test]
@@ -1529,4 +1548,21 @@ fn unknown_options_are_refused_and_known_ones_are_not() {
     assert_eq!(check(&["-h"]), ArgsCheck::Help);
     assert_eq!(check(&["--patch", "--help"]), ArgsCheck::Help);
     assert_eq!(check(&["--hepl", "--help"]), ArgsCheck::Help);
+}
+
+#[test]
+fn only_windows_opens_on_an_unknown_option() {
+    let args = |a: &str| vec!["kabl-ui".to_string(), a.to_string()];
+    assert_eq!(
+        answer(&args("--hepl"), true),
+        Answer::Open(Some("--hepl".into()))
+    );
+    assert!(matches!(answer(&args("--hepl"), false), Answer::Exit(2, _)));
+    for windows in [true, false] {
+        assert!(matches!(
+            answer(&args("--help"), windows),
+            Answer::Exit(0, _)
+        ));
+        assert_eq!(answer(&args("--no-rt"), windows), Answer::Open(None));
+    }
 }

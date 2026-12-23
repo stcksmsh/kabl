@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 /// Every option the app or its log reads: name, value (empty for a switch), what it does.
 /// An option that is not here is refused.
 pub(crate) const OPTIONS: &[(&str, &str, &str)] = &[
-    ("--patch", "<folder>", "open this patch"),
+    ("--patch", "<file.kabl>", "open this patch"),
     ("--size", "<W>x<H>", "window size (default 1440x900)"),
     ("--perform", "", "open in the Perform view"),
     ("--browser", "", "open with the sound browser showing"),
@@ -79,23 +79,41 @@ pub(crate) fn options_text() -> String {
     text
 }
 
-/// Prints the help or the refusal and ends the process; returns when the app should open.
-fn answer_args(args: &[String]) {
-    use std::io::Write;
-    // `write!`, not `print!`: a closed pipe (`| head`) must not turn the answer into a panic.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Answer {
+    /// Open the app; the option that was not understood and is ignored, if any.
+    Open(Option<String>),
+    /// End with this exit code after printing the text.
+    Exit(i32, String),
+}
+
+/// A Windows release build has no console, so a refusal there would be an app that silently
+/// does not open (a shortcut with a stray option): Windows ignores what it does not know.
+pub(crate) fn answer(args: &[String], windows: bool) -> Answer {
     match check_args(args) {
-        ArgsCheck::Run => {}
-        ArgsCheck::Help => {
-            let _ = write!(std::io::stdout(), "{}", options_text());
-            std::process::exit(0);
-        }
-        ArgsCheck::Unknown(a) => {
-            let _ = write!(
-                std::io::stderr(),
-                "kabl-ui: unknown option {a}\n{}",
-                options_text()
-            );
-            std::process::exit(2);
+        ArgsCheck::Run => Answer::Open(None),
+        ArgsCheck::Help => Answer::Exit(0, options_text()),
+        ArgsCheck::Unknown(a) if windows => Answer::Open(Some(a)),
+        ArgsCheck::Unknown(a) => Answer::Exit(
+            2,
+            format!("kabl-ui: unknown option {a}\n{}", options_text()),
+        ),
+    }
+}
+
+/// Prints the help or the refusal and ends the process; returns when the app should open.
+fn answer_args(args: &[String]) -> Option<String> {
+    use std::io::Write;
+    match answer(args, cfg!(windows)) {
+        Answer::Open(ignored) => ignored,
+        Answer::Exit(code, text) => {
+            // `write!`, not `print!`: a closed pipe (`| head`) must not turn this into a panic.
+            let _ = if code == 0 {
+                write!(std::io::stdout(), "{text}")
+            } else {
+                write!(std::io::stderr(), "{text}")
+            };
+            std::process::exit(code);
         }
     }
 }
@@ -104,7 +122,7 @@ fn answer_args(args: &[String]) {
 /// Default window 1440×900; 1280×800 is the supported minimum.
 pub(crate) fn run() -> eframe::Result<()> {
     let args: Vec<String> = std::env::args().collect();
-    answer_args(&args);
+    let ignored = answer_args(&args);
     let flag = |name: &str| {
         args.iter()
             .position(|a| a == name)
@@ -121,6 +139,9 @@ pub(crate) fn run() -> eframe::Result<()> {
     );
     if let Some(w) = bad_level {
         log::warn!(target: "app", "unknown log level {w:?}: using info");
+    }
+    if let Some(a) = ignored {
+        log::warn!(target: "app", "unknown option {a:?}: ignored");
     }
     let mut ui_state = UiState::default();
     ui_state.store = kabl_ui::store::STORE_BUILD;
