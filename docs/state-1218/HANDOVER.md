@@ -6,6 +6,7 @@ Kosta, 12-23: "Stop soon and checkpoint, need to move machine". Development is s
 - origin/master is a460dd3c (#458). Merged 12-23: #451 to #453 and #455 to #458.
 - #450 `claude/kit-nested-ui` @506484e574937c42119c1747c80072203f89cf36: verify ok, CI green, review must-fix, both review rounds used. Waits for Kosta: one more round (recommended), or he merges and a follow-up fixes it.
 - #448 `claude/drum-rim-snap-3` @c14e136e89de03813981f60926afe822ffb7b444: verify ok, CI green, no review yet. Waits for Kosta's verdict on the rim and on the snap.
+- #462 `claude/factory-paths-notes` @2fbf2efc85d10fa574ea8798623fd181a4a4c346: verify ok, review minor, CI was running at this checkpoint. If still open: merge on green CI.
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
