@@ -3112,7 +3112,13 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
     let cables_start = next_idx(ui);
     let plugs = draw_cables(editor, ui_state, ui, &painter, th, xf, &lay, &drawn, None);
     if !ui_state.text_rects.is_empty() || !ui_state.body_rects.is_empty() {
-        dim_cables(ui_state, ui, painter.layer_id(), cables_start..next_idx(ui));
+        dim_cables(
+            ui_state,
+            ui,
+            painter.layer_id(),
+            cables_start..next_idx(ui),
+            painter.clip_rect(),
+        );
     }
     if let Some((world, max_zoom)) = ui_state.pending_fit.take() {
         // The cables are known now: fit them too; the next frame draws the result.
@@ -3394,43 +3400,71 @@ fn draw_module(
     note_face(ui_state, ui, layer, format!("module:{}", m.id), start, body);
 }
 
+/// How far outside the canvas a text or card rect can still change a stroke inside it: a
+/// stroke dims by the rects within `FEATHER` of its centre line, and it paints less than its own
+/// width to the side of that line. The widest is the classic glow, 2.6 times a cable of width 12
+/// (the most a theme may set) at `MAX_ZOOM`.
+const DIM_MARGIN: f32 = label_dim::FEATHER + 2.6 * 12.0 * MAX_ZOOM;
+
 /// Dims the cable shapes painted in `range` on `layer` (label_dim): each cable over face text and
 /// over the cards it crosses; over a card it plugs into, only over the text, so its ends stay
-/// whole. Shapes that belong to no cable dim over text only.
+/// whole. Shapes that belong to no cable dim over text only. What lies outside `canvas` is not
+/// painted, so shapes there stay as they are.
 fn dim_cables(
     ui_state: &UiState,
     ui: &egui::Ui,
     layer: egui::LayerId,
     range: std::ops::Range<usize>,
+    canvas: Rect,
 ) {
-    let texts = &ui_state.text_rects;
+    let seen = canvas.expand(DIM_MARGIN);
+    let visible = |rects: &[Rect]| -> Vec<Rect> {
+        rects
+            .iter()
+            .copied()
+            .filter(|r| r.intersects(seen))
+            .collect()
+    };
+    let (all_texts, all_bodies) = (&ui_state.text_rects, &ui_state.body_rects);
+    let (texts, bodies) = (visible(all_texts), visible(all_bodies));
+    let rects_for = |texts: &[Rect], bodies: &[Rect], ends: Option<&[Pos2; 2]>| -> Vec<Rect> {
+        let crossed = bodies
+            .iter()
+            .filter(|r| ends.is_some_and(|ends| !ends.iter().any(|e| r.contains(*e))));
+        texts.iter().chain(crossed).copied().collect()
+    };
+    let dim = |shape: &mut egui::Shape, ends: Option<&[Pos2; 2]>, near: &[Rect]| {
+        if !shape.visual_bounding_rect().intersects(seen) {
+            return;
+        }
+        // A glow's colour runs between vertices a whole cable segment apart, so a rect beyond the
+        // margin can still show inside the canvas: a mesh keeps every rect.
+        if matches!(shape, egui::Shape::Mesh(_)) {
+            let all = rects_for(all_texts, all_bodies, ends);
+            label_dim::dim(std::slice::from_mut(shape), &all);
+        } else {
+            label_dim::dim(std::slice::from_mut(shape), near);
+        }
+    };
     let mut done = vec![false; range.len()];
     ui.ctx().graphics_mut(|g| {
         let list = g.entry(layer);
-        let mut rects = Vec::new();
         for (span, ends) in &ui_state.cable_spans {
-            rects.clear();
-            rects.extend(texts.iter().copied());
-            rects.extend(
-                ui_state
-                    .body_rects
-                    .iter()
-                    .filter(|r| !ends.iter().any(|e| r.contains(*e))),
-            );
+            let rects = rects_for(&texts, &bodies, Some(ends));
             for i in span.clone() {
                 let Some(k) = i.checked_sub(range.start).filter(|k| *k < done.len()) else {
                     continue;
                 };
                 done[k] = true;
                 list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
-                    label_dim::dim(std::slice::from_mut(&mut cs.shape), &rects);
+                    dim(&mut cs.shape, Some(ends), &rects);
                 });
             }
         }
         for (k, i) in range.clone().enumerate() {
             if !done[k] {
                 list.mutate_shape(egui::layers::ShapeIdx(i), |cs| {
-                    label_dim::dim(std::slice::from_mut(&mut cs.shape), texts);
+                    dim(&mut cs.shape, None, &texts);
                 });
             }
         }
@@ -6063,11 +6097,11 @@ fn draw_cables(
             Some((_, b)) => b[b.len() / 2],
             None => r.pts[r.pts.len() / 2],
         };
-        let steps = kabl_cables::Settings::from_params(&r.c.params);
         let len = kabl_cables::slot_value(&r.c.params, 0) as usize;
         if resting[i] {
             // A resting stub shows no beads or mark; they come back with the full cable.
         } else if themed && routing::is_functional(r.c) && len > 0 {
+            let steps = kabl_cables::Settings::from_params(&r.c.params);
             let seed = kabl_cables::seed_of(r.id);
             let on: Vec<bool> = (0..len)
                 .map(|k| steps.level_at(seed, k as u64) > 0.0)
