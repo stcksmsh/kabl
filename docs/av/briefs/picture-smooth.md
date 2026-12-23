@@ -10,7 +10,7 @@ claude/picture-smooth, from origin/claude/av-main
 #461 (two-sides) merged into `claude/av-main`.
 
 ## Scope
-In: crates/engine/src/facetap.rs, crates/engine/tests/facetap.rs, crates/engine/tests/shape.rs, crates/ui/src/displays.rs, crates/ui/src/lib.rs, crates/ui/src/planes/**, crates/ui/tests/two_sides.rs, crates/ui/tests/face_display.rs
+In: crates/engine/src/facetap.rs, crates/engine/tests/facetap.rs, crates/engine/tests/shape.rs, crates/ui/src/displays.rs, crates/ui/src/lib.rs, crates/ui/src/rack_editor.rs, crates/ui/src/explain.rs, crates/ui/src/planes/**, crates/ui/tests/two_sides.rs, crates/ui/tests/face_display.rs
 Out: `crates/modules/**`, `crates/visual/**`, `crates/telemetry/**`, `crates/clap/**`, `crates/ui/src/app/**`, `docs/**`; the look of the plane; the rack's own fit rules.
 
 ## Facts
@@ -39,7 +39,7 @@ Read on 2026-12-23 at 506d83e8. Check lines before you rely on them.
 1. The line is reported finely: a test in `crates/engine/tests/facetap.rs` or `shape.rs` fails if a reported point differs from the ring by more than 1/10000.
 2. A report still costs little and allocates nothing: the existing allocation tests pass, and the PR states size and block cost before and after.
 3. Fit on Picture stays: a test fails if a drawer toggle or a resize after Fit on Picture goes back to the rack's framing.
-4. A turn never hides the post: a test fails if, with an untouched view and Shape last in a row as wide as the window, its post is not wholly on screen after `V`; and if turning back does not give the rack the zoom and pan it had.
+4. A turn never hides the post: a test fails if, with an untouched view and Shape last in a row as wide as the window, its post is not wholly on screen after `V` (as far as the ordinary smallest zoom, 50 %, allows; no camera ever goes below it); and if turning back does not give the rack the zoom and pan it had.
 5. The column rule tests of `two_sides.rs` pass unchanged wherever the camera did not have to move.
 6. A module drag and a knob drag cut by the turn: a test compares patch and undo log with those from before the turn (module put back with no entry, knob value kept as one undo step).
 7. `cargo test -p kabl-ui`, `cargo test -p kabl-engine --test facetap --test shape --test golden_renders` pass, `cargo build -p kabl-clap` succeeds, clippy with `-D warnings` is clean.
