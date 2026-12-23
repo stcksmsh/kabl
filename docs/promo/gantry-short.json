@@ -1,0 +1,429 @@
+{
+  "about": "Four short clips of Gantry (docs/promo/GANTRY-VIDEO.md, Shorts): bars are 0-based and cuts land on beats. A camera key names a hit of the rack to look at, an offset and the height of the rack it sees, in world units, and the rack's turn in degrees.",
+  "patch": "patches/presets/gantry",
+  "slug": "gantry",
+  "song_bars": 112,
+  "tail_secs": 2.5,
+  "groups": {
+    "macros": {"macro": "Climb", "reach": false, "note": "the MACROS module"},
+    "climb": {"macro": "Climb", "note": "the Climb knob and its cables"},
+    "out": {"ids": [65], "note": "the output"},
+    "cues": {"ids": [2], "note": "the cue pads"}
+  },
+  "cuts": {
+    "knob-wide": {
+      "bars": [35, 43.1],
+      "film": {"size": [1920, 1080], "over": 2, "caption": 0.6},
+      "end": {"bar": 42, "lines": ["kabl", "by stcksmsh", "free, open source"]},
+      "captions": [{"bars": [35.1, 36.1], "text": "Follow the cables"}],
+      "shots": [
+        {
+          "bar": 35,
+          "view": "rack",
+          "frame": "climb",
+          "select": "macros",
+          "camera": [
+            {"bar": 35, "at": "knob:1.m1", "by": [125, 45], "high": 240, "turn": [-10, 24, -4]},
+            {"bar": 35.9, "at": "knob:1.m1", "by": [95, 62], "high": 210, "turn": [-10, 22, -4]},
+            {"bar": 36.75, "at": "out:1.m1", "by": [110, 70], "high": 330, "turn": [8, 26, 0]},
+            {"bar": 37.75, "at": "composite:1:control:12", "by": [0, 20], "high": 400, "turn": [18, 22, 3]},
+            {"bar": 38.75, "at": "composite:6:control:14", "by": [120, 20], "high": 480, "turn": [-14, 22, 0]}
+          ],
+          "note": "Climb turns up; the camera follows its cables down to the hat tone and the master filter"
+        },
+        {
+          "bar": 39,
+          "view": "rack",
+          "dim": 0.82,
+          "frame": "climb",
+          "select": "macros",
+          "camera": [
+            {"bar": 39, "at": "knob:1.m1", "by": [85, 14], "high": 200, "turn": [-12, 20, -4], "go": "linear"},
+            {"bar": 40, "at": "knob:1.m1", "by": [38, 4], "high": 110, "turn": [4, 14, 2]}
+          ],
+          "note": "back on Climb, full up: closing in, the light going down"
+        },
+        {
+          "bar": 40,
+          "view": "rack",
+          "bump": 0.05,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 40, "at": "knob:1.m1", "by": [38, 4], "high": 110, "turn": [4, 14, 2], "go": "out"},
+            {"bar": 40.5, "at": "composite:2:body", "by": [-205, -85], "high": 420, "turn": [-8, 18, -5], "go": "linear"},
+            {"bar": 41, "at": "composite:2:body", "by": [-180, -85], "high": 450, "turn": [-5, 18, -3]}
+          ],
+          "note": "Drop: out from the knob to the rack, every cable lit"
+        },
+        {
+          "bar": 41,
+          "view": "rack",
+          "bump": 0.05,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 41, "at": "composite:6:body", "by": [-85, -60], "high": 430, "turn": [8, 22, 4], "go": "linear"},
+            {"bar": 42, "at": "composite:6:body", "by": [-75, -60], "high": 450, "turn": [4, 20, 2]}
+          ],
+          "note": "closer on the cables: where they land in the mix, or the knob's jacks on a tall picture"
+        }
+      ]
+    },
+    "signal-wide": {
+      "bars": [36, 44.1],
+      "film": {"size": [1920, 1080], "over": 2, "caption": 0.77},
+      "end": {"bar": 43, "lines": ["kabl", "by stcksmsh", "free, open source"]},
+      "captions": [{"bars": [36, 36.8], "text": "One patch. One track."}],
+      "shots": [
+        {
+          "bar": 36,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 36, "at": "grid:47", "by": [-120, 4], "high": 275, "turn": [-9, 24, -3], "go": "linear"},
+            {"bar": 37, "at": "grid:47", "by": [280, 4], "high": 265, "turn": [12, 24, 3]}
+          ],
+          "note": "the drum grid, the camera riding its playhead for a bar"
+        },
+        {
+          "bar": 37,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 37, "at": "module:47", "by": [290, 70], "high": 400, "turn": [-24, 28, -4], "go": "linear"},
+            {"bar": 37.5, "at": "module:47", "by": [390, 60], "high": 370, "turn": [-18, 26, -2]}
+          ],
+          "note": "its gates run to the drum voices"
+        },
+        {
+          "bar": 37.5,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 37.5, "at": "module:48", "by": [-60, 40], "high": 350, "turn": [18, 22, 2], "go": "linear"},
+            {"bar": 38, "at": "module:48", "by": [40, 30], "high": 330, "turn": [12, 22, 0]}
+          ],
+          "note": "the kick"
+        },
+        {
+          "bar": 38,
+          "view": "rack",
+          "inside": "Mix",
+          "camera": [
+            {"bar": 38, "at": "module:41", "by": [90, -6], "high": 380, "turn": [-11, 20, 0], "go": "linear"},
+            {"bar": 38.5, "at": "module:42", "by": [0, -14], "high": 370, "turn": [-6, 22, 0]}
+          ],
+          "note": "the mix: bus meters into the filter Climb moves"
+        },
+        {
+          "bar": 38.5,
+          "view": "rack",
+          "inside": "Mix",
+          "camera": [
+            {"bar": 38.5, "at": "module:43", "by": [-20, 30], "high": 430, "turn": [20, 26, 3], "go": "linear"},
+            {"bar": 39, "at": "module:45", "by": [-90, 30], "high": 410, "turn": [12, 24, 0]}
+          ],
+          "note": "on to the compressor"
+        },
+        {
+          "bar": 39,
+          "view": "rack",
+          "inside": "Rumble",
+          "camera": [{"bar": 39, "at": "module:4", "by": [60, -10], "high": 340, "turn": [-18, 24, -3]}],
+          "note": "the rumble's sequencer"
+        },
+        {
+          "bar": 39.25,
+          "view": "rack",
+          "inside": "Stab",
+          "camera": [{"bar": 39.25, "at": "module:11", "by": [20, -10], "high": 330, "turn": [18, 24, 3]}],
+          "note": "the stab's sequencer"
+        },
+        {
+          "bar": 39.5,
+          "view": "rack",
+          "frame": "out",
+          "camera": [{"bar": 39.5, "at": "module:65", "by": [-50, -20], "high": 300, "turn": [-15, 12, 0]}],
+          "note": "the output meter"
+        },
+        {
+          "bar": 39.75,
+          "view": "rack",
+          "frame": "cues",
+          "camera": [
+            {"bar": 39.75, "at": "cue:2.6", "by": [0, 0], "high": 170, "turn": [-10, 20, -3], "go": "linear"},
+            {"bar": 40, "at": "cue:2.6", "by": [0, 0], "high": 110, "turn": [-4, 14, -1]}
+          ],
+          "note": "the Drop cue, queued"
+        },
+        {
+          "bar": 40,
+          "view": "rack",
+          "bump": 0.06,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 40, "at": "composite:2:body", "by": [-95, -150], "high": 560, "turn": [8, 20, 4], "go": "linear"},
+            {"bar": 41, "at": "composite:2:body", "by": [-100, -145], "high": 530, "turn": [3, 18, 1]}
+          ],
+          "note": "Drop: the rack, every cable lit"
+        },
+        {
+          "bar": 41,
+          "view": "rack",
+          "bump": 0.06,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 41, "at": "composite:1:control:12", "by": [110, 30], "high": 430, "turn": [-9, 22, -5], "go": "linear"},
+            {"bar": 42, "at": "composite:1:control:12", "by": [120, 40], "high": 450, "turn": [-4, 22, -2]}
+          ],
+          "note": "and closer, on the cables"
+        },
+        {
+          "bar": 42,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 42, "at": "grid:47", "by": [-150, 4], "high": 270, "turn": [14, 24, 3], "go": "linear"},
+            {"bar": 42.25, "at": "grid:47", "by": [-110, 4], "high": 260, "turn": [14, 24, 3]}
+          ],
+          "note": "beat cuts back along the chain"
+        },
+        {
+          "bar": 42.25,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [{"bar": 42.25, "at": "module:48", "by": [0, 40], "high": 320, "turn": [-18, 24, -3]}],
+          "note": "the kick"
+        },
+        {
+          "bar": 42.5,
+          "view": "rack",
+          "inside": "Mix",
+          "camera": [{"bar": 42.5, "at": "module:42", "by": [0, -14], "high": 370, "turn": [16, 20, 2]}],
+          "note": "the filter"
+        },
+        {
+          "bar": 42.75,
+          "view": "rack",
+          "frame": "out",
+          "camera": [{"bar": 42.75, "at": "module:65", "by": [-40, -20], "high": 280, "turn": [-12, 12, -3]}],
+          "note": "the output"
+        }
+      ]
+    },
+    "knob-vertical": {
+      "bars": [35, 43.1],
+      "film": {"size": [1080, 1920], "over": 2, "caption": 0.53},
+      "end": {"bar": 42, "lines": ["kabl", "by stcksmsh", "free, open source"]},
+      "captions": [{"bars": [35.1, 36.1], "text": "Follow the cables"}],
+      "shots": [
+        {
+          "bar": 35,
+          "view": "rack",
+          "frame": "climb",
+          "select": "macros",
+          "camera": [
+            {"bar": 35, "at": "knob:1.m1", "by": [70, 60], "high": 440, "turn": [-14, 24, -6]},
+            {"bar": 35.9, "at": "knob:1.m1", "by": [54, 66], "high": 390, "turn": [-10, 22, -4]},
+            {"bar": 36.75, "at": "out:1.m1", "by": [90, 120], "high": 620, "turn": [8, 26, 0]},
+            {"bar": 37.75, "at": "composite:1:control:12", "by": [-40, 40], "high": 680, "turn": [18, 22, 3]},
+            {"bar": 38.75, "at": "composite:6:control:14", "by": [90, 10], "high": 760, "turn": [-14, 22, 0]}
+          ],
+          "note": "Climb turns up; the camera follows its cables down to the hat tone and the master filter"
+        },
+        {
+          "bar": 39,
+          "view": "rack",
+          "dim": 0.82,
+          "frame": "climb",
+          "select": "macros",
+          "camera": [
+            {"bar": 39, "at": "knob:1.m1", "by": [22, 16], "high": 330, "turn": [-12, 20, -4], "go": "linear"},
+            {"bar": 40, "at": "knob:1.m1", "by": [6, 6], "high": 190, "turn": [4, 14, 2]}
+          ],
+          "note": "back on Climb, full up: closing in, the light going down"
+        },
+        {
+          "bar": 40,
+          "view": "rack",
+          "bump": 0.05,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 40, "at": "knob:1.m1", "by": [6, 6], "high": 190, "turn": [4, 14, 2], "go": "out"},
+            {"bar": 40.5, "at": "out:1.m1", "by": [215, 250], "high": 880, "turn": [-10, 16, -5], "go": "linear"},
+            {"bar": 41, "at": "out:1.m1", "by": [222, 255], "high": 910, "turn": [-7, 17, -3]}
+          ],
+          "note": "Drop: out from the knob to the rack, every cable lit"
+        },
+        {
+          "bar": 41,
+          "view": "rack",
+          "bump": 0.05,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 41, "at": "out:1.m1", "by": [165, 150], "high": 660, "turn": [8, 24, 5], "go": "linear"},
+            {"bar": 42, "at": "out:1.m1", "by": [170, 160], "high": 690, "turn": [5, 22, 3]}
+          ],
+          "note": "closer on the cables: where they land in the mix, or the knob's jacks on a tall picture"
+        }
+      ]
+    },
+    "signal-vertical": {
+      "bars": [36, 44.1],
+      "film": {"size": [1080, 1920], "over": 2, "caption": 0.67},
+      "end": {"bar": 43, "lines": ["kabl", "by stcksmsh", "free, open source"]},
+      "captions": [{"bars": [36, 36.8], "text": "One patch. One track."}],
+      "shots": [
+        {
+          "bar": 36,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 36, "at": "grid:47", "by": [-250, 24], "high": 400, "turn": [-12, 24, -8], "go": "linear"},
+            {"bar": 37, "at": "grid:47", "by": [291, 24], "high": 370, "turn": [12, 24, 8]}
+          ],
+          "note": "the drum grid, the camera riding its playhead for a bar"
+        },
+        {
+          "bar": 37,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 37, "at": "module:47", "by": [290, 70], "high": 520, "turn": [-18, 26, -24], "go": "linear"},
+            {"bar": 37.5, "at": "module:47", "by": [390, 40], "high": 480, "turn": [-12, 24, -20]}
+          ],
+          "note": "its gates run to the drum voices"
+        },
+        {
+          "bar": 37.5,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 37.5, "at": "module:48", "by": [-60, 20], "high": 500, "turn": [14, 22, 22], "go": "linear"},
+            {"bar": 38, "at": "module:48", "by": [20, 20], "high": 470, "turn": [10, 22, 18]}
+          ],
+          "note": "the kick"
+        },
+        {
+          "bar": 38,
+          "view": "rack",
+          "inside": "Mix",
+          "camera": [
+            {"bar": 38, "at": "module:41", "by": [0, 20], "high": 500, "turn": [-14, 22, -16], "go": "linear"},
+            {"bar": 38.5, "at": "module:42", "by": [0, 10], "high": 470, "turn": [-6, 22, -12]}
+          ],
+          "note": "the mix: bus meters into the filter Climb moves"
+        },
+        {
+          "bar": 38.5,
+          "view": "rack",
+          "inside": "Mix",
+          "camera": [
+            {"bar": 38.5, "at": "module:43", "by": [0, 50], "high": 520, "turn": [16, 24, 20], "go": "linear"},
+            {"bar": 39, "at": "module:45", "by": [-60, 50], "high": 490, "turn": [10, 24, 14]}
+          ],
+          "note": "on to the compressor"
+        },
+        {
+          "bar": 39,
+          "view": "rack",
+          "inside": "Rumble",
+          "camera": [{"bar": 39, "at": "module:4", "by": [60, 0], "high": 470, "turn": [-14, 24, -18]}],
+          "note": "the rumble's sequencer"
+        },
+        {
+          "bar": 39.25,
+          "view": "rack",
+          "inside": "Stab",
+          "camera": [{"bar": 39.25, "at": "module:11", "by": [60, 0], "high": 450, "turn": [14, 24, 18]}],
+          "note": "the stab's sequencer"
+        },
+        {
+          "bar": 39.5,
+          "view": "rack",
+          "frame": "out",
+          "camera": [{"bar": 39.5, "at": "module:65", "by": [-30, 0], "high": 460, "turn": [-14, 14, -10]}],
+          "note": "the output meter"
+        },
+        {
+          "bar": 39.75,
+          "view": "rack",
+          "frame": "cues",
+          "camera": [
+            {"bar": 39.75, "at": "cue:2.6", "by": [0, 0], "high": 300, "turn": [-10, 20, -10], "go": "linear"},
+            {"bar": 40, "at": "cue:2.6", "by": [0, 0], "high": 190, "turn": [-4, 14, -4]}
+          ],
+          "note": "the Drop cue, queued"
+        },
+        {
+          "bar": 40,
+          "view": "rack",
+          "bump": 0.06,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 40, "at": "composite:2:body", "by": [-245, 180], "high": 1160, "turn": [8, 18, 4], "go": "linear"},
+            {"bar": 41, "at": "composite:2:body", "by": [-245, 190], "high": 1090, "turn": [3, 18, 1]}
+          ],
+          "note": "Drop: the rack, every cable lit"
+        },
+        {
+          "bar": 41,
+          "view": "rack",
+          "bump": 0.06,
+          "frame": "climb",
+          "select": "macros",
+          "all_cables": true,
+          "camera": [
+            {"bar": 41, "at": "composite:2:body", "by": [-190, 430], "high": 820, "turn": [-9, 22, -8], "go": "linear"},
+            {"bar": 42, "at": "composite:2:body", "by": [-180, 440], "high": 860, "turn": [-4, 22, -3]}
+          ],
+          "note": "and closer, on the cables"
+        },
+        {
+          "bar": 42,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [
+            {"bar": 42, "at": "grid:47", "by": [-200, 24], "high": 380, "turn": [12, 24, 14], "go": "linear"},
+            {"bar": 42.25, "at": "grid:47", "by": [-160, 24], "high": 360, "turn": [12, 24, 14]}
+          ],
+          "note": "beat cuts back along the chain"
+        },
+        {
+          "bar": 42.25,
+          "view": "rack",
+          "inside": "Drums",
+          "camera": [{"bar": 42.25, "at": "module:48", "by": [0, 40], "high": 480, "turn": [-14, 22, -18]}],
+          "note": "the kick"
+        },
+        {
+          "bar": 42.5,
+          "view": "rack",
+          "inside": "Mix",
+          "camera": [{"bar": 42.5, "at": "module:42", "by": [0, 10], "high": 470, "turn": [12, 22, 14]}],
+          "note": "the filter"
+        },
+        {
+          "bar": 42.75,
+          "view": "rack",
+          "frame": "out",
+          "camera": [{"bar": 42.75, "at": "module:65", "by": [-20, 0], "high": 440, "turn": [-12, 14, -8]}],
+          "note": "the output"
+        }
+      ]
+    }
+  }
+}
