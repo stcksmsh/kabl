@@ -82,6 +82,7 @@ struct Session {
     slot_values: automation::PerSlot<f32>,
     /// CCs and button note-ons, as MIDI bytes, for the control worker.
     cc: rtrb::Producer<[u8; 3]>,
+    held_ccs: notes::HeldCcs,
     reports: rtrb::Producer<RuntimeReport>,
     bank: automation::Bank,
     /// The slots of `bank` with a target, so the audio thread need not count them.
@@ -531,6 +532,7 @@ fn prepare_keyed(
                 host_clock: false,
                 slot_values: automation::per_slot(|_| 0.0),
                 cc: cc_tx,
+                held_ccs: notes::HeldCcs::new(),
                 reports: reports_tx,
                 bank: automation::per_slot(|_| None),
                 bound: 0,
@@ -1558,6 +1560,10 @@ impl Plugin for Instrument {
         c.view.browser.clips.attach(Some(player));
         self.preview = Some(voice);
         c.delivery = delivery;
+        // The same document: CCs the control thread has not applied yet still count.
+        while let Ok(bytes) = c.cc.pop() {
+            let _ = session.cc.push(bytes);
+        }
         c.cc = cc;
         c.reports = reports;
         c.clear_reports();

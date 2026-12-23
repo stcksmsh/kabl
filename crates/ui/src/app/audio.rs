@@ -343,7 +343,10 @@ impl AudioHost {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30);
 
-        let mut engine = match PatchEngine::new(&handle, patch, sample_rate, DEFAULT_VOICE_COUNT) {
+        // The first `deliver` compiles the parts and kits. For a preset that fails then,
+        // `advance_start` names the error and mutes the output until Retry.
+        let song = &kabl_ui::library::without_presets(patch);
+        let mut engine = match PatchEngine::new(&handle, song, sample_rate, DEFAULT_VOICE_COUNT) {
             Ok(e) => e,
             Err(err) => {
                 log::error!(target: "audio", "startup patch failed to compile: {err}");

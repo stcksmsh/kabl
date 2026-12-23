@@ -136,3 +136,20 @@ fn each_part_keeps_its_own_sound() {
     }
     assert_eq!(e.state().sounds.len(), 6);
 }
+
+#[test]
+fn slot_jacks_do_not_stop_a_composite_edit() {
+    let mut e = parts(&[missing()]);
+    let lfo = e.add_module("lfo", Vec2::default());
+    let vca = e.add_module("vca", Vec2::default());
+    let cable = e.connect(jack(lfo, "out"), jack(1, "gate.2"));
+    let id = wrap(&mut e, &[vca]);
+    let copy = composites::duplicate(&mut e, id).unwrap();
+    assert_ne!(copy, id);
+    assert_eq!(e.state().composites.len(), 2);
+    let kept = &e.state().cables[&cable];
+    assert_eq!(
+        (&kept.from, &kept.to),
+        (&jack(lfo, "out"), &jack(1, "gate.2"))
+    );
+}

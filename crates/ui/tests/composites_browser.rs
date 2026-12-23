@@ -16,6 +16,16 @@ struct H {
     ui: UiState,
     t: f64,
     user: tempfile::TempDir,
+    /// Every string the last frame painted.
+    painted: Vec<String>,
+}
+
+fn texts(shape: &egui::Shape, out: &mut Vec<String>) {
+    match shape {
+        egui::Shape::Text(t) => out.push(t.galley.text().to_string()),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| texts(s, out)),
+        _ => {}
+    }
 }
 
 impl H {
@@ -33,6 +43,7 @@ impl H {
             ui,
             t: 0.0,
             user,
+            painted: Vec::new(),
         };
         h.frame();
         h.frame();
@@ -55,8 +66,10 @@ impl H {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, size)),
         );
         show(&mut self.editor, &mut self.ui, &mut root);
-        // Nothing is painted in these tests: the hits recorded during the pass are the output.
-        let _ = self.ctx.end_pass();
+        self.painted.clear();
+        for s in self.ctx.end_pass().shapes {
+            texts(&s.shape, &mut self.painted);
+        }
     }
 
     fn frame(&mut self) {
@@ -212,6 +225,60 @@ fn insert_from_the_browser_equals_composites_insert_and_shows_the_rack() {
     assert_eq!(h.editor.state(), reference.state());
     assert!(!h.ui.browser_open, "back to the rack");
     assert_eq!(h.ui.selected_composite(), Some(expected));
+}
+
+#[test]
+fn a_composites_library_id_is_never_shown() {
+    const ID: &str = "kabl-1-1-1";
+    let mut h = H::new();
+    let made = publish(h.root(), "Pocket Voice");
+    let mut pkg = kabl_ui::panels::read_package(&files(h.root(), &made)[0]).unwrap();
+    pkg.patch
+        .composites
+        .get_mut(&pkg.root)
+        .unwrap()
+        .definition
+        .id = ID.into();
+    let dir = h.root().join("composites");
+    std::fs::create_dir(dir.join(ID)).unwrap();
+    std::fs::write(
+        dir.join(ID).join("v1.json"),
+        serde_json::to_vec(&pkg).unwrap(),
+    )
+    .unwrap();
+    std::fs::remove_dir_all(dir.join(made)).unwrap();
+    let no_id = |h: &H, shown: &str| {
+        let all = h.painted.iter().chain(&h.ui.last_message);
+        let all: Vec<_> = all.collect();
+        assert!(all.iter().any(|t| t.contains(shown)), "{shown}: {all:?}");
+        assert!(!all.iter().any(|t| t.contains(ID)), "{all:?}");
+    };
+
+    h.open_section();
+    h.click(&format!("composite:{ID}"));
+    no_id(&h, "1 version(s) · inside: ");
+    h.click("composite-insert");
+    no_id(
+        &h,
+        "Inserted Pocket Voice v1; it keeps this version when the library changes.",
+    );
+    let cid = h.ui.selected_composite().unwrap();
+    h.ui.composites.panel = true;
+    h.frame();
+    h.frame();
+    h.click(&format!("composite:{cid}:tools"));
+    for _ in 0..30 {
+        h.frame();
+    }
+    no_id(&h, "Embedded definition v1");
+
+    // Gone from the library, or never the user's: the refusals name no id either.
+    let mut why = kabl_ui::browser::insert_composite(&mut h.editor, &mut h.ui, ID, 9).unwrap_err();
+    assert_eq!(why, "That composite (v9) is no longer in the library");
+    why = composites::rename_definition(h.root(), "kabl-2-2-2", "New").unwrap_err();
+    assert_eq!(why, "This composite is no longer in Your composites");
+    why = composites::rename_definition(h.root(), "kabl.space", "New").unwrap_err();
+    assert_eq!(why, "This composite is a read-only factory definition");
 }
 
 #[test]

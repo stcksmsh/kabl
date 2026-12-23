@@ -24,8 +24,8 @@ first echo module (supervisor scope)".
 | Mode | MONO, PING | advanced (`+2`) |
 
 - Under the sync selector a readout says what the delay follows: `sync · 388 ms` (locked,
-  in the gate colour), `held · 388 ms` (clock stopped, last time kept), `unlocked · 420 ms` (no
-  clock timing yet, the free time plays), `free · 420 ms` (sync set to FREE).
+  in the gate colour), `held · 388 ms` (clock stopped, last time kept), `no clock · 420 ms` (no
+  clock timing yet, the free time plays), `free · 420 ms` (sync set to FREE), only `...` while the audio is not running.
 - The Time knob always sets the free time. While locked, the readout (not the knob) shows the
   time in use.
 - Echoes land at 1, 2, 3… × the time. Two lines always run as a ping-pong pair. Mono only
@@ -44,7 +44,7 @@ first echo module (supervisor scope)".
   Nothing looks up a master clock.
 - The delay measures the time between rising edges. An interval counts only if it agrees
   within 10 % with the interval before it. So locking takes three pulses (two agreeing
-  intervals). Until then the free time plays, and the readout says `unlocked`.
+  intervals). Until then the free time plays, and the readout says `no clock`.
 - Stop: no more edges. The last accepted time stays, and after two missing pulses the
   readout says `held`. Echoes keep decaying; nothing clears the lines.
 - Run or Restart: the first interval includes the stopped time (or Restart's one-sample

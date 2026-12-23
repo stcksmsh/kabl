@@ -23,12 +23,12 @@
 //!   which never enters the document, so a change costs one recompile and nothing in the log.
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use basedrop::{Handle, Owned};
-use kabl_core::sound_ref::{Linker, SOUND_KIND};
+use kabl_core::sound_ref::{Linker, KIT_KIND, SLOT_KIND, SOUND_KIND};
 use kabl_core::{ModuleId, PatchState, PortRef};
 use kabl_engine::compile::{compile_scoped, CompiledPatch};
 use kabl_engine::patch_engine::Command;
@@ -88,10 +88,11 @@ pub struct Delivery {
     pub generation: u64,
     /// The expanded document state the audio side converges to; `None` = compile next.
     sent: Option<PatchState>,
-    /// The first graph played a document holding Sound references unexpanded (its caller
-    /// compiled it): the next `deliver` compiles their expansion.
+    /// The first graph played a document holding Sound references or drum kits, compiled by the
+    /// caller without a choice of who has the keyboard: the next `deliver` compiles their
+    /// expansion.
     expand_pending: bool,
-    /// The part the last expansion gave the keyboard (`keys_part`).
+    /// The part or kit the last expansion gave the keyboard (`keys_part`).
     keys: Option<ModuleId>,
     /// The selection and part `keys` was last worked out for: unchanged, with an unchanged
     /// document, it need not be worked out (and Sounds looked up) again.
@@ -257,8 +258,8 @@ impl Delivery {
         outcome
     }
 
-    /// What the engine plays for `doc`: `doc` itself when it holds no Sound reference, else its
-    /// expansion. Reads Sound files through the linker; never call it on the audio thread.
+    /// What the engine plays for `doc`: `doc` itself when it holds no Sound reference or drum kit,
+    /// else its expansion. Reads Sound files through the linker; never call it on the audio thread.
     fn expanded<'a>(&self, doc: &'a PatchState) -> Cow<'a, PatchState> {
         if has_references(doc) {
             Cow::Owned(kabl_engine::sound_ref::expand_for(
@@ -513,23 +514,39 @@ impl Delivery {
     }
 }
 
+/// Whether `doc` holds a module only its expansion plays: a Sound reference, a drum kit or a slot.
 fn has_references(doc: &PatchState) -> bool {
-    doc.modules.values().any(|m| m.kind == SOUND_KIND)
+    doc.modules
+        .values()
+        .any(|m| matches!(m.kind.as_str(), SOUND_KIND | KIT_KIND | SLOT_KIND))
 }
 
-/// A Sound reference whose note jacks are uncabled: one the keyboard may play.
+/// A Sound reference or inline drum kit the keyboard may play: nothing is cabled to its note
+/// jacks, nor to the `gate` or `open` of a slot.
 fn uncabled(doc: &PatchState, id: ModuleId) -> bool {
-    doc.modules.get(&id).is_some_and(|m| m.kind == SOUND_KIND)
-        && doc.sounds.contains_key(&id)
-        && !doc.cables.values().any(|c| {
-            matches!(&c.to, PortRef::Module { id: to, port }
-                if *to == id && matches!(port.as_str(), "gate" | "pitch" | "velocity"))
-        })
+    let slots = match doc.modules.get(&id).map(|m| m.kind.as_str()) {
+        Some(SOUND_KIND) if doc.sounds.contains_key(&id) => BTreeSet::new(),
+        Some(KIT_KIND) => kabl_engine::sound_ref::members(doc)
+            .remove(&id)
+            .unwrap_or_default(),
+        _ => return false,
+    };
+    !doc.cables.values().any(|c| match &c.to {
+        PortRef::Module { id: to, port } if *to == id => {
+            matches!(port.as_str(), "gate" | "pitch" | "velocity")
+                || port.starts_with("gate.")
+                || port.starts_with("open.")
+        }
+        PortRef::Module { id: to, port } => {
+            matches!(port.as_str(), "gate" | "open") && slots.contains(to)
+        }
+        _ => false,
+    })
 }
 
-/// The part the keyboard plays: `selected` when it is an uncabled reference, else `last` while
-/// it still is one that expands, else the first uncabled reference in rack order that expands
-/// (linked and supported), else none. Sounds resolve through `library::linker`.
+/// The part or inline drum kit the keyboard plays: `selected` when it is uncabled, else `last`
+/// while it still is and plays something, else the first uncabled one in rack order that does
+/// (for a kit: a slot has a hit), else none. Sounds resolve through `library::linker`.
 pub fn keys_part(
     doc: &PatchState,
     selected: Option<ModuleId>,
@@ -545,16 +562,15 @@ fn keys_part_with(
     last: Option<ModuleId>,
     linker: &Linker,
 ) -> Option<ModuleId> {
-    // A missing or unsupported part stays silent; only one the user picks may hold the keys.
-    let expands =
-        |id: ModuleId| uncabled(doc, id) && kabl_engine::sound_ref::expands(doc, linker, id);
+    // A part or kit with nothing to play stays silent; only one the user picks may hold the keys.
+    let plays = |id: ModuleId| uncabled(doc, id) && kabl_engine::sound_ref::plays(doc, linker, id);
     selected
         .filter(|&id| uncabled(doc, id))
-        .or(last.filter(|&id| expands(id)))
+        .or(last.filter(|&id| plays(id)))
         .or_else(|| {
             doc.modules
                 .iter()
-                .filter(|(&id, _)| expands(id))
+                .filter(|(&id, _)| plays(id))
                 .min_by_key(|(&id, m)| crate::names::rack_order(m.pos, id))
                 .map(|(&id, _)| id)
         })

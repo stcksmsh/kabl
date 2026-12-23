@@ -1922,7 +1922,7 @@ fn targets(
                     st,
                     Role::Body,
                     Tone::Text,
-                    crate::names::target_text(&names, t),
+                    crate::names::target_text(state, &names, t),
                 );
                 let s = e.mapping.as_ref().and_then(|m| m.scales.get(i)).copied();
                 let hit = format!("design:map:{i}");
@@ -1980,7 +1980,7 @@ fn targets(
                                 param: p.name.into(),
                             };
                             let on = e.targets().any(|x| *x == t);
-                            let text = crate::names::target_text(&names, &t);
+                            let text = crate::names::target_text(state, &names, &t);
                             if kit::menu_item(ui, st, &text, on).clicked() {
                                 add = Some(t);
                                 ui.close();

@@ -310,6 +310,12 @@ pub fn linker() -> Arc<Linker> {
         .clone()
 }
 
+/// `doc` as it plays with every preset missing: what a check of the document itself compiles, so
+/// a preset that does not compile cannot keep the user from the piece that refers to it.
+pub fn without_presets(doc: &PatchState) -> PatchState {
+    kabl_engine::sound_ref::expand(doc, &Linker::new(None, None))
+}
+
 /// Sounds [`link`] did not find, with how many times each was looked up on disk. The linker
 /// caches only hits; this keeps a missing name off the disk until the library rescans.
 fn missing() -> &'static Mutex<BTreeMap<String, u32>> {
@@ -463,7 +469,7 @@ pub fn read_patch_scoped(
     let scope = kabl_standalone::code_load::stand_in_missing_in(log.state(), &scope);
     // Only checks that the song builds: it must not take the live graph's settings cells.
     kabl_engine::compile::compile_scoped(
-        log.state(),
+        &without_presets(log.state()),
         48000.0,
         kabl_standalone::DEFAULT_VOICE_COUNT,
         &scope.detached(),
