@@ -4,6 +4,8 @@
 use std::collections::btree_map::Entry;
 use std::collections::{BTreeMap, VecDeque};
 
+use crate::gpu::Look;
+use crate::lines::Lines;
 use crate::source::Bytes;
 use kabl_telemetry::{Kind, Record, Role};
 
@@ -51,6 +53,7 @@ const PALETTES: [[[f32; 3]; 4]; 5] = [
 ];
 
 struct Source {
+    module: u64,
     role: Role,
     port: u16,
     /// Row of a Step source in the lattice, while there is room.
@@ -90,10 +93,11 @@ struct Ring {
 }
 
 pub struct Scene {
-    /// Number of slots in the current table.
-    slots: u16,
+    /// Number of slots in the current table; `None` before the first one.
+    slots: Option<u16>,
     /// Only the slots in use: a table that claims 65535 of them costs nothing by itself.
     sources: BTreeMap<u16, Source>,
+    pub lines: Lines,
     rows: Vec<Row>,
     hits: VecDeque<Hit>,
     rings: VecDeque<Ring>,
@@ -129,8 +133,9 @@ fn bounded(x: f32, lo: f32, hi: f32) -> f32 {
 impl Scene {
     pub fn new() -> Self {
         Scene {
-            slots: 0,
+            slots: None,
             sources: BTreeMap::new(),
+            lines: Lines::new(),
             rows: Vec::new(),
             hits: VecDeque::new(),
             rings: VecDeque::new(),
@@ -156,9 +161,10 @@ impl Scene {
             self.unknown += 1;
             return;
         };
+        let line = self.lines.read(&rec);
         match rec.kind {
             Kind::Table => {
-                self.slots = rec.index;
+                self.slots = Some(rec.index);
                 self.sources.clear();
                 self.rows.clear();
                 self.hits.clear();
@@ -182,13 +188,20 @@ impl Scene {
                 }
             }
             Kind::GateOn | Kind::GateOff | Kind::Step => self.event(&rec),
-            // Not drawn yet.
-            Kind::Line => {}
+            Kind::Line => {
+                let source = self.sources.get(&rec.source);
+                let shape = source.filter(|s| s.role == Role::Line);
+                if let (Some(line), Some(shape)) = (line, shape) {
+                    let clock = self.clock.filter(|c| c.pos <= line.pos);
+                    let made = clock.map(|c| c.data as f64);
+                    self.lines.show(shape.module, line, made);
+                }
+            }
         }
     }
 
     fn add_source(&mut self, rec: &Record) {
-        if rec.source >= self.slots {
+        if self.slots.is_none_or(|slots| rec.source >= slots) {
             return;
         }
         let Entry::Vacant(slot) = self.sources.entry(rec.source) else {
@@ -196,6 +209,7 @@ impl Scene {
         };
         let row = (rec.role == Role::Step && self.rows.len() < ROWS).then_some(self.rows.len());
         slot.insert(Source {
+            module: rec.data,
             role: rec.role,
             port: rec.index,
             row,
@@ -260,6 +274,10 @@ impl Scene {
             return;
         }
         let pitch = bounded(rec.aux, -60.0, 60.0);
+        if matches!(source.role, Role::Key | Role::Step) {
+            let feeder = (source.module, source.port);
+            self.lines.note(feeder, rec.voice, pitch);
+        }
         if source.role == Role::Clock {
             self.punch = 1.0;
             self.rings.push_back(Ring {
@@ -347,6 +365,16 @@ impl Scene {
             if matches!(s.role, Role::Env | Role::Lfo) {
                 s.level *= (-dt).exp();
             }
+        }
+    }
+
+    /// The lines, except for a piece that has no Shape.
+    pub fn look(&self) -> Look {
+        let complete = self.slots.is_some_and(|n| n as usize == self.sources.len());
+        if complete && self.sources.values().all(|s| s.role != Role::Line) {
+            Look::Lattice
+        } else {
+            Look::Lines
         }
     }
 
@@ -558,7 +586,7 @@ mod tests {
         send(&mut s, &[clock(0, 7), rec(Kind::GateOn, 0, 0, 20)]);
         assert_eq!(s.undrawn, [2e7 + 7.0]);
 
-        // Lines and their source are known, and change nothing here.
+        // Lines show their voice, but are no events.
         let line = Line {
             pos: 0,
             source: 2,
@@ -575,6 +603,7 @@ mod tests {
         send(&mut s, &[shape]);
         send(&mut s, &line.records().collect::<Vec<_>>());
         assert_eq!((s.unknown, s.events), (0, events));
+        assert_eq!(s.lines.take_undrawn().count(), 0, "slot 2 is a Key source");
 
         // Unknown kinds are counted; NaN and infinity do not reach the shaders.
         let mut bad = rec(Kind::GateOn, 0, 0, 0).to_bytes();

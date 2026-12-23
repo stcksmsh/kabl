@@ -1,7 +1,8 @@
 //! `kabl-visual`: draws what the audio engine plays. It reads telemetry records from stdin, a
-//! file or a synthetic player and shows them with one of two looks, in a window or without one.
+//! file or a synthetic player and shows them with one of its looks, in a window or without one.
 
 mod gpu;
+mod lines;
 mod scene;
 mod source;
 
@@ -32,10 +33,11 @@ use kabl_telemetry::monotonic_ns;
 use scene::Scene;
 use source::{next_record, spawn, synthetic, Bytes, Paced};
 
-const USAGE: &str = "usage: kabl-visual [--look lattice|rings] [--synthetic | --replay FILE]
-    [--list-displays] [--display N] [--fullscreen] [--headless]
+const USAGE: &str = "usage: kabl-visual [--look lines|lattice|rings] [--synthetic | --replay FILE]
+    [--list-displays] [--display N] [--fullscreen] [--headless] [--size WxH]
     [--secs N] [--metrics FILE] [--crash-after SECS]
-Records come from stdin unless --synthetic or --replay is given.";
+Records come from stdin unless --synthetic or --replay is given. Without --look the picture shows
+the lines of the Shape voices, or the lattice for a piece without a Shape.";
 
 /// The records use a clock that only Unix has; elsewhere `main` ends before anything asks for it.
 #[cfg(not(unix))]
@@ -53,12 +55,13 @@ enum Input {
 }
 
 struct Args {
-    look: Look,
+    look: Option<Look>,
     input: Input,
     list_displays: bool,
     display: Option<usize>,
     fullscreen: bool,
     headless: bool,
+    size: Option<(u32, u32)>,
     secs: Option<f64>,
     metrics: Option<PathBuf>,
     crash_after: Option<f64>,
@@ -66,12 +69,13 @@ struct Args {
 
 fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
     let mut out = Args {
-        look: Look::Lattice,
+        look: None,
         input: Input::Stdin,
         list_displays: false,
         display: None,
         fullscreen: false,
         headless: false,
+        size: None,
         secs: None,
         metrics: None,
         crash_after: None,
@@ -86,11 +90,12 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
         let mut value = || args.next().ok_or(format!("{flag} needs a value"));
         match flag.as_str() {
             "--look" => {
-                out.look = match value()?.as_str() {
+                out.look = Some(match value()?.as_str() {
+                    "lines" => Look::Lines,
                     "lattice" => Look::Lattice,
                     "rings" => Look::Rings,
                     other => return Err(format!("no look named {other}")),
-                }
+                })
             }
             "--synthetic" => out.input = Input::Synthetic,
             "--replay" => out.input = Input::Replay(value()?.into()),
@@ -98,6 +103,14 @@ fn parse(mut args: impl Iterator<Item = String>) -> Result<Args, String> {
             "--display" => out.display = number(&flag, value()?)?,
             "--fullscreen" => out.fullscreen = true,
             "--headless" => out.headless = true,
+            "--size" => {
+                let text = value()?;
+                let size = text.split_once('x').and_then(|(w, h)| {
+                    let side = |s: &str| s.parse().ok().filter(|n| (1..=8192).contains(n));
+                    Some((side(w)?, side(h)?))
+                });
+                out.size = Some(size.ok_or(format!("--size: bad size {text}"))?);
+            }
             "--secs" => out.secs = number(&flag, value()?)?,
             "--metrics" => out.metrics = Some(value()?.into()),
             "--crash-after" => out.crash_after = number(&flag, value()?)?,
@@ -165,6 +178,8 @@ struct Stats {
     drops: u64,
     unknown: u64,
     latency: Times,
+    /// From the engine's callback that made a line to the first finished frame with it.
+    line_latency: Times,
     interval: Times,
     missed: u64,
     metrics: Option<PathBuf>,
@@ -208,6 +223,7 @@ impl Player {
                 drops: 0,
                 unknown: 0,
                 latency: Times::default(),
+                line_latency: Times::default(),
                 interval: Times::default(),
                 missed: 0,
                 metrics: args.metrics.clone(),
@@ -252,6 +268,7 @@ impl Player {
                 }
             }
         }
+        self.scene.lines.arrange(self.dt.unwrap_or(0.0) as f32);
         let mut stats = self.stats.lock().unwrap();
         (stats.events, stats.drops) = (self.scene.events, self.scene.drops);
         stats.unknown = self.scene.unknown;
@@ -268,6 +285,7 @@ impl Player {
     fn not_drawn(&mut self) {
         self.hidden = true;
         self.scene.undrawn.clear();
+        self.scene.lines.take_undrawn().for_each(drop);
     }
 
     /// The GPU has finished the frame.
@@ -277,6 +295,7 @@ impl Player {
         // interval is that time.
         if std::mem::take(&mut self.hidden) {
             self.scene.undrawn.clear();
+            self.scene.lines.take_undrawn().for_each(drop);
         } else if let Some(dt) = self.dt {
             stats.interval.add(dt * 1e3);
             stats.missed += (dt > 1.5 * stats.period) as u64;
@@ -284,6 +303,9 @@ impl Player {
         let now = monotonic_ns() as f64;
         for event in self.scene.undrawn.drain(..) {
             stats.latency.add((now - event) / 1e6);
+        }
+        for made in self.scene.lines.take_undrawn() {
+            stats.line_latency.add((now - made) / 1e6);
         }
     }
 
@@ -309,6 +331,7 @@ impl Stats {
         line("drops reported", self.drops.to_string());
         line("unknown records", self.unknown.to_string());
         line("event to GPU done", self.latency.line());
+        line("line to GPU done", self.line_latency.line());
         line("frame interval", self.interval.line());
         line(
             "missed frames",
@@ -399,7 +422,9 @@ impl App {
     ) -> Result<View, String> {
         let mut attributes = Window::default_attributes()
             .with_title("kabl")
-            .with_inner_size(PhysicalSize::new(1280, 800));
+            .with_inner_size(PhysicalSize::<u32>::from(
+                self.args.size.unwrap_or((1280, 800)),
+            ));
         if self.args.fullscreen {
             attributes = attributes.with_fullscreen(Some(Fullscreen::Borderless(monitor.clone())));
         } else if let Some(m) = &monitor {
@@ -567,7 +592,8 @@ fn fail(message: &str) -> u8 {
 
 fn run_headless(args: &Args) -> Result<u8, String> {
     let device = Device::open(&gpu::instance(), None)?;
-    let mut gpu = Gpu::new(device, args.look, TextureFormat::Rgba8Unorm, HEADLESS_SIZE);
+    let size = args.size.unwrap_or(HEADLESS_SIZE);
+    let mut gpu = Gpu::new(device, args.look, TextureFormat::Rgba8Unorm, size);
     let target = gpu.offscreen().create_view(&Default::default());
     let input = open_input(&args.input)?;
     let player = Player::new(
@@ -727,6 +753,55 @@ mod tests {
         assert!(p.frame().unwrap());
         p.drawn();
         assert_eq!(counts(&p), (5, 1, 1));
+    }
+
+    #[test]
+    fn lines_have_their_own_latency() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut p = player(rx);
+        let line = kabl_telemetry::Line {
+            pos: 64,
+            source: 0,
+            voice: 0,
+            held: true,
+            resting: false,
+            points: [0.0; kabl_telemetry::LINE_POINTS],
+        };
+        let mut shape = Record::from_bytes(&step(Kind::Source, 0, 0)).unwrap();
+        shape.role = Role::Line;
+        let clock = step(Kind::Clock, 0, 0);
+        for bytes in [step(Kind::Table, 0, 1), shape.to_bytes(), clock] {
+            tx.send(Ok(bytes)).unwrap();
+        }
+        for frame in 0..3 {
+            // Both lines wait for the first two frames, which show only the newer one.
+            for r in line.records().chain(line.records()) {
+                if frame < 2 {
+                    tx.send(Ok(r.to_bytes())).unwrap();
+                }
+            }
+            assert!(p.frame().unwrap());
+            if frame == 0 {
+                p.not_drawn();
+                p.hidden = false;
+            } else {
+                p.drawn();
+            }
+        }
+        let stats = p.stats.lock().unwrap();
+        assert_eq!((stats.line_latency.samples, stats.latency.samples), (1, 0));
+    }
+
+    #[test]
+    fn sizes() {
+        let size = |text: &str| {
+            let args = ["--size", text].map(String::from);
+            parse(args.into_iter()).map(|a| a.size)
+        };
+        assert_eq!(size("3840x2160").unwrap(), Some((3840, 2160)));
+        for bad in ["", "1920", "0x100", "100x-1", "9000x100", "1x2x3"] {
+            assert!(size(bad).is_err(), "{bad}");
+        }
     }
 
     #[test]
