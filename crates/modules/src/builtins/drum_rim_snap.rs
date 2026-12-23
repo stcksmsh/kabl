@@ -150,8 +150,12 @@ fn ring_ms(q: f32, hz: f32) -> f32 {
     q * LN_1000 / (0.5 * TAU * hz) * 1000.0
 }
 
+/// How the resonators turn at each sample: the radius, and the cosine and sine of the angle.
+type Turn<const N: usize> = [[f32; N]; 3];
+
 /// A `Strike` for one block.
 struct Coeffs<const N: usize> {
+    turn: Turn<N>,
     a1: [f32; N],
     a2: [f32; N],
     knock: [f32; N],
@@ -181,11 +185,13 @@ impl<const N: usize> Coeffs<N> {
         let hz = touch.hz * (0.1 + 0.9 * strength);
         let passed = |part: f32, corner: f32| 1.0 / (1.0 + (part / corner).powi(2));
         let life = parts.iter().fold(0f32, |m, q| m.max(q.ms).max(q.hiss_ms));
+        let (cos, sin) = (w.map(f32::cos), w.map(f32::sin));
         Coeffs {
-            a1: std::array::from_fn(|i| 2.0 * r[i] * w[i].cos()),
+            turn: [r, cos, sin],
+            a1: std::array::from_fn(|i| 2.0 * r[i] * cos[i]),
             a2: r.map(|r| r * r),
-            knock: std::array::from_fn(|i| parts[i].knock * w[i].sin()),
-            hiss: std::array::from_fn(|i| parts[i].hiss * w[i].sin()),
+            knock: std::array::from_fn(|i| parts[i].knock * sin[i]),
+            hiss: std::array::from_fn(|i| parts[i].hiss * sin[i]),
             first_hiss: parts.map(|q| passed(q.hz, hz) / passed(q.hz, touch.hz)),
             k_hiss: parts.map(|q| t60(q.hiss_ms, sr)),
             soft: 1.0 - (-TAU * (hz / touch.pace).min(max_hz(sr)) / sr).exp(),
@@ -219,6 +225,8 @@ struct Strike<const N: usize> {
     lp: [f32; 2],
     /// The last two samples of the force.
     past: [f32; 2],
+    /// What `y1` and `y2` were made with.
+    turn: Turn<N>,
     y1: [f32; N],
     y2: [f32; N],
     hiss: [f32; N],
@@ -242,6 +250,7 @@ impl<const N: usize> Strike<N> {
             soft: 0.0,
             lp: [0.0; 2],
             past: [0.0; 2],
+            turn: [[1.0; N], [0.0; N], [1.0; N]],
             y1: [0.0; N],
             y2: [0.0; N],
             hiss: [1.0; N],
@@ -251,10 +260,30 @@ impl<const N: usize> Strike<N> {
     }
 
     fn hit(&mut self, spread: f32) {
-        *self = Self::new(self.rng, self.seed);
+        *self = Strike {
+            turn: self.turn,
+            ..Self::new(self.rng, self.seed)
+        };
         for v in &mut self.vary {
             *v += spread * self.rng.white();
         }
+    }
+
+    /// Before the first sample of a block. When the resonators change, their last two samples would
+    /// stand for a ring of another strength, and a knob that keeps moving would feed it without end.
+    /// So `y2` becomes what it would be, had a ring of the same strength and phase turned as it
+    /// does now.
+    fn retune(&mut self, c: &Coeffs<N>) {
+        if self.turn == c.turn {
+            return;
+        }
+        let ([r, cos, sin], [r2, cos2, sin2]) = (&self.turn, &c.turn);
+        for i in 0..N {
+            let y = self.y1[i];
+            let quarter = (r[i] * self.y2[i] - y * cos[i]) / sin[i];
+            self.y2[i] = (y * cos2[i] + quarter * sin2[i]) / r2[i];
+        }
+        self.turn = c.turn;
     }
 
     /// The next sample of the contact: what it knocks the resonators with, and the hiss.
@@ -328,6 +357,16 @@ impl<const N: usize> Knobs<N> {
             sr,
             coeffs: OnceCell::new(),
         }
+    }
+
+    /// The coefficients of the block, which `strike` is moved to when they are made.
+    #[inline]
+    fn coeffs(&self, make: fn(&Self) -> Coeffs<N>, strike: &mut Strike<N>) -> &Coeffs<N> {
+        self.coeffs.get_or_init(|| {
+            let c = make(self);
+            strike.retune(&c);
+            c
+        })
     }
 }
 
@@ -470,7 +509,8 @@ impl Synth for RimSynth {
 
     #[inline]
     fn next(&mut self, b: &Self::Block, age: u32) -> (f32, bool) {
-        let (y, on) = self.0.next(b.coeffs.get_or_init(|| rim_coeffs(b)), age);
+        let c = b.coeffs(rim_coeffs, &mut self.0);
+        let (y, on) = self.0.next(c, age);
         (y.tanh(), on)
     }
 }
@@ -589,7 +629,8 @@ impl Synth for SnapSynth {
 
     #[inline]
     fn next(&mut self, b: &Self::Block, age: u32) -> (f32, bool) {
-        let (y, on) = self.0.next(b.coeffs.get_or_init(|| snap_coeffs(b)), age);
+        let c = b.coeffs(snap_coeffs, &mut self.0);
+        let (y, on) = self.0.next(c, age);
         (y.tanh(), on)
     }
 }

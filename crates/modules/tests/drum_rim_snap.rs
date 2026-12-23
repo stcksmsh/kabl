@@ -4,7 +4,7 @@
 
 mod common;
 
-use common::{centroid, check_voice, fall_ms, fft, rms, Rig, SR};
+use common::{centroid, check_voice, fall_ms, fft, rms, Rig, BLOCK, SR};
 use kabl_modules::{registry, ProcessIo, Signal};
 use std::ops::RangeInclusive;
 
@@ -323,6 +323,93 @@ fn the_snaps_tune_moves_it_down_as_well_as_up() {
     println!("snap centroid {lo:.0}, {mid:.0}, {hi:.0} Hz: {down:.2} octaves down, {up:.2} up");
     assert!((0.4..=1.1).contains(&down), "{down} octaves down");
     assert!((0.4..=1.1).contains(&up), "{up} octaves up");
+}
+
+/// A full hit while the param `name` moves over its whole range, once per block: `wave` gives its
+/// place, 0 to 1, from the number of the block and the time in s. Returns the peak from `tail` s
+/// on, and the peak from 1.4 s on.
+fn moved(
+    kind: &str,
+    set: &[(&str, f32)],
+    sr: f32,
+    name: &str,
+    wave: &dyn Fn(usize, f32) -> f32,
+    tail: f32,
+) -> [f32; 2] {
+    let info = registry::info_for(kind).unwrap();
+    let knob = info.params.iter().find(|q| q.name == name).unwrap();
+    let mut r = Rig::new(kind, set, sr);
+    let gate = [1.0; BLOCK];
+    let mut peaks = [0f32; 2];
+    for k in 0..(1.5 * sr) as usize / BLOCK {
+        let t = (k * BLOCK) as f32 / sr;
+        let at = wave(k, t);
+        r.set(
+            name,
+            if knob.min > 0.0 {
+                knob.min * (knob.max / knob.min).powf(at)
+            } else {
+                knob.min + (knob.max - knob.min) * at
+            },
+        );
+        for y in r.block(&[&gate, &[0.0; BLOCK], &gate])[0] {
+            assert!(y.is_finite(), "{kind} at {sr} Hz, {set:?}: {y} at {t} s");
+            for (peak, from) in peaks.iter_mut().zip([tail, 1.4]) {
+                if t >= from {
+                    *peak = peak.max(y.abs());
+                }
+            }
+        }
+    }
+    peaks
+}
+
+/// A cable can move a knob far at every block. That must not feed the rings: the tail falls as it
+/// does when the knob moves slowly. Three times the slow peak leaves room for the rings meeting in
+/// other phases, and for the noise that a ring picks up at the rate of the moves; a ring that is
+/// fed reaches twenty times.
+fn fast_moves_do_not_feed_the_rings(name: &str, rates: &[f32]) {
+    let sine = |hz: f32| move |_: usize, t: f32| 0.5 - 0.5 * (std::f32::consts::TAU * hz * t).cos();
+    let square = |hz: f32| move |_: usize, t: f32| f32::from(u8::from((hz * t).fract() < 0.5));
+    let alternate = |k: usize, _: f32| (k % 2) as f32;
+    for kind in ["drum.rim", "drum.snap"] {
+        let params = registry::info_for(kind).unwrap().params;
+        let longest = params.iter().find(|q| q.name == "decay_ms").unwrap().max;
+        for (set, tail) in [
+            (&[][..], 0.1),
+            (&[("decay_ms", longest), ("body", 1.0)][..], 0.25),
+        ] {
+            for &sr in rates {
+                let run = |wave: &dyn Fn(usize, f32) -> f32| moved(kind, set, sr, name, wave, tail);
+                let slow = [0.5, 1.0, 2.0].map(|hz| {
+                    let up = sine(hz);
+                    run(&up)[0].max(run(&|k, t| 1.0 - up(k, t))[0])
+                });
+                let slow = slow.into_iter().fold(0.0, f32::max);
+                let mut fast = vec![run(&alternate)];
+                for hz in [47.0, 94.0, 375.0] {
+                    fast.extend([run(&sine(hz)), run(&square(hz))]);
+                }
+                println!("{kind} {name} {set:?} {sr} Hz: slow {slow:.6}, fast {fast:.6?}");
+                for [tail, end] in fast {
+                    assert!(tail <= 3.0 * slow, "{kind}: {tail}, slow {slow}");
+                    assert!(end < 0.001, "{kind}: {end} at the end");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_fast_moving_tune_does_not_feed_the_rings() {
+    fast_moves_do_not_feed_the_rings("tune_hz", &[44100.0, 48000.0, 96000.0, 192000.0]);
+}
+
+#[test]
+fn other_fast_moving_knobs_do_not_feed_the_rings() {
+    for name in ["decay_ms", "body", "tone"] {
+        fast_moves_do_not_feed_the_rings(name, &[48000.0]);
+    }
 }
 
 /// `len` samples of `r` with a rising edge at each of `at`.
