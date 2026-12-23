@@ -114,6 +114,16 @@ pub(crate) fn cable_color(st: &Style, id: CableId) -> Color32 {
     st.route_colors[(id as usize) % st.route_colors.len()]
 }
 
+/// The zoom and pan of the rack's view.
+type Camera = (f32, EguiVec2);
+
+/// The rack's view as Back returns to it: a view nobody had touched is untouched again.
+#[derive(Clone, Copy, Debug)]
+struct SavedCamera {
+    at: Camera,
+    framed: Option<Camera>,
+}
+
 /// World (rack units at 100 %) to screen.
 #[derive(Clone, Copy)]
 struct Xf {
@@ -269,7 +279,7 @@ pub struct UiState {
     /// fades in from there.
     view_seen: Option<(u8, f64)>,
     /// Zoom and pan the camera is gliding toward (`zoom` and `pan` are what is drawn now).
-    glide: Option<(f32, EguiVec2)>,
+    glide: Option<Camera>,
     /// The empty rack's Add module button asks the toolbar to open its menu.
     add_menu_req: bool,
     pub cable_view: CableView,
@@ -496,6 +506,8 @@ pub struct UiState {
     pub stub_audit: Vec<(CableId, Rect, bool, bool, [Pos2; 2])>,
     /// Screen rects of the stub label pills painted in the last rack frame.
     pub pill_audit: Vec<Rect>,
+    /// Where the last fit put the camera. While it is still there, nobody has touched the view.
+    framed: Option<Camera>,
     /// A fit of the whole patch that still has to account for the cables: (world, max zoom).
     pending_fit: Option<(Rect, f32)>,
     /// Compact window (below `COMPACT_W`), set each frame.
@@ -739,6 +751,7 @@ impl Default for UiState {
             face_audit: Vec::new(),
             stub_audit: Vec::new(),
             pill_audit: Vec::new(),
+            framed: None,
             pending_fit: None,
             compact: false,
             auto_fit: true,
@@ -957,6 +970,33 @@ impl UiState {
         self.glide.map_or(self.zoom, |(z, _)| z)
     }
 
+    /// Where the camera is, or is heading.
+    fn camera(&self) -> Camera {
+        self.glide.unwrap_or((self.zoom, self.pan))
+    }
+
+    /// The view is still the one the last fit gave.
+    fn untouched(&self) -> bool {
+        self.framed == Some(self.camera())
+    }
+
+    /// The rack's camera, also while a turn has put it elsewhere for Picture.
+    fn save_camera(&self) -> SavedCamera {
+        self.planes
+            .racks_camera(self.camera())
+            .unwrap_or(SavedCamera {
+                at: self.camera(),
+                framed: self.framed,
+            })
+    }
+
+    fn restore_camera(&mut self, saved: SavedCamera) {
+        (self.zoom, self.pan) = saved.at;
+        self.framed = saved.framed;
+        self.glide = None;
+        self.planes.camera_restored();
+    }
+
     /// Zooms about the screen point `at`, gliding there on the glide token. The point under
     /// `at` is read off where the camera is heading, so successive steps compose.
     fn zoom_about(&mut self, zoom: f32, at: Pos2) {
@@ -964,6 +1004,10 @@ impl UiState {
         let world = ((at - self.canvas.min - p0) / z0).to_pos2();
         self.auto_fit = false;
         let z = zoom.clamp(MIN_ZOOM, MAX_ZOOM);
+        if z == z0 {
+            // At the limit nothing moves, not even by a rounding error: the view stays untouched.
+            return;
+        }
         self.glide = Some((z, at - self.canvas.min - world.to_vec2() * z));
     }
 
@@ -1004,6 +1048,7 @@ impl UiState {
         let (z, p) = (self.zoom, self.pan);
         self.frame_world(world, max_zoom);
         self.glide = Some((self.zoom, self.pan));
+        self.framed = self.glide;
         (self.zoom, self.pan) = (z, p);
     }
 
@@ -1033,6 +1078,7 @@ impl UiState {
     /// once they are drawn (`refit_with_cables`).
     fn frame_patch(&mut self, world: Rect, max_zoom: f32) {
         self.frame_world(world, max_zoom);
+        self.framed = Some((self.zoom, self.pan));
         self.pending_fit = Some((world, max_zoom));
     }
 
@@ -1063,6 +1109,7 @@ impl UiState {
         }
         let r = self.rack_bounds(world);
         self.pan += c.min - r.min;
+        self.framed = Some((self.zoom, self.pan));
     }
 
     /// Screen bounds of every drawn cable rope (none when no cable is drawn).
@@ -1103,7 +1150,11 @@ impl UiState {
         if target.top() + d.y < c.top() {
             d.y = c.top() - target.top();
         }
+        let untouched = self.untouched();
         self.pan_by(d);
+        if untouched {
+            self.framed = Some(self.camera());
+        }
     }
 
     fn view(&self) -> rack::View<'_> {
@@ -2249,8 +2300,7 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                             true,
                         ) {
                             let lay = composite_layout(editor.state(), ui_state);
-                            let world = planes::extent(ui_state, &lay).expand(4.0);
-                            ui_state.glide_to_world(world, 1.5);
+                            planes::fit(ui_state, &lay);
                         }
                         vsep(ui, st);
                     }
@@ -2966,6 +3016,13 @@ fn skin_texture(
     Some((handle.id(), tint))
 }
 
+/// World rect of what the user is working on: the inspected control, else the selected module.
+fn worked_on(editor: &PatchEditor, ui_state: &UiState, lay: &Layout) -> Option<Rect> {
+    inspected_extent(editor, ui_state, lay)
+        .map(|(r, _)| r)
+        .or_else(|| Some(lay.get(ui_state.selected_module?)?.face))
+}
+
 /// World rect of the inspected control plus, for a knob, its source lanes; keyed by the control
 /// and its route count.
 fn inspected_extent(
@@ -3017,14 +3074,7 @@ fn show_rack(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         if ui_state.auto_fit {
             ui_state.frame_patch(fit_world(lay.bounds), FIT_MAX_ZOOM);
         }
-        let target = inspected_extent(editor, ui_state, &lay)
-            .map(|(r, _)| r)
-            .or_else(|| {
-                ui_state
-                    .selected_module
-                    .and_then(|id| Some(lay.get(id)?.face))
-            });
-        if let Some(t) = target {
+        if let Some(t) = worked_on(editor, ui_state, &lay) {
             let t = ui_state.xf().r(t);
             ui_state.keep_visible(t);
         }

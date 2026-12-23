@@ -1014,8 +1014,11 @@ mod tests {
         (state, r)
     }
 
+    /// A height of 1 in a report.
+    const ONE: f32 = i16::MAX as f32;
+
     /// What a report with `cycle` makes the display of module 1 paint, and where it may.
-    fn painted(cycle: Option<[i8; 128]>, zoom: f32) -> (Vec<Vec<Pos2>>, Rect) {
+    fn painted(cycle: Option<[i16; 128]>, zoom: f32) -> (Vec<Vec<Pos2>>, Rect) {
         use kabl_engine::facetap::{FaceEntry, FaceReport};
         let (state, r) = shape();
         let entry = FaceEntry {
@@ -1027,7 +1030,7 @@ mod tests {
             max: 0.9,
             view_valid: cycle.is_some(),
             position: 0.0,
-            cycle: cycle.unwrap_or([55; 128]),
+            cycle: cycle.unwrap_or([14_000; 128]),
         };
         let mut live = Live::default();
         let report = FaceReport {
@@ -1064,12 +1067,12 @@ mod tests {
     #[test]
     fn a_shape_paints_the_line_it_reports() {
         // Neither symmetric nor centred, and its largest step is not at the ends.
-        let cycle: [i8; 128] = std::array::from_fn(|i| {
+        let cycle: [i16; 128] = std::array::from_fn(|i| {
             let x = std::f32::consts::TAU * i as f32 / 128.0;
-            (70.0 * x.sin() + 30.0 * (3.0 * x + 1.0).sin() + 12.0 * (2.0 * x).cos()) as i8
+            (18e3 * x.sin() + 7.7e3 * (3.0 * x + 1.0).sin() + 3.1e3 * (2.0 * x).cos()) as i16
         });
         let step = |i: usize| (f32::from(cycle[(i + 1) % 128]) - f32::from(cycle[i])).abs();
-        let largest = (0..128).map(step).fold(0.0, f32::max) / 127.0;
+        let largest = (0..128).map(step).fold(0.0, f32::max) / ONE;
         for zoom in [0.6, 1.0, 1.7] {
             let (lines, r) = painted(Some(cycle), zoom);
             assert!(!lines.is_empty());
@@ -1085,12 +1088,11 @@ mod tests {
                     let hi = if cycle[i] > cycle[hi] { i } else { hi };
                     (hi, if cycle[i] < cycle[lo] { i } else { lo })
                 });
-                let scale = (line[lo].y - line[hi].y)
-                    / (f32::from(cycle[hi]) - f32::from(cycle[lo]))
-                    * 127.0;
+                let scale =
+                    (line[lo].y - line[hi].y) / (f32::from(cycle[hi]) - f32::from(cycle[lo])) * ONE;
                 assert!(scale > 0.4 * r.height(), "too flat: {scale}");
                 for (i, p) in line.iter().enumerate() {
-                    let y = r.center().y - scale * f32::from(cycle[i % 128]) / 127.0;
+                    let y = r.center().y - scale * f32::from(cycle[i % 128]) / ONE;
                     assert!((p.y - y).abs() < 0.01, "point {i}: {} for {y}", p.y);
                 }
                 let jump = |w: &[Pos2]| (w[1].y - w[0].y).abs();
@@ -1102,14 +1104,14 @@ mod tests {
 
     #[test]
     fn a_hand_on_a_painted_point_holds_that_point() {
-        let cycle: [i8; 128] = std::array::from_fn(|i| (i as i32 * 2 - 127) as i8);
+        let cycle: [i16; 128] = std::array::from_fn(|i| (i as i16 * 2 - 127) * 258);
         for zoom in [0.7, 1.0, 1.7] {
             let origin = pos2(30.0, 20.0);
             let line = line_rect(Xf { origin, zoom }, shape().1).unwrap();
             for painted in painted(Some(cycle), zoom).0 {
                 for (i, &p) in painted.iter().enumerate() {
                     let push = push_at(p, line);
-                    let height = f32::from(cycle[i % 128]) / 127.0;
+                    let height = f32::from(cycle[i % 128]) / ONE;
                     assert!((push.place - i as f32 / 128.0).abs() < 1e-3, "{i}");
                     assert!((push.height - height).abs() < 0.01, "{i}");
                 }
@@ -1135,7 +1137,7 @@ mod tests {
             assert!(ys.into_iter().all(|y| y == r.center().y), "at zoom {zoom}");
         }
         // The same frame with a line in it, and at every size of the face.
-        assert!(painted(Some([55; 128]), 0.4).0.is_empty());
-        assert!(!painted(Some([55; 128]), 0.6).0.is_empty());
+        assert!(painted(Some([14_000; 128]), 0.4).0.is_empty());
+        assert!(!painted(Some([14_000; 128]), 0.6).0.is_empty());
     }
 }

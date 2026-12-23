@@ -20,9 +20,8 @@ static ALLOCATOR: AllocDisabler = AllocDisabler;
 const SR: f32 = 48000.0;
 const SHAPE: u64 = 2;
 const REVERB: u64 = 5;
-/// The furthest a reported point may be from the ring: half a step of its signed byte, and the
-/// float error on top.
-const ROUNDING: f32 = 0.5 / 127.0 + 1e-6;
+/// The furthest a reported point may be from the ring.
+const ROUNDING: f32 = 1e-4;
 
 fn module(kind: &str, params: &[(&str, f32)]) -> ModuleState {
     ModuleState {

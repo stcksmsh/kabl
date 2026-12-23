@@ -10,8 +10,7 @@ pub(crate) enum Item {
 #[derive(Clone)]
 pub(crate) struct ReturnView {
     scope: Option<CompositeId>,
-    pan: EguiVec2,
-    zoom: f32,
+    camera: SavedCamera,
     module: Option<ModuleId>,
     composite: Option<CompositeId>,
     inspected: Option<(ModuleId, String)>,
@@ -33,8 +32,7 @@ impl UiState {
         }
         self.navigation.push(ReturnView {
             scope: self.scope,
-            pan: self.pan,
-            zoom: self.zoom,
+            camera: self.save_camera(),
             module: self.selected_module,
             composite: self.selected_composite,
             inspected: self.inspected.clone(),
@@ -64,9 +62,7 @@ impl UiState {
     pub(crate) fn back(&mut self) {
         if let Some(v) = self.navigation.pop() {
             self.scope = v.scope;
-            self.pan = v.pan;
-            self.zoom = v.zoom;
-            self.glide = None;
+            self.restore_camera(v.camera);
             self.selected_module = v.module;
             self.selected_composite = v.composite;
             self.inspected = v.inspected;
