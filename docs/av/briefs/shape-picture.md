@@ -17,7 +17,7 @@ Out: `crates/engine/**` and `crates/telemetry/**` (a fault found there: report i
 
 ## Facts
 Read on 2026-12-23. Check lines before you rely on them.
-- `LineReader` in `crates/telemetry/src/line.rs` turns records into whole `Line`s: `pos`, `source`, `voice`, `held`, 128 points in -2 to 2. A sounding voice sends one every 4 blocks (5.3 ms); at rest it sends one last line and stops. Shape's slot in the table has `Role::Line`.
+- `LineReader` in `crates/telemetry/src/line.rs` turns records into whole `Line`s: `pos`, `source`, `voice`, `held`, 128 points in -2 to 2. A sounding voice sends one every 4 blocks (5.3 ms); a voice at rest sends about 10 a second, marked as resting, and should fade from the picture. Shape's slot in the table has `Role::Line`.
 - `kabl-visual`: `scene.rs` holds the state and packs it into one uniform block; `gpu.rs` draws strokes into an HDR image with trail, bloom and compose passes, from WGSL built with `format!`; `--look lattice|rings`, `--headless` (1920x1200), `--replay FILE`, `--metrics FILE`, `--synthetic`. The time from an event to the GPU's end is measured with the clock records.
 - `app/av.rs`: `KABL_AV="<program> <arguments>"` starts the picture with the audio. A picture that ends is started once more, whatever ended it, also a closed window. Dropping the host returns within 1.5 s.
 - The piece's picture side is `planes::has_picture_side(state)`, stored as `face.picture_side` on the Output module. `tools/examples/shape_piece.rs` writes a piece with it on and a sound-only copy.
@@ -51,7 +51,7 @@ Read on 2026-12-23. Check lines before you rely on them.
 ## Done means
 1. The points drawn are the ring: a test feeds lines and reads back what the shader is given for each voice; it fails if a point differs from the received one by more than 1/10000, or if a voice is missing or shown twice.
 2. Voices keep their place: a test fails if a held voice's place changes when another starts or ends in the same Shape, other than by a smooth move that is finished within 0.3 s.
-3. No leftovers: a test fails if a line of the old table or of a voice at rest is still at full light 0.5 s after a new table or its last record.
+3. No leftovers: a test fails if a line of the old table or of a voice at rest is still at full light 0.5 s after a new table, its first record marked as resting, or its last record.
 4. Broken input is harmless: a test with values that are not numbers, 16 voices, a flood and a stream cut in the middle fails on a panic or a value that is not a number in the uniform or buffer.
 5. It opens with the piece: tests in the app with a stand-in program fail unless a piece with its picture side starts it once, a sound-only piece starts none and ends the running one, `KABL_AV` wins, and a missing program gives one log line.
 6. Closed stays closed: a stand-in that ends with 0 is not started again until another such piece is loaded; one that is killed is started exactly once more.

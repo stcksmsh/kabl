@@ -27,8 +27,8 @@ Read on 2026-12-23. Check lines before you rely on them.
 ## Constraints
 - Audio thread: no allocation, lock, wait or clock.
 - Recommended form, change it only with a reason: a new kind `Line`; 8 points per record as 16-bit integers in the 16 bytes of `data`, `value` and `aux`; `index` the number of the piece, 0 to 15; `voice` the voice; `held` 1 while its gate is high; `source` the Shape's slot in the table. Read and written through functions in `crates/telemetry`, never by casts elsewhere. All pieces of one line carry the same `pos`.
-- A line goes out whole or not at all, every 4 blocks per voice, spread over the blocks so that not all voices fall on one. Lines give way to everything else: they are sent only while the ring is under half full, and a line left out is not counted as a dropped event.
-- A voice that has never played, or has rung out so that its line stands still and its gate is low, sends nothing after one last line.
+- A line goes out whole or not at all, every 4 blocks per voice, spread over the blocks so that not all voices fall on one. Lines give way to everything else: they are sent only while the ring is under a quarter full (levels: under half), and a line left out is not counted as a dropped event.
+- A voice that has never played sends nothing. One whose gate is low, whose wired envelopes are at 0 and whose line stands almost still is resting: it sends about 10 lines a second instead, marked as resting (a bit beside the gate in `held`), never none. So a line that is still heard, or that a restarted picture waits for, is never stale for long. (Decided after review round 1.)
 - Shape gets a place in the table with a role of its own, so that a reader knows which module a line belongs to. The table of a patch without Shape stays as it is, record for record.
 - `av` off: nothing compiled in. `av` on without a Shape: no extra cost beyond noise.
 - Existing kinds keep their numbers; new ones are added at the end.
@@ -46,10 +46,10 @@ Read on 2026-12-23. Check lines before you rely on them.
 
 ## Done means
 1. The lines are the ring: a test in `crates/engine/tests/telemetry.rs` holds a chord, pushes it with `Command::Push`, reads the records back through `to_bytes`, `from_bytes` and the new reader, and fails if any voice's points differ from its ring at that `pos` by more than 1/10000, or if a sounding voice is missing.
-2. Often enough: the same test fails if a sounding voice's lines are more than 4 blocks apart while the ring is under half full.
+2. Often enough: the same test fails if a sounding voice's lines are more than 4 blocks apart while the ring is under a quarter full, also across live edits at any block.
 3. Whole or not at all: a test with a ring that fills up fails if a line arrives in part, if an event was lost because of a line, or if a left-out line raises the drop count.
 4. The reader refuses broken streams: a test in `crates/telemetry` removes, doubles and swaps pieces and mixes two voices, and fails if it returns a line made of two.
-5. Silence costs nothing: a test fails if lines go on after every voice has rung out, or if a patch without Shape sends other records than before.
+5. Silence costs little: a test fails if a voice that has rung out sends more than 12 lines a second or lines not marked as resting, or if a patch without Shape sends other records than before.
 6. Nothing allocates, and the sound is the same with and without the feed: the two existing tests gain a Shape patch.
 7. A restarted picture knows the Shape again: the test of `remember` in `app/av.rs` covers the new source, and stored lines are not kept.
 8. `kabl-visual` runs with the new records: its tests pass, and a run on a stream with lines reports 0 unknown records.
