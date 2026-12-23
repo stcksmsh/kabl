@@ -140,9 +140,15 @@ pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> 
     out
 }
 
-/// Whether [`expand`] replaces `r`, a reference (linked, supported, ids in range) or an inline
-/// drum kit, by something that plays: a kit, inline or a part's, needs a slot with a hit.
+/// Whether [`expand`] replaces reference `r` by its Sound (linked, supported, ids in range).
 pub fn expands(doc: &PatchState, linker: &Linker, r: ModuleId) -> bool {
+    doc.modules.get(&r).is_some_and(|m| m.kind == SOUND_KIND)
+        && linked(doc, linker, r, fits(doc)).is_some()
+}
+
+/// Whether [`expand`] replaces `r`, a reference or an inline drum kit, by something that plays:
+/// a kit, inline or a part's, needs a slot with a hit.
+pub fn plays(doc: &PatchState, linker: &Linker, r: ModuleId) -> bool {
     match doc.modules.get(&r).map(|m| m.kind.as_str()) {
         Some(SOUND_KIND) => linked(doc, linker, r, fits(doc))
             .is_some_and(|l| l.kit.is_none_or(|k| kit::plays(&l.state, linker, k))),

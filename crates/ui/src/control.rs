@@ -545,8 +545,8 @@ fn uncabled(doc: &PatchState, id: ModuleId) -> bool {
 }
 
 /// The part or inline drum kit the keyboard plays: `selected` when it is uncabled, else `last`
-/// while it still is and expands, else the first uncabled one in rack order that expands (for a
-/// kit: a slot has a hit), else none. Sounds resolve through `library::linker`.
+/// while it still is and plays something, else the first uncabled one in rack order that does
+/// (for a kit: a slot has a hit), else none. Sounds resolve through `library::linker`.
 pub fn keys_part(
     doc: &PatchState,
     selected: Option<ModuleId>,
@@ -563,15 +563,14 @@ fn keys_part_with(
     linker: &Linker,
 ) -> Option<ModuleId> {
     // A part or kit with nothing to play stays silent; only one the user picks may hold the keys.
-    let expands =
-        |id: ModuleId| uncabled(doc, id) && kabl_engine::sound_ref::expands(doc, linker, id);
+    let plays = |id: ModuleId| uncabled(doc, id) && kabl_engine::sound_ref::plays(doc, linker, id);
     selected
         .filter(|&id| uncabled(doc, id))
-        .or(last.filter(|&id| expands(id)))
+        .or(last.filter(|&id| plays(id)))
         .or_else(|| {
             doc.modules
                 .iter()
-                .filter(|(&id, _)| expands(id))
+                .filter(|(&id, _)| plays(id))
                 .min_by_key(|(&id, m)| crate::names::rack_order(m.pos, id))
                 .map(|(&id, _)| id)
         })
