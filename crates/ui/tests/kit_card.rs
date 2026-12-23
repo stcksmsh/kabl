@@ -478,7 +478,7 @@ fn kit_texts_never_overlap() {
                         assert_eq!(head, levels, "{what}: {texts:?}");
                     }
                     if n > 1 {
-                        assert_eq!(text_of(&texts, "Kick"), true, "{what}");
+                        assert!(text_of(&texts, "Kick"), "{what}");
                         assert_eq!(text_of(&texts, "126 125 127"), full, "{what}");
                     }
                 }

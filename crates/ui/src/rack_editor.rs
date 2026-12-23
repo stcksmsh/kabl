@@ -152,11 +152,11 @@ fn shown(p: &PatchState, view: &UiState) -> PatchState {
     let drums = |r: &PortRef| matches!(kind(r), Some(KIT_KIND | SLOT_KIND));
     // The kit of a slot can be in another scope: a cable to a second kit here must not pass as
     // the slot's place.
-    let kits = modules
-        .values()
-        .any(|m| m.kind == SLOT_KIND)
-        .then(|| kabl_engine::sound_ref::members(p))
-        .unwrap_or_default();
+    let kits = if modules.values().any(|m| m.kind == SLOT_KIND) {
+        kabl_engine::sound_ref::members(p)
+    } else {
+        Default::default()
+    };
     let in_its_kit = |c: &kabl_core::CableState| {
         let (from, to) = (c.from.module_id(), c.to.module_id());
         from.zip(to)
