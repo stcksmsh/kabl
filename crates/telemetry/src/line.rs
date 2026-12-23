@@ -26,13 +26,13 @@ pub struct Line {
 impl Line {
     /// The records of the line, in the order `LineReader` expects them.
     pub fn records(&self) -> impl Iterator<Item = Record> + '_ {
-        let pieces = self.points.chunks_exact(PER_PIECE).enumerate();
+        let pieces = self.points.as_chunks::<PER_PIECE>().0.iter().enumerate();
         pieces.map(|(index, points)| {
             let mut b = [0; 2 * PER_PIECE];
-            for (b, y) in b.chunks_exact_mut(2).zip(points) {
+            for (b, y) in b.as_chunks_mut().0.iter_mut().zip(points) {
                 // The cast stops at both ends.
                 let step = (y * SCALE + OFFSET + 0.5) as u16;
-                b.copy_from_slice(&step.to_le_bytes());
+                *b = step.to_le_bytes();
             }
             let u32_at = |i: usize| u32::from_le_bytes(std::array::from_fn(|k| b[i + k]));
             Record {
@@ -98,8 +98,8 @@ impl LineReader {
         b[8..12].copy_from_slice(&r.value.to_bits().to_le_bytes());
         b[12..].copy_from_slice(&r.aux.to_bits().to_le_bytes());
         let points = &mut self.line.points[next * PER_PIECE..];
-        for (y, b) in points.iter_mut().zip(b.chunks_exact(2)) {
-            *y = (u16::from_le_bytes([b[0], b[1]]) as f32 - OFFSET) / SCALE;
+        for (y, b) in points.iter_mut().zip(b.as_chunks().0) {
+            *y = (u16::from_le_bytes(*b) as f32 - OFFSET) / SCALE;
         }
         if next + 1 < LINE_PIECES {
             self.read = next + 1;
