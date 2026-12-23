@@ -318,20 +318,6 @@ impl H {
         r.is_some_and(|r| self.ui.rack_canvas().contains_rect(*r))
     }
 
-    /// The posts are in view as far as the smallest zoom allows: all, or if they cannot be, the
-    /// one that goes first.
-    fn posts_in_view(&self, first: ModuleId) -> bool {
-        assert!(self.ui.zoom >= MIN_ZOOM);
-        let posts = self.ui.hits.iter().filter(|(k, _)| k.starts_with("post:"));
-        let all = posts.fold(Rect::NOTHING, |all, (_, r)| all | *r).size();
-        let room = self.ui.rack_canvas().shrink(12.0).size();
-        let least = all * (MIN_ZOOM / self.ui.zoom);
-        if least.x > room.x || least.y > room.y {
-            return self.in_view(&format!("post:{first}"));
-        }
-        self.all_posts_in_view()
-    }
-
     fn all_posts_in_view(&self) -> bool {
         let shapes = self.editor.state().modules.iter();
         let mut shapes = shapes.filter(|(_, m)| m.kind == "shape");
@@ -936,21 +922,28 @@ fn a_turn_never_hides_a_post() {
             let rack = h.camera();
             let face = h.hit(&format!("module:{last}"));
             assert!(face.right() > 0.7 * h.ui.rack_canvas().right(), "{face:?}");
+            // In the small window the smallest zoom has room for one of them.
+            let all = size == SIZE;
+            h.ui.selected_module = (!all).then_some(last);
             for _ in 0..2 {
                 h.show_picture();
                 assert_ne!(h.camera(), rack, "the last post did not fit");
-                assert!(h.all_posts_in_view(), "{size}, {more} more");
+                assert!(h.in_view(&format!("post:{last}")), "{size}, {more} more");
+                assert_eq!(h.all_posts_in_view(), all, "{size}, {more} more");
+                assert!(h.ui.zoom >= MIN_ZOOM);
                 h.turn();
                 assert_eq!(h.camera(), rack);
                 assert_eq!(h.hit(&format!("module:{last}")), face);
             }
+
+            h.ui.selected_module = None;
 
             // A resize meanwhile: the posts are in view, and the rack is as if it had been resized.
             h.show_picture();
             h.size.y -= 60.0;
             h.ui.drawer_open ^= true;
             h.rest();
-            assert!(h.posts_in_view(h.shape));
+            assert!(h.all_posts_in_view());
             h.turn();
             let resized = h.camera();
             h.load(&h.editor.state().clone());
@@ -983,48 +976,36 @@ fn posts_that_cannot_all_be_seen_give_way_to_one() {
         let rack = h.camera();
         h.show_picture();
         assert!(!h.all_posts_in_view());
-        assert!(h.posts_in_view(one));
+        // At the smallest zoom Zoom out moves nothing, so the rack's own view is not lost.
+        let turned = h.camera();
+        assert_eq!(turned.0, MIN_ZOOM);
+        h.click("zoom:out");
+        h.frames(60);
+        assert_eq!(h.camera(), turned);
+        assert!(h.ui.zoom >= MIN_ZOOM && h.in_view(&format!("post:{one}")));
         h.turn();
         assert_eq!(h.camera(), rack);
 
         h.show_picture();
         h.click("zoom:fit");
         h.frames(90);
-        assert!(h.posts_in_view(one));
+        assert!(h.ui.zoom >= MIN_ZOOM && h.in_view(&format!("post:{one}")));
     }
 }
 
-/// The turn never goes past the smallest zoom, so Zoom out never zooms in, and where it cannot
-/// zoom out the rack still gets its own view back.
+/// The turn never goes past the smallest zoom, so Zoom out never zooms in.
 #[test]
 fn zoom_out_after_a_turn_never_zooms_in() {
-    for size in [
-        vec2(1440.0, 900.0),
-        vec2(1280.0, 720.0),
-        vec2(1000.0, 640.0),
-    ] {
+    for size in [SIZE, vec2(1440.0, 640.0)] {
         for more in [0, 2] {
             let mut h = H::new();
             h.size = size;
             h.wide(more);
-            h.ui.drawer_open = true;
-            h.rest();
-            let rack = h.camera();
             h.show_picture();
-            let turned = h.camera();
+            let turned = h.ui.zoom;
             h.click("zoom:out");
             h.frames(60);
-            assert!(
-                h.ui.zoom <= turned.0,
-                "{size}: {} to {}",
-                turned.0,
-                h.ui.zoom
-            );
-            if turned.0 == MIN_ZOOM {
-                assert_eq!(h.camera(), turned);
-                h.turn();
-                assert_eq!(h.camera(), rack);
-            }
+            assert!(h.ui.zoom <= turned, "{size}: {turned} to {}", h.ui.zoom);
         }
     }
 }
@@ -1033,7 +1014,7 @@ fn zoom_out_after_a_turn_never_zooms_in() {
 #[test]
 fn a_composite_left_again_leaves_the_view_untouched() {
     let mut h = H::new();
-    let last = h.wide(0);
+    h.wide(0);
     let adsr = h.adsr();
     let id = composites::encapsulate(&mut h.editor, [adsr].into(), [].into(), "Box").unwrap();
     h.rest();
@@ -1049,7 +1030,7 @@ fn a_composite_left_again_leaves_the_view_untouched() {
     h.rest();
     assert_eq!(h.camera(), rack);
     h.show_picture();
-    assert!(h.posts_in_view(last));
+    assert!(h.all_posts_in_view());
     h.turn();
     assert_eq!(h.camera(), rack);
 }
