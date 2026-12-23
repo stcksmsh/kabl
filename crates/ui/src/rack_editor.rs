@@ -83,45 +83,131 @@ impl UiState {
     }
 }
 
-pub(crate) fn layout(p: &PatchState, view: &UiState) -> Layout {
-    let mut visible = PatchState {
-        modules: p.modules.clone(),
-        ..Default::default()
-    };
-    visible.modules.retain(|id, _| match view.scope {
+/// The last result of `rack::layout` and what it was computed from.
+#[derive(Default)]
+pub(crate) struct Memo {
+    last: Option<(Key, Layout)>,
+    /// How many layouts were computed, for the tests.
+    computed: usize,
+}
+/// Everything `rack::layout` reads. Compared by value, so there is nothing to invalidate.
+#[derive(PartialEq)]
+struct Key {
+    shown: PatchState,
+    skins: bool,
+    edit_view: HashMap<ModuleId, usize>,
+    edit_page: HashMap<ModuleId, usize>,
+    /// What can change without an edit, per shown module: the address of its `ModuleInfo` (never
+    /// freed, so it identifies one) and, for a part, how many controls its Sound has now.
+    outside: Vec<(Option<usize>, Option<usize>)>,
+}
+
+/// The modules of the view's scope with exactly what `rack::layout` reads of them. This is the
+/// memo's key and also the only document `rack::layout` gets: a read of anything else finds
+/// nothing at once, instead of going stale later. Add what a new read needs here.
+fn shown(p: &PatchState, view: &UiState) -> PatchState {
+    // Members of child definitions are never duplicated in their parent rack.
+    let nested: BTreeSet<ModuleId> = p
+        .composites
+        .iter()
+        .filter(|(&id, c)| Some(id) != view.scope && c.parent == view.scope)
+        .flat_map(|(&id, _)| kabl_core::composite::leaves(p, id))
+        .collect();
+    let in_scope = |id: &ModuleId| match view.scope {
         None => !p.composites.values().any(|c| c.members.contains(id)),
         Some(scope) => p
             .composites
             .get(&scope)
             .is_some_and(|c| c.members.contains(id)),
-    });
-    // Members of child definitions are never duplicated in their parent rack.
-    for (&id, c) in &p.composites {
-        if Some(id) != view.scope && c.parent == view.scope {
-            for leaf in kabl_core::composite::leaves(p, id) {
-                visible.modules.remove(&leaf);
-            }
-        }
-    }
-    // What else `rack::layout` reads: the cables out of a macro (jacks off its face) and the
-    // parts' Sounds (their cards' widths). This runs several times a frame, so copy only those.
-    let modules = &visible.modules;
-    visible.cables = p
+    };
+    let modules: BTreeMap<_, _> = p
+        .modules
+        .iter()
+        .filter(|(id, _)| in_scope(id) && !nested.contains(id))
+        .map(|(&id, m)| {
+            // The face choice and order; no other param moves anything.
+            let face = m.params.range(rack::FACE_PREFIX.to_string()..);
+            let m = kabl_core::ModuleState {
+                kind: m.kind.clone(),
+                pos: m.pos,
+                params: face
+                    .take_while(|(k, _)| k.starts_with(rack::FACE_PREFIX))
+                    .map(|(k, &v)| (k.clone(), v))
+                    .collect(),
+            };
+            (id, m)
+        })
+        .collect();
+    // The jacks a macro draws off its face are those with a cable.
+    let cables = p
         .cables
         .iter()
         .filter(|(_, c)| {
             let from = c.from.module_id().and_then(|id| modules.get(&id));
             from.is_some_and(|m| m.kind == "macro")
         })
-        .map(|(&id, c)| (id, c.clone()))
+        .map(|(&id, c)| {
+            let c = kabl_core::CableState {
+                from: c.from.clone(),
+                to: c.to.clone(),
+                params: Default::default(),
+                steps: Vec::new(),
+            };
+            (id, c)
+        })
         .collect();
-    visible.sounds = p
+    // A part's card is as wide as its Sound's controls need.
+    let sounds = p
         .sounds
         .iter()
         .filter(|(id, _)| modules.contains_key(id))
         .map(|(&id, r)| (id, r.clone()))
         .collect();
-    let mut lay = rack::layout(&visible, &view.view());
+    PatchState {
+        modules,
+        cables,
+        sounds,
+        ..Default::default()
+    }
+}
+
+/// `rack::layout` of what `view` shows, computed only when something it reads has changed: the
+/// rack asks for it several times a frame.
+fn module_layout(p: &PatchState, view: &UiState) -> Layout {
+    let shown = shown(p, view);
+    // Made before the layout: if a Sound changes in between, the next call sees another key.
+    let key = Key {
+        outside: shown
+            .modules
+            .iter()
+            .map(|(&id, m)| {
+                let info = kabl_modules::registry::info_for(&m.kind);
+                let part = m.kind == kabl_core::sound_ref::SOUND_KIND;
+                (
+                    info.map(|i| std::ptr::from_ref(i).addr()),
+                    part.then(|| part_card::count(&shown, id)),
+                )
+            })
+            .collect(),
+        shown,
+        skins: view.skins,
+        edit_view: view.edit_view.clone(),
+        edit_page: view.edit_page.clone(),
+    };
+    let mut memo = view.rack_memo.borrow_mut();
+    match &memo.last {
+        Some((last, lay)) if *last == key => lay.clone(),
+        _ => {
+            let lay = rack::layout(&key.shown, &view.view());
+            memo.computed += 1;
+            memo.last = Some((key, lay.clone()));
+            lay
+        }
+    }
+}
+
+pub(crate) fn layout(p: &PatchState, view: &UiState) -> Layout {
+    let mut lay = module_layout(p, view);
     let mut items = Vec::new();
     for m in &mut lay.mods {
         let pos = p.modules[&m.id].pos;
@@ -1939,5 +2025,313 @@ mod tests {
         e.restore_to(vec![Op::SetComposite { id, value: None }]);
         settle(&ctx, &mut e, &mut v);
         assert!(v.expanded_composites.is_empty());
+    }
+    fn text(lay: &Layout) -> String {
+        format!("{lay:?}")
+    }
+    /// The layout from an empty memo. The memo `v` has stays as it is.
+    fn fresh(p: &PatchState, v: &UiState) -> String {
+        let kept = v.rack_memo.take();
+        let lay = text(&layout(p, v));
+        v.rack_memo.replace(kept);
+        lay
+    }
+    fn computed(v: &UiState) -> usize {
+        v.rack_memo.borrow().computed
+    }
+    fn scopes(p: &PatchState) -> impl Iterator<Item = Option<CompositeId>> + '_ {
+        std::iter::once(None).chain(p.composites.keys().copied().map(Some))
+    }
+    #[test]
+    fn the_reduced_document_lays_out_like_the_whole_one() {
+        let mut pieces: Vec<_> = factory_pieces()
+            .iter()
+            .map(|dir| {
+                let p = kabl_core::load(dir).unwrap().state().clone();
+                (dir.display().to_string(), p)
+            })
+            .collect();
+        // No factory piece stores a face order.
+        let (mut e, _, osc, _) = fixture();
+        e.set_presentation(&[
+            (osc, "face.order.base_hz".into(), Some(99.)),
+            (osc, "face.waveform".into(), Some(0.)),
+        ]);
+        pieces.push(("a stored face order".into(), e.state().clone()));
+        for (name, p) in &pieces {
+            for scope in scopes(p) {
+                let view = UiState {
+                    scope,
+                    ..Default::default()
+                };
+                let reduced = shown(p, &view);
+                let modules = p.modules.iter();
+                let whole = PatchState {
+                    modules: modules
+                        .filter(|(id, _)| reduced.modules.contains_key(id))
+                        .map(|(&id, m)| (id, m.clone()))
+                        .collect(),
+                    cables: p.cables.clone(),
+                    sounds: p.sounds.clone(),
+                    ..Default::default()
+                };
+                let got = text(&rack::layout(&reduced, &view.view()));
+                let want = text(&rack::layout(&whole, &view.view()));
+                assert!(got == want, "{name} in {scope:?}");
+            }
+        }
+    }
+    #[test]
+    fn every_factory_layout_is_the_same_from_the_memo() {
+        let mut view = UiState::default();
+        for dir in factory_pieces() {
+            let log = kabl_core::load(&dir).unwrap();
+            let p = log.state();
+            for scope in scopes(p) {
+                view.scope = scope;
+                let at = format!("{} in {scope:?}", dir.display());
+                let first = text(&layout(p, &view));
+                let count = computed(&view);
+                let again = text(&layout(p, &view));
+                assert_eq!(computed(&view), count, "{at}: laid out again");
+                assert!(first == again, "{at}: the repeated call differs");
+                assert!(first == fresh(p, &view), "{at}: a fresh call differs");
+            }
+        }
+    }
+    /// The layout and the count after the last step of `a_layout_is_never_stale`.
+    struct Steps {
+        lay: String,
+        computed: usize,
+    }
+    impl Steps {
+        /// The layout now equals a fresh one, `differs` from the last step's or not, and was
+        /// `renewed` or came from the memo.
+        fn check(&mut self, e: &PatchEditor, v: &UiState, at: &str, differs: bool, renewed: bool) {
+            let lay = text(&layout(e.state(), v));
+            assert!(lay == fresh(e.state(), v), "{at}: stale");
+            assert_eq!(lay != self.lay, differs, "{at}: differs from before");
+            let count = computed(v);
+            assert_eq!(count - self.computed, usize::from(renewed), "{at}: count");
+            *self = Steps {
+                lay,
+                computed: count,
+            };
+        }
+    }
+    #[test]
+    fn a_layout_is_never_stale() {
+        type Edit = Box<dyn Fn(&mut PatchEditor)>;
+        let (mut e, mut v, osc, composite) = fixture();
+        let at = |x, row| Vec2 {
+            x,
+            y: rack::row_y(row),
+        };
+        let mac = e.add_module("macro", at(24., 1));
+        let vca = e.add_module("vca", at(600., 1));
+        let seq = e.add_module("seq", at(24., 2));
+        let part = e.add_module(kabl_core::sound_ref::SOUND_KIND, at(24., 3));
+        e.set_presentation(&[(mac, "face.m8".into(), Some(0.))]);
+        fold(&mut e, composite, None);
+        let (lfo, cable) = e.reserved_ids();
+
+        let port = |id, port: &str| PortRef::Module {
+            id,
+            port: port.into(),
+        };
+        let face = |key: &str, value| -> Edit {
+            let key = key.to_string();
+            Box::new(move |e| e.set_presentation(&[(osc, key.clone(), Some(value))]))
+        };
+        let refer = |preset: &str| -> Edit {
+            let value = Some(kabl_core::SoundRef {
+                preset: preset.into(),
+                hash: String::new(),
+                name: String::new(),
+            });
+            Box::new(move |e| {
+                e.edit(vec![Op::SetSound {
+                    id: part,
+                    value: value.clone(),
+                }])
+            })
+        };
+        let set = |change: fn(&mut kabl_core::Composite)| -> Edit {
+            Box::new(move |e| {
+                let mut c = e.state().composites[&composite].clone();
+                change(&mut c);
+                composites::set(e, composite, c).unwrap();
+            })
+        };
+        let add: Edit = Box::new(move |e| assert_eq!(e.add_module("lfo", at(900., 1)), lfo));
+        let shift: Edit = Box::new(move |e| e.move_module(lfo, at(900., 3)));
+        let remove: Edit = Box::new(move |e| e.remove_module(lfo));
+        let connect: Edit =
+            Box::new(move |e| assert_eq!(e.connect(port(mac, "m8"), port(vca, "cv")), cable));
+        let disconnect: Edit = Box::new(move |e| e.disconnect(cable));
+        // Whether the layout differs after each edit, and whether it is computed again.
+        let edits = [
+            ("add a module", add, true, true),
+            ("move a module", shift, true, true),
+            ("remove a module", remove, true, true),
+            ("choose a face", face("face.waveform", 0.), true, true),
+            ("order a face", face("face.order.base_hz", 99.), true, true),
+            ("connect an off-face macro", connect, true, true),
+            ("remove its cable", disconnect, true, true),
+            // A part without a Sound and one whose Sound is missing look the same.
+            (
+                "refer to a missing Sound",
+                refer("factory:none"),
+                false,
+                true,
+            ),
+            (
+                "refer to a Sound",
+                refer("factory:presets/afterglow"),
+                true,
+                true,
+            ),
+            // The row placement runs on every call, so composites need no new layout.
+            (
+                "move a composite",
+                set(|c| c.pos.y = rack::row_y(2)),
+                true,
+                false,
+            ),
+            (
+                "fold a composite",
+                set(|c| c.panel.as_mut().unwrap().compact_width = Some(240.)),
+                true,
+                false,
+            ),
+        ];
+        let mut steps = Steps {
+            lay: text(&layout(e.state(), &v)),
+            computed: computed(&v),
+        };
+        for (name, edit, differs, renewed) in edits {
+            edit(&mut e);
+            steps.check(&e, &v, name, differs, renewed);
+            assert!(e.undo());
+            steps.check(&e, &v, &format!("undo {name}"), differs, renewed);
+            assert!(e.redo());
+            steps.check(&e, &v, &format!("redo {name}"), differs, renewed);
+        }
+
+        v.enter_composite(e.state(), composite);
+        steps.check(&e, &v, "enter a composite", true, true);
+        v.back();
+        steps.check(&e, &v, "leave a composite", true, true);
+        v.edit_view.insert(seq, 1);
+        steps.check(&e, &v, "edit another bank", true, true);
+        v.edit_page.insert(seq, 1);
+        steps.check(&e, &v, "edit another page", true, true);
+        // No module has a skin, so only the count shows that this is part of the key.
+        v.skins = !v.skins;
+        steps.check(&e, &v, "toggle skins", false, true);
+
+        let mut other = PatchState::new();
+        for (&id, m) in &e.state().modules {
+            let m = kabl_core::ModuleState {
+                kind: "vca".into(),
+                ..m.clone()
+            };
+            other.modules.insert(id, m);
+        }
+        e = PatchEditor::seed_from(&other);
+        v.validate(&e);
+        steps.check(&e, &v, "replace the patch", true, true);
+    }
+    #[test]
+    fn zoom_and_drag_reuse_the_layout_and_a_drop_renews_it() {
+        let (mut e, mut v, id, _) = fixture();
+        let ctx = egui::Context::default();
+        settle(&ctx, &mut e, &mut v);
+        let count = computed(&v);
+        let same = |e: &mut PatchEditor, v: &mut UiState, events: Vec<egui::Event>| {
+            frame(&ctx, e, v, events);
+            assert_eq!(computed(v), count, "nothing to lay out");
+            assert!(text(&layout(e.state(), v)) == fresh(e.state(), v));
+        };
+        let wheel = |delta, modifiers| egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: vec2(0., delta),
+            phase: egui::TouchPhase::Move,
+            modifiers,
+        };
+        let (pan, zoom) = (v.pan, v.zoom);
+        let empty = v.canvas.right_top() + vec2(-20., 30.);
+        same(&mut e, &mut v, vec![egui::Event::PointerMoved(empty)]);
+        same(&mut e, &mut v, vec![wheel(-40., egui::Modifiers::NONE)]);
+        assert_ne!(v.pan, pan);
+        same(&mut e, &mut v, vec![wheel(-80., egui::Modifiers::CTRL)]);
+        for _ in 0..30 {
+            same(&mut e, &mut v, vec![]);
+        }
+        assert_ne!(v.zoom, zoom);
+
+        let before = layout(e.state(), &v).get(id).unwrap().face;
+        let from = v.xf().r(before).left_top() + vec2(13., 14.);
+        let to = from + vec2(60., rack::ROW_PITCH) * v.zoom;
+        let press = vec![egui::Event::PointerMoved(from), button(from, true)];
+        same(&mut e, &mut v, press);
+        for k in 1..=5 {
+            let p = from + (to - from) * (k as f32 / 5.);
+            same(&mut e, &mut v, vec![egui::Event::PointerMoved(p)]);
+        }
+        assert_eq!(v.moving.as_ref().unwrap().item, Item::Module(id));
+
+        frame(&ctx, &mut e, &mut v, vec![button(to, false)]);
+        assert_eq!(computed(&v), count + 1, "the drop lays out once");
+        let lay = layout(e.state(), &v);
+        assert!(text(&lay) == fresh(e.state(), &v));
+        let after = lay.get(id).unwrap().face;
+        assert_eq!(after.top(), rack::row_y(1));
+        assert_eq!(v.hits[&format!("module:{id}")], v.xf().r(after));
+    }
+    #[test]
+    fn an_unchanged_patch_is_laid_out_once() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../patches/presets/estuary");
+        let mut e = PatchEditor::from_log(kabl_core::load(&dir).unwrap());
+        let mut v = UiState::default();
+        let ctx = egui::Context::default();
+        settle(&ctx, &mut e, &mut v);
+        let count = computed(&v);
+        assert!(count > 0);
+        for _ in 0..10 {
+            frame(&ctx, &mut e, &mut v, vec![]);
+        }
+        assert_eq!(computed(&v), count, "idle frames");
+
+        // A knob of a sequencer the rack shows.
+        let lay = layout(e.state(), &v);
+        let seq = lay.mods.iter().find(|m| m.info.kind == "seq").unwrap();
+        let knob = seq.ctl("v1").unwrap().param;
+        for k in 0..10 {
+            let value = knob.min + (knob.max - knob.min) * (k as f32 + 0.5) / 10.;
+            e.set_param(seq.id, knob.name, value);
+            assert_eq!(e.state().modules[&seq.id].params[knob.name], value);
+            frame(&ctx, &mut e, &mut v, vec![]);
+        }
+        assert_eq!(computed(&v), count, "a knob's value moves nothing");
+
+        let below = Vec2 {
+            x: rack::RACK_X,
+            y: rack::row_y(lay.rows),
+        };
+        e.move_module(seq.id, below);
+        frame(&ctx, &mut e, &mut v, vec![]);
+        assert_eq!(computed(&v), count + 1, "a move lays out once");
+    }
+    #[test]
+    fn a_kind_registered_later_appears() {
+        let kind = "test.rack.later";
+        let mut e = PatchEditor::new();
+        let id = e.add_module(kind, Vec2 { x: 24., y: 10. });
+        let v = UiState::default();
+        assert!(layout(e.state(), &v).get(id).is_none());
+        kabl_modules::code::host::register_stand_in(kind, 1, None, "test", None);
+        assert!(layout(e.state(), &v).get(id).is_some());
     }
 }

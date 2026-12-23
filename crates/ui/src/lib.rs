@@ -229,6 +229,8 @@ pub struct UiState {
     pub(crate) scope: Option<kabl_core::CompositeId>,
     pub(crate) navigation: Vec<rack_editor::ReturnView>,
     face_order: Option<Vec<usize>>,
+    /// The last rack layout, reused while nothing it reads changes.
+    rack_memo: std::cell::RefCell<rack_editor::Memo>,
     navigation_editor: u64,
     pending_output: Option<PortRef>,
     moving: Option<Moving>,
@@ -595,6 +597,7 @@ impl Default for UiState {
             scope: None,
             navigation: Vec::new(),
             face_order: None,
+            rack_memo: Default::default(),
             navigation_editor: 0,
             pending_output: None,
             moving: None,

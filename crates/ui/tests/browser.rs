@@ -1749,6 +1749,43 @@ fn pinned(mut log: kabl_core::PatchLog, pins: &[(u64, &str)]) -> kabl_core::Patc
     log
 }
 
+/// The width of module `id`'s face, in rack units.
+fn units(t: &H, id: u64) -> f32 {
+    let w = t.ui.hits[&format!("module:{id}")].width();
+    (w / (t.ui.zoom * kabl_ui::rack::UNIT)).round()
+}
+
+#[test]
+fn a_card_follows_its_sound_without_an_edit() {
+    let mut t = H::new(1440.0, 900.0);
+    let file = test_root().join("sounds/resaved.kabl");
+    let kinds: Vec<_> = std::iter::once((1, "out"))
+        .chain((2..=9).map(|id| (id, "filter.svf")))
+        .collect();
+    let save = |pins: u64| {
+        let pins: Vec<_> = (0..pins).map(|k| (2 + k, "cutoff_hz")).collect();
+        kabl_core::format::save_kabl(&file, &pinned(sound(&kinds), &pins)).unwrap();
+    };
+    save(1);
+    t.ui.library.as_mut().unwrap().rescan();
+    rack(&mut t, &parts(&[(2, "user:resaved", "Resaved")]));
+    assert_eq!(card_keys(&t, 2).len(), 1);
+    assert_eq!(units(&t, 2), 6.0);
+    let before = t.editor.state().clone();
+
+    save(8);
+    t.ui.library.as_mut().unwrap().rescan();
+    t.frame();
+    assert_eq!(card_keys(&t, 2).len(), 8);
+    assert_eq!(units(&t, 2), 9.0, "two rows of four knobs");
+
+    std::fs::remove_file(&file).unwrap();
+    t.ui.library.as_mut().unwrap().rescan();
+    t.frame();
+    assert_eq!(units(&t, 2), 6.0);
+    assert_eq!(t.editor.state(), &before, "nothing edited the patch");
+}
+
 #[test]
 fn a_pin_off_a_macro_is_a_knob_that_writes_its_inner_key() {
     let mut t = H::new(1440.0, 900.0);
