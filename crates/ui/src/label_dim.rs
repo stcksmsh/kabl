@@ -113,25 +113,32 @@ fn split(pts: &[Pos2], near: &[Rect]) -> Vec<(Vec<Pos2>, f32)> {
         local.clear();
         local.extend(reach(bounds, near));
         let inside = local.iter().any(|r| r.contains_rect(bounds));
-        let n = if !inside && !local.is_empty() {
-            ((b - a).length() / 1.5).ceil().max(1.0) as usize
-        } else {
-            1
-        };
-        for k in 0..n {
-            let p = a + (b - a) * (k as f32 / n as f32);
-            let q = a + (b - a) * ((k + 1) as f32 / n as f32);
-            let f = quantise(factor(&local, p + (q - p) * 0.5));
-            match out.last_mut() {
-                Some((run, g)) if (*g - f).abs() < 1e-3 => run.push(q),
-                _ => out.push((vec![p, q], f)),
-            }
-        }
+        let resample = !inside && !local.is_empty();
+        add_segment(&mut out, a, b, resample, &local);
     }
     if out.is_empty() {
         out.push((pts.to_vec(), 1.0));
     }
     out
+}
+
+/// Adds the segment from `a` to `b` to the runs in `out`, whole or cut to about 1.5 px, each part
+/// with the opacity `rects` give at its middle.
+fn add_segment(out: &mut Vec<(Vec<Pos2>, f32)>, a: Pos2, b: Pos2, resample: bool, rects: &[Rect]) {
+    let n = if resample {
+        ((b - a).length() / 1.5).ceil().max(1.0) as usize
+    } else {
+        1
+    };
+    for k in 0..n {
+        let p = a + (b - a) * (k as f32 / n as f32);
+        let q = a + (b - a) * ((k + 1) as f32 / n as f32);
+        let f = quantise(factor(rects, p + (q - p) * 0.5));
+        match out.last_mut() {
+            Some((run, g)) if (*g - f).abs() < 1e-3 => run.push(q),
+            _ => out.push((vec![p, q], f)),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -272,20 +279,8 @@ mod tests {
             let bounds = Rect::from_two_pos(a, b);
             let seg = bounds.expand(FEATHER);
             let inside = near.iter().any(|r| r.contains_rect(bounds));
-            let n = if !inside && near.iter().any(|r| r.intersects(seg)) {
-                ((b - a).length() / 1.5).ceil().max(1.0) as usize
-            } else {
-                1
-            };
-            for k in 0..n {
-                let p = a + (b - a) * (k as f32 / n as f32);
-                let q = a + (b - a) * ((k + 1) as f32 / n as f32);
-                let f = quantise(factor(near, p + (q - p) * 0.5));
-                match out.last_mut() {
-                    Some((run, g)) if (*g - f).abs() < 1e-3 => run.push(q),
-                    _ => out.push((vec![p, q], f)),
-                }
-            }
+            let resample = !inside && near.iter().any(|r| r.intersects(seg));
+            add_segment(&mut out, a, b, resample, near);
         }
         if out.is_empty() {
             out.push((pts.to_vec(), 1.0));
