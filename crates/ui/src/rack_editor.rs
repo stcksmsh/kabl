@@ -986,7 +986,7 @@ fn apply_face(
     let module = candidate.modules.get_mut(&id).unwrap();
     module
         .params
-        .retain(|k, _| !k.starts_with(rack::FACE_PREFIX));
+        .retain(|k, _| !k.starts_with(rack::FACE_PREFIX) || k == crate::planes::PICTURE_SIDE);
     for (i, p) in info.params.iter().enumerate() {
         let name = rack::face_name(info, p.name);
         if name != p.name {

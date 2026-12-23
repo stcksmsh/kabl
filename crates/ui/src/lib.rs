@@ -2249,7 +2249,8 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                             true,
                         ) {
                             let lay = composite_layout(editor.state(), ui_state);
-                            ui_state.glide_to_world(lay.bounds.expand(4.0), 1.5);
+                            let world = planes::extent(ui_state, &lay).expand(4.0);
+                            ui_state.glide_to_world(world, 1.5);
                         }
                         vsep(ui, st);
                     }
