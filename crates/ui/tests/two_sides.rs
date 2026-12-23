@@ -8,8 +8,9 @@ use kabl_modules::module::Push;
 use kabl_modules::view::{ModuleView, VIEW_CYCLE};
 use kabl_ui::displays::LiveTap;
 use kabl_ui::planes::{has_picture_side, set_picture_side, PICTURE_SIDE};
-use kabl_ui::{browser, composites, perform, show, PatchEditor, UiState};
+use kabl_ui::{browser, composites, explain, perform, show, PatchEditor, UiState};
 
+const MIN_ZOOM: f32 = kabl_ui::MIN_ZOOM;
 const SIZE: Vec2 = vec2(1440.0, 900.0);
 const EMPTY: &str = "This piece has a picture side, but no Shape stands on it yet.";
 
@@ -310,6 +311,25 @@ impl H {
         let last = self.editor.add_module("shape", at(1400.0, 0.0));
         self.load(&self.editor.state().clone());
         last
+    }
+
+    fn in_view(&self, key: &str) -> bool {
+        let r = self.ui.hits.get(key);
+        r.is_some_and(|r| self.ui.rack_canvas().contains_rect(*r))
+    }
+
+    /// The posts are in view as far as the smallest zoom allows: all, or if they cannot be, the
+    /// one that goes first.
+    fn posts_in_view(&self, first: ModuleId) -> bool {
+        assert!(self.ui.zoom >= MIN_ZOOM);
+        let posts = self.ui.hits.iter().filter(|(k, _)| k.starts_with("post:"));
+        let all = posts.fold(Rect::NOTHING, |all, (_, r)| all | *r).size();
+        let room = self.ui.rack_canvas().shrink(12.0).size();
+        let least = all * (MIN_ZOOM / self.ui.zoom);
+        if least.x > room.x || least.y > room.y {
+            return self.in_view(&format!("post:{first}"));
+        }
+        self.all_posts_in_view()
     }
 
     fn all_posts_in_view(&self) -> bool {
@@ -930,7 +950,7 @@ fn a_turn_never_hides_a_post() {
             h.size.y -= 60.0;
             h.ui.drawer_open ^= true;
             h.rest();
-            assert!(h.all_posts_in_view());
+            assert!(h.posts_in_view(h.shape));
             h.turn();
             let resized = h.camera();
             h.load(&h.editor.state().clone());
@@ -943,6 +963,159 @@ fn a_turn_never_hides_a_post() {
             h.rest();
             assert_eq!(h.camera(), resized);
         }
+    }
+}
+
+/// Posts too far apart for the smallest zoom: the selected Shape's stands in view, or the first,
+/// after a turn and after Fit.
+#[test]
+fn posts_that_cannot_all_be_seen_give_way_to_one() {
+    for select in [false, true] {
+        let mut h = H::new();
+        for x in [1100.0, 1700.0, 2300.0] {
+            h.editor.add_module("env.adsr", at(x, 0.0));
+            h.editor.add_module("env.adsr", at(x + 300.0, 0.0));
+        }
+        let last = h.editor.add_module("shape", at(3200.0, 0.0));
+        h.load(&h.editor.state().clone());
+        h.ui.selected_module = select.then_some(last);
+        let one = if select { last } else { h.shape };
+        let rack = h.camera();
+        h.show_picture();
+        assert!(!h.all_posts_in_view());
+        assert!(h.posts_in_view(one));
+        h.turn();
+        assert_eq!(h.camera(), rack);
+
+        h.show_picture();
+        h.click("zoom:fit");
+        h.frames(90);
+        assert!(h.posts_in_view(one));
+    }
+}
+
+/// The turn never goes past the smallest zoom, so Zoom out never zooms in, and where it cannot
+/// zoom out the rack still gets its own view back.
+#[test]
+fn zoom_out_after_a_turn_never_zooms_in() {
+    for size in [
+        vec2(1440.0, 900.0),
+        vec2(1280.0, 720.0),
+        vec2(1000.0, 640.0),
+    ] {
+        for more in [0, 2] {
+            let mut h = H::new();
+            h.size = size;
+            h.wide(more);
+            h.ui.drawer_open = true;
+            h.rest();
+            let rack = h.camera();
+            h.show_picture();
+            let turned = h.camera();
+            h.click("zoom:out");
+            h.frames(60);
+            assert!(
+                h.ui.zoom <= turned.0,
+                "{size}: {} to {}",
+                turned.0,
+                h.ui.zoom
+            );
+            if turned.0 == MIN_ZOOM {
+                assert_eq!(h.camera(), turned);
+                h.turn();
+                assert_eq!(h.camera(), rack);
+            }
+        }
+    }
+}
+
+/// Back out of a composite gives the view and that nobody had touched it.
+#[test]
+fn a_composite_left_again_leaves_the_view_untouched() {
+    let mut h = H::new();
+    let last = h.wide(0);
+    let adsr = h.adsr();
+    let id = composites::encapsulate(&mut h.editor, [adsr].into(), [].into(), "Box").unwrap();
+    h.rest();
+    h.click("zoom:in");
+    h.frames(60);
+    h.click("zoom:fit");
+    h.frames(90);
+    let rack = h.camera();
+    h.click(&format!("composite:{id}:open"));
+    h.rest();
+    assert_ne!(h.camera(), rack);
+    h.click("subpatch:back");
+    h.rest();
+    assert_eq!(h.camera(), rack);
+    h.show_picture();
+    assert!(h.posts_in_view(last));
+    h.turn();
+    assert_eq!(h.camera(), rack);
+}
+
+/// Show in a lesson or an explanation goes to the rack, and Back to the view the rack had, on
+/// either side.
+#[test]
+fn back_from_a_shown_module_gives_the_racks_view() {
+    for on_picture in [false, true] {
+        let mut h = H::new();
+        h.wide(0);
+        h.ui.drawer_open = true;
+        h.rest();
+        let rack = h.camera();
+        h.show_picture();
+        let turned = h.camera();
+        assert_ne!(turned, rack);
+        let target = explain::Target::Module(h.adsr());
+        explain::go(&h.editor, &mut h.ui, target, h.t);
+        h.rest();
+        assert!(!h.picture());
+        if on_picture {
+            h.show_picture();
+        }
+        explain::back(&mut h.ui, h.t);
+        h.rest();
+        if on_picture {
+            assert_eq!(h.camera(), turned);
+            h.turn();
+        }
+        assert_eq!(h.camera(), rack);
+        h.show_picture();
+        assert_eq!(h.camera(), turned, "still a view nobody touched");
+    }
+}
+
+/// A drawer that opens on Picture over the selected module: Picture stays, and the rack has the
+/// module in view.
+#[test]
+fn the_selected_module_is_in_view_on_the_rack_after_a_resize() {
+    for fit in [false, true] {
+        let mut h = H::new();
+        let last = h.wide(0);
+        h.editor.remove_module(last);
+        let end = h.editor.add_module("env.adsr", at(1400.0, 0.0));
+        h.ui.drawer_open = false;
+        h.ui.selected_module = Some(end);
+        h.rest();
+        h.show_picture();
+        if fit {
+            h.click("zoom:fit");
+            h.frames(90);
+        } else {
+            let ground = h.hit("plane:picture").right_bottom() - vec2(60.0, 60.0);
+            h.drag(ground, ground + vec2(40.0, 0.0));
+        }
+        let view = h.camera();
+        h.ui.drawer_open = true;
+        h.rest();
+        if fit {
+            assert!(h.all_posts_in_view());
+        } else {
+            assert_eq!(h.camera(), view);
+        }
+        h.turn();
+        assert!(h.in_view(&format!("module:{end}")));
     }
 }
 

@@ -25,7 +25,7 @@ use crate::names::rack_name;
 pub use crate::names::{names_of, Names};
 use crate::perform::{self, BANKS, CUE_PADS, PIN_PREFIX, TRANSPORT};
 use crate::routing::{self, RouteView};
-use crate::{help, PatchEditor, UiState};
+use crate::{help, PatchEditor, SavedCamera, UiState};
 
 /// Most rows one explanation lists (direct and one-hop destinations together).
 pub const MAX_ROWS: usize = 24;
@@ -83,8 +83,7 @@ impl Target {
 /// The rack view before the first Show, restored by Back.
 #[derive(Debug, Clone)]
 struct SavedView {
-    pan: EguiVec2,
-    zoom: f32,
+    camera: SavedCamera,
     inspected: Option<(ModuleId, String)>,
     selected_module: Option<ModuleId>,
     selected_route: Option<CableId>,
@@ -170,8 +169,7 @@ pub fn go(editor: &PatchEditor, ui_state: &mut UiState, target: Target, now: f64
     }
     if ui_state.explain.saved.is_none() {
         ui_state.explain.saved = Some(SavedView {
-            pan: ui_state.pan,
-            zoom: ui_state.zoom,
+            camera: ui_state.save_camera(),
             inspected: ui_state.inspected.clone(),
             selected_module: ui_state.selected_module,
             selected_route: ui_state.selected_route,
@@ -211,9 +209,7 @@ pub fn can_go_back(e: &Explain) -> bool {
 /// scrolled into view and outlined.
 pub fn back(ui_state: &mut UiState, now: f64) {
     if let Some(v) = ui_state.explain.saved.take() {
-        ui_state.pan = v.pan;
-        ui_state.zoom = v.zoom;
-        ui_state.glide = None;
+        ui_state.restore_camera(v.camera);
         ui_state.inspected = v.inspected;
         ui_state.selected_module = v.selected_module;
         ui_state.selected_route = v.selected_route;
