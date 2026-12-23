@@ -385,6 +385,17 @@ fn real_environment_wrappers() {
             Some(r.to_path_buf())
         );
     }
+    // With the variable unset an install location is searched, which is all a plugin has. The
+    // sub folder exists nowhere else, so an installed kabl or the checkout cannot answer.
+    let sub = "paths-test-install-only";
+    let installed = r.join("data").join("kabl").join(sub);
+    std::fs::create_dir_all(&installed).unwrap();
+    std::env::set_var("XDG_DATA_HOME", r.join("data"));
+    std::env::remove_var("KABL_FACTORY_DIR");
+    assert_eq!(
+        paths::find_factory("KABL_FACTORY_DIR", sub, r.join("no-such-dev"), false),
+        Some(installed)
+    );
 }
 
 #[test]
