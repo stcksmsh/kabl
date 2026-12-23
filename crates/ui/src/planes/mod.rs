@@ -94,10 +94,43 @@ fn in_view(ui_state: &UiState) -> bool {
     !ui_state.browser_open && !perform_full && ui_state.panels.page.is_none()
 }
 
-fn turn(ui_state: &mut UiState) {
-    // The hand leaves the line before the piece moves.
-    ui_state.let_go();
+fn turn(ui_state: &mut UiState, ctx: &egui::Context) {
+    // Before the side is drawn once more, so that no drag it ends there is taken for a drop.
+    let to_picture = !ui_state.planes.picture;
+    end_gestures(ui_state, ctx, to_picture);
     ui_state.planes.turning ^= true;
+}
+
+/// Ends everything a hand has begun and not finished: nothing goes on behind the other side, and
+/// nothing is taken up again on the way back. A value already written stays, as one undo step;
+/// what waits for a release (a cable, a plug, a module) stays where it was.
+fn end_gestures(ui_state: &mut UiState, ctx: &egui::Context, to_picture: bool) {
+    // The line, the jacks, the modules, the knobs.
+    ui_state.let_go();
+    ui_state.pushing = None;
+    ui_state.port_drag = None;
+    ui_state.unplug = None;
+    ui_state.pending_output = None;
+    ui_state.moving = None;
+    ui_state.drag = None;
+    // Drags the widgets keep themselves (step bars, the drum grid, an envelope's handles): they
+    // see the end of theirs.
+    ctx.stop_dragging();
+    // Menus, with what was typed or asked for in one.
+    egui::Popup::close_all(ctx);
+    ui_state.bank_rename = None;
+    ui_state.knob_setup = None;
+    ui_state.learn = None;
+    // What only the rack can show. On the way to the rack it is what was asked for.
+    if to_picture {
+        ui_state.expanded.clear();
+        ui_state.choose = None;
+        ui_state.face_order = None;
+        ui_state.reveal = None;
+        ui_state.add_menu_req = false;
+        ui_state.panels.fallback = None;
+        ui_state.composites.panel = false;
+    }
 }
 
 /// Something was opened that only the rack can show.
@@ -114,7 +147,7 @@ fn asks_for_rack(ui_state: &UiState) -> bool {
 pub(crate) fn input(editor: &PatchEditor, ui_state: &mut UiState, ctx: &egui::Context) {
     if !two_sided(editor, ui_state) {
         if ui_state.planes.picture {
-            ui_state.let_go();
+            end_gestures(ui_state, ctx, false);
         }
         ui_state.planes = Planes::default();
         return;
@@ -124,7 +157,7 @@ pub(crate) fn input(editor: &PatchEditor, ui_state: &mut UiState, ctx: &egui::Co
         return;
     }
     if ui_state.planes.picture && asks_for_rack(ui_state) {
-        turn(ui_state);
+        turn(ui_state, ctx);
         return;
     }
     if !keys::free(ui_state, ctx) {
@@ -139,7 +172,7 @@ pub(crate) fn input(editor: &PatchEditor, ui_state: &mut UiState, ctx: &egui::Co
         before - i.events.len()
     });
     if taps % 2 == 1 {
-        turn(ui_state);
+        turn(ui_state, ctx);
     }
 }
 
@@ -170,7 +203,7 @@ pub(crate) fn switch(ui_state: &mut UiState, ui: &mut egui::Ui, st: &Style, room
             let r = kit::seg(ui, st, label, picture == side).tip(st, "Turn the piece over (V)");
             ui_state.record(key.into(), r.rect);
             if r.clicked() && picture != side {
-                turn(ui_state);
+                turn(ui_state, ui.ctx());
             }
         }
     });
@@ -222,19 +255,9 @@ pub(crate) fn show(
         ui_state.planes.leaving = Some((shapes, now));
         ui_state.planes.picture ^= true;
         ui_state.planes.scope = ui_state.scope;
-        // Nothing the pointer or a menu had begun goes on behind the other side.
-        ui_state.let_go();
-        ui_state.pushing = None;
-        ui_state.moving = None;
-        ui_state.port_drag = None;
-        ui_state.pending_output = None;
-        ui_state.drag = None;
-        if ui_state.planes.picture {
-            ui_state.expanded.clear();
-            ui_state.choose = None;
-            ui_state.panels.fallback = None;
-            ui_state.composites.panel = false;
-        }
+        // Again: the last frame of the side that leaves could still begin something.
+        let to_picture = ui_state.planes.picture;
+        end_gestures(ui_state, ui.ctx(), to_picture);
         ui.ctx().request_repaint();
     }
 }
@@ -282,7 +305,7 @@ fn picture(
     painter.rect_filled(space, CornerRadius::ZERO, GROUND);
     dots(&painter, space, xf.p(Pos2::ZERO), xf.zoom);
     let lay = composite_layout(editor.state(), ui_state);
-    let posts: Vec<&Placed> = lay.mods.iter().filter(|m| m.info.kind == "shape").collect();
+    let posts = posts(&lay);
     for m in &posts {
         let mast = Rect::from_x_y_ranges(
             xf.p(m.face.min).x..=xf.p(m.face.min + vec2(MAST, 0.0)).x,
@@ -291,7 +314,7 @@ fn picture(
         painter.rect_filled(mast, CornerRadius::ZERO, STEEL_FAR);
     }
     for m in &posts {
-        let r = xf.r(standing(m, &posts, &lay));
+        let r = xf.r(standing(m, &posts));
         if r.intersects(space) {
             post(editor.state(), ui_state, ui, &painter, m.id, r);
         }
@@ -325,18 +348,33 @@ fn picture(
     }
 }
 
+fn posts(lay: &Layout) -> Vec<&Placed> {
+    (lay.mods.iter())
+        .filter(|m| m.info.kind == "shape")
+        .collect()
+}
+
+/// What Fit fits, in world units: what stands on the side in front. An empty plane fits the
+/// piece.
+pub(crate) fn extent(ui_state: &UiState, lay: &Layout) -> Rect {
+    let posts = posts(lay);
+    if !ui_state.planes.picture || posts.is_empty() {
+        return lay.bounds;
+    }
+    (posts.iter()).fold(Rect::NOTHING, |all, m| all | standing(m, &posts))
+}
+
 /// The width of a post's mast, in world units.
 const MAST: f32 = 12.0;
 
 /// Where Shape `m` stands, in world units: its left edge is its column, its height the rack row
 /// it is in, so two in one column never meet. With no Shape in another row it is taller. The
-/// screen reaches past the column to the right as far as the piece does, and stops short of the
-/// next Shape in the row.
-fn standing(m: &Placed, posts: &[&Placed], lay: &Layout) -> Rect {
+/// screen reaches past the column to the right and stops short of the next Shape in the row.
+fn standing(m: &Placed, posts: &[&Placed]) -> Rect {
     let next = (posts.iter())
         .filter(|o| o.row == m.row && o.face.left() > m.face.left())
         .map(|o| o.face.left() - 2.0 * MAST)
-        .fold(lay.bounds.right(), f32::min);
+        .fold(f32::INFINITY, f32::min);
     let right = next
         .min(m.face.left() + SCREEN_COLUMNS * m.face.width())
         .max(m.face.right());

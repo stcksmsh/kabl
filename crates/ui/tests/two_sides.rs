@@ -2,13 +2,13 @@
 //! line under the same hand, and nothing of the rack reached through the Picture side.
 
 use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
-use kabl_core::{ModuleId, PatchState};
+use kabl_core::{ModuleId, PatchState, PortRef};
 use kabl_engine::patch_engine::Command;
 use kabl_modules::module::Push;
 use kabl_modules::view::{ModuleView, VIEW_CYCLE};
 use kabl_ui::displays::LiveTap;
 use kabl_ui::planes::{has_picture_side, set_picture_side, PICTURE_SIDE};
-use kabl_ui::{browser, composites, show, PatchEditor, UiState};
+use kabl_ui::{browser, composites, perform, show, PatchEditor, UiState};
 
 const SIZE: Vec2 = vec2(1440.0, 900.0);
 const EMPTY: &str = "This piece has a picture side, but no Shape stands on it yet.";
@@ -219,7 +219,63 @@ impl H {
     }
 
     fn says(&self, text: &str) -> bool {
-        (self.painted.iter()).any(|s| matches!(s, Shape::Text(t) if t.galley.text() == text))
+        self.text(text).is_some()
+    }
+
+    fn text(&self, text: &str) -> Option<Pos2> {
+        self.painted.iter().find_map(|s| match s {
+            Shape::Text(t) if t.galley.text() == text => Some(t.visual_bounding_rect().center()),
+            _ => None,
+        })
+    }
+
+    fn click_text(&mut self, text: &str) {
+        self.press(self.text(text).expect(text));
+        self.release();
+        self.frames(3);
+    }
+
+    /// A spot on module `id`'s title.
+    fn title(&self, id: ModuleId) -> Pos2 {
+        self.hit(&format!("module:{id}")).left_top() + vec2(24.0, 22.0)
+    }
+
+    /// Opens the menu of what is at `p`.
+    fn menu(&mut self, p: Pos2) {
+        self.move_to(p);
+        self.button(PointerButton::Secondary, true);
+        self.button(PointerButton::Secondary, false);
+        self.frames(3);
+    }
+
+    /// A new `kind` in view: the first of its hit targets that starts with `target`.
+    fn added(&mut self, kind: &str, target: &str) -> Rect {
+        let id = self.editor.add_module(kind, at(200.0, 370.0));
+        self.frames(3);
+        self.click("zoom:fit");
+        self.frames(60);
+        let target = target.replace("ID", &id.to_string());
+        let mut hits: Vec<_> = self.ui.hits.iter().collect();
+        hits.sort_by(|a, b| a.0.cmp(b.0));
+        let hit = hits.into_iter().find(|(k, _)| k.starts_with(&target));
+        *hit.unwrap_or_else(|| panic!("no {target}")).1
+    }
+
+    fn adsr(&self) -> ModuleId {
+        let mut modules = self.editor.state().modules.iter();
+        *modules.find(|(_, m)| m.kind == "env.adsr").unwrap().0
+    }
+
+    /// The cables as (from module, to module, to jack).
+    fn cables(&self) -> Vec<(ModuleId, ModuleId, String)> {
+        let cables = self.editor.state().cables.values();
+        let ends = cables.map(|c| match (&c.from, &c.to) {
+            (PortRef::Module { id: a, .. }, PortRef::Module { id: b, port }) => {
+                (*a, *b, port.clone())
+            }
+            _ => panic!("a cable between jacks"),
+        });
+        ends.collect()
     }
 
     fn sent(&mut self) -> Vec<Option<Push>> {
@@ -531,6 +587,242 @@ fn turning_lets_go_of_the_line() {
     }
 }
 
+/// Begins on Sound, with the button still down.
+type Begin = fn(&mut H);
+
+fn pull(h: &mut H, from: Pos2, by: Vec2) {
+    h.press(from);
+    for i in 1..=4 {
+        h.move_to(from + by * i as f32 / 4.0);
+    }
+}
+
+fn jack(id: ModuleId, port: &str) -> PortRef {
+    let port = port.into();
+    PortRef::Module { id, port }
+}
+
+const BEGUN: [(&str, Begin); 7] = [
+    ("a new cable", |h| {
+        let from = h.hit(&format!("out:{}.out", h.adsr())).center();
+        let to = h.hit(&format!("in:{}.in", h.out)).center();
+        pull(h, from, to - from);
+    }),
+    ("a pulled plug", |h| {
+        h.editor.connect(jack(h.shape, "out"), jack(h.out, "in"));
+        h.frames(2);
+        let from = h.hit(&format!("in:{}.in", h.out)).center();
+        pull(h, from, vec2(-40.0, 60.0));
+    }),
+    ("a module on the move", |h| {
+        pull(h, h.title(h.adsr()), vec2(60.0, 380.0))
+    }),
+    ("a knob", |h| {
+        let from = h.hit(&format!("knob:{}.attack_ms", h.adsr())).center();
+        pull(h, from, vec2(0.0, -20.0));
+    }),
+    ("a step's velocity", |h| {
+        let from = h.added("seq", "step:ID.v").center();
+        pull(h, from, vec2(0.0, -4.0));
+    }),
+    ("the drum grid", |h| {
+        let from = h.added("drum.grid", "grid:ID").center();
+        pull(h, from, vec2(30.0, 0.0));
+    }),
+    ("an envelope's handle", |h| {
+        let face = h.added("osc.fm6", "module:ID");
+        let handles = h.painted.iter().filter_map(|s| match s {
+            Shape::Circle(c) if (c.radius - 2.6 * h.ui.zoom.max(0.7)).abs() < 0.01 => {
+                face.contains(c.center).then_some(c.center)
+            }
+            _ => None,
+        });
+        let from = handles.last().expect("an envelope");
+        pull(h, from, vec2(-6.0, 0.0));
+    }),
+];
+
+/// `V` while the button is down ends what the hand had begun: it does not go on behind Picture,
+/// is not dropped there, and is not taken up again when the piece turns back.
+#[test]
+fn turning_ends_what_a_hand_had_begun() {
+    for (name, begin) in BEGUN {
+        for back in [false, true] {
+            let mut h = H::new();
+            begin(&mut h);
+            h.show_picture();
+            let (log, state) = (h.log(), h.editor.state().clone());
+            if back {
+                h.turn();
+                assert!(!h.picture());
+            }
+            let from = h.pointer;
+            for by in [vec2(3.0, -9.0), vec2(9.0, 9.0), vec2(0.0, 0.0)] {
+                h.move_to(from + by);
+            }
+            h.release();
+            h.rest();
+            assert_eq!(h.log(), log, "{name}, turned back: {back}");
+            assert_eq!(*h.editor.state(), state, "{name}, turned back: {back}");
+        }
+        // The same without a turn does something.
+        let mut h = H::new();
+        begin(&mut h);
+        let log = h.log();
+        let from = h.pointer;
+        h.move_to(from + vec2(3.0, -9.0));
+        h.move_to(from);
+        h.release();
+        h.rest();
+        assert_ne!(h.log(), log, "{name}");
+    }
+}
+
+/// The plug that was in the hand does not come along with the next cable.
+#[test]
+fn a_plug_pulled_before_the_turn_stays_in_its_jack() {
+    let mut h = H::new();
+    let adsr = h.adsr();
+    h.editor.connect(jack(h.shape, "out"), jack(h.out, "in"));
+    h.frames(2);
+    let from = h.hit(&format!("in:{}.in", h.out)).center();
+    pull(&mut h, from, vec2(-40.0, 60.0));
+    h.show_picture();
+    h.release();
+    h.turn();
+    let first = (h.shape, h.out, "in".to_string());
+    assert_eq!(h.cables(), [first.clone()]);
+
+    let from = h.hit(&format!("out:{adsr}.out")).center();
+    let to = h.hit(&format!("in:{}.gate", h.shape)).center();
+    h.drag(from, to);
+    let second = (adsr, h.shape, "gate".to_string());
+    assert_eq!(h.cables(), [first, second]);
+}
+
+/// An output clicked before the turn waits for no input after it.
+#[test]
+fn a_clicked_output_does_not_wait_behind_picture() {
+    for turned in [false, true] {
+        let mut h = H::new();
+        h.click(&format!("out:{}.out", h.adsr()));
+        if turned {
+            h.show_picture();
+            h.turn();
+        }
+        h.click(&format!("in:{}.in", h.out));
+        h.rest();
+        assert_eq!(h.cables().is_empty(), turned);
+    }
+}
+
+#[test]
+fn turning_ends_a_midi_learn() {
+    for turned in [false, true] {
+        let mut h = H::new();
+        h.ui.learn = Some((h.adsr(), "attack_ms".into()));
+        h.rest();
+        assert!(h.ui.learn.is_some());
+        if turned {
+            h.show_picture();
+            assert_eq!(h.ui.learn, None);
+        }
+        let log = h.log();
+        perform::apply_cc(&mut h.editor, &mut h.ui, &[(0, 21, 64)], h.t);
+        h.rest();
+        assert_eq!(h.log() == log, turned, "the controller moved");
+    }
+}
+
+/// Menus and the rack's editors close with the turn, and do not come back with the rack.
+#[test]
+fn turning_closes_what_the_rack_had_open() {
+    let mut h = H::new();
+    h.menu(h.title(h.out));
+    assert!(egui::Popup::is_any_open(&h.ctx));
+    h.click("side:picture");
+    h.rest();
+    assert!(h.picture() && !egui::Popup::is_any_open(&h.ctx));
+    h.turn();
+    assert!(!egui::Popup::is_any_open(&h.ctx));
+
+    h.menu(h.title(h.out));
+    h.click_text("Edit face…");
+    assert!(h.ui.hits.contains_key("face:apply"));
+    h.show_picture();
+    h.turn();
+    assert!(!h.ui.hits.contains_key("face:apply"));
+}
+
+/// "Edit face…" and "Done" write the whole face again; the picture side is not part of it.
+#[test]
+fn editing_the_outputs_face_keeps_the_picture_side() {
+    for restore in [false, true] {
+        let mut h = H::new();
+        h.menu(h.title(h.out));
+        h.click_text("Edit face…");
+        if restore {
+            h.click("face:restore");
+            h.frames(3);
+        }
+        h.click("face:apply");
+        h.rest();
+        assert!(!h.ui.hits.contains_key("face:apply"), "done");
+        assert!(has_picture_side(h.editor.state()) && h.has_switch());
+    }
+}
+
+/// Fit on Picture fits what stands there, in the small windows too, in the rack's columns.
+#[test]
+fn fit_on_picture_fits_the_posts() {
+    let sizes = [vec2(1280.0, 720.0), vec2(1440.0, 900.0)];
+    for (size, second) in sizes.into_iter().flat_map(|s| [(s, false), (s, true)]) {
+        let mut h = H::new();
+        h.size = size;
+        if second {
+            h.editor.add_module("shape", at(1100.0, 0.0));
+        }
+        h.rest();
+        h.show_picture();
+        h.click("zoom:fit");
+        h.frames(90);
+        let plane = h.hit("plane:picture");
+        let ids: Vec<_> = (h.editor.state().modules.iter())
+            .filter(|(_, m)| m.kind == "shape")
+            .map(|(id, _)| *id)
+            .collect();
+        let posts: Vec<_> = ids.iter().map(|id| h.hit(&format!("post:{id}"))).collect();
+        for post in &posts {
+            assert!(plane.contains_rect(*post), "{size}: {post:?} in {plane:?}");
+        }
+        h.turn();
+        for (id, post) in ids.iter().zip(posts) {
+            let face = h.hit(&format!("module:{id}"));
+            assert!((post.left() - face.left()).abs() < 0.5);
+        }
+    }
+}
+
+/// Only another post limits a post's width, not the end of the rack.
+#[test]
+fn the_last_shape_has_a_wide_line_too() {
+    let mut h = H::new();
+    let last = h.editor.add_module("shape", at(1100.0, 0.0));
+    h.frames(2);
+    (h.ui.zoom, h.ui.pan) = (0.7, Vec2::ZERO);
+    h.frames(2);
+    let small = h.line(last);
+    h.show_picture();
+    assert!(h.line(last).width() > 2.5 * small.width());
+
+    // One close to its right: it stops short of it.
+    let next = h.editor.add_module("shape", at(1400.0, 0.0));
+    h.rest();
+    let posts = [last, next].map(|id| h.hit(&format!("post:{id}")));
+    assert!(posts[0].right() < posts[1].left(), "{posts:?}");
+    assert!(posts[0].width() < posts[1].width());
+}
+
 /// What a hand could do to the rack, at the places the rack has things.
 type Gesture = fn(&mut H, &Rack);
 const GESTURES: [(&str, Gesture); 4] = [
@@ -562,12 +854,9 @@ fn nothing_of_the_rack_is_reached_through_picture() {
     for (name, gesture) in GESTURES {
         for picture in [false, true] {
             let mut h = H::new();
-            let adsr = *(h.editor.state().modules.iter())
-                .find(|(_, m)| m.kind == "env.adsr")
-                .unwrap()
-                .0;
+            let adsr = h.adsr();
             let rack = Rack {
-                title: h.hit(&format!("module:{adsr}")).left_top() + vec2(24.0, 22.0),
+                title: h.title(adsr),
                 jack_out: h.hit(&format!("out:{adsr}.out")).center(),
                 jack_in: h.hit(&format!("in:{}.in", h.out)).center(),
                 knob: h.hit(&format!("knob:{adsr}.attack_ms")).center(),
@@ -754,20 +1043,8 @@ fn resetting_the_outputs_face_keeps_the_picture_side() {
     let faced = vec![(h.out, "face.width".to_string(), Some(2.0))];
     h.editor.set_presentation(&faced);
     h.frames(2);
-    h.move_to(h.hit(&format!("module:{}", h.out)).left_top() + vec2(24.0, 22.0));
-    h.button(PointerButton::Secondary, true);
-    h.button(PointerButton::Secondary, false);
-    h.frames(3);
-    let reset = (h.painted.iter())
-        .find_map(|s| match s {
-            Shape::Text(t) if t.galley.text() == "Reset face to default" => {
-                Some(t.visual_bounding_rect().center())
-            }
-            _ => None,
-        })
-        .expect("in the menu");
-    h.press(reset);
-    h.release();
+    h.menu(h.title(h.out));
+    h.click_text("Reset face to default");
     let params = &h.editor.state().modules[&h.out].params;
     assert!(!params.contains_key("face.width"));
     assert_eq!(params.get(PICTURE_SIDE), Some(&1.0));
