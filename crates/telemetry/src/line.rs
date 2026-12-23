@@ -19,6 +19,8 @@ pub struct Line {
     pub voice: u8,
     /// The gate of the voice is high.
     pub held: bool,
+    /// The voice has gone quiet, and its lines come about 10 times a second.
+    pub resting: bool,
     /// Kept from -2 to 2 on the wire, to 1/32768.
     pub points: [f32; LINE_POINTS],
 }
@@ -45,7 +47,7 @@ impl Line {
                 kind: Kind::Line,
                 role: Role::Line,
                 voice: self.voice,
-                held: self.held as u8,
+                held: self.held as u8 | (self.resting as u8) << 1,
             }
         })
     }
@@ -67,6 +69,7 @@ impl LineReader {
                 source: 0,
                 voice: 0,
                 held: false,
+                resting: false,
                 points: [0.0; LINE_POINTS],
             },
             read: 0,
@@ -76,8 +79,8 @@ impl LineReader {
     /// Takes the next record of the stream, of any kind. Returns the line that it completes: only
     /// one whose pieces came one after the other, each once and in order.
     pub fn read(&mut self, r: &Record) -> Option<&Line> {
-        let head = |l: &Line| (l.pos, l.source, l.voice, l.held);
-        let new = (r.pos, r.source, r.voice, r.held != 0);
+        let head = |l: &Line| (l.pos, l.source, l.voice, l.held, l.resting);
+        let new = (r.pos, r.source, r.voice, r.held & 1 != 0, r.held & 2 != 0);
         let next = if self.read > 0 && head(&self.line) == new {
             self.read
         } else {
@@ -92,6 +95,7 @@ impl LineReader {
             self.line.source,
             self.line.voice,
             self.line.held,
+            self.line.resting,
         ) = new;
         let mut b = [0; 2 * PER_PIECE];
         b[..8].copy_from_slice(&r.data.to_le_bytes());
@@ -126,6 +130,7 @@ mod tests {
             source: 3,
             voice,
             held: true,
+            resting: false,
             points: std::array::from_fn(|i| (i as f32 * 0.37 + pos as f32 + voice as f32).sin()),
         }
     }
@@ -142,7 +147,8 @@ mod tests {
     }
 
     fn same(a: &Line, b: &Line) -> bool {
-        (a.pos, a.source, a.voice, a.held) == (b.pos, b.source, b.voice, b.held)
+        let head = |l: &Line| (l.pos, l.source, l.voice, l.held, l.resting);
+        head(a) == head(b)
             && a.points
                 .iter()
                 .zip(b.points)
@@ -156,7 +162,7 @@ mod tests {
     #[test]
     fn a_line_survives_the_wire() {
         let mut edges = line(u64::MAX, 255);
-        edges.held = false;
+        (edges.held, edges.resting) = (false, true);
         edges.points[..8].copy_from_slice(&[0.0, -2.0, 2.0, 1.0, -1.0, -1e-4, 1.99, -0.007]);
         for l in [line(5, 0), edges] {
             let r = records(&l);

@@ -31,8 +31,9 @@ pub enum Kind {
     Drops,
     /// Piece `index` (0 to 15) of a voice's line at `pos`: eight points, packed into `data`,
     /// `value` and `aux` by `Line::records` and read by `LineReader`. Those two floats are not
-    /// numbers here. `held` 1 while the gate of `voice` is high. The pieces of a line follow each
-    /// other with nothing in between.
+    /// numbers here. `held` has bit 0 set while the gate of `voice` is high and bit 1 while
+    /// the voice rests: such a line comes about 10 times a second, others every few milliseconds.
+    /// The pieces of a line follow each other with nothing in between.
     Line,
 }
 

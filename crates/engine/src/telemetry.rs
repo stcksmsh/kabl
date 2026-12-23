@@ -38,13 +38,12 @@ const LINE_GATE: usize = 1;
 /// Blocks between scalars.
 const SCALAR_BLOCKS: u64 = 4;
 /// Blocks between two lines of a voice.
-const LINE_BLOCKS: usize = 4;
-/// The way the fastest point of a line goes in a second. A Shape never stops: at rest it drifts,
+const LINE_BLOCKS: u64 = 4;
+/// Lines a second of a resting voice, about.
+const RESTING: f32 = 10.0;
+/// The speed of the fastest point of a line, per second. A Shape never stops: at rest it drifts,
 /// by less than 0.43 (the turns of its rest line). At or under this a line stands still.
-const STILL: f32 = 0.55;
-/// A line that stands still moves again when a point jumps this far between two looks: a hand is
-/// on it.
-const JUMP: f32 = 0.01;
+const STILL: f32 = 0.75;
 /// A voice is silent with its envelopes at or under this.
 const SILENT: f32 = 1e-4;
 
@@ -83,6 +82,8 @@ struct Tap {
     ports: usize,
     voice: usize,
     pitch: Option<usize>,
+    /// An envelope that something listens to.
+    envelope: bool,
     /// Its place in `Feed::lines`.
     line: Option<usize>,
 }
@@ -92,20 +93,17 @@ struct LineTap {
     slot: u16,
     /// `None`: one instance for all voices.
     voice: Option<usize>,
+    /// Spreads the voices over the blocks. The same in every graph, so an edit keeps the pace.
+    turn: u64,
     held: bool,
-    /// The line at the last look; `seen` once there was one since the start.
+    /// The line at the last look.
     points: [f32; VIEW_CYCLE],
-    seen: bool,
     /// Looked at in this block.
     due: bool,
     /// How far the fastest point went since the look before.
     step: f32,
-    /// Looks in the current second, and the sum of their steps.
-    looks: u32,
-    way: f32,
-    still: bool,
-    /// The line it came to rest with is out.
-    told: bool,
+    /// Looks in a row without a gate, an envelope or movement.
+    quiet: u32,
 }
 
 impl LineTap {
@@ -121,21 +119,6 @@ impl LineTap {
         self.points = view.cycle;
         self.held = gate[BLOCK - 1] > THRESHOLD;
         self.due = true;
-    }
-
-    /// After a look: whether the line stands still. `sounds`: the voice is not silent. `second`:
-    /// looks in a second.
-    fn settle(&mut self, sounds: bool, second: u32) {
-        let seen = std::mem::replace(&mut self.seen, true);
-        let moves = sounds || !seen || self.step > JUMP;
-        self.still &= !moves;
-        self.looks += 1;
-        self.way += self.step;
-        if self.looks >= second {
-            self.still = !moves && self.way <= STILL;
-            (self.looks, self.way) = (0, 0.0);
-        }
-        self.told &= self.still;
     }
 }
 
@@ -153,22 +136,23 @@ pub(crate) struct Feed {
     /// Holds a gate edge on every sample of every voice, so a push never allocates.
     events: Vec<Record>,
     lines: Box<[LineTap]>,
-    /// Per voice: the highest envelope at the end of this block. Empty in a graph without
-    /// envelopes, whose voices never fall silent.
+    /// Per voice: the highest envelope at the end of this block.
     envelopes: Box<[f32]>,
     /// Looks at a line in a second.
-    second: u32,
-    /// Blocks reported, for the turns of the lines.
-    block: usize,
+    second: f32,
+    /// The number of the block being rendered, by its position.
+    block: u64,
     announced: bool,
 }
 
 impl Feed {
-    /// Allocates for the graph's `instances`: (module id, voice), channel, kind.
+    /// Allocates for the graph's `instances`: (module id, voice), channel, kind. `wired`: a cable
+    /// leaves the module.
     pub fn new<'a>(
         instances: impl Iterator<Item = ((ModuleId, Option<usize>), u8, &'a str)>,
         voice_count: usize,
         sample_rate: f32,
+        wired: impl Fn(ModuleId) -> bool,
     ) -> Self {
         let mut sources: Vec<Source> = Vec::new();
         let mut gates = 0;
@@ -203,15 +187,12 @@ impl Feed {
                     lines.push(LineTap {
                         slot: first as u16,
                         voice,
+                        turn: module % LINE_BLOCKS + voice.unwrap_or(0) as u64,
                         held: false,
                         points: [0.0; VIEW_CYCLE],
-                        seen: false,
                         due: false,
-                        looks: 0,
-                        way: 0.0,
                         step: 0.0,
-                        still: false,
-                        told: false,
+                        quiet: 0,
                     });
                 }
                 Tap {
@@ -219,30 +200,32 @@ impl Feed {
                     ports: ports.len(),
                     voice: voice.unwrap_or(0),
                     pitch: PITCH.iter().find(|p| p.0 == kind).map(|p| p.1),
+                    envelope: *role == Role::Env && wired(module),
                     line,
                 }
             }));
         }
-        let enveloped = sources.iter().any(|s| s.role == Role::Env);
         Feed {
             on: false,
-            envelopes: vec![0.0; if enveloped { voice_count } else { 0 }].into(),
+            envelopes: vec![0.0; voice_count].into(),
             taps: taps.into(),
             high: vec![Some(false); gates].into(),
             steps: vec![None; sources.len()].into(),
             events: Vec::with_capacity(gates * BLOCK + sources.len()),
             sources: sources.into(),
             lines: lines.into(),
-            second: (sample_rate / (LINE_BLOCKS * BLOCK) as f32).ceil() as u32,
+            second: sample_rate / (LINE_BLOCKS * BLOCK as u64) as f32,
             block: 0,
             announced: false,
         }
     }
 
-    /// Reports from the next block on, with a new table. `silent`: the graph starts from rest,
-    /// so a gate high on its first sample rises there; otherwise that gate was already high.
-    pub fn start(&mut self, silent: bool) {
+    /// Reports from the next block on, which starts at `pos`, with a new table. `silent`: the
+    /// graph starts from rest, so a gate high on its first sample rises there; otherwise that
+    /// gate was already high.
+    pub fn start(&mut self, silent: bool, pos: u64) {
         self.on = true;
+        self.block = pos / BLOCK as u64;
         self.announced = false;
         self.high.fill(silent.then_some(false));
         self.steps.fill(None);
@@ -250,8 +233,7 @@ impl Feed {
             (s.held, s.last, s.max) = (0, f32::NAN, f32::NAN);
         }
         for l in &mut self.lines {
-            (l.seen, l.due, l.still, l.told) = (false, false, false, false);
-            (l.looks, l.way) = (0, 0.0);
+            (l.due, l.quiet) = (false, 0);
         }
     }
 
@@ -269,8 +251,9 @@ impl Feed {
             return;
         };
         if let Some(line) = tap.line {
-            if (self.block + line).is_multiple_of(LINE_BLOCKS) {
-                self.lines[line].look(module, &inputs[LINE_GATE]);
+            let line = &mut self.lines[line];
+            if (self.block + line.turn).is_multiple_of(LINE_BLOCKS) {
+                line.look(module, &inputs[LINE_GATE]);
             }
             return;
         }
@@ -294,7 +277,7 @@ impl Feed {
             if !is_gate(source.role) {
                 source.last = source.last.max(buf[BLOCK - 1]);
                 source.max = buf.iter().fold(source.max, |m, &x| m.max(x));
-                if source.role == Role::Env {
+                if tap.envelope {
                     // One envelope for all voices counts for each.
                     let own = if source.voices == 1 {
                         &mut self.envelopes[..]
@@ -400,7 +383,7 @@ impl Feed {
             if is_gate(s.role) || s.role == Role::Line {
                 continue;
             }
-            if due && link.has_room(1) {
+            if due && link.has_room(1, 2) {
                 link.send(Record {
                     pos: pos + BLOCK as u64 - 1,
                     value: s.last,
@@ -415,29 +398,35 @@ impl Feed {
             s.last = f32::NAN;
         }
         self.send_lines(link, pos + BLOCK as u64 - 1);
-        self.block = self.block.wrapping_add(1);
+        self.block = pos / BLOCK as u64 + 1;
     }
 
-    /// Sends the lines this block looked at, as they were at `pos`.
+    /// Sends the lines this block looked at, as they were at `pos`. A voice that has been quiet
+    /// for a second rests: its line goes out about `RESTING` times a second.
     fn send_lines(&mut self, link: &mut Link, pos: u64) {
-        let loud = |envelopes: &[f32]| envelopes.iter().any(|&e| e > SILENT);
+        let pause = LINE_BLOCKS * (self.second / RESTING).round().max(1.0) as u64;
         for l in self.lines.iter_mut().filter(|l| l.due) {
             l.due = false;
-            let fades = !self.envelopes.is_empty();
             let own = l.voice.map_or(0..self.envelopes.len(), |v| v..v + 1);
-            let sounds = l.held || !fades || loud(&self.envelopes[own]);
-            l.settle(sounds, self.second);
-            if l.told || !self.announced {
+            let sounds = l.held || self.envelopes[own].iter().any(|&e| e > SILENT);
+            let moves = l.step * self.second > STILL;
+            l.quiet = if sounds || moves {
+                0
+            } else {
+                l.quiet.saturating_add(1)
+            };
+            let resting = l.quiet as f32 >= self.second;
+            if !self.announced || resting && !(self.block + l.turn).is_multiple_of(pause) {
                 continue;
             }
-            let sent = link.send_line(&Line {
+            link.send_line(&Line {
                 pos,
                 source: l.slot,
                 voice: l.voice.unwrap_or(0) as u8,
                 held: l.held,
+                resting,
                 points: l.points,
             });
-            l.told = sent && l.still;
         }
         self.envelopes.fill(0.0);
     }
@@ -474,16 +463,16 @@ impl Link {
         }
     }
 
-    /// Sends a line where all of it goes in under half; whether it did. One left out is no drop.
-    fn send_line(&mut self, line: &Line) -> bool {
-        if !self.has_room(LINE_PIECES) {
-            return false;
+    /// Sends a line where all of it goes in under a quarter, which leaves the levels theirs. One
+    /// left out is no drop.
+    fn send_line(&mut self, line: &Line) {
+        if !self.has_room(LINE_PIECES, 4) {
+            return;
         }
-        let Some(tx) = &mut self.tx else { return false };
-        let Ok(chunk) = tx.write_chunk_uninit(LINE_PIECES) else {
-            return false;
-        };
-        chunk.fill_from_iter(line.records()) == LINE_PIECES
+        let Some(tx) = &mut self.tx else { return };
+        if let Ok(chunk) = tx.write_chunk_uninit(LINE_PIECES) {
+            chunk.fill_from_iter(line.records());
+        }
     }
 
     /// Sample `pos` belongs to `mono_ns`.
@@ -510,11 +499,11 @@ impl Link {
         }
     }
 
-    /// `n` more records can go in, each while the ring is under half full.
-    fn has_room(&self, n: usize) -> bool {
+    /// `n` more records can go in, each while less than one part in `share` of the ring is full.
+    fn has_room(&self, n: usize, share: usize) -> bool {
         self.tx.as_ref().is_some_and(|tx| {
             let size = tx.buffer().capacity();
-            2 * (size - tx.slots() + n - 1) < size
+            share * (size - tx.slots() + n - 1) < size
         })
     }
 }

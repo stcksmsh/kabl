@@ -564,6 +564,7 @@ mod tests {
             source: 2,
             voice: 0,
             held: true,
+            resting: false,
             points: [0.5; LINE_POINTS],
         };
         let shape = Record {

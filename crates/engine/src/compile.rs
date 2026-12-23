@@ -2127,6 +2127,7 @@ fn compile_inner(
             .map(|((&origin, &channel), m)| (origin, channel, m.info().kind)),
         voice_count,
         sample_rate,
+        |id| cables_by_dest.values().flatten().any(|c| c.from_id == id),
     );
     Ok(CompiledPatch {
         modules,
