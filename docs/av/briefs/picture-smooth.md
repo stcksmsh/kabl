@@ -43,3 +43,13 @@ Read on 2026-12-23 at 506d83e8. Check lines before you rely on them.
 5. The column rule tests of `two_sides.rs` pass unchanged wherever the camera did not have to move.
 6. A module drag and a knob drag cut by the turn: a test compares patch and undo log with those from before the turn (module put back with no entry, knob value kept as one undo step).
 7. `cargo test -p kabl-ui`, `cargo test -p kabl-engine --test facetap --test shape --test golden_renders` pass, `cargo build -p kabl-clap` succeeds, clippy with `-D warnings` is clean.
+
+## Design settled by the first builder (2026-12-23, nothing built or tested yet)
+- Items 1 and 2: `FaceEntry::cycle` becomes `[i16; FACE_CYCLE]` scaled by `i16::MAX` (error about 1.5e-5, half the size of f32). Rescale `tests/facetap.rs`:151 and the `i8` helpers in the `displays.rs` tests; `ROUNDING` in `tests/shape.rs` to 1e-4.
+- Untouched view: `framed: Option<(zoom, pan)>` in `UiState`, set by `frame_patch`, `refit_with_cables` and `glide_to_world`, carried by `keep_visible`. The view is untouched when the camera (or the glide's target) equals it. `auto_fit` is not enough: `pan_by` leaves it true.
+- Item 3: Fit on Picture records its camera in `Planes`; `settle` fits the posts again while the camera is still that one, restores the user's camera if they moved it, else keeps the rack's framing and applies item 4. A newly loaded piece is framed by the rack.
+- Item 4: on the flip to Picture and after `settle`, with an untouched view and a post not wholly on the canvas: pan the least needed at the same zoom, or zoom out if the posts do not fit. A jump, no glide. The rack's camera comes back on turning back only if the camera is still where the turn put it; also where `planes::input` resets `Planes`.
+- Item 6: compare with patch and log from before the drag, and check that one undo restores the knob.
+- Look first at `the_column_is_the_racks_after_a_resize_and_a_load`: it may conflict with item 4, and item 5 allows a change only there.
+- Open: the comment at `crates/clap/src/lib.rs`:40 on the queue's size goes stale (about 1.2 MiB; `crates/clap` is out of scope); whether `enter_composite` can be reached from Picture and would save the moved camera.
+- Before editing: measure size and block cost and keep a "before" `kabl-ui` for the captures. An uncompiled measuring example is in the scratch folder `picture-smooth/` (`face_cost.rs`, with `c.sh` to run cargo).
