@@ -1,0 +1,6 @@
+name = "Impact Kit"
+category = "Percussion"
+tags = ["dark"]
+description = "Two drums for slow scenes: a very deep kick that rings for almost two seconds and a low tom like a heartbeat."
+keys = false
+sequence = false

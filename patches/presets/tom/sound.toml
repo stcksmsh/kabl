@@ -4,6 +4,6 @@ tags = [
     "punchy",
     "warm",
 ]
-description = "A tom drum on one key with a pitch that falls as it rings. Tune sets the pitch of the drum and Decay how long it sounds."
+description = "A tom drum, the same on every key, with a pitch that falls as it rings. Tune sets the pitch of the drum and Decay how long it sounds."
 keys = false
 sequence = false

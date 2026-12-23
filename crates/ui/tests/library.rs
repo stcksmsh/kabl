@@ -974,35 +974,84 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         "Kick",
         "Percussion",
         &["punchy", "dark"],
-        "A deep kick drum on one key. Tune sets the pitch of its body, Decay how long it rings and Drive how hard its edge bites.",
+        "A deep kick drum, the same on every key. Tune sets the pitch of its body, Decay how long it rings and Drive how hard its edge bites.",
     ),
     (
         "presets/snare",
         "Snare",
         "Percussion",
         &["punchy", "bright"],
-        "A snare drum on one key: a short tuned body under a burst of noise. Decay sets how long its rattle rings after the hit.",
+        "A snare drum, the same on every key: a short tuned body under a burst of noise. Decay sets how long its rattle rings after the hit.",
     ),
     (
         "presets/clap",
         "Clap",
         "Percussion",
-        &["bright", "wide"],
-        "A hand clap on one key, made of quick noise bursts and a short tail. Level sets how hard it drives into its soft clip.",
+        &["bright", "punchy"],
+        "A hand clap, the same on every key, made of quick noise bursts and a short tail. Level sets how hard it drives into its soft clip.",
     ),
     (
         "presets/hat",
         "Hat",
         "Percussion",
         &["metallic", "bright"],
-        "A closed hi-hat on one key. Push the mod wheel past halfway to open it and higher for a longer ring. Level sets its drive.",
+        "A closed hi-hat, the same on every key. Push the mod wheel past halfway to open it and higher for a longer ring. Level sets its drive.",
     ),
     (
         "presets/tom",
         "Tom",
         "Percussion",
         &["punchy", "warm"],
-        "A tom drum on one key with a pitch that falls as it rings. Tune sets the pitch of the drum and Decay how long it sounds.",
+        "A tom drum, the same on every key, with a pitch that falls as it rings. Tune sets the pitch of the drum and Decay how long it sounds.",
+    ),
+    (
+        "presets/groove-kit",
+        "Groove Kit",
+        "Percussion",
+        &["punchy", "clean"],
+        "Kick, snare, clap, hat and tom for house and techno grooves. Decay sets how long the kick rings, Drive how hard its edge bites.",
+    ),
+    (
+        "presets/still-kit",
+        "Still Kit",
+        "Percussion",
+        &["soft", "clean"],
+        "A slow, calm kit: a long clean kick under a clear hat, with the snare, clap and tom held back.",
+    ),
+    (
+        "presets/soft-kit",
+        "Soft Kit",
+        "Percussion",
+        &["soft", "warm"],
+        "A quiet kit that stays behind the music: a warm kick, with the snare, clap, hat and a high, short tom far below it.",
+    ),
+    (
+        "presets/drum-kit",
+        "Drum Kit",
+        "Percussion",
+        &["warm", "punchy"],
+        "An all-round kit through one warm filter. Kick Tune moves the pitch of the kick, Bus Tone darkens the whole kit.",
+    ),
+    (
+        "presets/gantry-kit",
+        "Gantry Kit",
+        "Percussion",
+        &["hard", "punchy"],
+        "A hard techno kit: a driven kick, a short snare, a clap, a dry hat and a low tom.",
+    ),
+    (
+        "presets/impact-kit",
+        "Impact Kit",
+        "Percussion",
+        &["dark"],
+        "Two drums for slow scenes: a very deep kick that rings for almost two seconds and a low tom like a heartbeat.",
+    ),
+    (
+        "presets/dock-kit",
+        "Dock Kit",
+        "Percussion",
+        &["hard", "dirty"],
+        "Three drums for a dense mix: a hard, driven kick, a clap and a hat, and nothing on the snare and tom keys.",
     ),
 ];
 
@@ -1949,6 +1998,11 @@ fn reference_problems(factory: &Path) -> Vec<String> {
 fn factory_references_match_their_sounds() {
     let lib = open(scratch().path());
     assert!(lib.entries.iter().any(|e| e.origin == Origin::Factory));
+    let refs: usize = lib.entries.iter().map(|e| e.refs.len()).sum();
+    assert!(
+        refs >= 30,
+        "the seven kits hold 30 references, found {refs}"
+    );
     let problems = reference_problems(&factory());
     assert!(problems.is_empty(), "{}", problems.join("\n"));
 }

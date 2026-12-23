@@ -4,6 +4,6 @@ tags = [
     "punchy",
     "dark",
 ]
-description = "A deep kick drum on one key. Tune sets the pitch of its body, Decay how long it rings and Drive how hard its edge bites."
+description = "A deep kick drum, the same on every key. Tune sets the pitch of its body, Decay how long it rings and Drive how hard its edge bites."
 keys = false
 sequence = false

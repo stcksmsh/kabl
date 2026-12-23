@@ -699,8 +699,8 @@ const LOUD_WINDOW: f64 = 5.5;
 /// gain is set by the -1 dBFS rule on the audit clip and the loudness sits about 1.4 dB under the window.
 /// Cold Cut: Ring on a sparse line peaks 2.8 dB over the stored level, so the -1 dBFS rule leaves
 /// its loudness about 0.2 dB under the window.
-/// Hat: a short noise hit, -29.25 dBFS at a peak of -2.37, so the ceiling leaves at most 1 dB
-/// of the 4.75 dB it lacks.
+/// Hat: a short noise hit, -29.25 dBFS at a peak of -2.37, so the ceiling leaves 1.37 dB of
+/// the 4.75 dB it lacks, and 1 dB is the largest whole-dB step.
 const LOUD_EXCEPTIONS: [&str; 5] = [
     "presets/cold-cut",
     "presets/deep-field",
