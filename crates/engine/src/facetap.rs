@@ -114,7 +114,7 @@ impl FaceEntry {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FaceReport {
     pub token: u64,
-    /// `CompiledPatch::generation` of the graph measured.
+    /// `CompiledPatch::generation` of the graph measured, the newest one if there were two.
     pub generation: u64,
     /// Samples the engine had rendered when this window ended.
     pub end_sample: u64,
@@ -131,6 +131,7 @@ impl FaceReport {
             return;
         }
         self.end_sample = r.end_sample;
+        self.generation = r.generation;
         for new in &r.entries[..r.n as usize] {
             let mut old = self.entries[..self.n as usize].iter_mut();
             if let Some(e) = old.find(|e| (e.module, e.port) == (new.module, new.port)) {

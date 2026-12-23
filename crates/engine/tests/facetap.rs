@@ -352,25 +352,35 @@ fn a_shape_report_joins_the_full_one_nobody_read_yet() {
     p.modules.insert(6, module("shape", &[]));
     p.cables.insert(6, cable(1, "gate", 6, "gate"));
     p.cables.insert(7, cable(6, "out", 5, "in"));
-    let (_c, mut e) = engine(&p, 4);
+    let (c, mut e) = engine(&p, 4);
     let targets = [t(2, 0, "osc.wt", true), t(6, 0, "shape", true)];
     e.command(&Command::Faces(Some(FaceTargets::new(1, &targets))));
     e.key(KeyEvent::On {
         note: 60,
         velocity: 100,
     });
-    let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
-    let mut run = |blocks: usize| {
+    let run = |e: &mut PatchEngine, blocks: usize| {
+        let (mut l, mut r) = ([0.0; BLOCK], [0.0; BLOCK]);
         for _ in 0..blocks {
             assert_no_alloc(|| e.process_block(&mut l, &mut r));
         }
-        e.take_face_report().unwrap()
     };
-    let full = run(19);
-    let both = run(29);
+    run(&mut e, 19);
+    let full = e.take_face_report().unwrap();
+    run(&mut e, 29);
+    let both = e.take_face_report().unwrap();
     assert_eq!((both.n, both.end_sample), (2, 48 * BLOCK as u64));
     assert_eq!(both.entries[0].module, 2);
     assert!(both.entries[0].view_valid);
     let aged = both.entries[1].position - full.entries[1].position;
     assert!((aged - 29.0 * BLOCK as f32 / SR).abs() < 1e-3, "{aged}");
+
+    // A new graph's line joins the old graph's report: what is newest names the graph.
+    let mut g = e.build_swap(&c.handle(), &p).unwrap();
+    g.generation = 7;
+    run(&mut e, 9);
+    e.receive_swap(g);
+    run(&mut e, 18);
+    let both = e.take_face_report().unwrap();
+    assert_eq!((both.n, both.generation), (2, 7));
 }
