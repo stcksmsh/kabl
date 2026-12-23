@@ -987,6 +987,11 @@ impl UiState {
         }
     }
 
+    /// A note was played while a Shape is in view: the faces are live before its sound is seen.
+    pub fn note_played(&mut self, now: f64) {
+        self.faces_live_until = now + cable_life::QUIET_SECS;
+    }
+
     /// `frame_world`, gliding there.
     fn glide_to_world(&mut self, world: Rect, max_zoom: f32) {
         let (z, p) = (self.zoom, self.pan);
@@ -1384,7 +1389,7 @@ pub fn show_with(
         ui_state.launches.push(c);
     }
     let audio = ui_state.inspect.audio;
-    if let Some(c) = ui_state.wants.frame(audio, now) {
+    if let Some(c) = ui_state.wants.frame(audio, ui_state.zoom, now) {
         ui_state.launches.push(c);
     }
     if ui_state.wants.signal(&ui_state.live, now) {

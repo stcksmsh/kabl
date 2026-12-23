@@ -251,7 +251,16 @@ fn cc_to_callback_during_delayed_save_and_open() {
     let pump_core = core.clone();
     let pump_stop = stop.clone();
     let (_, taps_rx) = rtrb::RingBuffer::new(1);
-    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
+    let pump_thread = std::thread::spawn(move || {
+        pump(
+            pump_core,
+            cc_rx,
+            taps_rx,
+            pump_stop,
+            egui::Context::default(),
+            None,
+        )
+    });
 
     let send_and_measure =
         |core: &Arc<Mutex<Core>>, tx: &mut rtrb::Producer<((u8, u8, u8), f64)>| {
@@ -808,7 +817,16 @@ fn keylab_pads_launch_cues_and_other_notes_still_play() {
     midi.sync_pads(&state, &UiState::default());
     let stop = Arc::new(AtomicBool::new(false));
     let (pump_core, pump_stop) = (core.clone(), stop.clone());
-    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
+    let pump_thread = std::thread::spawn(move || {
+        pump(
+            pump_core,
+            cc_rx,
+            taps_rx,
+            pump_stop,
+            egui::Context::default(),
+            None,
+        )
+    });
 
     type Launch = fn(&mut Vec<Command>, &PatchState, ModuleId, usize) -> Result<(), String>;
     let want = |f: Launch, n| {
@@ -959,7 +977,16 @@ fn a_learned_note_launches_its_cue_and_does_not_play() {
     }));
     let stop = Arc::new(AtomicBool::new(false));
     let (pump_core, pump_stop) = (core.clone(), stop.clone());
-    let pump_thread = std::thread::spawn(move || pump(pump_core, cc_rx, taps_rx, pump_stop));
+    let pump_thread = std::thread::spawn(move || {
+        pump(
+            pump_core,
+            cc_rx,
+            taps_rx,
+            pump_stop,
+            egui::Context::default(),
+            None,
+        )
+    });
     let send = |d: &[u8]| on_message(&mut midi.sink.lock().unwrap(), d);
     let mut sent = |count: usize| {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
@@ -1099,6 +1126,7 @@ impl PadRig {
                     (ch, n),
                     self.now,
                 ),
+                Tap::Line => panic!("no Shape here"),
             }
         }
         self.sync();
@@ -1224,4 +1252,223 @@ fn a_mode_change_while_a_pad_is_held_leaves_no_stuck_note() {
     on_message(&mut r.midi.sink.lock().unwrap(), &[0x89, 49, 0]);
     let played: Vec<_> = std::iter::from_fn(|| r.notes.pop().ok().map(|n| n.1)).collect();
     assert_eq!(played, [off(49)]);
+}
+
+/// A keyboard that plays a Shape whose line is read.
+fn shape_engine(
+    sample_rate: f32,
+) -> (
+    Collector,
+    kabl_core::PatchState,
+    kabl_engine::patch_engine::PatchEngine,
+) {
+    use kabl_engine::facetap::{FaceTarget, FaceTargets};
+    use kabl_engine::patch_engine::PatchEngine;
+    let mut state = kabl_core::PatchState::new();
+    for (id, kind) in [(1, "midi.in"), (2, "shape")] {
+        let m = kabl_core::ModuleState {
+            kind: kind.into(),
+            pos: kabl_core::Vec2 { x: 0.0, y: 0.0 },
+            params: Default::default(),
+        };
+        state.modules.insert(id, m);
+    }
+    let port = |id, port: &str| kabl_core::PortRef::Module {
+        id,
+        port: port.into(),
+    };
+    let gate = kabl_core::CableState {
+        from: port(1, "gate"),
+        to: port(2, "gate"),
+        params: Default::default(),
+        steps: Vec::new(),
+    };
+    state.cables.insert(1, gate);
+    let collector = Collector::new();
+    let mut engine = PatchEngine::new(&collector.handle(), &state, sample_rate, 1).unwrap();
+    let shape = FaceTarget {
+        module: 2,
+        port: 0,
+        kind: "shape",
+        view: true,
+    };
+    engine.face_taps(Some(FaceTargets::new(1, &[shape])));
+    (collector, state, engine)
+}
+
+/// `KABL_LINE_FILE`: the figures from known arrivals, reports and ends of passes. A note a newer
+/// one replaced is skipped, not late, and a report that still shows a counted note adds nothing.
+#[test]
+fn the_time_from_a_key_to_its_line_counts_each_note_once() {
+    let (_collector, state, mut engine) = shape_engine(48000.0);
+    let on = KeyEvent::On {
+        note: 60,
+        velocity: 100,
+    };
+    engine.key_at(MidiEvent::new(Source::Controller, 0, on), 0);
+    // A real report of a sounding Shape; the test then sets how long ago the note began.
+    let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+    let mut report = (0..100)
+        .find_map(|_| {
+            engine.process_block(&mut l, &mut r);
+            engine.take_face_report()
+        })
+        .unwrap();
+    assert!(report.entries[0].view_valid);
+
+    let mut line = LineLatency::new(String::new());
+    let mut pass = |arrivals: &[f64], began: f64, end: f64, shown: bool| {
+        for &a in arrivals {
+            line.note(a);
+        }
+        // Read 4 ms before the pass ends, 6 ms after its window ended, in callbacks of 5 ms.
+        report.entries[0].position = (end - 0.004 - 0.006 - began) as f32;
+        line.report(&state, &report, end - 0.004, 0.006, 0.005);
+        line.pass_end(shown, end);
+        line.line()
+    };
+    // Ten notes a second apart, 10, 20 ... 100 ms late, each painted twice.
+    for i in 1..=10 {
+        let (at, late) = (i as f64, i as f64 / 100.0);
+        pass(&[at], at + 0.001, at + late, true);
+        pass(&[], at + 0.001, at + late + 0.03, true);
+    }
+    // The next note has arrived but the line is still the one before it: it waits.
+    assert_eq!(
+        pass(&[20.0], 10.001, 20.01, true),
+        "key to line: 10 notes · p50 50.00 ms · p90 90.00 ms · p99 100.00 ms · max 100.00 ms \
+         · 0 skipped · 1 waiting"
+    );
+    // Two more, and the line of the last: the first two were never seen.
+    assert_eq!(
+        pass(&[20.05, 20.1], 20.101, 20.22, true),
+        "key to line: 13 notes · p50 60.00 ms · p90 100.00 ms · p99 120.00 ms · max 120.00 ms \
+         · 2 skipped · 0 waiting"
+    );
+    // Scrolled away before its line was seen: not counted.
+    assert!(pass(&[30.0], 20.101, 30.01, false).contains(": 13 notes"));
+    assert!(pass(&[], 30.001, 40.0, true).contains(": 13 notes"));
+    // A computer key counts from the start of the pass that read it.
+    line.pass_start(50.0);
+    line.key();
+    line.pass_end(true, 50.01);
+    report.entries[0].position = 0.1;
+    line.report(&state, &report, 50.12, 0.01, 0.005);
+    line.pass_end(true, 50.125);
+    assert!(line.line().contains("14 notes"), "{}", line.line());
+    assert!(line.line().contains("max 125.00 ms"), "{}", line.line());
+}
+
+/// The UI can be 100 ms between two passes. Every report made meanwhile waits for it, also at a
+/// Shape's faster rate.
+#[test]
+fn a_ui_pass_every_100_ms_reads_every_face_report() {
+    for rate in [44100.0, 48000.0, 96000.0] {
+        let (_collector, _, mut engine) = shape_engine(rate);
+        let (mut tx, mut rx) = rtrb::RingBuffer::new(FACE_QUEUE);
+        let (mut l, mut r) = ([0.0; 64], [0.0; 64]);
+        let (mut made, mut read, mut pass) = (0, 0, 0.1);
+        for block in 1..=(rate as usize * 2 / 64) {
+            engine.process_block(&mut l, &mut r);
+            if let Some(report) = engine.take_face_report() {
+                made += 1;
+                assert!(tx.push(report).is_ok(), "report {made} lost at {rate} Hz");
+            }
+            if (block * 64) as f32 / rate >= pass {
+                pass += 0.1;
+                read += std::iter::from_fn(|| rx.pop().ok()).count();
+            }
+        }
+        assert!(read > 140, "{read} reports in 2 s at {rate} Hz");
+    }
+}
+
+/// A rack with a module of `kind` after a few frames with the audio on, and its egui context.
+fn drawn(midi: &Midi, kind: &str) -> (egui::Context, PatchEditor, UiState) {
+    let m = kabl_core::ModuleState {
+        kind: kind.into(),
+        pos: kabl_core::Vec2 { x: 0.0, y: 0.0 },
+        params: Default::default(),
+    };
+    let mut state = kabl_core::PatchState::new();
+    state.modules.insert(1, m);
+    let mut editor = PatchEditor::seed_from(&state);
+    let mut ui_state = UiState::default();
+    ui_state.inspect.audio = true;
+    let ctx = egui::Context::default();
+    for i in 0..5 {
+        let size = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1440.0, 900.0));
+        ctx.begin_pass(egui::RawInput {
+            screen_rect: Some(size),
+            time: Some(i as f64 / 60.0),
+            ..Default::default()
+        });
+        let root = egui::UiBuilder::new().max_rect(size);
+        let mut ui = egui::Ui::new(ctx.clone(), egui::Id::new("root"), root);
+        kabl_ui::show(&mut editor, &mut ui_state, &mut ui);
+        let _ = ctx.end_pass();
+    }
+    midi.sync_pads(editor.state(), &ui_state);
+    midi.sink.lock().unwrap().ctx = Some(ctx.clone());
+    (ctx, editor, ui_state)
+}
+
+/// The line moves with the note, so a note does not wait for the next look at an idle rack. Only
+/// a note-on with a Shape on the screen does it, and the MIDI thread never waits for egui.
+#[test]
+fn a_midi_note_wakes_the_editor_when_a_shape_is_shown() {
+    use std::time::Duration;
+    let wakes = |kind: &str, msg: &'static [u8]| {
+        let (notes, mut notes_rx) = rtrb::RingBuffer::<Note>::new(64);
+        let (midi, cc_rx, taps_rx) = Midi::new(notes);
+        let (ctx, editor, ui) = drawn(&midi, kind);
+        let collector = Collector::new();
+        let delivery = Delivery::new(
+            None,
+            collector.handle(),
+            Arc::new(Feedback::default()),
+            48000.0,
+            1,
+            None,
+        );
+        let core = Arc::new(Mutex::new(Core {
+            editor,
+            ui,
+            delivery,
+            latency: None,
+            progress: None,
+            record_finish: None,
+            record_dir: String::new(),
+            record_last: None,
+            cc_cutoff: f64::NEG_INFINITY,
+            stale_cc: 0,
+        }));
+        let (woken, wake) = std::sync::mpsc::channel();
+        ctx.set_request_repaint_callback(move |_| {
+            let _ = woken.send(());
+        });
+        let stop = Arc::new(AtomicBool::new(false));
+        let (stop2, ctx2) = (stop.clone(), ctx.clone());
+        let pump_thread = std::thread::spawn(move || pump(core, cc_rx, taps_rx, stop2, ctx2, None));
+        midi.sink.lock().unwrap().pump = Some(pump_thread.thread().clone());
+        // egui is busy, as it is while it draws: the MIDI thread gets through all the same.
+        let sink = midi.sink.clone();
+        let (done, through) = std::sync::mpsc::channel();
+        ctx.input(|_| {
+            std::thread::spawn(move || {
+                on_message(&mut sink.lock().unwrap(), msg);
+                let _ = done.send(());
+            });
+            let through = through.recv_timeout(Duration::from_secs(5));
+            assert!(through.is_ok(), "the MIDI thread waited for egui");
+        });
+        assert!(notes_rx.pop().is_ok(), "the note goes to the audio thread");
+        let wake = wake.recv_timeout(Duration::from_millis(500)).is_ok();
+        stop.store(true, Ordering::Release);
+        pump_thread.join().unwrap();
+        wake
+    };
+    assert!(wakes("shape", &[0x90, 60, 100]), "a note asks for a frame");
+    assert!(!wakes("shape", &[0x80, 60, 0]), "a note-off does not");
+    assert!(!wakes("osc.wt", &[0x90, 60, 100]), "no Shape in view");
 }

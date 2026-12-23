@@ -107,6 +107,11 @@ impl Wants {
             })
     }
 
+    /// The last frame showed a Shape's line, with audio on.
+    pub fn shape(&self) -> bool {
+        (self.sent.iter().flat_map(|(w, _)| w)).any(|t| t.kind == "shape" && t.view)
+    }
+
     /// A visible module's own display reads its output 0 and view; the compressor's reads `gr`
     /// (output 2), since the engine reads one output of each module instance.
     pub fn display(&mut self, id: ModuleId, kind: &'static str) {
@@ -162,12 +167,16 @@ impl Wants {
     }
 
     /// End of frame: the command that changes what the engine reads, if any. Nothing is read
-    /// while audio is off or nothing with a display is on screen.
-    pub fn frame(&mut self, audio: bool, now: f64) -> Option<Command> {
+    /// while audio is off or nothing with a display is on screen, and no line of a Shape too small
+    /// at `zoom` to draw one.
+    pub fn frame(&mut self, audio: bool, zoom: f32, now: f64) -> Option<Command> {
         let mut want: Vec<FaceTarget> = Vec::new();
         // Per wanted tap: a face wants it, not only a cable.
         let mut face: Vec<bool> = Vec::new();
         let mut asked = std::mem::take(&mut self.asked);
+        for (_, t) in asked.iter_mut().filter(|(_, t)| t.kind == "shape") {
+            t.view &= detail(zoom) != Detail::Frame;
+        }
         asked.sort_by_key(|(r, t)| (*r, !t.view));
         for (r, t) in asked {
             let is_face = r == rank::FACE;

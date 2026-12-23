@@ -1232,7 +1232,10 @@ impl PatchEngine {
             // Twice as often as the probe: a scope that updates at 40 Hz looks live.
             if let Some(mut r) = g.faces_block_end((self.probe_window / 2).max(1), fading) {
                 r.end_sample = self.rendered;
-                self.face_report = Some(r);
+                match self.face_report.as_mut() {
+                    Some(unread) => unread.update(&r),
+                    None => self.face_report = Some(r),
+                }
             }
         }
 

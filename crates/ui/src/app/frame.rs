@@ -14,6 +14,8 @@ pub(crate) struct App {
     pub(crate) core: Arc<Mutex<Core>>,
     pub(crate) compile_notice: CompileNotice,
     pub(crate) latency_at: std::time::Instant,
+    /// `KABL_LINE_FILE` only.
+    pub(crate) line: Option<Arc<Mutex<LineLatency>>>,
     pub(crate) audio: AudioHost,
     pub(crate) midi: Midi,
     /// `KABL_HITS_FILE`: where to write the drawn target rects (for scripted real-input runs).
@@ -114,8 +116,11 @@ impl eframe::App for App {
         let st = &*st;
         // Measurements for the inspector: only the newest few matter.
         let now = ui.input(|i| i.time);
+        if let Some(l) = &self.line {
+            l.lock().unwrap().pass_start(clock_s());
+        }
         ui_state.inspect.audio = self.phase == AudioPhase::Running;
-        self.read_audio_reports(ui_state, now);
+        self.read_audio_reports(editor.state(), ui_state, now);
         self.log_health();
         if self.health.log_checked.elapsed().as_secs() >= 2 {
             self.health.log_checked = std::time::Instant::now();
@@ -180,6 +185,9 @@ impl eframe::App for App {
         } else if interrupt_take {
             self.interrupt_record(&mut core);
         }
+        if let Some(l) = &self.line {
+            l.lock().unwrap().pass_end(core.ui.wants.shape(), clock_s());
+        }
     }
 }
 
@@ -223,7 +231,12 @@ impl App {
     }
 
     /// Measurements and states the audio callback published since the last frame.
-    fn read_audio_reports(&mut self, ui_state: &mut UiState, now: f64) {
+    fn read_audio_reports(
+        &mut self,
+        state: &kabl_core::PatchState,
+        ui_state: &mut UiState,
+        now: f64,
+    ) {
         if let Some(rx) = self.audio.probe_rx.as_mut() {
             // Aged on the audio clock: a report that waited in the queue (the UI stalled) is
             // not fresh just because it was read now.
@@ -241,6 +254,15 @@ impl App {
         if let Some(rx) = self.audio.face_rx.as_mut() {
             while let Ok(r) = rx.pop() {
                 ui_state.live.accept(&r, now);
+                if let (Some(l), Some(t)) = (&self.line, &self.audio.timing) {
+                    let secs = |frames: f64| frames / self.audio.sample_rate as f64;
+                    let played = t.frames_total.load(Ordering::Relaxed);
+                    let callback = secs(t.frames_max.load(Ordering::Relaxed) as f64);
+                    let age = secs(played as f64 - r.end_sample as f64);
+                    l.lock()
+                        .unwrap()
+                        .report(state, &r, clock_s(), age, callback);
+                }
             }
         }
         if let Some(rx) = self.audio.steps_rx.as_mut() {

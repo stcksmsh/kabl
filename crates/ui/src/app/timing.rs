@@ -3,7 +3,7 @@
 use super::*;
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 /// Audio-callback telemetry, written by the callback (and the stream's error callback) with
 /// relaxed atomics, read by the status bar and `KABL_STATS_FILE`. Kept apart:
@@ -317,30 +317,140 @@ impl Latency {
     }
 
     pub(crate) fn line(&self) -> String {
-        let mut v = self.samples.clone();
-        v.sort_by(f64::total_cmp);
-        let q = |p: f64| {
-            v.get(((v.len() as f64 * p).ceil() as usize).saturating_sub(1))
-                .map_or("-".into(), |x| format!("{:.2}", x * 1e3))
-        };
         format!(
-            "CC to audio callback: {} batches · p50 {} ms · p90 {} ms · p99 {} ms · max {} ms · {} waiting",
-            v.len(),
-            q(0.5),
-            q(0.9),
-            q(0.99),
-            q(1.0),
+            "CC to audio callback: {} batches · {} · {} waiting",
+            self.samples.len(),
+            quantiles(&self.samples),
             self.waiting.len()
         )
     }
 }
 
+/// Measurement only (`KABL_LINE_FILE`): from a note's arrival (at the MIDI input, or the pass that
+/// saw the computer key) to the end of the UI pass that painted its line on Shape's face.
+pub(crate) struct LineLatency {
+    /// Arrivals whose line has not been painted, oldest first. Every time here is `clock_s`.
+    arrived: std::collections::VecDeque<f64>,
+    /// A time shortly after the arrival of the note whose line this pass paints.
+    began: Option<f64>,
+    /// When this pass began: the arrival of a computer key it reads.
+    pass: f64,
+    /// Seconds.
+    samples: Vec<f64>,
+    /// Notes that a newer one replaced before their line was painted.
+    skipped: usize,
+    path: String,
+    written: std::time::Instant,
+}
+
+impl LineLatency {
+    pub(crate) fn new(path: String) -> Self {
+        LineLatency {
+            arrived: Default::default(),
+            began: None,
+            pass: 0.0,
+            samples: Vec::new(),
+            skipped: 0,
+            path,
+            written: std::time::Instant::now(),
+        }
+    }
+
+    pub(crate) fn from_env() -> Option<Arc<Mutex<Self>>> {
+        let path = std::env::var("KABL_LINE_FILE").ok()?;
+        Some(Arc::new(Mutex::new(Self::new(path))))
+    }
+
+    /// A note that began at `at` while a Shape is on the screen.
+    pub(crate) fn note(&mut self, at: f64) {
+        self.arrived.push_back(at);
+    }
+
+    /// A UI pass begins at `now`.
+    pub(crate) fn pass_start(&mut self, now: f64) {
+        self.pass = now;
+    }
+
+    /// A note from a computer key this pass read.
+    pub(crate) fn key(&mut self) {
+        self.note(self.pass);
+    }
+
+    /// A report this pass paints, read at `now`. `age` is how long ago its window ended on the
+    /// audio clock, which moves in steps of one callback, `callback`: a note plays within two of
+    /// them after it arrived, so the newest arrival before the time kept here is the note.
+    pub(crate) fn report(
+        &mut self,
+        state: &kabl_core::PatchState,
+        r: &kabl_engine::facetap::FaceReport,
+        now: f64,
+        age: f64,
+        callback: f64,
+    ) {
+        for e in &r.entries[..r.n as usize] {
+            let shape = (state.modules.get(&e.module)).is_some_and(|m| m.kind == "shape");
+            if shape && e.view_valid {
+                let at = now - age - e.position as f64 + callback;
+                self.began = Some(self.began.map_or(at, |b| b.max(at)));
+            }
+        }
+    }
+
+    /// The end of a UI pass at `now`, with a Shape on the screen or not.
+    pub(crate) fn pass_end(&mut self, shown: bool, now: f64) {
+        let began = self.began.take();
+        if !shown {
+            self.arrived.clear();
+        } else if let Some(began) = began {
+            let n = self.arrived.partition_point(|&a| a <= began);
+            if let Some(newest) = self.arrived.drain(..n).next_back() {
+                self.samples.push(now - newest);
+                self.skipped += n - 1;
+            }
+        }
+        if self.written.elapsed().as_secs_f32() > 1.0 {
+            self.written = std::time::Instant::now();
+            let _ = std::fs::write(&self.path, self.line() + "\n");
+        }
+    }
+
+    pub(crate) fn line(&self) -> String {
+        format!(
+            "key to line: {} notes · {} · {} skipped · {} waiting",
+            self.samples.len() + self.skipped,
+            quantiles(&self.samples),
+            self.skipped,
+            self.arrived.len()
+        )
+    }
+}
+
+/// p50, p90, p99 and max of `samples` (seconds), in ms.
+fn quantiles(samples: &[f64]) -> String {
+    let mut v = samples.to_vec();
+    v.sort_by(f64::total_cmp);
+    let q = |p: f64| {
+        v.get(((v.len() as f64 * p).ceil() as usize).saturating_sub(1))
+            .map_or("-".into(), |x| format!("{:.2}", x * 1e3))
+    };
+    format!(
+        "p50 {} ms · p90 {} ms · p99 {} ms · max {} ms",
+        q(0.5),
+        q(0.9),
+        q(0.99),
+        q(1.0)
+    )
+}
+
 /// Seconds since the process started: the control layer's steady clock (CC gestures, the
 /// button guard).
 pub(crate) fn clock_s() -> f64 {
+    clock_at(std::time::Instant::now())
+}
+
+/// `clock_s` as it was at `at`.
+pub(crate) fn clock_at(at: std::time::Instant) -> f64 {
     static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
-    START
-        .get_or_init(std::time::Instant::now)
-        .elapsed()
+    at.saturating_duration_since(*START.get_or_init(std::time::Instant::now))
         .as_secs_f64()
 }

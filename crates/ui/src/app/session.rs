@@ -37,13 +37,16 @@ pub(crate) enum AudioPhase {
 
 /// The control thread: applies MIDI CCs (mappings, pickup, buttons) and cue pad taps, and
 /// retries whatever waits for the audio queue, and lets go of a line whose window stopped
-/// drawing, without an editor frame. Woken by the MIDI input
+/// drawing, without an editor frame. It wakes the editor for a note that moves Shape's line,
+/// since asking egui can take as long as it draws. Woken by the MIDI input
 /// for each CC or tap, and every few milliseconds while something waits.
 pub(crate) fn pump(
     core: Arc<Mutex<Core>>,
     mut cc: rtrb::Consumer<((u8, u8, u8), f64)>,
     mut taps: TapQueue,
     stop: Arc<AtomicBool>,
+    ctx: egui::Context,
+    line: Option<Arc<Mutex<LineLatency>>>,
 ) {
     let mut events = Vec::with_capacity(64);
     let mut fresh = Vec::with_capacity(64);
@@ -56,12 +59,24 @@ pub(crate) fn pump(
             events.push((e, t));
         }
         tapped.clear();
-        while let Ok(tap) = taps.pop() {
-            tapped.push(tap);
+        let mut played = false;
+        while let Ok((tap, at)) = taps.pop() {
+            if tap != Tap::Line {
+                tapped.push((tap, at));
+            } else if ctx.input(|i| i.viewport().visible()) != Some(false) {
+                played = true;
+                if let Some(l) = &line {
+                    l.lock().unwrap().note(at);
+                }
+            }
         }
         let Ok(mut c) = core.lock() else {
             return;
         };
+        if played {
+            c.ui.note_played(ctx.input(|i| i.time));
+            ctx.request_repaint();
+        }
         let (discarded, arrived) = fresh_cc(&events, c.cc_cutoff, &mut fresh);
         c.stale_cc += discarded as u64;
         if discarded > 0 {
@@ -102,6 +117,7 @@ pub(crate) fn pump(
                 Tap::Note(ch, n) => {
                     kabl_ui::perform::note_on(editor, ui, &mut last_tap, (ch, n), at)
                 }
+                Tap::Line => {}
             }
         }
         // A minimised or covered window draws no frame that would let go of Shape's line.
@@ -295,7 +311,7 @@ mod tests {
         let stop = Arc::new(AtomicBool::new(false));
         let thread = std::thread::spawn({
             let (core, stop) = (core.clone(), stop.clone());
-            move || pump(core, cc_rx, taps_rx, stop)
+            move || pump(core, cc_rx, taps_rx, stop, egui::Context::default(), None)
         });
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         let mut push = None;
