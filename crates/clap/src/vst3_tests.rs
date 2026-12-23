@@ -93,9 +93,8 @@ impl Rig {
         }
     }
 
-    /// `blocks` blocks of audio, `events` in the first; `pause` between blocks gives the
-    /// control thread the time a real host's callback interval does.
-    fn run(&mut self, events: &[*const clap_event_header], blocks: usize, pause: bool) {
+    /// `blocks` blocks of audio, `events` in the first.
+    fn run(&mut self, events: &[*const clap_event_header], blocks: usize) {
         let mut list: Vec<*const clap_event_header> = Vec::with_capacity(events.len());
         list.extend_from_slice(events);
         let input = clap_input_events {
@@ -137,9 +136,24 @@ impl Rig {
                     .extend_from_slice(std::slice::from_raw_parts(channels[0], BLOCK));
             }
             list.clear();
-            if pause {
-                std::thread::sleep(std::time::Duration::from_millis(2));
-            }
+        }
+    }
+
+    fn shared(&self) -> Arc<Shared> {
+        unsafe { &*self.plugin.cast::<Outer>() }
+            .bridge
+            .shared
+            .clone()
+    }
+
+    /// Waits until the control thread has applied every CC sent so far. It takes them and
+    /// publishes what they change under one lock, so once they are gone the next block plays
+    /// the change. How long that takes is the machine's business: blocks rendered faster than
+    /// real time are no measure of it.
+    fn ccs_applied(&self) {
+        let shared = self.shared();
+        while !shared.control.lock().unwrap().cc.is_empty() {
+            std::thread::yield_now();
         }
     }
 
@@ -217,14 +231,14 @@ fn clap_notes_become_the_midi_bytes_they_stand_for() {
 #[test]
 fn clap_note_events_play_and_release_without_allocating() {
     let mut rig = Rig::new(None, false);
-    rig.run(&[], 4, false);
+    rig.run(&[], 4);
     assert!(peak(rig.last(4)) < 1e-6, "silent before any note");
     let on = note(CLAP_EVENT_NOTE_ON, 60, 0.8);
-    rig.run(&[&on.header], 20, false);
+    rig.run(&[&on.header], 20);
     let playing = peak(rig.last(20));
     assert!(playing > 1e-2, "the note on plays: peak {playing}");
     let off = note(CLAP_EVENT_NOTE_OFF, 60, 0.0);
-    rig.run(&[&off.header], 200, false);
+    rig.run(&[&off.header], 200);
     let after = peak(rig.last(4));
     assert!(
         after < 0.01 * playing,
@@ -244,28 +258,28 @@ fn fixture() -> SoundState {
 fn the_vst3_host_scenario_holds_for_the_midi_clap_wrapper_sends() {
     const MEASURE: usize = 48;
     let mut rig = Rig::new(Some(fixture()), true);
-    rig.run(&[], 40, true);
+    rig.run(&[], 40);
     let on = note(CLAP_EVENT_NOTE_ON, 60, 0.8);
-    rig.run(&[&on.header], 30 + MEASURE, true);
+    rig.run(&[&on.header], 30 + MEASURE);
     let base = frequency(rig.last(MEASURE));
     let level = rms(rig.last(MEASURE));
     assert!(base > 250.0 && base < 275.0, "C4: {base} Hz");
 
     let bend = midi([0xE0, 0x7F, 0x7F]);
-    rig.run(&[&bend.header], 5 + MEASURE, true);
+    rig.run(&[&bend.header], 5 + MEASURE);
     let bent = frequency(rig.last(MEASURE)) / base;
     assert!(bent > 1.10 && bent < 1.15, "full bend: x{bent}");
     let centre = midi([0xE0, 0x00, 0x40]);
-    rig.run(&[&centre.header], 5 + MEASURE, true);
+    rig.run(&[&centre.header], 5 + MEASURE);
     let centred = frequency(rig.last(MEASURE)) / base;
     assert!((centred - 1.0).abs() < 0.01, "centred bend: x{centred}");
 
     let wheel = midi([0xB0, 1, 127]);
-    rig.run(&[&wheel.header], 5 + MEASURE, true);
+    rig.run(&[&wheel.header], 5 + MEASURE);
     let wheeled = frequency(rig.last(MEASURE)) / base;
     assert!(wheeled > 1.04 && wheeled < 1.08, "full wheel: x{wheeled}");
     let unwheel = midi([0xB0, 1, 0]);
-    rig.run(&[&unwheel.header], 5 + MEASURE, true);
+    rig.run(&[&unwheel.header], 5 + MEASURE);
     let unwheeled = frequency(rig.last(MEASURE)) / base;
     assert!(
         (unwheeled - 1.0).abs() < 0.01,
@@ -273,23 +287,77 @@ fn the_vst3_host_scenario_holds_for_the_midi_clap_wrapper_sends() {
     );
 
     let low = midi([0xB0, 74, 20]);
-    rig.run(&[&low.header], 20, true);
+    rig.run(&[&low.header], 1);
+    rig.ccs_applied();
     let high = midi([0xB0, 74, 64]);
-    rig.run(&[&high.header], 100 + MEASURE, true);
+    rig.run(&[&high.header], 1);
+    rig.ccs_applied();
+    rig.run(&[], 100 + MEASURE);
     let moved = frequency(rig.last(MEASURE)) / base;
     assert!(moved > 1.5, "CC 74 on base_hz: x{moved}");
 
     let pedal = midi([0xB0, 64, 127]);
-    rig.run(&[&pedal.header], 2, true);
+    rig.run(&[&pedal.header], 2);
     let off = note(CLAP_EVENT_NOTE_OFF, 60, 0.0);
-    rig.run(&[&off.header], 100, true);
+    rig.run(&[&off.header], 100);
     let held = rms(rig.last(20));
     assert!(held > 0.25 * level, "pedal holds: rms {held} of {level}");
     let up = midi([0xB0, 64, 0]);
-    rig.run(&[&up.header], 200, true);
+    rig.run(&[&up.header], 200);
     let released = rms(rig.last(20));
     assert!(
         released < 0.01 * level,
         "pedal up: rms {released} of {level}"
     );
+}
+
+/// Where the mapped CC 74 left the fixture's oscillator, 0..127 as the knob counts.
+fn mapped_knob(c: &crate::Control) -> f32 {
+    use kabl_ui::routing::base_value;
+    let info = kabl_modules::registry::info_for("osc.va").unwrap();
+    let hz = info.params.iter().find(|p| p.name == "base_hz").unwrap();
+    hz.to_norm(base_value(c.editor.state(), 2, hz)) * 127.0
+}
+
+/// While the control thread is held up, more CCs can arrive than its queue takes. The ones it
+/// has no room for must not be the last: the knob would stay where it was on the way.
+#[test]
+fn a_knob_ends_where_it_stopped_when_the_control_thread_was_held_up() {
+    let mut rig = Rig::new(Some(fixture()), false);
+    let shared = rig.shared();
+    let mut c = shared.control.lock().unwrap();
+    let sweep: Vec<_> = (0..400).map(|i| midi([0xB0, 74, i as u8 % 100])).collect();
+    let events: Vec<_> = sweep.iter().map(|e| &e.header as *const _).collect();
+    rig.run(&events, 1);
+    let stop = midi([0xB0, 74, 64]);
+    rig.run(&[&stop.header], 1);
+    for _ in 0..3 {
+        c.apply_midi(&shared.note_buttons, &mut None, 0.0);
+        rig.run(&[], 1);
+    }
+    let knob = mapped_knob(&c);
+    drop(c);
+    assert!((knob - 64.0).abs() < 0.01, "CC 74 stopped at 64: {knob}");
+}
+
+/// A host may restart the plugin (a new block size or rate) right after a knob moved: the
+/// document stays, so the CC still applies to it.
+#[test]
+fn a_cc_sent_just_before_a_restart_still_applies() {
+    let mut rig = Rig::new(Some(fixture()), false);
+    let shared = rig.shared();
+    let (low, high) = (midi([0xB0, 74, 20]), midi([0xB0, 74, 64]));
+    rig.run(&[&low.header, &high.header], 1);
+    unsafe {
+        let p = &*rig.plugin;
+        p.stop_processing.unwrap()(rig.plugin);
+        p.deactivate.unwrap()(rig.plugin);
+        assert!(p.activate.unwrap()(rig.plugin, RATE, 1, BLOCK as u32));
+        assert!(p.start_processing.unwrap()(rig.plugin));
+    }
+    let mut c = shared.control.lock().unwrap();
+    c.apply_midi(&shared.note_buttons, &mut None, 0.0);
+    let knob = mapped_knob(&c);
+    drop(c);
+    assert!((knob - 64.0).abs() < 0.01, "CC 74 stopped at 64: {knob}");
 }

@@ -108,19 +108,10 @@ fn compile(p: &PatchState) -> Result<(), String> {
         .map(|_| ())
         .map_err(|e| e.to_string())
 }
-fn commit(editor: &mut PatchEditor, mut candidate: PatchState) -> Result<(), String> {
+fn commit(editor: &mut PatchEditor, candidate: PatchState) -> Result<(), String> {
     compile(&candidate)?;
-    // `compare::diff` refuses states whose `sounds` differ, so the references the candidate adds
-    // are set after its ops, once their modules exist. No candidate here removes one.
-    let have = &editor.state().sounds;
-    let want = std::mem::replace(&mut candidate.sounds, have.clone());
-    let mut ops = crate::compare::diff(editor.state(), &candidate)
+    let ops = crate::compare::diff(editor.state(), &candidate)
         .ok_or("Cannot construct atomic composite transaction")?;
-    ops.extend(
-        want.into_iter()
-            .filter(|(id, r)| have.get(id) != Some(r))
-            .map(|(id, r)| Op::SetSound { id, value: Some(r) }),
-    );
     editor.restore_to(ops);
     Ok(())
 }
@@ -837,7 +828,8 @@ pub fn publish(p: &PatchState, id: CompositeId, root: &Path) -> Result<std::path
     let identity = pkg.patch.composites[&id].definition.id.clone();
     if identity.starts_with(FACTORY_PREFIX) {
         return Err(format!(
-            "{identity} is a read-only factory definition; the instance in this patch stays editable"
+            "{} is a read-only factory definition; the instance in this patch stays editable",
+            pkg.patch.composites[&id].name
         ));
     }
     if !identity
@@ -910,8 +902,8 @@ pub struct FactoryEntry {
     pub path: std::path::PathBuf,
     pub definition: Definition,
 }
-/// The factory composite bank: `KABL_FACTORY_COMPOSITES_DIR`, else
-/// the installed layout's `factory-composites` (`paths::factory_candidates_in`), else the source checkout's `composites/` (a
+/// The factory composite bank: `KABL_FACTORY_COMPOSITES_DIR`, else the first `factory-composites`
+/// of `paths::factory_search_in`, where the source checkout's copy is `composites/` (a
 /// development build). Not `share/kabl/composites`: installed under `~/.local` that is the user
 /// library.
 pub fn find_factory_bank() -> Option<std::path::PathBuf> {
@@ -1102,7 +1094,7 @@ pub fn shelf(bank: Option<&Path>, user_root: &Path) -> Shelf {
 /// The user definition `id` and the user shelf it is on, for rename and delete.
 fn user_definition(root: &Path, id: &str) -> Result<(Listed, Shelf), String> {
     if id.starts_with(FACTORY_PREFIX) {
-        return Err(format!("{id} is a read-only factory definition"));
+        return Err("This composite is a read-only factory definition".into());
     }
     let all = shelf(None, root);
     let def = all
@@ -1110,7 +1102,7 @@ fn user_definition(root: &Path, id: &str) -> Result<(Listed, Shelf), String> {
         .iter()
         .find(|d| d.id == id)
         .cloned()
-        .ok_or_else(|| format!("{id} is no longer in Your composites"))?;
+        .ok_or("This composite is no longer in Your composites")?;
     Ok((def, all))
 }
 /// Renames user definition `id`: the root composite's name in each of its version files, and
@@ -1474,7 +1466,7 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                         view.record(format!("composite:{id}:list-design"), r.rect);
                         if r.clicked() { crate::panels::open(view,id,c); }
                         ui.label(&c.help);
-                        ui.label(format!("Embedded definition {} v{}", c.definition.id, c.definition.version));
+                        ui.label(format!("Embedded definition v{}", c.definition.version));
                         ui.horizontal(|ui| {
                             if ui.button("Open internals").clicked() { view.enter_composite(editor.state(),id); }
                             if ui.button("Close").clicked() && view.scope==Some(id) {view.back();}
@@ -1501,17 +1493,17 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
                             if let Some(info) = registry::info_for(&m.kind) {
                                 ui.collapsing(&leaf_names[&leaf], |ui| {
                                     for param in info.params {
-                                        if ui.small_button(format!("Control: {}", param.name)).clicked() {
+                                        if ui.small_button(format!("Control: {}", crate::routing::target_label(param))).clicked() {
                                             if let Err(e) = add_exposure(editor, id, PortRef::Param { id: leaf, param: param.name.into() }, true) { view.last_message = Some(e); }
                                         }
                                     }
                                     for port in info.ports {
-                                        if ui.small_button(format!("Port: {}", port.name)).clicked() {
+                                        if ui.small_button(format!("Port: {}", crate::port_label(port.name))).clicked() {
                                             if let Err(e) = add_exposure(editor, id, PortRef::Module { id: leaf, port: port.name.into() }, false) { view.last_message = Some(e); }
                                         }
                                     }
                                     for param in info.params {
-                                        if ui.small_button(format!("Modulation input: {}", param.name)).clicked() {
+                                        if ui.small_button(format!("Modulation input: {}", crate::routing::target_label(param))).clicked() {
                                             if let Err(e) = add_exposure(editor, id, PortRef::Param { id: leaf, param: param.name.into() }, false) { view.last_message = Some(e); }
                                         }
                                     }

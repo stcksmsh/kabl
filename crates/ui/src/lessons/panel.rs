@@ -3,11 +3,13 @@
 use egui::{CornerRadius, Rect, Stroke, StrokeKind};
 use kabl_engine::patch_engine::{Command, MAX_PREVIEW_NOTES};
 
+use super::card::progress;
 use super::run::{applying, in_plugin, resolve, start, step_to};
 use super::{all, Lesson, Target};
 use crate::explain;
 use crate::inspect::{self, Sel};
-use crate::style::Style;
+use crate::kit::{self, Tone};
+use crate::style::{Role, Style};
 use crate::{PatchEditor, UiState};
 
 /// How long "Step n done" stays after a step completed by itself.
@@ -15,8 +17,9 @@ const COMPLETED_SECS: f64 = 2.5;
 /// One outward pulse of the anchor ring.
 const PULSE_SECS: f64 = 1.8;
 
-fn weak(ui: &mut egui::Ui, text: impl Into<String>) {
-    ui.add(egui::Label::new(egui::RichText::new(text.into()).small().weak()).wrap());
+/// Secondary text, in the kit's caption role: egui's `small` is below the kit's text floor.
+fn weak(ui: &mut egui::Ui, st: &Style, text: impl AsRef<str>) {
+    kit::paragraph(ui, st, Role::Caption, Tone::Text3, text);
 }
 
 fn para(ui: &mut egui::Ui, text: impl Into<String>) {
@@ -177,30 +180,35 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         });
         return;
     }
-    weak(ui, &l.summary);
+    weak(ui, &st, &l.summary);
     let n = l.steps.len();
     let plugin = in_plugin(ui_state);
     let here: Vec<usize> = (0..n).filter(|&k| l.steps[k].applies(plugin)).collect();
     if let Some(note) = l.skip_note(plugin) {
-        weak(ui, note);
+        weak(ui, &st, note);
     }
     if completed_at.is_some_and(|t| now - t < COMPLETED_SECS) && step > 0 {
-        weak(ui, format!("Step {} done.", step));
+        weak(ui, &st, format!("Step {} done.", step));
         ui.ctx().request_repaint();
     }
     if step >= n {
         para(ui, &l.end.unguided);
         weak(
             ui,
+            &st,
             "Close keeps your patch and every edit. Save it from Sounds if you like it.",
         );
     } else {
         let s = &l.steps[step];
         let at = here.iter().filter(|&&k| k <= step).count();
-        ui.label(egui::RichText::new(format!("Step {at} of {}", here.len())).small());
+        ui.horizontal(|ui| {
+            let count = format!("Step {at} of {}", here.len());
+            kit::label(ui, &st, Role::Caption, Tone::Text3, count);
+            progress(ui, &st, here.len(), at);
+        });
         para(ui, s.text_for(plugin));
         if step_done {
-            weak(ui, "Done. Next when you are ready.");
+            weak(ui, &st, "Done. Next when you are ready.");
         }
         let state = editor.state();
         let resolved = s

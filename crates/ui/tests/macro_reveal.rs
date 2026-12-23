@@ -409,7 +409,7 @@ fn a_target_in_a_closed_composite_is_named_by_its_exposed_control_or_the_composi
     composites::add_exposure(&mut h.editor, comp, target, true).expect("expose");
     assert_eq!(
         line_for(&h).text,
-        format!("Comp cutoff_hz · Ladder Filter (2){signed}")
+        format!("Comp Cutoff · Ladder Filter (2){signed}")
     );
 
     // Opened, the module shows in the rack again and reads by its own number.

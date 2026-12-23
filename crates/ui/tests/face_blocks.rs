@@ -397,7 +397,7 @@ fn a_pin_from_an_automatic_label_stores_it_and_reads_by_rack_name() {
     let pin = &gate_pins(h.editor.state())[0];
     assert_eq!(
         perform::pin_label(h.editor.state(), pin),
-        "gate_len · Sequencer (1)"
+        "A · Gate length · Sequencer (1)"
     );
     // A sequencer added first in the rack renumbers it where it shows, not in saved data.
     let bass = &h.editor.state().modules[&BASS];
@@ -412,7 +412,7 @@ fn a_pin_from_an_automatic_label_stores_it_and_reads_by_rack_name() {
     let pin = &gate_pins(h.editor.state())[0];
     assert_eq!(
         perform::pin_label(h.editor.state(), pin),
-        "gate_len · Sequencer (2)"
+        "A · Gate length · Sequencer (2)"
     );
     assert_eq!(h.editor.state().label(BASS, &key), Some("gate_len · #3"));
 }
@@ -445,7 +445,7 @@ fn wrapping_a_pinned_automatic_control_stores_its_raw_label() {
     assert_eq!(wrapped[0].label, "gate_len · #3");
     assert_eq!(
         kabl_ui::names::exposure_label(state, wrapped[0]),
-        "gate_len · Sequencer (1)"
+        "A · Gate length · Sequencer (1)"
     );
 }
 

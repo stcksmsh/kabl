@@ -138,6 +138,55 @@ writes the whole song's mix and prints its loudness before and after the gain; `
 SHOTS SCORE [--cut C]` prints the groups, the shots, captions and cards on their frames. Nothing
 is played on an audio device.
 
+## Shorts
+
+`docs/promo/gantry-short.json` holds two ideas of 14.7 s, each wide (1920x1080) and vertical
+(1080x1920, framed for itself), 60 frames a second, with the last 2 s on the end card:
+
+- `knob-wide`, `knob-vertical` (bars 35-43.1): the Climb knob turns up, the camera follows its
+  cables down the rack, comes back to the knob while the light goes down, and on the Drop the
+  rack lights up; then closer on the cables, pulsing: where they land in the mix (wide) or at
+  the jacks they leave from (vertical).
+- `signal-wide`, `signal-vertical` (bars 36-44.1): the drum grid with the camera riding its
+  playhead, then its gates, the kick, the mix and the sequencers in ever shorter cuts, the Drop
+  pad waiting, and the rack on the Drop.
+
+They are offline renders like the rest: the patch, its cables and every knob, meter and playhead
+are the song's at that bar. What is added is the camera, the cuts, the light
+going down before the Drop in the knob cuts, one caption and the end card.
+
+A cut with a `film` (`size`, `over`: how many times larger the rack is drawn, and `caption`: the
+height of the caption's middle, as a share of the picture) has a camera instead of `push`, `pull`
+and `mark`:
+
+- `camera` is a path of keys: at `bar` it looks at the place `at` (a hit name of the rack, such as
+  `knob:1.m1`) moved `by` world units, seeing `high` world units from top to bottom, with the rack
+  turned `turn` degrees (about its vertical axis, its horizontal axis, and the view's). `go` is
+  the travel to the next key: `ease` (default), `in`, `out` or `linear`.
+- `inside` opens a composite by name. `all_cables` keeps every cable bright with a `select`.
+  `bump` is how much closer the camera jumps on every beat. `dim` darkens a shot from its start to
+  its end by that share.
+- The rack is drawn at the zoom the camera needs, seen in perspective and scaled down, so a move
+  never enlarges a pixel. The app's bars, scrollbars and the pointer are outside the picture; two
+  button labels the rack itself carries ("Repair", "Inspect internals") are left blank.
+- The gain is measured on the clip's own window: one gain, no limiter. The sound starts with a
+  5 ms ramp, because the clip starts mid-song.
+
+```sh
+# the screen holds the larger drawing; the font is for the caption and the end card
+xvfb-run -a -s "-screen 0 3840x3840x24" target/release/examples/gantry_video video \
+  docs/promo/gantry-short.json /tmp/score.json knob-wide.mp4 --cut knob-wide \
+  --font JetBrainsMono-Bold.ttf
+
+# stills of some bars only, with a list of the places a camera key can name
+xvfb-run -a -s "-screen 0 3840x3840x24" target/release/examples/gantry_video video \
+  docs/promo/gantry-short.json /tmp/score.json x.mp4 --cut knob-wide \
+  --font JetBrainsMono-Bold.ttf --at 35,38.5,40.1 --stills stills/
+```
+
+JetBrains Mono (SIL Open Font License) is not in the repository; without `--font` the app's own
+font is used.
+
 ## Seen in the rough cut
 
 - Round 1: the split's left half framed the whole patch at 14 %, unreadable; the Acid shots

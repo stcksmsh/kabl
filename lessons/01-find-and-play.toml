@@ -8,10 +8,13 @@ start = { sound = "factory:presets/laundromat" }
 [[step]]
 title = "Preview a sound"
 text = """
-Open Sounds in the top bar. Press ▶ on any sound to hear a short preview. \
-Nothing in your patch changes."""
+This lesson opened Laundromat, a piece. It is stopped; the Start button in \
+Sounds runs it. Now open Sounds in the top bar and press the play button on \
+any sound to hear a short preview. Nothing in your patch changes."""
 plugin_text = """
-Stop your host's transport, then open Sounds in the top bar and press ▶ on \
+This lesson opened Laundromat, a piece. It is stopped; the Start button in \
+Sounds runs it (with Host clock on, your host's play does instead). Now stop \
+your host's transport, open Sounds in the top bar and press the play button on \
 any sound to hear a short preview. Nothing in your patch changes."""
 anchor = "browser"
 done = ["preview_played"]
@@ -19,7 +22,7 @@ done = ["preview_played"]
 [[step]]
 title = "Open one"
 text = """
-In Sounds, pick the Keys shelf, select Glass Elevator and press Open."""
+In Sounds, pick the Keys shelf, select Glass Elevator and press Load sound."""
 done = [{ opened = "factory:presets/glass-elevator" }]
 
 [[step]]

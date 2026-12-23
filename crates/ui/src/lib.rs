@@ -231,6 +231,8 @@ pub struct UiState {
     pub(crate) scope: Option<kabl_core::CompositeId>,
     pub(crate) navigation: Vec<rack_editor::ReturnView>,
     face_order: Option<Vec<usize>>,
+    /// The last rack layout, reused while nothing it reads changes.
+    rack_memo: std::cell::RefCell<rack_editor::Memo>,
     navigation_editor: u64,
     pending_output: Option<PortRef>,
     moving: Option<Moving>,
@@ -605,6 +607,7 @@ impl Default for UiState {
             scope: None,
             navigation: Vec::new(),
             face_order: None,
+            rack_memo: Default::default(),
             navigation_editor: 0,
             pending_output: None,
             moving: None,
@@ -1516,7 +1519,8 @@ pub fn show_with(
     }
     egui::Panel::bottom("kabl-status")
         .exact_size(st.metrics.status_h)
-        .frame(kit::bar_frame(&st))
+        // The row takes the bar's full height: a vertical margin would push it over the rack.
+        .frame(kit::bar_frame(&st).inner_margin(egui::Margin::symmetric(st.sp(3) as i8, 0)))
         .show(ui, |ui| status_bar(ui_state, ui, &st, status_right));
     keys::panel(ui_state, ui, &st);
     egui::Panel::right("kabl-rail")
@@ -1777,12 +1781,16 @@ fn fit_world(bounds: Rect) -> Rect {
     }
 }
 
-/// The empty rack: the rails stay, a centred note offers the two ways to start.
+/// The empty rack: the rails stay, a centred note on a plate offers the two ways to start.
 fn empty_rack(ui_state: &mut UiState, ui: &mut egui::Ui, canvas: Rect) {
     let st = ui_state.style.clone();
     // The mockup centres the well 80 px above the middle of the canvas.
     let top = canvas.center().y - 80.0 - 28.0;
     let area = Rect::from_min_size(pos2(canvas.min.x, top), vec2(canvas.width(), 204.0));
+    // Wider than the note's longest line, the tip.
+    let plate = Rect::from_center_size(area.center(), vec2(400.0, area.height() + 40.0));
+    ui.painter_at(canvas)
+        .rect_filled(plate, st.radius(style::Rad::Lg), st.roles.rack);
     ui.scope_builder(egui::UiBuilder::new().max_rect(area), |ui| {
         let r = kit::g4::empty_state(
             ui,
@@ -1816,10 +1824,45 @@ fn empty_rack(ui_state: &mut UiState, ui: &mut egui::Ui, canvas: Rect) {
 }
 
 /// Severity, title and mono detail of a status message: what failed is an error, a hazard a
-/// warning, anything else a quiet success. "Could not load: why" splits at the colon.
+/// warning, anything else a quiet success. "Could not load: why" splits at the first colon
+/// outside a quoted name. What was done stays one line, whatever its names and paths say, unless
+/// a failure follows it: "deleted "X"; favorites not saved: why" is an error.
 fn toast_for(msg: &str) -> (kit::g4::Sev, String, Option<String>) {
     use kit::g4::Sev;
-    let m = msg.to_lowercase();
+    const DONE: [&str; 10] = [
+        "opened ",
+        "saved ",
+        "loaded ",
+        "renamed to ",
+        "deleted ",
+        "Added ",
+        "Inserted ",
+        "Imported ",
+        "Installed ",
+        "Made ",
+    ];
+    // Quoted names blanked, byte for byte; an odd quote inside a name leaves the text as it is.
+    let paired = msg.matches('"').count().is_multiple_of(2);
+    let plain: Vec<String> = msg
+        .split('"')
+        .enumerate()
+        .map(|(i, s)| {
+            if paired && i % 2 == 1 {
+                "_".repeat(s.len())
+            } else {
+                s.to_string()
+            }
+        })
+        .collect();
+    let plain = plain.join("\"");
+    // Only what follows the first "; " can say that something done also went wrong.
+    let done = DONE.iter().any(|d| msg.starts_with(d));
+    let from = match done {
+        true => plain.find("; ").unwrap_or(plain.len()),
+        false => 0,
+    };
+    let split = plain[from..].find(": ").map(|i| from + i);
+    let m = plain[from..].to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| m.contains(w));
     let sev = if has(&[
         "error",
@@ -1844,8 +1887,11 @@ fn toast_for(msg: &str) -> (kit::g4::Sev, String, Option<String>) {
     } else {
         Sev::Good
     };
-    match msg.split_once(": ") {
-        Some((t, d)) => (sev, t.to_string(), Some(d.to_string())),
+    if done && (sev != Sev::Bad || split.is_none()) {
+        return (Sev::Good, msg.to_string(), None);
+    }
+    match split {
+        Some(i) => (sev, msg[..i].to_string(), Some(msg[i + 2..].to_string())),
         None => (sev, msg.to_string(), None),
     }
 }
@@ -1966,7 +2012,8 @@ fn add_module_end(editor: &mut PatchEditor, ui_state: &mut UiState, kind: &str) 
     ui_state.reveal = Some(id);
 }
 
-/// "Add module" search field with its key hint; the popup lists the module kinds that match.
+/// "Add module" search field with its key hint, a plus where there is no room for the field; the
+/// popup lists the module kinds that match.
 fn add_search(
     editor: &mut PatchEditor,
     ui_state: &mut UiState,
@@ -1995,7 +2042,7 @@ fn add_search(
     if !wide {
         kit::icon(
             p,
-            kit::Ic::Search,
+            kit::Ic::Plus,
             rect.center(),
             st.metrics.icon,
             st.roles.text2,
@@ -2227,8 +2274,16 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                 }
                 Scene::Sounds => {
                     let on = ui_state.browser.filter == browser::Filter::Favorites;
-                    let r =
-                        kit::icon_button(ui, st, kit::Ic::Heart, on, true).tip(st, "Favourites");
+                    let ic = if on { kit::Ic::StarFill } else { kit::Ic::Star };
+                    let r = kit::icon_button(ui, st, ic, on, true).tip(st, "Favourites");
+                    r.widget_info(|| {
+                        egui::WidgetInfo::selected(
+                            egui::WidgetType::SelectableLabel,
+                            true,
+                            on,
+                            "Favourites",
+                        )
+                    });
                     ui_state.record("favorites".into(), r.rect);
                     if r.clicked() {
                         ui_state.browser.filter = if on {
@@ -2342,7 +2397,7 @@ fn rail(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, st:
             st,
             ui_state,
             "zoom:focus",
-            kit::Ic::Focus,
+            kit::Ic::ZoomTo,
             "Zoom to the selected module",
             focus_target.is_some(),
         ) {
@@ -4093,7 +4148,7 @@ fn module_menu(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
         });
         kit::icon(
             ui.painter(),
-            kit::Ic::Focus,
+            kit::Ic::Target,
             pos2(r.rect.left() + st.sp(3), r.rect.center().y),
             st.metrics.icon,
             st.roles.text,
@@ -7071,15 +7126,19 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &port_text(dir, &names::exposure_label_in(&rack, e), " "),
+                &port_text(
+                    dir,
+                    &names::exposure_label_in(editor.state(), &rack, e),
+                    " ",
+                ),
                 z,
                 &th,
             );
             resp.on_hover_ui(|ui| {
                 ui.label(format!(
                     "{} · {}",
-                    names::exposure_label_in(&rack, e),
-                    names::target_text(&rack, &e.target)
+                    names::exposure_label_in(editor.state(), &rack, e),
+                    names::target_text(editor.state(), &rack, &e.target)
                 ));
             });
         } else {
@@ -7120,7 +7179,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &names::exposure_label_in(&rack, e),
+                    &names::exposure_label_in(editor.state(), &rack, e),
                     z,
                     &th,
                 );
@@ -7159,7 +7218,7 @@ fn draw_authored_face(
                 face_label(
                     &painter,
                     Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                    &names::exposure_label_in(&rack, e),
+                    &names::exposure_label_in(editor.state(), &rack, e),
                     z,
                     &th,
                 );
@@ -7267,7 +7326,11 @@ fn draw_authored_face(
             face_label(
                 &painter,
                 Rect::from_min_size(screen.min, vec2(screen.width(), 22.0 * z)),
-                &control_face_text(&names::exposure_label_in(&rack, e), info.kind, param),
+                &control_face_text(
+                    &names::exposure_label_in(editor.state(), &rack, e),
+                    info.kind,
+                    param,
+                ),
                 z,
                 &th,
             );
@@ -7381,11 +7444,8 @@ fn draw_sparse_labels(
     let z = xf.zoom;
     match m.info.kind {
         "delay" => {
-            let (lock, ms) = ui_state
-                .delay_status
-                .get(&m.id)
-                .copied()
-                .unwrap_or((DelayLock::Unlocked, f32::NAN));
+            let status = ui_state.delay_status.get(&m.id).copied();
+            let (lock, ms) = status.unwrap_or((DelayLock::Unlocked, f32::NAN));
             let time = if ms.is_finite() {
                 routing::fmt_value(&m.info.params[0], ms)
             } else {
@@ -7394,14 +7454,16 @@ fn draw_sparse_labels(
             let word = match lock {
                 DelayLock::Locked => sync.unwrap_or("sync"),
                 DelayLock::Free => "free",
-                DelayLock::Unlocked => "unlocked",
+                DelayLock::Unlocked => "no clock",
                 DelayLock::Held => "held",
             };
+            // Without a status (audio not running) nothing was measured, the lock included.
+            let line = status.map_or("...".into(), |_| format!("{word} · {time}"));
             text(
                 painter,
                 xf.p(pos2(well.right() - 8.0, well.top() + 12.0)),
                 egui::Align2::RIGHT_CENTER,
-                &format!("{word} · {time}"),
+                &line,
                 10.0 * z,
                 if lock == DelayLock::Locked {
                     th.gate
@@ -7475,6 +7537,65 @@ mod tests {
         assert_eq!(detail.as_deref(), Some("unknown module kind"));
         assert_eq!(super::toast_for("Audio device busy").0, Sev::Warn);
         assert_eq!(super::toast_for("opened \"Evolving Pad\"").0, Sev::Good);
+        // What was done is one quiet line, whatever is in the sound's name or the path.
+        for done in [
+            "opened \"Recipe: Filter Movement\"",
+            "opened \"Lost Tape\" (stopped: press Start)",
+            "opened \"The \"Failed: Error\" One\"",
+            "saved \"Lost: an Error\" in Your Sounds",
+            "saved to /sounds/Failed: Take 2",
+            "loaded /sounds/Failed: Take 2",
+            "renamed to \"Muted: Cannot\"",
+            "Added Lost: Kick as a part; the keyboard plays the selected part.",
+            "Added Loud; Lost as a part; the keyboard plays the selected part.",
+            "opened \"Not Saved: Can't\"",
+            "deleted \"Not Saved: Can't\"",
+            "deleted \"Soft; Not Saved: Can't\" and 2 more",
+            "deleted \"Soft Bass\"; the open patch is still in the rack, not saved anywhere",
+        ] {
+            let whole = (Sev::Good, done.to_string(), None);
+            assert_eq!(super::toast_for(done), whole);
+        }
+        // A failure keeps its title and its whole reason, and a quoted name is never cut.
+        for (msg, title, detail) in [
+            ("couldn't add Kick: reason", "couldn't add Kick", "reason"),
+            (
+                "couldn't open: can't read the patch: bad line 3",
+                "couldn't open",
+                "can't read the patch: bad line 3",
+            ),
+            (
+                "Output \"USB: 2\" not found: playing on the system default",
+                "Output \"USB: 2\" not found",
+                "playing on the system default",
+            ),
+            (
+                "Output \"5\" Speaker\" not found: playing on the system default",
+                "Output \"5\" Speaker\" not found",
+                "playing on the system default",
+            ),
+            // Done, but with a failure to report after it.
+            (
+                "deleted \"Soft Bass\"; favorites/recents not saved: can't write /k/library.json: denied",
+                "deleted \"Soft Bass\"; favorites/recents not saved",
+                "can't write /k/library.json: denied",
+            ),
+            (
+                "deleted \"Soft Bass\" and 2 more; favorites/recents not saved: can't write /k: denied",
+                "deleted \"Soft Bass\" and 2 more; favorites/recents not saved",
+                "can't write /k: denied",
+            ),
+            (
+                "deleted \"Lost: 5\" Tom\"; the open patch is still in the rack, not saved anywhere; \
+                 favorites/recents not saved: can't create /k: denied",
+                "deleted \"Lost: 5\" Tom\"; the open patch is still in the rack, not saved anywhere; \
+                 favorites/recents not saved",
+                "can't create /k: denied",
+            ),
+        ] {
+            let split = (Sev::Bad, title.to_string(), Some(detail.to_string()));
+            assert_eq!(super::toast_for(msg), split);
+        }
     }
 
     #[test]

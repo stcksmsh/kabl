@@ -41,6 +41,7 @@ mod crossfade;
 mod cues;
 mod delay;
 mod drive;
+mod drum_cymbals;
 mod drum_grid;
 mod drum_pad;
 mod drum_rim_snap;
@@ -55,6 +56,7 @@ mod filter_svf;
 mod flanger;
 mod fx;
 mod gain;
+mod kit;
 mod lfo;
 mod limiter;
 mod logic;
@@ -96,6 +98,7 @@ pub use crossfade::{Crossfade, Pan, CROSSFADE_INFO, PAN_INFO};
 pub use cues::{Cues, CUES, CUES_INFO};
 pub use delay::{Delay, DelayLock, DELAY_INFO};
 pub use drive::{drive_g, Drive, DRIVE_INFO};
+pub use drum_cymbals::{Cymbal, Ride, CYMBAL_HZ, CYMBAL_INFO, RIDE_HZ, RIDE_INFO};
 pub use drum_grid::{
     cell_index, code_in, len_index, levels, make_code, pattern_index, with_code, DrumGrid, CHANCE,
     DRUM_GRID_INFO, PATTERN_NAMES, ROWS as GRID_ROWS, ROW_NAMES as GRID_ROW_NAMES,
@@ -115,6 +118,10 @@ pub use filter_ladder::{FilterLadder, FILTER_LADDER_INFO};
 pub use filter_svf::{FilterSvf, FILTER_SVF_INFO};
 pub use flanger::{Flanger, FLANGER_INFO};
 pub use gain::{db_to_gain, Gain, GAIN_INFO};
+pub use kit::{
+    KitStrip, KitStub, KitSum, KIT_INFO, KIT_SLOTS, KIT_SLOT_INFO, KIT_STRIP_INFO, KIT_SUM_INFO,
+    SLOT_PARAMS,
+};
 pub use lfo::{Lfo, LfoSync, LFO_INFO, SYNC_LABELS, SYNC_TICKS};
 pub use limiter::{Limiter, LIMITER_INFO};
 pub use logic::{Comparator, Logic, COMPARATOR_INFO, LOGIC_INFO};
