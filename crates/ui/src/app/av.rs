@@ -17,7 +17,7 @@ use kabl_telemetry::{Kind, Record};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// Records the ring holds: seconds of events while the picture starts or hangs. The engine
-/// leaves out levels once it is half full.
+/// leaves out levels and lines once it is half full.
 const RING: usize = 1 << 13;
 /// How long a picture may take to end after its input has ended.
 const GRACE: Duration = Duration::from_secs(1);
@@ -193,12 +193,12 @@ fn kill_group(picture: &Child) {
 }
 
 /// Keeps what a restarted picture has to be told: the table, where each sequencer stands and
-/// the number of drops. The next callback brings the clock.
+/// the number of drops. The next callback brings the clock, and the engine the next lines.
 fn remember(known: &mut Vec<Record>, record: Record) {
     match record.kind {
         Kind::Table => known.retain(|k| k.kind == Kind::Drops),
         Kind::Source | Kind::Step | Kind::Drops => {}
-        Kind::Clock | Kind::GateOn | Kind::GateOff | Kind::Scalar => return,
+        Kind::Clock | Kind::GateOn | Kind::GateOff | Kind::Scalar | Kind::Line => return,
     }
     let same = |k: &&mut Record| (k.kind, k.source) == (record.kind, record.source);
     match known.iter_mut().find(same) {
@@ -218,7 +218,7 @@ mod tests {
     use kabl_engine::runtime::{Feedback, ToAudio};
     use kabl_engine::timeline::Timeline;
     use kabl_standalone::RingBuffer as Samples;
-    use kabl_telemetry::Role;
+    use kabl_telemetry::{Line, Role, LINE_POINTS};
     use kabl_ui::record;
     use std::io::Read;
     use std::path::Path;
@@ -319,13 +319,28 @@ mod tests {
             head -c 160 > DIR/first";
         let (picture, mut tx) = Picture::open(&stand_in(dir.path(), script)).unwrap();
         let old = [rec(Kind::Table, 0, 9), rec(Kind::Source, 5, 0)];
+        let shape = Record {
+            role: Role::Line,
+            ..rec(Kind::Source, 2, 0)
+        };
         let table = [
-            rec(Kind::Table, 0, 2),
+            rec(Kind::Table, 0, 3),
             rec(Kind::Source, 0, 0),
             rec(Kind::Source, 1, 0),
+            shape,
             rec(Kind::Step, 1, 7),
         ];
-        let sent = [&old[..], &table[..3], &[rec(Kind::Step, 1, 6)], &table[3..]].concat();
+        // The engine's next lines tell a picture all that these did.
+        let line = Line {
+            pos: 0,
+            source: 2,
+            voice: 0,
+            held: true,
+            points: [0.5; LINE_POINTS],
+        };
+        let line: Vec<Record> = line.records().collect();
+        let step = [rec(Kind::Step, 1, 6)];
+        let sent = [&old[..], &table[..4], &line, &step, &table[4..]].concat();
         for r in sent {
             tx.push(r).unwrap();
         }

@@ -2126,6 +2126,7 @@ fn compile_inner(
             .zip(&modules)
             .map(|((&origin, &channel), m)| (origin, channel, m.info().kind)),
         voice_count,
+        sample_rate,
     );
     Ok(CompiledPatch {
         modules,
@@ -2747,6 +2748,7 @@ impl CompiledPatch {
                         self.telemetry.feed(
                             *module_index,
                             self.modules[*module_index].as_ref(),
+                            &input_data,
                             output_bufs,
                             &self.buffers,
                         );

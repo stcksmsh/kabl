@@ -1,5 +1,5 @@
 //! Renders a patch offline with a telemetry ring attached, writes every record to a file and
-//! prints what the feed costs.
+//! prints what the feed costs, and how many whole lines each voice of each Shape sent.
 //!
 //!     cargo run --release -p kabl-engine --features av --example telemetry_dump -- \
 //!         patches/composition records.bin 30
@@ -8,6 +8,7 @@
 //! audio per run. An eight-note chord is held for three seconds of every four. The block times
 //! pool three runs with the ring and three without, in turn; the first run with it is written.
 
+use std::collections::BTreeMap;
 use std::io::Write;
 use std::time::Instant;
 
@@ -15,7 +16,7 @@ use basedrop::Collector;
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::PatchEngine;
-use kabl_telemetry::{Kind, Record};
+use kabl_telemetry::{Kind, LineReader, Record};
 use rtrb::RingBuffer;
 
 const SR: f32 = 48000.0;
@@ -87,6 +88,16 @@ fn main() {
             println!("  {:<8} {n:>8}", format!("{kind:?}"));
         }
         println!("  dropped  {dropped:>8}");
+        let mut reader = LineReader::new();
+        let mut lines = BTreeMap::new();
+        for r in &records {
+            if let Some(l) = reader.read(r) {
+                *lines.entry((l.source, l.voice)).or_insert(0) += 1;
+            }
+        }
+        for ((source, voice), n) in lines {
+            println!("  source {source} voice {voice}: {n} whole lines");
+        }
     }
     println!("block time, us      median    p99.9");
     let [off, on] = times.map(|mut t| {
