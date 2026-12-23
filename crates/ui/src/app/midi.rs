@@ -37,27 +37,19 @@ pub(crate) struct MidiSink {
     pub(crate) taps: rtrb::Producer<(Tap, f64)>,
     /// The last frame drew a Shape's face, with audio on.
     pub(crate) shape_shown: bool,
-    /// A note arrived for that face since the last frame.
-    pub(crate) played: bool,
     /// `KABL_LINE_FILE` only.
     pub(crate) line: Option<Arc<Mutex<LineLatency>>>,
 }
 
-impl MidiSink {
-    /// A note's line can be seen: a Shape is in view and the window is not hidden.
-    fn shape_in_view(&self) -> bool {
-        let hidden = |c: &egui::Context| c.input(|i| i.viewport().visible() == Some(false));
-        self.shape_shown && !self.ctx.as_ref().is_some_and(hidden)
-    }
-}
-
-/// A note-on that presses something instead of playing.
+/// What a note-on asks of the control thread.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Tap {
     /// A built-in cue pad: bank A 1..8, bank B 9..16 (`perform::pad_cue`).
     Pad(usize),
     /// A note learned to a button, or one a button learns: `(channel, note)`.
     Note(u8, u8),
+    /// It plays, and a Shape was in view: show its line.
+    Line,
 }
 
 /// CCs that are key events, never learnable: sustain pedal, All Sound Off, Reset All
@@ -100,14 +92,11 @@ pub(crate) fn on_message(s: &mut MidiSink, data: &[u8]) {
         if let Some(notes) = s.notes.as_mut() {
             let at = std::time::Instant::now();
             let _ = notes.push((at, e));
-            if matches!(e.event, KeyEvent::On { .. }) && s.shape_in_view() {
-                if let Some(l) = &s.line {
-                    l.lock().unwrap().note(clock_at(at));
-                }
-                // The line moves with this note: the slow look for a sound would show it late.
-                s.played = true;
-                if let Some(ctx) = &s.ctx {
-                    ctx.request_repaint();
+            if matches!(e.event, KeyEvent::On { .. }) && s.shape_shown {
+                // Not a repaint from here: egui may be drawing, and the next note cannot wait.
+                let _ = s.taps.push((Tap::Line, clock_at(at)));
+                if let Some(p) = &s.pump {
+                    p.unpark();
                 }
             }
         }
@@ -199,7 +188,8 @@ impl Midi {
     /// Also returns the CC and pad tap queues' consumers, for the control thread.
     pub(crate) fn new(notes: rtrb::Producer<Note>) -> (Self, CcQueue, TapQueue) {
         let (cc, cc_rx) = rtrb::RingBuffer::new(1024);
-        let (taps, taps_rx) = rtrb::RingBuffer::new(64);
+        // As long as the notes': each may be a `Tap::Line`, and none may cost a pad its place.
+        let (taps, taps_rx) = rtrb::RingBuffer::new(1024);
         let m = Midi {
             sink: Arc::new(Mutex::new(MidiSink {
                 notes: Some(notes),
@@ -210,7 +200,6 @@ impl Midi {
                 buttons: Default::default(),
                 taps,
                 shape_shown: false,
-                played: false,
                 line: LineLatency::from_env(),
             })),
             conn: None,
@@ -282,14 +271,15 @@ impl Midi {
         };
         // What does not fit waits for the next frame, so no note-off is lost.
         let n = ui_state.keys.out.len().min(notes.slots());
-        let seen = (ui_state.keys.seen).unwrap_or_else(std::time::Instant::now);
         for e in ui_state.keys.out.drain(..n) {
             if let (KeyEvent::On { .. }, true, Some(l)) = (e, ui_state.wants.shape(), &line) {
-                l.lock().unwrap().note(clock_at(seen));
+                l.lock().unwrap().key();
             }
-            // The time the key was seen, not now: the frame drawn in between is no part of the note.
             notes
-                .push((seen, MidiEvent::new(Source::Host, 0, e)))
+                .push((
+                    std::time::Instant::now(),
+                    MidiEvent::new(Source::Host, 0, e),
+                ))
                 .expect("checked free slots");
         }
     }

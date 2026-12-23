@@ -116,6 +116,9 @@ impl eframe::App for App {
         let st = &*st;
         // Measurements for the inspector: only the newest few matter.
         let now = ui.input(|i| i.time);
+        if let Some(l) = &self.line {
+            l.lock().unwrap().pass_start(clock_s());
+        }
         ui_state.inspect.audio = self.phase == AudioPhase::Running;
         self.read_audio_reports(editor.state(), ui_state, now);
         self.log_health();
@@ -129,9 +132,6 @@ impl eframe::App for App {
             self.health.log_problem = p;
         }
         self.poll_midi(ui_state);
-        if std::mem::take(&mut self.midi.sink.lock().unwrap().played) {
-            ui_state.note_played(now);
-        }
         let interrupt_take = self.watch_stream(ui, progress);
         self.show_status(ui, ui_state);
         let mut retry_clicked = false;

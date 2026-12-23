@@ -316,3 +316,17 @@ fn a_silent_rack_with_a_shape_asks_for_no_fast_frames() {
     soonest(&mut h, 60);
     assert!(soonest(&mut h, 60) >= watch, "the note has gone");
 }
+
+/// Too far out a face has no room for the line, so nobody asks the engine for it.
+#[test]
+fn a_shape_too_small_for_its_line_is_not_in_view() {
+    let mut e = PatchEditor::seed_from(&kabl_core::PatchState::new());
+    e.add_module("shape", kabl_core::Vec2 { x: 0.0, y: 0.0 });
+    let mut h = H::with(e);
+    for (zoom, shown) in [(0.44, false), (0.46, true)] {
+        h.ui.zoom = zoom;
+        h.frames(3);
+        assert_eq!(h.ui.zoom, zoom);
+        assert_eq!(h.ui.wants.shape(), shown, "at zoom {zoom}");
+    }
+}

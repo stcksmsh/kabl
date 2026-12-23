@@ -166,16 +166,17 @@ pub(crate) fn run() -> eframe::Result<()> {
             let c = core.clone();
             let control_stop = Arc::new(AtomicBool::new(false));
             let stop = control_stop.clone();
+            let line = midi.sink.lock().unwrap().line.clone();
+            let (ctx, l) = (cc.egui_ctx.clone(), line.clone());
             let pump = std::thread::Builder::new()
                 .name("kabl-control".into())
-                .spawn(move || pump(c, cc_rx, taps_rx, stop))
+                .spawn(move || pump(c, cc_rx, taps_rx, stop, ctx, l))
                 .expect("spawn the control thread");
-            let line = {
+            {
                 let mut sink = midi.sink.lock().unwrap();
                 sink.ctx = Some(cc.egui_ctx.clone());
                 sink.pump = Some(pump.thread().clone());
-                sink.line.clone()
-            };
+            }
             Ok(Box::new(App {
                 core,
                 compile_notice,

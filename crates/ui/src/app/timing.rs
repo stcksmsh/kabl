@@ -333,6 +333,8 @@ pub(crate) struct LineLatency {
     arrived: std::collections::VecDeque<f64>,
     /// A time shortly after the arrival of the note whose line this pass paints.
     began: Option<f64>,
+    /// When this pass began: the arrival of a computer key it reads.
+    pass: f64,
     /// Seconds.
     samples: Vec<f64>,
     /// Notes that a newer one replaced before their line was painted.
@@ -346,6 +348,7 @@ impl LineLatency {
         LineLatency {
             arrived: Default::default(),
             began: None,
+            pass: 0.0,
             samples: Vec::new(),
             skipped: 0,
             path,
@@ -361,6 +364,16 @@ impl LineLatency {
     /// A note that began at `at` while a Shape is on the screen.
     pub(crate) fn note(&mut self, at: f64) {
         self.arrived.push_back(at);
+    }
+
+    /// A UI pass begins at `now`.
+    pub(crate) fn pass_start(&mut self, now: f64) {
+        self.pass = now;
+    }
+
+    /// A note from a computer key this pass read.
+    pub(crate) fn key(&mut self) {
+        self.note(self.pass);
     }
 
     /// A report this pass paints, read at `now`. `age` is how long ago its window ended on the

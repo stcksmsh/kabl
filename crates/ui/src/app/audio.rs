@@ -23,6 +23,10 @@ pub(crate) type SeqReport = (ModuleId, usize, usize, Option<usize>);
 /// Param, value, target, progress of a param a morph drives.
 pub(crate) type MorphReport = (kabl_engine::runtime::RuntimeTarget, f32, f32, f32);
 
+/// Face reports that wait for the UI: more than 100 ms of them with a Shape in view, which makes
+/// two in each 25 ms. The callback drops the newest one when they do not fit.
+pub(crate) const FACE_QUEUE: usize = 16;
+
 /// Owns everything audio-related: the swap queue's producer, the stream, the MIDI connection,
 /// and the `basedrop` collector that frees retired graphs. Lives inside `App`.
 pub(crate) struct AudioHost {
@@ -366,7 +370,7 @@ impl AudioHost {
         engine.active_mut().generation = 1;
         engine.active_mut().rev = 1;
         let (probe_tx, probe_rx) = rtrb::RingBuffer::<ProbeReport>::new(8);
-        let (face_tx, face_rx) = rtrb::RingBuffer::<FaceReport>::new(4);
+        let (face_tx, face_rx) = rtrb::RingBuffer::<FaceReport>::new(FACE_QUEUE);
         let (mut faults_tx, faults_rx) =
             rtrb::RingBuffer::<cpal::Error>::new(kabl_standalone::STREAM_ERROR_QUEUE);
 
