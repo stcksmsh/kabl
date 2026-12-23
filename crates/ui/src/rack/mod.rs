@@ -366,6 +366,7 @@ pub struct View<'a> {
     pub edit_pages: Option<&'a std::collections::HashMap<ModuleId, usize>>,
 }
 
+#[derive(Debug, Clone)]
 pub struct Layout {
     pub faces: std::collections::BTreeMap<kabl_core::CompositeId, Rect>,
     pub mods: Vec<Placed>,

@@ -30,12 +30,19 @@ a read-only home next to the factory sounds.
 
 ## Where the bank lives
 
-The first that exists of:
+`KABL_FACTORY_COMPOSITES_DIR` if it is set and not empty, else the first of these that is a
+directory (`docs/windows/PATHS.md`):
 
-1. `KABL_FACTORY_COMPOSITES_DIR`;
-2. `<exe>/../share/kabl/factory-composites` (the Linux package layout);
-3. `$XDG_DATA_DIRS/kabl/factory-composites` (default `/usr/local/share:/usr/share`);
-4. the source checkout's `composites/` (a development build).
+1. `<exe>/../share/kabl/factory-composites` (the Linux package layout; Windows:
+   `<exe dir>\share\kabl\factory-composites`);
+2. Linux: each `$XDG_DATA_DIRS/kabl/factory-composites` (default `/usr/local/share:/usr/share`);
+3. the source checkout's `composites/` (a development build);
+4. Linux: `$XDG_DATA_HOME/kabl/factory-composites`;
+5. Linux: `~/.local/share/kabl/factory-composites`;
+6. Windows: `<Program Files>\kabl\share\kabl\factory-composites`.
+
+4 to 6 are where kabl's installers put the bank; a plugin needs them, since the running program
+is the host's.
 
 `packaging/linux/package.sh` copies `composites/` to `share/kabl/factory-composites` next to
 `share/kabl/patches`, and `install.sh` installs and uninstalls it the same way. The name is not

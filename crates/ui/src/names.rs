@@ -137,33 +137,49 @@ pub fn rack_order(pos: Vec2, id: u64) -> (usize, i64, u64) {
 }
 
 /// An exposure's label as the player reads it. An automatic label (the stored
-/// `composites::binding_label`, `cutoff · #4`) names its module as [`rack_title`] does,
-/// `cutoff · SVF Filter`; a label someone wrote passes through. The stored label is unchanged.
+/// `composites::binding_label`, `cutoff_hz · #4`) reads as the rack does, `Cutoff · SVF Filter`,
+/// the module named by [`rack_title`]; a label someone wrote passes through. The stored label
+/// is unchanged.
 pub fn exposure_label(state: &PatchState, e: &Exposure) -> String {
-    exposure_label_in(&rack_names(state), e)
+    exposure_label_in(state, &rack_names(state), e)
 }
 
 /// [`exposure_label`] with the patch's [`rack_names`] already at hand, for callers that label
 /// many exposures at once.
-pub fn exposure_label_in(names: &Names, e: &Exposure) -> String {
+pub fn exposure_label_in(state: &PatchState, names: &Names, e: &Exposure) -> String {
     if e.label != crate::composites::binding_label(&e.target) {
         return e.label.clone();
     }
     match &e.target {
-        PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
-            format!("{key} · {}", module_in(names, *id))
+        PortRef::Module { id, .. } | PortRef::Param { id, .. } => {
+            format!("{} · {}", key_text(state, &e.target), module_in(names, *id))
         }
         PortRef::CableParam { .. } => e.label.clone(),
     }
 }
 
-/// What an exposure reaches, for a hover: `cutoff on SVF Filter`, or a cable's amount.
-pub fn target_text(names: &Names, target: &PortRef) -> String {
+/// What an exposure reaches, for a hover: `Cutoff on SVF Filter`, or a cable's amount.
+pub fn target_text(state: &PatchState, names: &Names, target: &PortRef) -> String {
     match target {
-        PortRef::Module { id, port: key } | PortRef::Param { id, param: key } => {
-            format!("{key} on {}", module_in(names, *id))
+        PortRef::Module { id, .. } | PortRef::Param { id, .. } => {
+            format!("{} on {}", key_text(state, target), module_in(names, *id))
         }
         PortRef::CableParam { param, .. } => format!("a cable's {param}"),
+    }
+}
+
+/// A target's own name on the rack: `Cutoff`, `Cutoff CV`. The raw key when the registry does
+/// not know it.
+fn key_text(state: &PatchState, target: &PortRef) -> String {
+    let info = |id| registry::info_for(&state.modules.get(id)?.kind);
+    match target {
+        PortRef::Param { id, param: key } => info(id)
+            .and_then(|i| i.params.iter().find(|p| p.name == key))
+            .map_or_else(|| key.clone(), crate::routing::target_label),
+        PortRef::Module { id, port: key } => info(id)
+            .and_then(|i| i.ports.iter().find(|p| p.name == key))
+            .map_or_else(|| key.clone(), |p| crate::port_label(p.name)),
+        PortRef::CableParam { param, .. } => param.clone(),
     }
 }
 

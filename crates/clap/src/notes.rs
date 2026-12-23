@@ -61,19 +61,70 @@ pub(crate) fn clap_note_bytes(kind: u16, note: &clap_event_note) -> Option<[u8; 
     Some([status | note.channel as u8, note.key as u8, velocity])
 }
 
+/// CCs the control thread's queue had no room for: the newest value of each controller, so a
+/// knob ends where it stopped however long the control thread was held up. Positions on the
+/// way there may be skipped.
+pub(crate) struct HeldCcs {
+    values: [u8; 16 * 128],
+    /// One bit per channel × 128 + CC.
+    held: [u64; 32],
+}
+
+impl HeldCcs {
+    pub(crate) fn new() -> Self {
+        HeldCcs {
+            values: [0; 16 * 128],
+            held: [0; 32],
+        }
+    }
+
+    /// Queues `bytes`, or holds it when the queue is full or an older value of the same
+    /// controller still waits.
+    fn send(&mut self, tx: &mut rtrb::Producer<[u8; 3]>, bytes: [u8; 3]) {
+        let i = (bytes[0] & 15) as usize * 128 + (bytes[1] & 127) as usize;
+        let (word, bit) = (i / 64, 1 << (i % 64));
+        if self.held[word] & bit != 0 || tx.push(bytes).is_err() {
+            self.values[i] = bytes[2];
+            self.held[word] |= bit;
+        }
+    }
+
+    /// Queues what waits, as far as there is room.
+    fn flush(&mut self, tx: &mut rtrb::Producer<[u8; 3]>) {
+        for (word, held) in self.held.iter_mut().enumerate() {
+            while *held != 0 {
+                let i = word * 64 + held.trailing_zeros() as usize;
+                let cc = [0xB0 | (i / 128) as u8, (i % 128) as u8, self.values[i]];
+                if tx.push(cc).is_err() {
+                    return;
+                }
+                *held &= *held - 1;
+            }
+        }
+    }
+}
+
 impl Instrument {
     /// Audio thread, no allocation: this block's host MIDI and the editor's key strip into
     /// the timeline; CCs, and note-ons that press buttons instead of playing, to the control
     /// thread.
     pub(crate) fn take_midi(&mut self, frames: usize) {
+        if let Some(s) = &mut self.session {
+            let s: &mut crate::Session = s;
+            s.held_ccs.flush(&mut s.cc);
+        }
         for _ in 0..1024 {
             let Ok((offset, bytes)) = self.midi.pop() else {
                 break;
             };
             let button = self.shared.note_buttons.take(&bytes).is_some();
-            if button || bytes[0] & 0xF0 == 0xB0 && !matches!(bytes[1], 64 | 120 | 121 | 123) {
-                if let Some(s) = &mut self.session {
-                    // A full queue drops the message: the control thread is behind.
+            let cc = bytes[0] & 0xF0 == 0xB0 && !matches!(bytes[1], 64 | 120 | 121 | 123);
+            if let Some(s) = &mut self.session {
+                let s: &mut crate::Session = s;
+                if cc {
+                    s.held_ccs.send(&mut s.cc, bytes);
+                } else if button {
+                    // A full queue drops the press: the control thread is behind.
                     let _ = s.cc.push(bytes);
                 }
             }

@@ -378,7 +378,7 @@ pub fn insert_composite(
         .find(|d| d.id == id)
         .and_then(|d| d.versions.iter().find(|v| v.0 == version))
         .map(|v| v.1.clone())
-        .ok_or_else(|| format!("{id} v{version} is no longer in the library"))?;
+        .ok_or_else(|| format!("That composite (v{version}) is no longer in the library"))?;
     let entry = crate::composites::FactoryEntry {
         path,
         definition: kabl_core::Definition {
@@ -394,7 +394,10 @@ pub fn insert_composite(
     ui.selected_composite = Some(cid);
     message(
         ui,
-        format!("Inserted {id} v{version} as instance {}; it keeps this version when the library changes.", crate::names::composite_title(editor.state(), cid)),
+        format!(
+            "Inserted {} v{version}; it keeps this version when the library changes.",
+            crate::names::composite_title(editor.state(), cid)
+        ),
     );
     Ok(cid)
 }
@@ -1935,6 +1938,9 @@ pub fn panel(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui
         detail_column(editor, ui_state, ui, st, &mut open)
     });
     if let Some(id) = open {
+        // Before `request`: a sound with a guide opens Perform.
+        ui_state.browser_open = false;
+        ui_state.perform_open = false;
         request(editor, ui_state, Pending::Open(id));
     }
 }
@@ -2716,7 +2722,7 @@ fn detail_column(
                                     .primary()
                                     .min_width(ui.available_width()),
                             )
-                            .tip(st, "Load into the rack");
+                            .tip(st, "Load and leave Sounds");
                         hit(ui_state, "open", &r);
                         // The mockup's key hint, right-aligned in the button.
                         ui.painter().text(
@@ -2728,18 +2734,6 @@ fn detail_column(
                         );
                         if r.clicked() {
                             *open = Some(e.id.clone());
-                        }
-                        let r = ui
-                            .add(
-                                kit::Button::new(st, "Open in rack")
-                                    .min_width(ui.available_width()),
-                            )
-                            .tip(st, "Load into the rack and show the rack");
-                        hit(ui_state, "open-rack", &r);
-                        if r.clicked() {
-                            *open = Some(e.id.clone());
-                            ui_state.browser_open = false;
-                            ui_state.perform_open = false;
                         }
                         let blocked = part_blocked(ui_state, e);
                         let r = ui
@@ -3157,8 +3151,7 @@ fn composite_detail(
         Role::Caption,
         Tone::Text3,
         format!(
-            "{} · {} version(s) · inside: {}",
-            d.id,
+            "{} version(s) · inside: {}",
             d.versions.len(),
             d.kinds.join(", ")
         ),
