@@ -607,7 +607,7 @@ it is the named, browsable set of slots, levels and stored hit values.
 | Clap | `drum.clap` | | all kits but Impact |
 | Hat | `drum.hat`, mod wheel closed/open (4.3) | | all kits but Impact |
 | Tom | `drum.tom`. Knobs: Tune, Decay. | Untuned in grooves; 110, 120 and 180 Hz in pieces; Heartbeat (tune 90, decay 600) | all kits but Dock |
-| Rim, Snap, Cymbal, Ride, Shaker, Cowbell | New `drum.*` modules, built first (D9) | | none yet; they fill the note map once their module exists |
+| Rim, Snap, Cymbal, Ride, Shaker, Cowbell | `drum.rim`, `drum.snap`, `drum.cymbal`, `drum.ride`, `drum.shaker`, `drum.cowbell` (D9). The modules exist; their hits are still to be made. | | none yet; they fill the note map once their hits are made |
 
 Before D7 this list had 10 hits (Groove, Deep, Tuned, Gantry and Impact Kick,
 Snare, Clap, Hat, Tom, Heartbeat Tom). Now it has 5.

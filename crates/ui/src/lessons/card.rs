@@ -6,7 +6,7 @@ use egui::{vec2, Color32, Rect, Stroke};
 use kabl_modules::builtins::Transport;
 
 use super::all;
-use super::run::step_to;
+use super::run::{applying, hush_reading, step_to};
 use crate::first_run::devices::Choice;
 use crate::kit::{self, Tone};
 use crate::style::{Role, Style};
@@ -29,6 +29,7 @@ pub fn card(
     page: Rect,
     now: f64,
 ) {
+    hush_reading(ui_state);
     let Some((lesson, step, detached, step_done)) = ui_state.lessons.active.as_ref().map(|a| {
         (
             a.lesson,
@@ -102,16 +103,7 @@ pub fn card(
                         };
                         kit::label(ui, st, Role::Caption, Tone::Text3, head);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            for k in (0..n).rev() {
-                                let (r, _) =
-                                    ui.allocate_exact_size(vec2(12.0, 3.0), egui::Sense::hover());
-                                let ink = if k <= step {
-                                    st.roles.accent
-                                } else {
-                                    st.roles.line2
-                                };
-                                ui.painter().rect_filled(r, 1.5, ink);
-                            }
+                            progress(ui, st, n, step + 1);
                         });
                     });
                     if let Some(s) = l.steps.get(step) {
@@ -156,7 +148,10 @@ pub fn card(
                         kit::label(ui, st, Role::Caption, Tone::Text3, "Esc");
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if step < n {
-                                let b = ui.add(kit::Button::new(st, "Next").primary());
+                                let last =
+                                    applying(l, step + 1, true, ui_state.devices.is_none()) == n;
+                                let label = if last { "Done" } else { "Next" };
+                                let b = ui.add(kit::Button::new(st, label).primary());
                                 ui_state.record("start-next".into(), b.rect);
                                 next = b.clicked();
                             }
@@ -196,6 +191,22 @@ pub fn card(
     }
     if skip {
         ui_state.lessons.active = None;
+    }
+}
+
+/// `n` step bars, left to right, the first `filled` of them in the accent colour.
+pub(super) fn progress(ui: &mut egui::Ui, st: &Style, n: usize, filled: usize) {
+    let gap = ui.spacing().item_spacing.x;
+    let w = n as f32 * (12.0 + gap) - gap;
+    let (r, _) = ui.allocate_exact_size(vec2(w.max(0.0), 3.0), egui::Sense::hover());
+    for k in 0..n {
+        let bar = Rect::from_min_size(r.min + vec2(k as f32 * (12.0 + gap), 0.0), vec2(12.0, 3.0));
+        let ink = if k < filled {
+            st.roles.accent
+        } else {
+            st.roles.line2
+        };
+        ui.painter().rect_filled(bar, 1.5, ink);
     }
 }
 

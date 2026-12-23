@@ -61,6 +61,8 @@ pub struct Button<'a> {
     small: bool,
     large: bool,
     min_w: f32,
+    /// A list row: its width, and the room kept free at its right end.
+    row: Option<(f32, f32)>,
     tone: Option<Tone>,
     /// G4-SPEC §3 look at this height: label 13/600 (12.5 below 32 px), padding 14, secondary
     /// on `raised` with a `line2` border and `text` ink, icon at the left edge.
@@ -79,6 +81,7 @@ impl<'a> Button<'a> {
             small: false,
             large: false,
             min_w: 0.0,
+            row: None,
             tone: None,
             g4: None,
         }
@@ -114,6 +117,12 @@ impl<'a> Button<'a> {
     }
     pub fn min_width(mut self, w: f32) -> Self {
         self.min_w = w;
+        self
+    }
+    /// A list row exactly `w` wide, without an icon: the label starts at the left edge and ends
+    /// with "…" where it would reach the last `end` points; a cut label shows whole on hover.
+    pub fn row(mut self, w: f32, end: f32) -> Self {
+        self.row = Some((w, end));
         self
     }
     pub fn tone(mut self, t: Tone) -> Self {
@@ -202,15 +211,19 @@ impl Widget for Button<'_> {
         } else {
             0.0
         };
-        let galley = (!self.text.is_empty()).then(|| {
-            ui.painter()
-                .layout_no_wrap(self.text.clone(), font.clone(), Color32::WHITE)
-        });
+        let room = self.row.map_or(f32::INFINITY, |(w, end)| w - pad - end);
+        let layout = |ui: &Ui, ink: Color32| {
+            crate::jack_label(ui.painter(), &self.text, font.clone(), ink, room)
+        };
+        let galley = (!self.text.is_empty()).then(|| layout(ui, Color32::WHITE));
         let tw = galley.as_ref().map_or(0.0, |g| g.size().x);
-        let w = (pad * 2.0 + icon_w + tw)
-            .max(self.min_w)
-            .max(if self.text.is_empty() { h } else { 0.0 });
-        let (rect, resp) = ui.allocate_exact_size(
+        let w = match self.row {
+            Some((w, _)) => w,
+            None => (pad * 2.0 + icon_w + tw)
+                .max(self.min_w)
+                .max(if self.text.is_empty() { h } else { 0.0 }),
+        };
+        let (rect, mut resp) = ui.allocate_exact_size(
             vec2(w, h),
             if enabled {
                 Sense::click()
@@ -289,6 +302,9 @@ impl Widget for Button<'_> {
             // A fixed-width G4 button: icon at the left edge, label centred in the rest.
             x = rect.left() + 12.0;
         }
+        if self.row.is_some() {
+            x = rect.left() + pad;
+        }
         if let Some(ic) = self.icon {
             icon(
                 ui.painter(),
@@ -300,9 +316,10 @@ impl Widget for Button<'_> {
             x += icon_w;
         }
         if galley.is_some() {
-            let g = ui
-                .painter()
-                .layout_no_wrap(self.text.clone(), font.clone(), dim(ink, enabled));
+            let g = layout(ui, dim(ink, enabled));
+            if g.elided {
+                resp = resp.on_hover_text(&self.text);
+            }
             if self.g4.is_some() && self.icon.is_some() && self.min_w > 0.0 {
                 x = rect.left() + (rect.width() + icon_w - tw) / 2.0;
             }

@@ -21,6 +21,8 @@ struct H {
     modifiers: Modifiers,
     t: f64,
     pointer: Pos2,
+    /// What the last frame painted.
+    shapes: Vec<egui::epaint::ClippedShape>,
 }
 
 impl H {
@@ -42,6 +44,7 @@ impl H {
             modifiers: Modifiers::NONE,
             t: 0.0,
             pointer: Pos2::ZERO,
+            shapes: Vec::new(),
         };
         h.frame();
         h.frame();
@@ -64,7 +67,7 @@ impl H {
             egui::UiBuilder::new().max_rect(Rect::from_min_size(Pos2::ZERO, self.size)),
         );
         show(&mut self.editor, &mut self.ui, &mut root);
-        let _ = self.ctx.end_pass();
+        self.shapes = self.ctx.end_pass().shapes;
     }
 
     fn at(&self, key: &str) -> Pos2 {
@@ -976,6 +979,124 @@ fn focused_controls_own_pointer_and_closing_click_does_not_touch_rack() {
     assert_eq!(t.editor.state().modules[&OUTPUT].pos, pos);
     assert_eq!(t.ui.hits[&format!("module:{OUTPUT}")], out);
     assert_eq!(t.editor.state().modules[&OUTPUT], before.modules[&OUTPUT]);
+}
+
+#[test]
+fn the_focused_view_backdrop_reaches_every_window_edge() {
+    for (w, h) in [(1440.0, 900.0), (960.0, 600.0)] {
+        let mut t = H::new(w, h);
+        // The rack reaches the window's left edge: bring the VCA under it, then open its view.
+        let vca = format!("module:{VCA}");
+        t.ui.pan.x -= t.ui.hits[&vca].left() + 40.0;
+        t.frame();
+        let edge = egui::pos2(6.0, t.ui.hits[&vca].center().y);
+        assert!(t.ui.hits[&vca].contains(edge), "{w}x{h}");
+        t.ui.expanded.insert(VCA);
+        // Past the fade-in, which dims the backdrop's colour.
+        for _ in 0..30 {
+            t.frame();
+        }
+        let window = Rect::from_min_size(Pos2::ZERO, t.size);
+        let scrim = kabl_ui::kit::g4::tokens(&t.ui.style).scrim;
+        assert!(
+            t.shapes.iter().any(|c| c.clip_rect.contains_rect(window)
+                && matches!(&c.shape, egui::Shape::Rect(r)
+                    if r.fill == scrim && r.rect.contains_rect(window))),
+            "{w}x{h}: the backdrop is cut short of the window"
+        );
+        let dialog = t.ui.hits["more:dialog"];
+        assert!(window.contains_rect(dialog), "{w}x{h}: {dialog:?}");
+        assert!(dialog.contains_rect(t.ui.hits["more:close"]), "{w}x{h}");
+        let seen = |t: &H| {
+            (
+                t.editor.state().clone(),
+                t.ui.selected_module,
+                t.ui.inspected.clone(),
+                (t.ui.pan, t.ui.zoom),
+            )
+        };
+        let before = seen(&t);
+        // The click closes the view and goes no further.
+        t.move_to(edge);
+        t.button(true);
+        t.button(false);
+        t.frame();
+        assert!(t.ui.expanded.is_empty(), "{w}x{h}: the backdrop took it");
+        assert!(seen(&t) == before, "{w}x{h}: the rack changed");
+    }
+}
+
+#[test]
+fn the_tallest_focused_view_fits_a_small_window_and_closes() {
+    let info = kabl_modules::registry::KNOWN_KINDS
+        .iter()
+        .filter_map(|k| kabl_modules::registry::info_for(k))
+        .max_by_key(|i| i.params.len())
+        .unwrap();
+    let mut t = H::new(960.0, 600.0);
+    let id = t
+        .editor
+        .add_module(info.kind, kabl_core::Vec2 { x: 24.0, y: 20.0 });
+    t.ui.expanded.insert(id);
+    for _ in 0..30 {
+        t.frame();
+    }
+    let margin = Rect::from_min_size(Pos2::ZERO, t.size).shrink(12.0);
+    let dialog = t.ui.hits["more:dialog"];
+    assert!(margin.contains_rect(dialog), "{}: {dialog:?}", info.kind);
+    t.click("more:close");
+    assert!(t.ui.expanded.is_empty());
+}
+
+#[test]
+fn the_oscillator_restart_words_fit_their_control() {
+    let mut t = H::new(960.0, 600.0);
+    let id = t
+        .editor
+        .add_module("osc.va", kabl_core::Vec2 { x: 24.0, y: 20.0 });
+    t.ui.expanded.insert(id);
+    for _ in 0..30 {
+        t.frame();
+    }
+    // Each word in its own half of the control.
+    for (k, word) in ["ALIGNED", "SPREAD"].into_iter().enumerate() {
+        let half = t.ui.hits[&format!("sel:{id}.restart.{k}")];
+        let (text, clip) = painted(&t, word);
+        assert!(half.contains_rect(text), "{word}: {half:?} {text:?}");
+        assert!(clip.contains_rect(text), "{word}: {clip:?} {text:?}");
+    }
+    // Pinned to the face, where the control is narrower.
+    t.click(&format!("more:pin:{id}:restart"));
+    t.click("more:done");
+    for _ in 0..30 {
+        t.frame();
+    }
+    assert!(t.ui.expanded.is_empty());
+    for (value, word) in [(0.0, "ALIGNED"), (1.0, "SPREAD")] {
+        t.editor.set_param(id, "restart", value);
+        t.frame();
+        let control = t.ui.hits[&format!("knob:{id}.restart")];
+        let (text, clip) = painted(&t, word);
+        // By width: at this zoom the 10 px text's line box is a hair taller than the control.
+        let room = control.intersect(clip);
+        assert!(
+            room.left() <= text.left() && text.right() <= room.right(),
+            "{word}: {room:?} {text:?}"
+        );
+    }
+}
+
+/// Where `word` is painted, uncut, and what clips it.
+fn painted(t: &H, word: &str) -> (Rect, Rect) {
+    t.shapes
+        .iter()
+        .find_map(|c| match &c.shape {
+            egui::Shape::Text(s) if s.galley.text() == word && !s.galley.elided => {
+                Some((s.galley.rect.translate(s.pos.to_vec2()), c.clip_rect))
+            }
+            _ => None,
+        })
+        .unwrap_or_else(|| panic!("{word} is not painted whole"))
 }
 
 #[test]

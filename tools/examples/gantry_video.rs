@@ -35,6 +35,13 @@
 //! right half at the same frames, and ffmpeg overlays its right half on the main video during
 //! the split shots. Both passes draw the same overlays (captions, cards), so they meet cleanly.
 //!
+//! A cut with a `film` (docs/promo/gantry-short.json) is a short: a camera flies over the rack
+//! alone. The rack is drawn at twice the finished size, at the zoom the camera needs, seen in
+//! perspective and scaled down, so the picture is never enlarged and the app's bars are outside
+//! it. Its screen is twice the picture (`-screen 0 3840x3840x24`), `--font FILE` sets the font of
+//! its caption and end card, and its gain is measured on its own window. `--at BARS` draws only
+//! those bars, as stills, and lists the places a camera key can name.
+//!
 //! `audio` writes the whole song with its gain and prints the loudness before and after.
 //! `list` prints the window, the shots and captions with their frames, and the patch counts.
 
@@ -63,6 +70,17 @@ const FPS: usize = 60;
 const STEP: usize = SR as usize / FPS;
 const W: u32 = 1920;
 const H: u32 = 1080;
+/// The end card's colours and box: the product's mark, as filled strokes of a 100 x 100 square.
+const GROUND: Color32 = Color32::from_rgb(0x0A, 0x09, 0x12);
+const ORANGE: Color32 = Color32::from_rgb(0xF2, 0xA3, 0x3A);
+const BOX: [[f32; 4]; 5] = [
+    [53.0, 9.0, 91.0, 19.0],
+    [81.0, 9.0, 91.0, 91.0],
+    [9.0, 81.0, 91.0, 91.0],
+    [9.0, 9.0, 19.0, 91.0],
+    [9.0, 9.0, 27.0, 19.0],
+];
+const WORDMARK: &str = "wordmark";
 /// The clock's Run, seconds: bar 0 of the song.
 const RUN_AT: f64 = 0.5;
 const TARGET_LUFS: f64 = -14.0;
@@ -73,6 +91,14 @@ const CEILING_DBTP: f64 = -1.05;
 const WARM: usize = 3;
 /// Draws of the whole rack before a pass, to find where every module sits.
 const PROBE: usize = 4;
+/// The same for a film's shot: the rack settles whole first, then the camera's places are read
+/// from it, and it is drawn `AIM` times as the camera sees it.
+const FILM_WARM: usize = 6;
+const AIM: usize = 3;
+/// How far past the surface a film lays the app out: more than its bars are wide.
+const BARS: f32 = 160.0;
+/// Frames drawn before a still, for the cables to reach their light.
+const LEAD: usize = 20;
 
 // ---- the cue score ----------------------------------------------------------------------------
 
@@ -141,6 +167,10 @@ impl Grid {
     /// The video frame a bar line falls on.
     fn frame(self, bar: f64) -> usize {
         frame_of(self.time(bar))
+    }
+    /// The bar at the start of a video frame.
+    fn bar(self, frame: usize) -> f64 {
+        (frame as f64 / FPS as f64 - RUN_AT) / self.bar_secs
     }
     fn beat_frames(self) -> f64 {
         self.bar_secs / 4.0 * FPS as f64
@@ -226,6 +256,25 @@ struct Cut {
     captions: Vec<Caption>,
     title: Option<Title>,
     end: Option<EndCard>,
+    /// A short filmed by a moving camera instead of the whole window (`Film`).
+    film: Option<Film>,
+}
+
+/// A cut whose rack is drawn on a surface `over` times the finished picture, at the zoom the
+/// camera needs, and scaled down: the app's bars fall outside the surface, and no move ever
+/// enlarges a drawn pixel.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+struct Film {
+    size: (u32, u32),
+    over: u32,
+    /// Where the caption's middle is, as a share of the picture's height.
+    caption: f32,
+}
+
+impl Film {
+    fn surface(self) -> (u32, u32) {
+        (self.size.0 * self.over, self.size.1 * self.over)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
@@ -254,9 +303,169 @@ struct Shot {
     /// it at full strength, the rest faint.
     #[serde(default)]
     select: Option<String>,
+    /// With `select`, the All cable view instead: the rest of the cables stay as bright.
+    #[serde(default)]
+    all_cables: bool,
     /// A macro by name: a ring marks its knob on the rack.
     #[serde(default)]
     mark: Option<String>,
+    /// The camera's path, in a cut with a `film`.
+    #[serde(default)]
+    camera: Vec<Key>,
+    /// A composite by name whose inside the shot shows, in a cut with a `film`.
+    #[serde(default)]
+    inside: Option<String>,
+    /// How much closer the camera jumps on every beat, falling back before the next one.
+    #[serde(default)]
+    bump: f32,
+}
+
+/// One point of a camera's path.
+#[derive(Debug, Clone, Deserialize)]
+struct Key {
+    bar: f64,
+    /// What the rack recorded drawing there, by its hit name ("knob:1.m1").
+    at: String,
+    /// World units added to that place's centre.
+    #[serde(default)]
+    by: (f32, f32),
+    /// World units seen from the top of the picture to the bottom.
+    high: f32,
+    /// Degrees the rack is turned about its vertical axis, its horizontal axis, and the view's.
+    #[serde(default)]
+    turn: [f32; 3],
+    /// How the camera travels from this key to the next.
+    #[serde(default)]
+    go: Go,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Go {
+    /// Slow at both keys.
+    #[default]
+    Ease,
+    /// Slow at the first key.
+    In,
+    /// Slow at the second key.
+    Out,
+    Linear,
+}
+
+impl Go {
+    fn at(self, x: f32) -> f32 {
+        let x = x.clamp(0.0, 1.0);
+        match self {
+            Go::Ease => ease(x),
+            Go::In => x * x * x,
+            Go::Out => 1.0 - (1.0 - x).powi(3),
+            Go::Linear => x,
+        }
+    }
+}
+
+/// Where the camera is: the world point in the middle of the picture, the world units seen from
+/// top to bottom there, and the rack's turn in degrees.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Cam {
+    at: Pos2,
+    high: f32,
+    turn: [f32; 3],
+}
+
+/// The camera's distance to the middle of the picture, in picture heights: a long lens, so a
+/// turned rack keeps its shape.
+const LENS: f32 = 1.6;
+
+impl Cam {
+    /// The camera at `bar` on `keys`, whose places are at `places` (world units).
+    fn on(keys: &[Key], places: &[Pos2], bar: f64) -> Cam {
+        let cam = |i: usize| Cam {
+            at: places[i] + egui::vec2(keys[i].by.0, keys[i].by.1),
+            high: keys[i].high,
+            turn: keys[i].turn,
+        };
+        let i = keys.iter().rposition(|k| k.bar <= bar).unwrap_or(0);
+        let Some(next) = keys.get(i + 1) else {
+            return cam(i);
+        };
+        let x = ((bar - keys[i].bar) / (next.bar - keys[i].bar)) as f32;
+        let x = keys[i].go.at(x);
+        let (a, b) = (cam(i), cam(i + 1));
+        // Heights by ratio, so a zoom runs at an even speed; the place by the height gone
+        // through, so what the camera heads for stays put while it closes in.
+        let high = a.high * (b.high / a.high).powf(x);
+        let moved = if (b.high / a.high).ln().abs() > 0.1 {
+            (high - a.high) / (b.high - a.high)
+        } else {
+            x
+        };
+        Cam {
+            at: a.at + (b.at - a.at) * moved,
+            high,
+            turn: std::array::from_fn(|k| a.turn[k] + (b.turn[k] - a.turn[k]) * x),
+        }
+    }
+
+    /// The rack's x and y axes as the camera sees them: right, down, away.
+    fn axes(&self) -> [[f32; 3]; 2] {
+        let [yaw, pitch, roll] = self.turn.map(f32::to_radians);
+        let turned = |x: f32, y: f32| {
+            let (x, z) = (x * yaw.cos(), x * yaw.sin());
+            let (y, z) = (
+                y * pitch.cos() - z * pitch.sin(),
+                y * pitch.sin() + z * pitch.cos(),
+            );
+            [
+                x * roll.cos() - y * roll.sin(),
+                x * roll.sin() + y * roll.cos(),
+                z,
+            ]
+        };
+        [turned(1.0, 0.0), turned(0.0, 1.0)]
+    }
+
+    /// Where the world point `p` lands on a picture of `size`.
+    fn project(&self, p: Pos2, size: egui::Vec2) -> Pos2 {
+        let d = (p - self.at) / self.high;
+        let [x, y] = self.axes();
+        let v: [f32; 3] = std::array::from_fn(|k| x[k] * d.x + y[k] * d.y);
+        let near = LENS / (LENS + v[2]).max(0.05);
+        (size / 2.0 + egui::vec2(v[0], v[1]) * near * size.y).to_pos2()
+    }
+
+    /// The world point seen at `q` on a picture of `size`.
+    fn seen(&self, q: Pos2, size: egui::Vec2) -> Pos2 {
+        let s = (q.to_vec2() - size / 2.0) / size.y;
+        let [x, y] = self.axes();
+        // d.x * x + d.y * y lies on the ray through s: v0 = s.x (1 + v2 / LENS), and v1 alike.
+        let row = |k: usize, s: f32| (x[k] - s * x[2] / LENS, y[k] - s * y[2] / LENS);
+        let ((a, b), (c, d)) = (row(0, s.x), row(1, s.y));
+        let det = a * d - b * c;
+        let world = egui::vec2(s.x * d - b * s.y, a * s.y - s.x * c) / det;
+        self.at + world * self.high
+    }
+
+    /// The world the picture shows, with a little around it.
+    fn view(&self, size: egui::Vec2) -> Rect {
+        let mut r = Rect::NOTHING;
+        for q in [
+            Pos2::ZERO,
+            Pos2::new(size.x, 0.0),
+            Pos2::new(0.0, size.y),
+            size.to_pos2(),
+        ] {
+            r.extend_with(self.seen(q, size));
+        }
+        r.expand(self.high * 0.01)
+    }
+}
+
+/// The rack zoom that draws `view` on a surface: the largest step of a ladder that fits, so a
+/// slow move keeps one zoom and its text does not shimmer.
+fn film_zoom(view: Rect, surface: egui::Vec2) -> f32 {
+    let fit = (surface.x / view.width()).min(surface.y / view.height());
+    2f32.powf((fit.log2() * 4.0).floor() / 4.0)
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -656,7 +865,8 @@ struct Pass {
     driver: Driver,
     editor: PatchEditor,
     ui: UiState,
-    ffmpeg: Child,
+    /// None when only stills are made.
+    ffmpeg: Option<Child>,
     /// The frame being made (from the start of the render); frames before it are written.
     frame: usize,
     end: usize,
@@ -671,6 +881,16 @@ struct Pass {
     /// The engine's morph reports of the frame, given to the UI again before every draw (its
     /// macro rings read them against the wall clock).
     morphs: Vec<(RuntimeTarget, f32, f32, f32)>,
+    /// The film camera and the origin and zoom of the rack drawn for it.
+    film: Option<(Cam, Pos2, f32)>,
+    /// Where the shot's camera keys are, world units.
+    places: Vec<Pos2>,
+    /// The composite the rack is inside, and the hits still to click to get to the shot's.
+    inside: Option<String>,
+    clicks: Vec<String>,
+    pressed: bool,
+    /// The rack's zoom and pan that show all of what it is inside.
+    home: Option<(f32, egui::Vec2)>,
     /// The UI draw a screenshot was asked of: its rect, rack or Perform, and its time.
     last: Option<(Rect, bool, f64)>,
     /// The face taps the UI asked for last, in its own order.
@@ -697,6 +917,12 @@ struct Video {
     end_card: Option<(usize, Vec<String>)>,
     start: usize,
     end: usize,
+    film: Option<Film>,
+    font: Option<Vec<u8>>,
+    /// Only these frames, as stills in this folder, instead of the video.
+    only: Option<(Vec<usize>, PathBuf)>,
+    /// Pointer events for the next draw.
+    pointer: Vec<egui::Event>,
     passes: Vec<PassKind>,
     pass: Option<Pass>,
     wait: Option<Wait>,
@@ -721,6 +947,17 @@ fn video_file(scratch: &Path, kind: PassKind) -> PathBuf {
     })
 }
 
+/// A finished frame as a PNG, averaged down to a film's size.
+fn save_still(path: &Path, image: &egui::ColorImage, film: Option<Film>) {
+    let [w, h] = image.size.map(|n| n as u32);
+    let raw = image.pixels.iter().flat_map(|c| c.to_array()).collect();
+    let mut img = image::RgbaImage::from_raw(w, h, raw).expect("a whole image");
+    if let Some(f) = film {
+        img = image::imageops::thumbnail(&img, f.size.0, f.size.1);
+    }
+    img.save(path).expect("the still");
+}
+
 /// A fresh scratch folder beside `out`, in `<out stem>-scratch/`, so the job's scratch
 /// stays with its output and nothing is left in the system temp folder.
 fn scratch_beside(out: &Path) -> tempfile::TempDir {
@@ -734,7 +971,13 @@ fn scratch_beside(out: &Path) -> tempfile::TempDir {
     tempfile::tempdir_in(&dir).expect("scratch")
 }
 
-fn frame_sink(path: &Path) -> Child {
+/// Takes the drawn frames; those of a film are averaged down to its size.
+fn frame_sink(path: &Path, film: Option<Film>) -> Child {
+    let (w, h) = film.map_or((W, H), Film::surface);
+    let down = match film {
+        Some(f) => format!("scale={}:{}:flags=area", f.size.0, f.size.1),
+        None => "null".into(),
+    };
     Proc::new("ffmpeg")
         .args([
             "-y",
@@ -745,7 +988,8 @@ fn frame_sink(path: &Path) -> Child {
             "-pix_fmt",
             "rgba",
         ])
-        .args(["-s", &format!("{W}x{H}"), "-r", &FPS.to_string(), "-i", "-"])
+        .args(["-s", &format!("{w}x{h}"), "-r", &FPS.to_string(), "-i", "-"])
+        .args(["-vf", &down])
         .args([
             "-c:v", "libx264", "-preset", "veryfast", "-crf", "8", "-pix_fmt", "yuv444p",
         ])
@@ -806,7 +1050,10 @@ impl Video {
             editor: PatchEditor::seed_from(&self.state),
             ui,
             driver,
-            ffmpeg: frame_sink(&video_file(&self.scratch, kind)),
+            ffmpeg: self
+                .only
+                .is_none()
+                .then(|| frame_sink(&video_file(&self.scratch, kind), self.film)),
             frame: self.start,
             end,
             shot: None,
@@ -816,6 +1063,12 @@ impl Video {
             whole: Rect::NOTHING,
             focus: Pos2::new(W as f32 / 2.0, H as f32 / 2.0),
             morphs,
+            film: None,
+            places: Vec::new(),
+            inside: None,
+            clicks: Vec::new(),
+            pressed: false,
+            home: None,
             last: None,
             asked: None,
             sent: None,
@@ -827,11 +1080,129 @@ impl Video {
         pass
     }
 
+    /// The surface the UI is drawn on.
+    fn surface(&self) -> egui::Vec2 {
+        let (w, h) = self.film.map_or((W, H), Film::surface);
+        egui::vec2(w as f32, h as f32)
+    }
+
     fn shot_at(&self, frame: usize) -> usize {
         self.shots
             .iter()
             .position(|s| (s.start..s.end).contains(&frame))
             .unwrap_or(self.shots.len() - 1)
+    }
+
+    /// The finished frame of a film, at the surface's size: the drawn rack as the camera sees
+    /// it, then the caption or the end card.
+    fn compose_film(&self, ctx: &egui::Context, frame: usize, film: Option<(Cam, Pos2, f32)>) {
+        let painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("gantry frame"),
+        ));
+        let size = self.surface();
+        let screen = Rect::from_min_size(Pos2::ZERO, size);
+        painter.rect_filled(screen, 0.0, GROUND);
+        // Sizes on the finished picture, in its short side's hundredths.
+        let u = size.min_elem() / 100.0;
+        let word = |px: f32| {
+            FontId::new(
+                px,
+                match self.font {
+                    Some(_) => egui::FontFamily::Name(WORDMARK.into()),
+                    None => egui::FontFamily::Monospace,
+                },
+            )
+        };
+        if let Some((_, lines)) = self.end_card.as_ref().filter(|c| frame >= c.0) {
+            let line = |i: usize| lines.get(i).map_or("", String::as_str);
+            let name = painter.layout_no_wrap(line(0).into(), word(u * 26.0), Color32::WHITE);
+            let side = u * 22.0;
+            let gap = u * 7.0;
+            let tall = size.y > size.x;
+            let mid = screen.center();
+            // Box and name side by side on a wide picture, stacked on a tall one.
+            let (b, n) = if tall {
+                let top = mid.y - u * 42.0;
+                (
+                    Pos2::new(mid.x - side / 2.0, top),
+                    Pos2::new(mid.x - name.size().x / 2.0, top + side + gap * 0.4),
+                )
+            } else {
+                let left = mid.x - (side + gap + name.size().x) / 2.0;
+                let y = mid.y - u * 10.0;
+                (
+                    Pos2::new(left, y - side / 2.0),
+                    Pos2::new(left + side + gap, y - name.size().y / 2.0),
+                )
+            };
+            for [x0, y0, x1, y1] in BOX {
+                let k = side / 100.0;
+                painter.rect_filled(
+                    Rect::from_min_max(b + egui::vec2(x0, y0) * k, b + egui::vec2(x1, y1) * k),
+                    0.0,
+                    ORANGE,
+                );
+            }
+            let below = if tall {
+                n.y + name.size().y
+            } else {
+                mid.y + u * 14.0
+            };
+            painter.galley(n, name, Color32::WHITE);
+            for (i, (px, grey)) in [(6.0, 235), (4.6, 165)].into_iter().enumerate() {
+                painter.text(
+                    Pos2::new(mid.x, below + u * (5.0 + 9.0 * i as f32)),
+                    Align2::CENTER_CENTER,
+                    line(i + 1),
+                    word(u * px),
+                    Color32::from_gray(grey),
+                );
+            }
+            return;
+        }
+        let Some((cam, origin, zoom)) = film else {
+            return;
+        };
+        let shot = &self.shots[self.shot_at(frame)];
+        let x = (frame - shot.start) as f32 / (shot.end - shot.start).max(1) as f32;
+        let light = 1.0 - shot.shot.dim.unwrap_or(0.0) * ease(x);
+        let light = Color32::from_gray((255.0 * light).round() as u8);
+        let mut mesh = egui::Mesh::with_texture(self.shot_tex.as_ref().expect("the UI shot").id());
+        const N: u32 = 64;
+        for j in 0..=N {
+            for i in 0..=N {
+                let uv = egui::vec2(i as f32, j as f32) / N as f32;
+                let world = ((uv * size + screen.min.to_vec2()) - origin.to_vec2()) / zoom;
+                mesh.vertices.push(egui::epaint::Vertex {
+                    pos: cam.project(world.to_pos2(), size),
+                    uv: uv.to_pos2(),
+                    color: light,
+                });
+                if i < N && j < N {
+                    let a = j * (N + 1) + i;
+                    mesh.add_triangle(a, a + 1, a + N + 1);
+                    mesh.add_triangle(a + 1, a + N + 2, a + N + 1);
+                }
+            }
+        }
+        painter.add(mesh);
+        let fade = self.grid.beat_frames() as f32 / 4.0;
+        for (s, e, text) in &self.captions {
+            if (*s..*e).contains(&frame) {
+                let a = ((frame - s) as f32 / fade).min((e - frame) as f32 / fade);
+                let galley = painter.layout_no_wrap(text.clone(), word(u * 6.4), Color32::WHITE);
+                let y = self.film.map_or(0.86, |f| f.caption);
+                let at = Pos2::new(size.x / 2.0, size.y * y);
+                let plate = Rect::from_center_size(at, galley.size() + egui::vec2(6.0, 3.2) * u);
+                painter.rect_filled(plate, 0.0, GROUND.gamma_multiply(0.92 * ease(a)));
+                painter.galley_with_override_text_color(
+                    at - galley.size() / 2.0,
+                    galley,
+                    Color32::WHITE.gamma_multiply(ease(a)),
+                );
+            }
+        }
     }
 
     /// The finished frame: the UI shot (scaled for a push or pull), then dims, title card, end
@@ -950,8 +1321,10 @@ impl Video {
 
     /// Finishes the pass: closes its video, keeps its audio.
     fn finish(&mut self, mut p: Pass) {
-        drop(p.ffmpeg.stdin.take());
-        assert!(p.ffmpeg.wait().unwrap().success(), "ffmpeg failed");
+        if let Some(mut f) = p.ffmpeg.take() {
+            drop(f.stdin.take());
+            assert!(f.wait().unwrap().success(), "ffmpeg failed");
+        }
         let (a, b) = (self.start * STEP * 2, p.end * STEP * 2);
         let audio = p.driver.audio[a..b.min(p.driver.audio.len())].to_vec();
         match p.kind {
@@ -1086,6 +1459,11 @@ fn fresh_morphs(ui: &mut UiState, morphs: &[(RuntimeTarget, f32, f32, f32)]) {
 }
 
 impl Pass {
+    fn write(&mut self, rgba: &[u8]) {
+        let f = self.ffmpeg.as_mut().expect("a video");
+        f.stdin.as_mut().unwrap().write_all(rgba).unwrap();
+    }
+
     /// Draws the real UI into `rect` at time `now`: the rack, or Perform.
     fn draw(&mut self, ctx: &egui::Context, rect: Rect, rack: bool, now: f64, dt: f32) {
         fresh_morphs(&mut self.ui, &self.morphs);
@@ -1096,16 +1474,63 @@ impl Pass {
             i.stable_dt = dt;
             i.unstable_dt = dt;
         });
-        let full = Rect::from_min_size(Pos2::ZERO, egui::vec2(W as f32, H as f32));
-        ctx.layer_painter(egui::LayerId::background())
-            .rect_filled(full, 0.0, Color32::BLACK);
+        ctx.layer_painter(egui::LayerId::background()).rect_filled(
+            ctx.content_rect(),
+            0.0,
+            Color32::BLACK,
+        );
         let mut ui = egui::Ui::new(
             ctx.clone(),
             egui::Id::new("root"),
             egui::UiBuilder::new().max_rect(rect),
         );
         show(&mut self.editor, &mut self.ui, &mut ui);
+        if self.film.is_some() {
+            // The cards' own controls, which a film cannot frame past: their words only.
+            ctx.graphics_mut(|g| {
+                let list = g.entry(egui::LayerId::background());
+                for i in 0..list.next_idx().0 {
+                    list.mutate_shape(egui::layers::ShapeIdx(i), |s| {
+                        if let egui::Shape::Text(t) = &s.shape {
+                            if matches!(t.galley.text(), "Repair" | "Inspect internals") {
+                                s.shape = egui::Shape::Noop;
+                            }
+                        }
+                    });
+                }
+            });
+        }
         self.forward();
+    }
+
+    /// Where the last draw put the hit `name`, world units.
+    fn place(&self, name: &str) -> Pos2 {
+        let r = self.ui.hits.get(name);
+        let r = r.unwrap_or_else(|| panic!("{name} was not drawn on the rack"));
+        let origin = self.ui.rack_canvas().min + self.ui.pan;
+        ((r.center() - origin) / self.ui.zoom).to_pos2()
+    }
+
+    /// Shows the whole rack, or all of the composite it is inside (which it fits by itself on
+    /// going in).
+    fn settle(&mut self) {
+        if let Some((zoom, pan)) = self.home {
+            (self.ui.zoom, self.ui.pan) = (zoom, pan);
+        } else if self.inside.is_none() {
+            self.frame_on(self.whole);
+        }
+    }
+
+    /// Sets the rack's zoom and pan for the film camera `cam` over a surface of `size`.
+    fn aim(&mut self, cam: Cam, size: egui::Vec2) {
+        let view = cam.view(size);
+        let zoom = film_zoom(view, size);
+        // Whole pixels, so every frame at this zoom rounds its text alike.
+        let origin = (size / 2.0 - view.center().to_vec2() * zoom).round();
+        self.ui.zoom = zoom;
+        self.ui.pan = origin - self.ui.rack_canvas().min.to_vec2();
+        self.ui.auto_fit = false;
+        self.film = Some((cam, origin.to_pos2(), zoom));
     }
 
     /// The engine through the end of `self.frame`, the reports given to the UI at `now`.
@@ -1283,6 +1708,10 @@ fn screenshots(ctx: &egui::Context) -> Vec<std::sync::Arc<egui::ColorImage>> {
 }
 
 impl eframe::App for Video {
+    fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+        raw.events.append(&mut self.pointer);
+    }
+
     fn ui(&mut self, root: &mut egui::Ui, _: &mut eframe::Frame) {
         let ctx = root.ctx().clone();
         ctx.request_repaint();
@@ -1299,10 +1728,16 @@ impl eframe::App for Video {
                     }
                     self.compose = true;
                 }
+                Some(Wait::Frame) if self.only.is_some() => {
+                    let p = self.pass.as_mut().expect("a pass");
+                    let (_, dir) = self.only.as_ref().unwrap();
+                    save_still(&dir.join(format!("{:05}.png", p.frame)), &image, self.film);
+                    p.frame += 1;
+                }
                 Some(Wait::Frame) => {
                     let p = self.pass.as_mut().expect("a pass");
                     let raw: Vec<u8> = image.pixels.iter().flat_map(|c| c.to_array()).collect();
-                    p.ffmpeg.stdin.as_mut().unwrap().write_all(&raw).unwrap();
+                    p.write(&raw);
                     p.frame += 1;
                     if (p.frame - self.start).is_multiple_of(FPS) {
                         println!(
@@ -1329,8 +1764,11 @@ impl eframe::App for Video {
                     p.draw(&ctx, rect, rack, now, 0.0);
                 }
                 Wait::Frame => {
-                    let (frame, focus, mark) = (p.frame, p.focus, p.mark);
-                    self.compose(&ctx, frame, focus, mark);
+                    let (frame, focus, mark, film) = (p.frame, p.focus, p.mark, p.film);
+                    match self.film {
+                        Some(_) => self.compose_film(&ctx, frame, film),
+                        None => self.compose(&ctx, frame, focus, mark),
+                    }
                 }
             }
             return;
@@ -1351,16 +1789,50 @@ impl eframe::App for Video {
             self.finish(p);
             return;
         }
-        let (w, h) = (W as f32, H as f32);
+        let surface = self.surface();
+        let (w, h) = (surface.x, surface.y);
         let now_of = |frame: usize| frame as f64 / FPS as f64;
         if self.compose {
             self.compose = false;
             let p = self.pass.as_ref().unwrap();
-            let (frame, focus, mark) = (p.frame, p.focus, p.mark);
-            self.compose(&ctx, frame, focus, mark);
+            let (frame, focus, mark, film) = (p.frame, p.focus, p.mark, p.film);
+            match self.film {
+                Some(_) => self.compose_film(&ctx, frame, film),
+                None => self.compose(&ctx, frame, focus, mark),
+            }
             ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
             self.wait = Some(Wait::Frame);
             return;
+        }
+        // Stills: the engine runs undrawn up to a lead before the next one.
+        if let Some((frames, _)) = &self.only {
+            let p = self.pass.as_mut().unwrap();
+            let next = frames.iter().find(|&&f| f >= p.frame).copied();
+            let to = next.map_or(p.end, |f| f.saturating_sub(LEAD));
+            if p.frame < to {
+                while p.frame < to {
+                    if next.is_some() {
+                        p.advance(now_of(p.frame));
+                        p.forward();
+                    }
+                    p.frame += 1;
+                }
+                return;
+            }
+        }
+        if self.film.is_some() {
+            let p = self.pass.as_mut().unwrap();
+            if self.end_card.as_ref().is_some_and(|c| p.frame >= c.0) {
+                p.advance(now_of(p.frame));
+                self.compose = match &self.only {
+                    Some((frames, _)) => frames.contains(&p.frame),
+                    None => true,
+                };
+                if !self.compose {
+                    p.frame += 1;
+                }
+                return;
+            }
         }
         // The right pass writes black outside the split shots and draws nothing there.
         let shots = self.shots.clone();
@@ -1377,7 +1849,7 @@ impl eframe::App for Video {
             while p.frame < p.end && shots[si_of(p.frame)].shot.view != View::Split && n < 600 {
                 p.advance(now_of(p.frame));
                 p.forward();
-                p.ffmpeg.stdin.as_mut().unwrap().write_all(&black).unwrap();
+                p.write(&black);
                 p.frame += 1;
                 n += 1;
             }
@@ -1394,6 +1866,9 @@ impl eframe::App for Video {
         let probing = p.probe > 0;
         let (rect, rack) = if probing {
             (full, true)
+        } else if self.film.is_some() && p.shot == Some(si) && p.warm < AIM {
+            // Larger than the surface on every side: the app's bars are laid out outside it.
+            (full.expand(BARS), true)
         } else {
             match (shot.view, p.kind) {
                 (View::Rack, _) => (full, true),
@@ -1404,14 +1879,26 @@ impl eframe::App for Video {
         };
         if !probing && p.shot != Some(si) {
             p.shot = Some(si);
-            p.warm = WARM;
+            p.warm = if self.film.is_some() { FILM_WARM } else { WARM };
             p.mark = None;
+            if self.film.is_some() && p.inside != shot.inside {
+                if p.inside.is_some() {
+                    p.clicks.push("subpatch:back".into());
+                }
+                if let Some(name) = &shot.inside {
+                    let of = |c: &kabl_core::Composite| c.parent.is_none() && &c.name == name;
+                    let card = self.state.composites.iter().find(|(_, c)| of(c));
+                    let (id, _) = card.unwrap_or_else(|| panic!("no composite {name}"));
+                    p.clicks.push(format!("composite:{id}:open"));
+                }
+                p.inside = shot.inside.clone();
+            }
             let one = |g: &str| match self.list_groups[g].as_slice() {
                 &[Shown::Module(id)] => id,
                 ids => panic!("select {g}: one module, not {ids:?}"),
             };
             p.ui.selected_module = shot.select.as_deref().map(one);
-            p.ui.cable_view = if p.ui.selected_module.is_some() {
+            p.ui.cable_view = if p.ui.selected_module.is_some() && !shot.all_cables {
                 CableView::Focus
             } else {
                 CableView::All
@@ -1443,12 +1930,74 @@ impl eframe::App for Video {
             }
         }
         let dt = if warming { 0.0 } else { 1.0 / FPS as f32 };
+        let film_shot = self.film.is_some() && !probing;
+        if film_shot && p.warm < AIM {
+            let bar = self.grid.bar(p.frame);
+            let mut cam = Cam::on(&shot.camera, &p.places, bar);
+            cam.high /= 1.0 + shot.bump * (1.0 - (bar * 4.0).fract() as f32).powi(3);
+            p.aim(cam, surface);
+        }
         p.draw(&ctx, rect, rack, now, dt);
         if probing {
             p.probe -= 1;
             if p.probe == 0 {
                 p.read_rects();
+                if let Some(font) = self.font.clone() {
+                    ctx.add_font(egui::epaint::text::FontInsert::new(
+                        WORDMARK,
+                        egui::FontData::from_owned(font),
+                        vec![egui::epaint::text::InsertFontFamily {
+                            family: egui::FontFamily::Name(WORDMARK.into()),
+                            priority: egui::epaint::text::FontPriority::Highest,
+                        }],
+                    ));
+                }
             }
+            return;
+        }
+        if film_shot && p.warm == AIM + 1 && !p.clicks.is_empty() {
+            // A press and a release on the first of them, a draw each.
+            let at =
+                p.ui.hits
+                    .get(&p.clicks[0])
+                    .expect("a hit to click")
+                    .center();
+            let pressed = !std::mem::take(&mut p.pressed);
+            p.pressed = pressed;
+            self.pointer = vec![
+                egui::Event::PointerMoved(at),
+                egui::Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: Default::default(),
+                },
+            ];
+            if !pressed {
+                p.clicks.remove(0);
+                self.pointer.push(egui::Event::PointerGone);
+                p.warm = FILM_WARM;
+                p.home = None;
+            }
+            return;
+        }
+        if film_shot && p.warm > 0 {
+            if p.warm > AIM {
+                p.settle();
+            } else if p.warm == AIM {
+                p.home = Some((p.ui.zoom, p.ui.pan));
+                if let Some((_, dir)) = &self.only {
+                    // What a camera key can name here.
+                    let names: String = p.ui.hits.iter().fold(String::new(), |s, (k, r)| {
+                        let (at, size) = (p.place(k), r.size() / p.ui.zoom);
+                        s + &format!("{k} {:.0} {:.0} {:.0} {:.0}\n", at.x, at.y, size.x, size.y)
+                    });
+                    std::fs::write(dir.join(format!("shot{:02}-places.txt", si + 1)), names)
+                        .expect("the places");
+                }
+                p.places = shot.camera.iter().map(|k| p.place(&k.at)).collect();
+            }
+            p.warm -= 1;
             return;
         }
         if p.warm > 0 {
@@ -1480,6 +2029,12 @@ impl eframe::App for Video {
             p.warm -= 1;
             return;
         }
+        if let Some((frames, _)) = &self.only {
+            if !frames.contains(&p.frame) {
+                p.frame += 1;
+                return;
+            }
+        }
         p.last = Some((rect, rack, now));
         ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
         self.wait = Some(Wait::Ui);
@@ -1497,6 +2052,10 @@ struct Args {
     bars: (f64, Option<f64>),
     gain: Option<f64>,
     stills: Option<PathBuf>,
+    /// Bars to make a still at, instead of a video.
+    at: Option<Vec<f64>>,
+    /// A film's font file, for its end card and caption.
+    font: Option<Vec<u8>>,
 }
 
 fn args(a: &[String]) -> Args {
@@ -1525,6 +2084,12 @@ fn args(a: &[String]) -> Args {
     Args {
         gain: flag("--gain").map(|g| g.parse().expect("--gain dB")),
         stills: flag("--stills").map(PathBuf::from),
+        at: flag("--at").map(|s| {
+            s.split(',')
+                .map(|b| b.parse().expect("--at BARS"))
+                .collect()
+        }),
+        font: flag("--font").map(|p| std::fs::read(p).expect("--font FILE")),
         list,
         state,
         score,
@@ -1602,6 +2167,8 @@ fn video(a: &[String]) {
     );
     let full = start == 0 && end == frame_of(song_end + a.list.tail_secs);
     let (shots, captions, title, end_card) = layout(&a, start, end);
+    let film = a.list.cuts[&a.cut].film;
+    let window = film.map_or((W, H), Film::surface);
     let scratch = scratch_beside(&out).keep();
     println!(
         "cut {} bars {:?}: frames {start}..{end} ({:.2} s), scratch {}",
@@ -1613,7 +2180,7 @@ fn video(a: &[String]) {
     // The gain is the whole song's: measured on an undrawn run unless the window is the song.
     let mut song: Option<Vec<f32>> = None;
     let mut gain = a.gain;
-    if gain.is_none() && !full {
+    if gain.is_none() && !full && film.is_none() {
         let s = render_song(&a.state, &a.score, a.list.tail_secs);
         let (i, tp, g) = measure_song(&s, &scratch);
         println!("whole song: {i:.2} LUFS, {tp:.2} dBTP; gain {g:+.2} dB");
@@ -1643,6 +2210,16 @@ fn video(a: &[String]) {
         end_card: end_card.clone(),
         start,
         end,
+        film,
+        font: a.font.clone(),
+        only: a.at.as_ref().map(|at| {
+            let dir = a.stills.clone().expect("--stills DIR with --at");
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut frames: Vec<usize> = at.iter().map(|&b| a.grid.frame(b)).collect();
+            frames.sort_unstable();
+            (frames, dir)
+        }),
+        pointer: Vec::new(),
         passes,
         pass: None,
         wait: None,
@@ -1658,7 +2235,7 @@ fn video(a: &[String]) {
     let result = app.result.clone();
     let opts = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
-            .with_inner_size([W as f32, H as f32])
+            .with_inner_size([window.0 as f32, window.1 as f32])
             .with_resizable(false),
         ..Default::default()
     };
@@ -1672,6 +2249,10 @@ fn video(a: &[String]) {
     )
     .unwrap();
     let (main_audio, right_audio) = result.borrow_mut().take().expect("the render finished");
+    if a.at.is_some() {
+        println!("stills in {}", a.stills.unwrap().display());
+        return;
+    }
     // The same engine run, drawn or not: the samples must agree.
     let check = |name: &str, got: &[f32], want: &[f32]| {
         let n = got.len().min(want.len());
@@ -1694,18 +2275,11 @@ fn video(a: &[String]) {
     if let Some(r) = &right_audio {
         check("right pass vs main pass", r, &main_audio);
     }
-    let gain = gain.unwrap_or_else(|| {
-        let (i, tp, g) = measure_song(&main_audio, &scratch);
-        println!("whole song: {i:.2} LUFS, {tp:.2} dBTP; gain {g:+.2} dB");
-        g
-    });
-    // The mix: one gain, and the fade under the end card only.
-    let lin = 10f32.powf(gain as f32 / 20.0);
+    // The fade under the end card only, and a film's first 5 ms: it starts mid-song.
     let fade = end_card.as_ref().map(|e| (e.0.max(start) - start) * STEP);
     let n = main_audio.len() / 2;
-    let mut mix = main_audio;
-    for (i, s) in mix.iter_mut().enumerate() {
-        let k = i / 2;
+    let ramp = if film.is_some() { SR as usize / 200 } else { 0 };
+    let shape = |k: usize| {
         let f = fade.map_or(1.0, |f0| {
             if k < f0 {
                 1.0
@@ -1713,7 +2287,32 @@ fn video(a: &[String]) {
                 1.0 - ease((k - f0) as f32 / (n - f0).max(1) as f32)
             }
         });
-        *s *= lin * f;
+        if k < ramp {
+            f * k as f32 / ramp as f32
+        } else {
+            f
+        }
+    };
+    let gain = gain.unwrap_or_else(|| {
+        // A film's gain is its own window's, as it is heard.
+        let (what, heard) = if film.is_some() {
+            let shaped = |(i, s): (usize, &f32)| s * shape(i / 2);
+            (
+                "window",
+                main_audio.iter().enumerate().map(shaped).collect(),
+            )
+        } else {
+            ("whole song", main_audio.clone())
+        };
+        let (i, tp, g) = measure_song(&heard, &scratch);
+        println!("{what}: {i:.2} LUFS, {tp:.2} dBTP; gain {g:+.2} dB");
+        g
+    });
+    // The mix: one gain.
+    let lin = 10f32.powf(gain as f32 / 20.0);
+    let mut mix = main_audio;
+    for (i, s) in mix.iter_mut().enumerate() {
+        *s *= lin * shape(i / 2);
     }
     let wav = out.with_extension("wav");
     write_wav(&wav, &mix);
@@ -1898,7 +2497,7 @@ fn main() {
         Some("list") if a.len() >= 3 => list(&a[1..]),
         _ => eprintln!(
             "usage: gantry_video video SHOTS.json SCORE.json OUT.mp4 [--cut C] [--bars A-B] \
-             [--gain DB] [--stills DIR] | audio SHOTS.json SCORE.json OUT.wav \
+             [--gain DB] [--stills DIR] [--at BARS] [--font FILE] | audio SHOTS.json SCORE.json OUT.wav \
              | list SHOTS.json SCORE.json [--cut C] [--bars A-B]"
         ),
     }
@@ -1927,6 +2526,7 @@ mod tests {
         assert_eq!(g.frame(48.0), 5266);
         assert!((g.beat_frames() - 27.272_727).abs() < 1e-5);
         assert_eq!(frame_of(-0.1), 0);
+        assert!((g.bar(g.frame(40.0)) - 40.0).abs() < 0.005);
     }
 
     #[test]
@@ -2148,6 +2748,110 @@ mod tests {
         // A peak in the way: the gain stops at -1 dBTP.
         assert!((song_gain(-18.0, -2.0) - 0.95).abs() < 1e-9);
         assert!((song_gain(-10.0, 0.5) - (-4.0)).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_camera_sees_what_it_projects() {
+        let cam = Cam {
+            at: Pos2::new(500.0, 300.0),
+            high: 400.0,
+            turn: [-14.0, 24.0, -6.0],
+        };
+        let size = egui::vec2(1080.0, 1920.0);
+        assert!((cam.project(cam.at, size) - Pos2::new(540.0, 960.0)).length() < 1e-3);
+        for q in [
+            Pos2::ZERO,
+            Pos2::new(1080.0, 200.0),
+            Pos2::new(300.0, 1920.0),
+        ] {
+            assert!((cam.project(cam.seen(q, size), size) - q).length() < 0.05);
+            assert!(cam.view(size).contains(cam.seen(q, size)));
+        }
+        // Face on, the picture is `high` units tall.
+        let flat = Cam {
+            turn: [0.0; 3],
+            ..cam
+        };
+        let top = flat.seen(Pos2::new(540.0, 0.0), size);
+        assert!((top - Pos2::new(500.0, 100.0)).length() < 1e-3);
+    }
+
+    #[test]
+    fn a_camera_travels_between_its_keys() {
+        let key = |bar, high, go| Key {
+            bar,
+            at: String::new(),
+            by: (10.0, 0.0),
+            high,
+            turn: [0.0; 3],
+            go,
+        };
+        let keys = [key(40.0, 100.0, Go::Linear), key(42.0, 400.0, Go::Ease)];
+        let places = [Pos2::ZERO, Pos2::new(100.0, 0.0)];
+        assert_eq!(Cam::on(&keys, &places, 39.0).at, Pos2::new(10.0, 0.0));
+        assert_eq!(Cam::on(&keys, &places, 40.0).high, 100.0);
+        // Halfway the height is the ratio's middle.
+        assert!((Cam::on(&keys, &places, 41.0).high - 200.0).abs() < 1e-3);
+        let last = Cam::on(&keys, &places, 43.0);
+        assert_eq!((last.at, last.high), (Pos2::new(110.0, 0.0), 400.0));
+        for go in [Go::Ease, Go::In, Go::Out, Go::Linear] {
+            assert_eq!((go.at(0.0), go.at(1.0)), (0.0, 1.0));
+        }
+    }
+
+    #[test]
+    fn a_film_draws_the_whole_view_on_its_surface() {
+        let surface = egui::vec2(3840.0, 2160.0);
+        for w in [220.0f32, 700.0, 2000.0] {
+            let view = Rect::from_min_size(Pos2::ZERO, egui::vec2(w, w / 2.0));
+            let z = film_zoom(view, surface);
+            assert!(z * view.width() <= surface.x && z * view.height() <= surface.y);
+            // At most one step of the ladder below the fit.
+            assert!(z * 2f32.powf(0.26) * view.width() >= surface.x);
+        }
+    }
+
+    #[test]
+    fn the_shorts_keep_their_shape() {
+        let list: ShotList =
+            serde_json::from_str(include_str!("../../docs/promo/gantry-short.json")).unwrap();
+        let state = load_patch(&list);
+        let groups = groups(&list, &state);
+        let g = grid();
+        assert_eq!(list.cuts.len(), 4);
+        for (name, cut) in &list.cuts {
+            let film = cut.film.expect(name);
+            let size = if name.ends_with("wide") {
+                (1920, 1080)
+            } else {
+                (1080, 1920)
+            };
+            assert_eq!(film.size, size, "{name}");
+            // On a tall picture above the bottom fifth, where a phone's player has its text.
+            let lowest = if size.1 > size.0 { 0.75 } else { 0.9 };
+            assert!((0.2..=lowest).contains(&film.caption), "{name}");
+            let (a, b) = (cut.bars.0, cut.bars.1.unwrap());
+            let secs = g.time(b) - g.time(a);
+            assert!((12.0..=15.0).contains(&secs), "{name}: {secs} s");
+            let end = cut.end.as_ref().expect(name);
+            assert!((g.time(b) - g.time(end.bar) - 2.0).abs() < 0.02, "{name}");
+            assert_eq!(end.lines, ["kabl", "by stcksmsh", "free, open source"]);
+            // Cuts land on beats, one of them on the Drop's first kick at bar 40.
+            assert_eq!(cut.shots[0].bar, a);
+            assert!(cut.shots.iter().any(|s| s.bar == 40.0));
+            for s in &cut.shots {
+                assert_eq!((s.bar * 4.0).fract(), 0.0, "{name} {}", s.bar);
+                assert_eq!(s.camera[0].bar, s.bar, "{name}");
+                assert!(s.camera.windows(2).all(|k| k[0].bar < k[1].bar), "{name}");
+                for f in s.frame.iter().chain(&s.select) {
+                    assert!(groups.contains_key(f), "{name}: {f}");
+                }
+                if let Some(c) = &s.inside {
+                    assert!(state.composites.values().any(|x| x.name == *c), "{c}");
+                }
+            }
+            assert!(cut.captions.len() <= 1, "{name}");
+        }
     }
 
     /// The OUT module's meter reads `live.master`, which the app fills

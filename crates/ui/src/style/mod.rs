@@ -415,7 +415,7 @@ pub struct Slots {
 pub struct Metrics {
     pub control_h: f32,
     pub small_h: f32,
-    /// The large button: the primary action of a scene (Load sound, Open in rack).
+    /// The large button: the primary action of a scene (Load sound).
     pub large_h: f32,
     pub field_h: f32,
     pub row_h: f32,

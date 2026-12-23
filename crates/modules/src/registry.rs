@@ -40,12 +40,16 @@ use crate::builtins::{
     REVERB_INFO, SEQ_INFO,
 };
 use crate::builtins::{Cowbell, Shaker, COWBELL_INFO, SHAKER_INFO};
+use crate::builtins::{Cymbal, Ride, CYMBAL_INFO, RIDE_INFO};
 use crate::builtins::{
     EnvAdsr, FilterSvf, Gain, Lfo, MidiIn, Mixer, OscVa, RingMod, Vca, ENV_ADSR_INFO,
     FILTER_SVF_INFO, GAIN_INFO, LFO_INFO, MIDI_IN_INFO, MIXER_INFO, OSC_VA_INFO, RINGMOD_INFO,
     VCA_INFO,
 };
 use crate::builtins::{Join, Split, Tempo, JOIN_INFO, SPLIT_INFO, TEMPO_INFO};
+use crate::builtins::{
+    KitStrip, KitStub, KitSum, KIT_INFO, KIT_SLOT_INFO, KIT_STRIP_INFO, KIT_SUM_INFO,
+};
 use crate::builtins::{OscFm, OscFm6, OscWt, OSC_FM6_INFO, OSC_FM_INFO, OSC_WT_INFO};
 use crate::builtins::{Rim, Snap, RIM_INFO, SNAP_INFO};
 use crate::builtins::{Shape, SoundPitch, SoundStub, SHAPE_INFO, SOUND_INFO, SOUND_PITCH_INFO};
@@ -104,6 +108,8 @@ pub const KNOWN_KINDS: &[&str] = &[
     "drum.snap",
     "drum.clap",
     "drum.hat",
+    "drum.cymbal",
+    "drum.ride",
     "drum.tom",
     "drum.shaker",
     "drum.cowbell",
@@ -175,6 +181,8 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "drum.snap" => Box::new(Snap::new()),
         "drum.clap" => Box::new(Clap::new()),
         "drum.hat" => Box::new(Hat::new()),
+        "drum.cymbal" => Box::new(Cymbal::new()),
+        "drum.ride" => Box::new(Ride::new()),
         "drum.tom" => Box::new(Tom::new()),
         "drum.shaker" => Box::new(Shaker::new()),
         "drum.cowbell" => Box::new(Cowbell::new()),
@@ -187,6 +195,11 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "shape" => Box::new(Shape::new()),
         "sound" => Box::new(SoundStub),
         "sound.pitch" => Box::new(SoundPitch),
+        // Not catalog kinds: see `builtins::kit`.
+        "kit" => Box::new(KitStub::kit()),
+        "kit.slot" => Box::new(KitStub::slot()),
+        "kit.strip" => Box::new(KitStrip::new()),
+        "kit.sum" => Box::new(KitSum),
         _ => return crate::code::create_in(scope, kind),
     })
 }
@@ -244,6 +257,8 @@ static ALL_INFOS: &[&ModuleInfo] = &[
     &SNAP_INFO,
     &CLAP_INFO,
     &HAT_INFO,
+    &CYMBAL_INFO,
+    &RIDE_INFO,
     &TOM_INFO,
     &SHAKER_INFO,
     &COWBELL_INFO,
@@ -271,9 +286,18 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .copied()
         .find(|info| info.kind == kind)
         .or_else(|| {
-            [&SHAPE_INFO, &SOUND_INFO, &SOUND_PITCH_INFO, &DRUM_PAD_INFO]
-                .into_iter()
-                .find(|i| i.kind == kind)
+            [
+                &SHAPE_INFO,
+                &SOUND_INFO,
+                &SOUND_PITCH_INFO,
+                &DRUM_PAD_INFO,
+                &KIT_INFO,
+                &KIT_SLOT_INFO,
+                &KIT_STRIP_INFO,
+                &KIT_SUM_INFO,
+            ]
+            .into_iter()
+            .find(|i| i.kind == kind)
         })
         .or_else(|| crate::code::info_for_in(scope, kind))
 }

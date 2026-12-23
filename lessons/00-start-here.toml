@@ -21,8 +21,9 @@ sound_check = true
 [[step]]
 title = "Turn this knob"
 text = """
-Cutoff sets how bright the sound is. Drag it up or down. The teal arc is \
-the envelope opening the filter on every note."""
+Cutoff sets how bright the sound is. Drag it up or down. The arcs \
+around it show what else moves it: the ADSR Envelope opens the filter on \
+every note."""
 show = { control = { id = 3, kind = "filter.svf", param = "cutoff_hz" } }
 anchor = "knob:3.cutoff_hz"
 done = [{ param_moved = { id = 3, kind = "filter.svf", param = "cutoff_hz", by = 30.0 } }]

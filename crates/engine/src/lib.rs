@@ -7,6 +7,7 @@ pub mod ftz;
 pub mod golden;
 pub mod graph;
 pub mod keyboard;
+mod kit;
 pub mod morph;
 pub mod patch_engine;
 pub mod probe;
