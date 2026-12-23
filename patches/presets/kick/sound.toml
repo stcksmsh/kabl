@@ -1,0 +1,9 @@
+name = "Kick"
+category = "Percussion"
+tags = [
+    "punchy",
+    "dark",
+]
+description = "A deep kick drum on one key. Tune sets the pitch of its body, Decay how long it rings and Drive how hard its edge bites."
+keys = false
+sequence = false

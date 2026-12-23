@@ -1,12 +1,23 @@
 //! The factory presets under `patches/presets/` keep to docs/presets/BRIEF.md: one macro
 //! module whose macros are named for what they do (on CC 20 and up, pinned in order; a piece
 //! may add a second for its part levels), a keyboard input, a category from the library
-//! vocabulary and a description. The level rule is `factory_levels_hold_the_target` in
+//! vocabulary and a description. A drum hit needs no macro and no keyboard. The level rule is `factory_levels_hold_the_target` in
 //! `factory_bank.rs`, which renders every patch.
 
 use std::path::Path;
 
 use kabl_ui::library::{Meta, CATEGORIES};
+
+/// What the Sounds browser needs of every preset.
+fn assert_listed(name: &str, meta: &Meta) {
+    assert!(!meta.name.is_empty(), "{name}: has a name");
+    assert!(
+        CATEGORIES.contains(&meta.category.as_str()),
+        "{name}: category"
+    );
+    assert!(!meta.tags.is_empty(), "{name}: has tags");
+    assert!(meta.description.len() > 60, "{name}: has a description");
+}
 
 #[test]
 fn every_preset_keeps_to_the_brief() {
@@ -21,6 +32,20 @@ fn every_preset_keeps_to_the_brief() {
         let state = kabl_core::load(&dir).unwrap().state().clone();
         let meta: Meta =
             toml::from_str(&std::fs::read_to_string(dir.join("sound.toml")).unwrap()).unwrap();
+
+        // A drum hit is one voice behind a pad: it has no macros and no keyboard.
+        let has = |kind: &str| state.modules.values().any(|m| m.kind == kind);
+        if has("drum.pad") && !has("drum.kit") {
+            assert_eq!(
+                (meta.keys, meta.sequence),
+                Meta::play_of(&state),
+                "{name}: play flags"
+            );
+            assert_eq!(meta.category, "Percussion", "{name}: category");
+            assert_listed(&name, &meta);
+            seen += 1;
+            continue;
+        }
 
         let macros: Vec<_> = state
             .modules
@@ -79,13 +104,7 @@ fn every_preset_keeps_to_the_brief() {
             Meta::play_of(&state),
             "{name}: play flags"
         );
-        assert!(!meta.name.is_empty(), "{name}: has a name");
-        assert!(
-            CATEGORIES.contains(&meta.category.as_str()),
-            "{name}: category"
-        );
-        assert!(!meta.tags.is_empty(), "{name}: has tags");
-        assert!(meta.description.len() > 60, "{name}: has a description");
+        assert_listed(&name, &meta);
         seen += 1;
     }
     assert!(seen >= 8, "the pilot presets are there");

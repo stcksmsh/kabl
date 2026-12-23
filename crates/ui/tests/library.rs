@@ -969,6 +969,41 @@ const FACTORY: &[(&str, &str, &str, &[&str], &str)] = &[
         &["mono", "formant", "growl", "distorted", "drum and bass"],
         "A growling bass voice for drum and bass: a saw stack through a formant filter whose vowel a free LFO throws around, dry and heavy (no echo or room). Play low single notes. Vowel sets the mouth from a to u, Growl goes from still to a fast growl, Grit adds drive and a crusher, Weight brings in a sine sub.",
     ),
+    (
+        "presets/kick",
+        "Kick",
+        "Percussion",
+        &["punchy", "dark"],
+        "A deep kick drum on one key. Tune sets the pitch of its body, Decay how long it rings and Drive how hard its edge bites.",
+    ),
+    (
+        "presets/snare",
+        "Snare",
+        "Percussion",
+        &["punchy", "bright"],
+        "A snare drum on one key: a short tuned body under a burst of noise. Decay sets how long its rattle rings after the hit.",
+    ),
+    (
+        "presets/clap",
+        "Clap",
+        "Percussion",
+        &["bright", "wide"],
+        "A hand clap on one key, made of quick noise bursts and a short tail. Level sets how hard it drives into its soft clip.",
+    ),
+    (
+        "presets/hat",
+        "Hat",
+        "Percussion",
+        &["metallic", "bright"],
+        "A closed hi-hat on one key. Push the mod wheel past halfway to open it and higher for a longer ring. Level sets its drive.",
+    ),
+    (
+        "presets/tom",
+        "Tom",
+        "Percussion",
+        &["punchy", "warm"],
+        "A tom drum on one key with a pitch that falls as it rings. Tune sets the pitch of the drum and Decay how long it sounds.",
+    ),
 ];
 
 fn port(id: ModuleId, p: &str) -> PortRef {

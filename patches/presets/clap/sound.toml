@@ -1,0 +1,9 @@
+name = "Clap"
+category = "Percussion"
+tags = [
+    "bright",
+    "wide",
+]
+description = "A hand clap on one key, made of quick noise bursts and a short tail. Level sets how hard it drives into its soft clip."
+keys = false
+sequence = false

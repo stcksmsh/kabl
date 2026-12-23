@@ -6,6 +6,8 @@
 //! The render, at 48 kHz with flush-to-zero on like the audio callbacks:
 //! - 6000 blocks (8 s). Three notes (0, 4 and 7 semitones, velocity 0.8) go on at block 0 and off
 //!   at block 3000, long enough for sequencers to pass their later steps and wrap.
+//! - A patch with a `drum.pad` is also struck every 250 blocks, note 36 at velocity 127: a chord
+//!   reaches no pad.
 //! - Cues: every cue of every `cues` module (in module-id order, then cue order) is launched
 //!   once, immediately, at block `1000 + 500 * i` for the i-th cue: each of its sequencer or
 //!   drum-grid targets is armed on its bank. Cue macro values and morphs are not exercised, and
@@ -16,12 +18,13 @@
 
 use std::path::Path;
 
-use kabl_core::PatchState;
+use kabl_core::{sound_ref::Linker, PatchState};
 use kabl_engine::compile::compile;
 use kabl_engine::golden::{chord_render, patch_dirs, SampleHash};
+use kabl_engine::sound_ref::expand;
 use kabl_ui::cues;
 
-const COUNT: usize = 129;
+const COUNT: usize = 134;
 const BLOCKS: usize = 6000;
 /// Some corpus patches run past full scale (expressive/lead peaks near 1.06), so the non-Linux
 /// check only guards against a blow-up.
@@ -59,15 +62,20 @@ fn cue_launches(state: &PatchState) -> Vec<(usize, kabl_core::ModuleId, usize)> 
 
 /// FNV-1a over the bit patterns of the left and right output (`None` when the patch does not
 /// compile), and the number of cue launches.
-fn render_hash(dir: &Path) -> (Option<SampleHash>, usize) {
+fn render_hash(root: &Path, name: &str) -> (Option<SampleHash>, usize) {
     let _ftz = kabl_engine::ftz::FtzGuard::new();
-    let log = kabl_core::load(dir).expect("loads");
-    let launches = cue_launches(log.state());
-    let Ok(mut c) = compile(log.state(), 48000.0, 8) else {
+    let log = kabl_core::load(&root.join(name)).expect("loads");
+    // What plays is the expansion: a kit's hits are references.
+    let state = expand(log.state(), &Linker::new(Some(root.to_path_buf()), None));
+    let launches = cue_launches(&state);
+    let Ok(mut c) = compile(&state, 48000.0, 8) else {
         return (None, 0);
     };
     (
         Some(chord_render(&mut c, BLOCKS, 3000, |c, b| {
+            if b % 250 == 0 {
+                c.for_each_drum_pad(|d| d.note_on(0, 36, 127));
+            }
             for &(_, seq, bank) in launches.iter().filter(|l| l.0 == b) {
                 c.arm_bank(seq, bank, 0);
             }
@@ -99,7 +107,7 @@ fn browser_corpus_renders_as_it_did() {
         let text: String = names
             .iter()
             .map(|n| {
-                let (h, l) = render_hash(&root.join(n));
+                let (h, l) = render_hash(&root, n);
                 with_cues += usize::from(l > 0);
                 format!("{n} {}\n", hash_text(&h))
             })
@@ -118,7 +126,7 @@ fn browser_corpus_renders_as_it_did() {
     );
     let mut with_cues = 0;
     for (name, want) in recorded {
-        let (hash, launches) = render_hash(&root.join(name));
+        let (hash, launches) = render_hash(&root, name);
         // Bit-exact hashes are a Linux reference; libm differs in the last bit elsewhere.
         #[cfg(target_os = "linux")]
         assert_eq!(hash_text(&hash), want, "{name} sounds different");
