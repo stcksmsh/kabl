@@ -17,7 +17,7 @@ Out: `crates/engine/**` and `crates/telemetry/**` (a fault found there: report i
 
 ## Facts
 Read on 2026-12-23. Check lines before you rely on them.
-- `LineReader` in `crates/telemetry/src/line.rs` turns records into whole `Line`s: `pos`, `source`, `voice`, `held`, 128 points in -2 to 2. A sounding voice sends one every 4 blocks (5.3 ms); a voice at rest sends about 10 a second, marked as resting, and should fade from the picture. Shape's slot in the table has `Role::Line`.
+- `LineReader` in `crates/telemetry/src/line.rs` turns records into whole `Line`s: `pos`, `source`, `voice`, `held`, 128 points in -2 to 2. A sounding voice sends one every 4 blocks (5.3 ms); a voice at rest sends about 10 a second, marked as resting, and should fade from the picture. When a voice goes to rest, the first resting line can come up to 101 ms after the last ordinary one: treat a voice as gone only after a longer gap. Shape's slot in the table has `Role::Line`.
 - `kabl-visual`: `scene.rs` holds the state and packs it into one uniform block; `gpu.rs` draws strokes into an HDR image with trail, bloom and compose passes, from WGSL built with `format!`; `--look lattice|rings`, `--headless` (1920x1200), `--replay FILE`, `--metrics FILE`, `--synthetic`. The time from an event to the GPU's end is measured with the clock records.
 - `app/av.rs`: `KABL_AV="<program> <arguments>"` starts the picture with the audio. A picture that ends is started once more, whatever ended it, also a closed window. Dropping the host returns within 1.5 s.
 - The piece's picture side is `planes::has_picture_side(state)`, stored as `face.picture_side` on the Output module. `tools/examples/shape_piece.rs` writes a piece with it on and a sound-only copy.
