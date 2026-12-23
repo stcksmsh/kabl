@@ -148,7 +148,7 @@ fn views_follow_the_loudest_voice() {
     let r = next_report(&mut e);
     let (osc, env) = (&r.entries[0], &r.entries[1]);
     assert!(osc.view_valid && (osc.position - 0.4).abs() < 1e-3);
-    assert!(osc.cycle.iter().any(|&c| c.abs() > 10));
+    assert!(osc.cycle_f32().iter().any(|c| c.abs() > 0.08));
     assert!(
         env.view_valid && env.position >= 1.0 && env.last > 0.1,
         "{env:?}"

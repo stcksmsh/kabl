@@ -295,6 +295,32 @@ impl H {
         format!("{:?}", self.editor.log())
     }
 
+    fn camera(&self) -> (f32, Vec2) {
+        (self.ui.zoom, self.ui.pan)
+    }
+
+    /// A row as wide as the window with a last Shape at its end, and `more` in the row below, as
+    /// the rack frames it: a view nobody has touched. The last Shape.
+    fn wide(&mut self, more: usize) -> ModuleId {
+        self.editor.add_module("env.adsr", at(1100.0, 0.0));
+        for i in 0..more {
+            let x = 200.0 + 600.0 * i as f32;
+            self.editor.add_module("shape", at(x, 370.0));
+        }
+        let last = self.editor.add_module("shape", at(1400.0, 0.0));
+        self.load(&self.editor.state().clone());
+        last
+    }
+
+    fn all_posts_in_view(&self) -> bool {
+        let shapes = self.editor.state().modules.iter();
+        let mut shapes = shapes.filter(|(_, m)| m.kind == "shape");
+        shapes.all(|(id, _)| {
+            let post = self.ui.hits.get(&format!("post:{id}"));
+            post.is_some_and(|post| self.ui.rack_canvas().contains_rect(*post))
+        })
+    }
+
     fn load(&mut self, state: &PatchState) {
         let log = PatchEditor::seed_from(state).log().clone();
         browser::replace_patch(&mut self.editor, &mut self.ui, log);
@@ -678,6 +704,38 @@ fn turning_ends_what_a_hand_had_begun() {
     }
 }
 
+/// Measured from before the hand began: a module goes back with no entry, a knob keeps what was
+/// written as one step.
+#[test]
+fn a_drag_cut_by_the_turn_against_the_piece_before_it() {
+    let begin = |name: &str| BEGUN.iter().find(|(n, _)| *n == name).unwrap().1;
+    let mut h = H::new();
+    let (log, state) = (h.log(), h.editor.state().clone());
+    let place = h.hit(&format!("module:{}", h.adsr()));
+    begin("a module on the move")(&mut h);
+    h.show_picture();
+    h.release();
+    h.turn();
+    assert_eq!(h.log(), log);
+    assert_eq!(*h.editor.state(), state);
+    assert_eq!(h.hit(&format!("module:{}", h.adsr())), place);
+
+    let mut h = H::new();
+    let (state, adsr) = (h.editor.state().clone(), h.adsr());
+    begin("a knob")(&mut h);
+    let dragged = h.editor.state().clone();
+    let value = |s: &PatchState| s.modules[&adsr].params.get("attack_ms").copied();
+    assert_ne!(value(&dragged), value(&state));
+    h.show_picture();
+    h.release();
+    h.turn();
+    assert_eq!(*h.editor.state(), dragged, "the value stays");
+    h.editor.undo();
+    assert_eq!(*h.editor.state(), state, "one step");
+    h.editor.redo();
+    assert_eq!(*h.editor.state(), dragged, "and no other");
+}
+
 /// The plug that was in the hand does not come along with the next cable.
 #[test]
 fn a_plug_pulled_before_the_turn_stays_in_its_jack() {
@@ -801,6 +859,148 @@ fn fit_on_picture_fits_the_posts() {
             assert!((post.left() - face.left()).abs() < 0.5);
         }
     }
+}
+
+/// What gives the plane another size: a drawer, and the window.
+const RESIZES: [fn(&mut H); 2] = [
+    |h| h.ui.drawer_open ^= true,
+    |h| h.size = vec2(1300.0, 760.0),
+];
+
+#[test]
+fn fit_on_picture_outlasts_a_drawer_and_a_resize() {
+    for resize in RESIZES {
+        for zoomed in [false, true] {
+            let mut h = H::new();
+            h.wide(0);
+            h.editor.remove_module(h.shape);
+            h.rest();
+            h.show_picture();
+            if zoomed {
+                h.click("zoom:in");
+                h.frames(60);
+            }
+            h.click("zoom:fit");
+            h.frames(90);
+            let (fit, canvas) = (h.camera(), h.ui.rack_canvas());
+            resize(&mut h);
+            h.frames(60);
+            assert_ne!(h.ui.rack_canvas(), canvas);
+            assert!(h.all_posts_in_view());
+            let kept = h.camera();
+            h.click("zoom:fit");
+            h.frames(90);
+            assert_eq!(h.camera(), kept, "it still fits the posts");
+
+            // Moved by hand after Fit, it stays where the hand left it.
+            let ground = h.hit("plane:picture").right_bottom() - vec2(60.0, 60.0);
+            h.drag(ground, ground - vec2(90.0, 30.0));
+            let moved = h.camera();
+            assert_ne!(moved, kept);
+            resize(&mut h);
+            h.size.y -= 20.0;
+            h.frames(60);
+            assert_eq!(h.camera(), moved);
+            assert_ne!(h.camera(), fit);
+        }
+    }
+}
+
+#[test]
+fn a_turn_never_hides_a_post() {
+    for size in [vec2(1440.0, 900.0), vec2(1280.0, 720.0)] {
+        for more in [0, 2] {
+            let mut h = H::new();
+            h.size = size;
+            let last = h.wide(more);
+            let rack = h.camera();
+            let face = h.hit(&format!("module:{last}"));
+            assert!(face.right() > 0.7 * h.ui.rack_canvas().right(), "{face:?}");
+            for _ in 0..2 {
+                h.show_picture();
+                assert_ne!(h.camera(), rack, "the last post did not fit");
+                assert!(h.all_posts_in_view(), "{size}, {more} more");
+                h.turn();
+                assert_eq!(h.camera(), rack);
+                assert_eq!(h.hit(&format!("module:{last}")), face);
+            }
+
+            // A resize meanwhile: the posts are in view, and the rack is as if it had been resized.
+            h.show_picture();
+            h.size.y -= 60.0;
+            h.ui.drawer_open ^= true;
+            h.rest();
+            assert!(h.all_posts_in_view());
+            h.turn();
+            let resized = h.camera();
+            h.load(&h.editor.state().clone());
+            assert_eq!(h.camera(), resized);
+
+            // Taking the picture side away turns the piece back too.
+            h.show_picture();
+            assert_ne!(h.camera(), resized);
+            set_picture_side(&mut h.editor, false);
+            h.rest();
+            assert_eq!(h.camera(), resized);
+        }
+    }
+}
+
+/// `V` while the rack still glides to its fit: it comes back where it was heading.
+#[test]
+fn a_turn_during_a_glide_keeps_its_end() {
+    let mut h = H::new();
+    let last = h.wide(0);
+    let there = |h: &mut H| {
+        h.click("zoom:in");
+        h.frames(60);
+        h.click("zoom:fit");
+    };
+    there(&mut h);
+    h.frames(90);
+    let fit = h.camera();
+    there(&mut h);
+    h.show_picture();
+    assert!(h.all_posts_in_view());
+    let post = h.hit(&format!("post:{last}"));
+    h.frames(60);
+    assert_eq!(h.hit(&format!("post:{last}")), post);
+    h.turn();
+    h.frames(60);
+    assert_eq!(h.camera(), fit);
+}
+
+/// A view the user moved is theirs: the turn leaves it, and one moved on Picture goes to the rack.
+#[test]
+fn a_view_moved_by_hand_stays() {
+    let mut h = H::new();
+    let last = h.wide(0);
+    h.ui.pan.x -= 5.0;
+    h.rest();
+    let moved = h.camera();
+    h.show_picture();
+    assert_eq!(h.camera(), moved);
+    assert!(!h.all_posts_in_view());
+    for resize in RESIZES {
+        resize(&mut h);
+        h.rest();
+        assert_eq!(h.camera(), moved);
+    }
+    h.turn();
+    assert_eq!(h.camera(), moved);
+
+    let mut h = H::new();
+    assert_eq!(h.wide(0), last);
+    let rack = h.camera();
+    h.show_picture();
+    let ground = h.hit("plane:picture").left_bottom() + vec2(200.0, -60.0);
+    h.drag(ground, ground + vec2(-30.0, -10.0));
+    let (moved, post) = (h.camera(), h.hit(&format!("post:{last}")));
+    h.turn();
+    assert_eq!(h.camera(), moved);
+    assert_ne!(moved, rack);
+    let face = h.hit(&format!("module:{last}"));
+    assert!((post.left() - face.left()).abs() < 0.5);
 }
 
 /// Only another post limits a post's width, not the end of the rack.

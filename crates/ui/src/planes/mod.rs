@@ -13,7 +13,7 @@ use crate::kit::Tip as _;
 use crate::rack::{Layout, Placed};
 use crate::style::{Font, Style};
 use crate::{composite_layout, displays, hold_line, keys, kit, names, rack, show_rack, Theme};
-use crate::{PatchEditor, UiState};
+use crate::{Camera, PatchEditor, UiState};
 
 /// Stored on a piece's Output module: 1 = the piece has a picture side. The compiler reads only
 /// declared params and older builds keep a `face.*` setting they do not know, so the file stays
@@ -38,6 +38,8 @@ const LINE: Color32 = Color32::from_rgb(0xFF, 0xF1, 0xDC);
 const SCREEN_COLUMNS: f32 = 4.0;
 /// How many panels high a post is while every Shape is in the same rack row.
 const TALL: f32 = 1.6;
+/// The smallest zoom a turn uses to have every post in view.
+const FURTHEST: f32 = 0.1;
 
 /// Whether the piece has a picture side.
 pub fn has_picture_side(state: &PatchState) -> bool {
@@ -73,6 +75,10 @@ pub struct Planes {
     settled: Option<Rect>,
     /// The composite the rack was in at the turn.
     scope: Option<CompositeId>,
+    /// Where a turn put the camera because a post was out of view, and the rack's own camera.
+    moved: Option<(Camera, Camera)>,
+    /// Where Fit put the camera with Picture in front.
+    fit: Option<Camera>,
 }
 
 impl Planes {
@@ -148,6 +154,7 @@ pub(crate) fn input(editor: &PatchEditor, ui_state: &mut UiState, ctx: &egui::Co
     if !two_sided(editor, ui_state) {
         if ui_state.planes.picture {
             end_gestures(ui_state, ctx, false);
+            give_back_camera(ui_state);
         }
         ui_state.planes = Planes::default();
         return;
@@ -258,13 +265,61 @@ pub(crate) fn show(
         // Again: the last frame of the side that leaves could still begin something.
         let to_picture = ui_state.planes.picture;
         end_gestures(ui_state, ui.ctx(), to_picture);
+        if to_picture {
+            let lay = composite_layout(editor.state(), ui_state);
+            bring_posts_in(ui_state, &lay);
+        } else {
+            give_back_camera(ui_state);
+        }
         ui.ctx().request_repaint();
+    }
+}
+
+/// Moves an untouched view so that every post is wholly in it: the least pan at the same zoom, or
+/// further out where that is not enough, past where a hand can zoom if need be. At once, since the
+/// line under a hand must not glide.
+fn bring_posts_in(ui_state: &mut UiState, lay: &Layout) {
+    if !ui_state.untouched() || posts(lay).is_empty() {
+        return;
+    }
+    let world = extent(ui_state, lay);
+    let rack = ui_state.camera();
+    let seen = |ui_state: &UiState| {
+        let (zoom, pan) = ui_state.camera();
+        let origin = ui_state.canvas.min + pan;
+        crate::Xf { origin, zoom }.r(world)
+    };
+    if ui_state.canvas.contains_rect(seen(ui_state)) {
+        return;
+    }
+    ui_state.glide = None;
+    (ui_state.zoom, ui_state.pan) = rack;
+    ui_state.keep_visible(seen(ui_state));
+    if !ui_state.canvas.contains_rect(seen(ui_state)) {
+        let room = ui_state.canvas.shrink(12.0);
+        let zoom = (room.size() / world.size()).min_elem().max(FURTHEST);
+        ui_state.zoom = zoom;
+        ui_state.pan = room.min - ui_state.canvas.min - world.min.to_vec2() * zoom;
+    }
+    ui_state.framed = Some(ui_state.camera());
+    ui_state.planes.moved = Some((ui_state.camera(), rack));
+}
+
+/// Undoes `bring_posts_in`, unless the user has moved the view since: then the rack follows.
+fn give_back_camera(ui_state: &mut UiState) {
+    let Some((to, rack)) = ui_state.planes.moved.take() else {
+        return;
+    };
+    if ui_state.camera() == to {
+        ui_state.glide = None;
+        (ui_state.zoom, ui_state.pan) = rack;
+        ui_state.framed = Some(rack);
     }
 }
 
 /// The rack places its modules and its camera when it draws. When the space changed or a piece
 /// was loaded with Picture in front it does so unseen and out of reach, so the columns here stay
-/// the rack's own.
+/// the rack's own. A view the user moved stays, and one that Fit gave the posts fits them again.
 fn settle(
     editor: &mut PatchEditor,
     ui_state: &mut UiState,
@@ -275,6 +330,11 @@ fn settle(
     if ui_state.fitted && ui_state.pending_fit.is_none() && ui_state.planes.settled == Some(space) {
         return;
     }
+    let posts_fit = ui_state.planes.fit == Some(ui_state.camera());
+    give_back_camera(ui_state);
+    let loaded = !ui_state.fitted;
+    let users = !ui_state.untouched();
+    let view = (ui_state.zoom, ui_state.pan, ui_state.glide);
     let hits = ui_state.frame_hits.clone();
     let mut unseen = ui.new_child(
         egui::UiBuilder::new()
@@ -285,6 +345,16 @@ fn settle(
     show_rack(editor, ui_state, &mut unseen, th);
     ui_state.frame_hits = hits;
     ui_state.planes.settled = Some(space);
+    let lay = composite_layout(editor.state(), ui_state);
+    if !loaded && users {
+        (ui_state.zoom, ui_state.pan, ui_state.glide) = view;
+    } else if !loaded && posts_fit {
+        fit(ui_state, &lay);
+        (ui_state.zoom, ui_state.pan) = ui_state.camera();
+        ui_state.glide = None;
+    } else {
+        bring_posts_in(ui_state, &lay);
+    }
 }
 
 fn picture(
@@ -354,9 +424,19 @@ fn posts(lay: &Layout) -> Vec<&Placed> {
         .collect()
 }
 
+/// The Fit button: glides to what stands on the side in front.
+pub(crate) fn fit(ui_state: &mut UiState, lay: &Layout) {
+    let world = extent(ui_state, lay).expand(4.0);
+    ui_state.glide_to_world(world, 1.5);
+    if ui_state.planes.picture {
+        ui_state.planes.fit = Some(ui_state.camera());
+        ui_state.planes.moved = None;
+    }
+}
+
 /// What Fit fits, in world units: what stands on the side in front. An empty plane fits the
 /// piece.
-pub(crate) fn extent(ui_state: &UiState, lay: &Layout) -> Rect {
+fn extent(ui_state: &UiState, lay: &Layout) -> Rect {
     let posts = posts(lay);
     if !ui_state.planes.picture || posts.is_empty() {
         return lay.bounds;

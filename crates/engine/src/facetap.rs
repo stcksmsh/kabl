@@ -87,8 +87,9 @@ pub struct FaceEntry {
     pub view_valid: bool,
     /// `ModuleView::position` (table position, LFO phase, envelope stage, age of the note).
     pub position: f32,
-    /// `ModuleView::cycle`, as signed bytes.
-    pub cycle: [i8; FACE_CYCLE],
+    /// `ModuleView::cycle`, with 1 as `i16::MAX`: fine enough to be drawn large, at half the size
+    /// of floats.
+    pub cycle: [i16; FACE_CYCLE],
 }
 
 impl FaceEntry {
@@ -106,7 +107,7 @@ impl FaceEntry {
 
     /// The cycle as floats in -1..1.
     pub fn cycle_f32(&self) -> [f32; FACE_CYCLE] {
-        std::array::from_fn(|i| f32::from(self.cycle[i]) / 127.0)
+        std::array::from_fn(|i| f32::from(self.cycle[i]) / f32::from(i16::MAX))
     }
 }
 
@@ -322,7 +323,7 @@ impl FaceTaps {
                     e.view_valid = true;
                     e.position = v.position;
                     for (o, &c) in e.cycle.iter_mut().zip(v.cycle.iter()) {
-                        *o = (c.clamp(-1.0, 1.0) * 127.0).round() as i8;
+                        *o = (c.clamp(-1.0, 1.0) * f32::from(i16::MAX)).round() as i16;
                     }
                 }
             }
