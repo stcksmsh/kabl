@@ -532,6 +532,15 @@ fn cycle_points(c: &[f32], r: Rect) -> Vec<Pos2> {
         .collect()
 }
 
+/// The line of Shape `id` as last reported, drawn across `r`; at rest without a report. It is
+/// closed: its first point comes again at the right edge, so both ends meet.
+pub(crate) fn shape_points(live: &Live, id: ModuleId, now: f64, r: Rect) -> Vec<Pos2> {
+    match live.tap(id, 0, now).filter(|t| t.view.valid) {
+        Some(t) => cycle_points(&[&t.view.cycle[..], &t.view.cycle[..1]].concat(), r),
+        None => plot(r, 2, |_| 0.0),
+    }
+}
+
 /// Where `p`, or the point of `r` nearest to it, is on a line drawn in `r`: `cycle_points` the
 /// other way round.
 pub(crate) fn push_at(p: Pos2, r: Rect) -> Push {
@@ -564,11 +573,7 @@ fn scope(
         r
     };
     let pts = match tap {
-        // The line is closed: its first point again at the right edge, so both ends meet.
-        Some(t) if m.info.kind == "shape" => {
-            let c = &t.view.cycle;
-            cycle_points(&[&c[..], &c[..1]].concat(), body)
-        }
+        _ if m.info.kind == "shape" => shape_points(live, m.id, now, body),
         Some(t) => cycle_points(&t.view.cycle, body),
         None => plot(body, 2, |_| 0.0),
     };

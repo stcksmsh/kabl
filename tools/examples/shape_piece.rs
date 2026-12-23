@@ -4,9 +4,11 @@
 //!
 //!     cargo run --release -p kabl-tools --example shape_piece -- OUT.wav
 //!
-//! Or writes the piece as a file to open and play in the app (`kabl-ui --patch OUT.kabl`):
+//! Or writes the piece as a file to open and play in the app (`kabl-ui --patch OUT.kabl`), with
+//! its picture side on, or the same modules as a sound-only piece:
 //!
 //!     cargo run -p kabl-tools --example shape_piece -- --kabl OUT.kabl
+//!     cargo run -p kabl-tools --example shape_piece -- --kabl-sound-only OUT.kabl
 
 use basedrop::Collector;
 use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
@@ -16,7 +18,7 @@ use kabl_engine::keyboard::KeyEvent;
 use kabl_engine::patch_engine::PatchEngine;
 use kabl_modules::module::{QualityConfig, QualityTier};
 use kabl_modules::{registry, PortDirection, ProcessIo, Signal};
-use kabl_ui::PatchEditor;
+use kabl_ui::{planes, PatchEditor};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::time::Instant;
@@ -170,32 +172,36 @@ fn cost(kind: &str) -> [f64; 3] {
 }
 
 /// Writes the piece to `path` and loads it back the way the app does.
-fn save(path: &Path) -> Result<(), String> {
-    let editor = PatchEditor::seed_from(&piece());
+fn save(path: &Path, picture_side: bool) -> Result<(), String> {
+    let mut editor = PatchEditor::seed_from(&piece());
+    planes::set_picture_side(&mut editor, picture_side);
+    let written = editor.state().clone();
     kabl_core::format::save_kabl(path, editor.log()).map_err(|e| format!("{e:?}"))?;
     let (log, _, _) = kabl_core::format::load_kabl_full(path).map_err(|e| format!("{e:?}"))?;
     let editor = PatchEditor::from_log(log);
     let state = editor.state();
     let holds = (state.modules.len(), state.cables.len());
     println!(
-        "{}: {} modules, {} cables",
+        "{}: {} modules, {} cables, picture side {}",
         path.display(),
         holds.0,
-        holds.1
+        holds.1,
+        planes::has_picture_side(state)
     );
-    if holds != (6, 7) || *state != piece() {
+    if holds != (6, 7) || *state != written || planes::has_picture_side(state) != picture_side {
         return Err("not the piece that was written".into());
     }
     Ok(())
 }
 
 fn main() -> Result<(), String> {
-    let usage = "usage: shape_piece OUT.wav | --kabl OUT.kabl";
+    let usage = "usage: shape_piece OUT.wav | --kabl OUT.kabl | --kabl-sound-only OUT.kabl";
     let mut args = std::env::args().skip(1);
     let mut path = args.next().ok_or(usage)?;
-    if path == "--kabl" {
+    if path == "--kabl" || path == "--kabl-sound-only" {
+        let picture_side = path == "--kabl";
         path = args.next().ok_or(usage)?;
-        return save(path.as_ref());
+        return save(path.as_ref(), picture_side);
     }
     let _ftz = FtzGuard::new();
     let audio = render()?;
