@@ -247,11 +247,12 @@ impl eframe::App for App {
         };
         if self.f == 0 {
             self.editor = PatchEditor::seed_from(&j.patch);
-            self.ui.kit_levels = j.levels.then_some(KIT).into_iter().collect();
             self.ui.dark = j.dark;
             self.ui.cable_view = j.view;
         }
         self.ui.zoom = j.zoom;
+        // The first frame of a new document closes them.
+        self.ui.kit_levels = j.levels.then_some(KIT).into_iter().collect();
         let left = j
             .patch
             .modules

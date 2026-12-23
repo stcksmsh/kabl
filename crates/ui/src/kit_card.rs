@@ -350,6 +350,15 @@ fn fitted(p: &Painter, at: egui::Pos2, text: &str, font: &FontId, ink: egui::Col
     }
 }
 
+/// What the parts of one kit's card are drawn from and with.
+struct Face<'a> {
+    state: &'a PatchState,
+    painter: &'a Painter,
+    th: &'a Theme,
+    xf: Xf,
+    columns: Vec<(Col, f32, f32)>,
+}
+
 /// Draws the `Decor::Kit` of `m`: a kit's rows without their jacks, or what a slot without a
 /// kit says.
 pub(crate) fn draw(
@@ -388,11 +397,17 @@ pub(crate) fn draw(
         };
         return message(ui_state, painter, th, xf, r, text);
     }
-    let columns = columns_of(r, m);
-    levels_chip(state, ui_state, ui, painter, th, xf, m, chip);
-    heads(ui_state, painter, th, xf, r, m, &columns);
+    let face = Face {
+        state,
+        painter,
+        th,
+        xf,
+        columns: columns_of(r, m),
+    };
+    levels_chip(&face, ui_state, ui, m, chip);
+    heads(&face, ui_state, r, m);
     for s in &m.slots {
-        row(state, ui_state, ui, painter, th, xf, s, &columns);
+        row(&face, ui_state, ui, s);
     }
 }
 
@@ -420,17 +435,14 @@ fn columns_of(r: Rect, m: &Placed) -> Vec<(Col, f32, f32)> {
 }
 
 /// The "Vel / Accent" chip: shows every row's velocity and accent jacks, a view choice.
-#[allow(clippy::too_many_arguments)]
-fn levels_chip(
-    state: &PatchState,
-    ui_state: &mut UiState,
-    ui: &mut Ui,
-    painter: &Painter,
-    th: &Theme,
-    xf: Xf,
-    m: &Placed,
-    chip: Rect,
-) {
+fn levels_chip(face: &Face, ui_state: &mut UiState, ui: &mut Ui, m: &Placed, chip: Rect) {
+    let &Face {
+        state,
+        painter,
+        th,
+        xf,
+        ..
+    } = face;
     let (id, z) = (m.id, xf.zoom);
     let st = ui_state.style.clone();
     let Some(font) = kit::face::face_font(&st, Role::Label, z) else {
@@ -519,15 +531,10 @@ pub(crate) fn badge(p: &Painter, text: &str, z: f32) -> (String, f32) {
 }
 
 /// The column heads over each block, and a line between the rows of two blocks.
-fn heads(
-    ui_state: &UiState,
-    painter: &Painter,
-    th: &Theme,
-    xf: Xf,
-    r: Rect,
-    m: &Placed,
-    columns: &[(Col, f32, f32)],
-) {
+fn heads(face: &Face, ui_state: &UiState, r: Rect, m: &Placed) {
+    let &Face {
+        painter, th, xf, ..
+    } = face;
     let (st, z) = (&ui_state.style, xf.zoom);
     let line = Stroke::new(1.0, st.roles.line2);
     let caption = kit::face::face_font(st, Role::Caption, z);
@@ -548,7 +555,7 @@ fn heads(
             );
         }
         let Some(font) = &font else { continue };
-        for &(col, x, w) in columns {
+        for &(col, x, w) in &face.columns {
             let always = matches!(col, Col::Jack(..) | Col::Note | Col::Hit | Col::MuteSolo);
             if full || always {
                 let at = xf.p(pos2(left + x + w / 2.0, r.top() + HEAD_H / 2.0));
@@ -558,17 +565,14 @@ fn heads(
     }
 }
 
-#[allow(clippy::too_many_arguments)]
-fn row(
-    state: &PatchState,
-    ui_state: &mut UiState,
-    ui: &mut Ui,
-    painter: &Painter,
-    th: &Theme,
-    xf: Xf,
-    s: &Placed,
-    columns: &[(Col, f32, f32)],
-) {
+fn row(face: &Face, ui_state: &mut UiState, ui: &mut Ui, s: &Placed) {
+    let &Face {
+        state,
+        painter,
+        th,
+        xf,
+        ..
+    } = face;
     let (id, z) = (s.id, xf.zoom);
     let st = ui_state.style.clone();
     let r = xf.r(s.face);
@@ -600,7 +604,7 @@ fn row(
         return;
     };
     let values = kit::face::face_font(&st, Role::Value, z);
-    for &(col, x, w) in columns {
+    for &(col, x, w) in &face.columns {
         let room = (w - 2.0 * PAD) * z;
         let at = pos2(r.left() + (x + w / 2.0) * z, r.center().y);
         match col {

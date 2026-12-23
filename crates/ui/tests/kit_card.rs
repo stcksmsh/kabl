@@ -871,6 +871,60 @@ fn a_load_forgets_the_open_levels() {
     t.frame();
     t.frame();
     assert!(t.has("in:1.gate") && !t.has("in:1.velocity"));
+
+    // The plugin's state load sets the editor and nothing else of the view.
+    let chip = t.hit(&format!("kit-levels:{KIT}")).center();
+    t.click(chip, PointerButton::Primary);
+    assert!(t.has("in:1.velocity") && t.has("in:1.accent"));
+    t.editor = PatchEditor::seed_from(t.editor.state());
+    t.frame();
+    t.frame();
+    assert!(t.has("in:1.gate") && !t.has("in:1.velocity") && !t.has("in:1.accent"));
+}
+
+/// The pointer on a row's stub draws the cable in full, away from the stub: the ring is on it.
+#[test]
+fn the_ring_of_a_hovered_stub_is_on_its_cable() {
+    const CLOCK: u64 = 300;
+    let mut p = piece(2);
+    let kit = Vec2 { x: 900.0, y: 0.0 };
+    p.apply(&Op::MoveModule { id: KIT, pos: kit });
+    add(&mut p, CLOCK, "clock", 0.0);
+    connect(&mut p, jack(CLOCK, "gate"), jack(1, "gate"));
+    let cable = *p.cables.keys().last().unwrap();
+    let mut t = H::sized(&p, vec2(3000.0, 1300.0), 1.0, true);
+    for x in [900.0, 400.0, 1800.0] {
+        t.editor.move_module(CLOCK, Vec2 { x, y: ROW_PITCH });
+        t.point(pos2(2900.0, 1250.0));
+        t.frame();
+        let spot = t.hit(&format!("cable:{cable}")).center();
+        t.point(spot);
+        t.frame();
+        let own = t.hit("in:1.gate").center();
+        let shapes = t.shapes();
+        let ring = shapes.iter().find_map(|s| match s {
+            egui::Shape::Circle(c) if c.radius == 7.0 && c.stroke.width == 1.5 => Some(c.center),
+            _ => None,
+        });
+        let ring = ring.expect("a ring");
+        // The part of the cable at the jack; the resting stub is 29 long.
+        let far = shapes.iter().filter_map(|s| match s {
+            egui::Shape::Path(l) if !l.closed && l.points.len() > 1 => {
+                let ends = [l.points[0], l.points[l.points.len() - 1]].map(|p| p.distance(own));
+                (ends[0].min(ends[1]) < 0.1 && ends[0].max(ends[1]) > 40.0).then_some(&l.points)
+            }
+            _ => None,
+        });
+        let off = far
+            .flat_map(|l| l.windows(2))
+            .map(|w| {
+                let along = w[1] - w[0];
+                let t = (ring - w[0]).dot(along) / along.length_sq().max(0.01);
+                (w[0] + along * t.clamp(0.0, 1.0)).distance(ring)
+            })
+            .fold(f32::MAX, f32::min);
+        assert!(off < 2.0, "clock at {x}: the ring is {off} off its cable");
+    }
 }
 
 #[test]

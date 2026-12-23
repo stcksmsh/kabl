@@ -818,6 +818,7 @@ impl UiState {
             self.moving = None;
             self.expanded.clear();
             self.expanded_composites.clear();
+            self.kit_levels.clear();
             self.fitted = false;
         }
         while self
@@ -6193,8 +6194,15 @@ fn draw_cables(
         ui_state.record(format!("cable:{}", r.id), hit);
         let resp = ui.interact(hit, Id::new(("kabl-cable", r.id)), Sense::click());
         if resp.hovered() {
+            // Drawn in full, a kit row's cable does not pass its stub's hit spot.
+            let ring = if stubs[i].is_some() && !resting[i] {
+                let (_, b) = cable_look::stub_ends(&r.pts, stub_len);
+                b[b.len() / 2]
+            } else {
+                mid
+            };
             top.push(egui::Shape::circle_stroke(
-                mid,
+                ring,
                 7.0,
                 Stroke::new(1.5, th.sel),
             ));
