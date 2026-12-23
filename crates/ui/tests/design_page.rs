@@ -895,7 +895,9 @@ fn palette_rows_share_a_left_edge_and_keep_the_chip_in_the_column() {
 
     // A cut name shows in full while the pointer rests on its row. The names start with the
     // kind, which the labels on the face leave out.
-    let full = format!(" · {} · {}", params[0], info.name);
+    let long = info.params.iter().find(|p| p.name == params[0]).unwrap();
+    let label = kabl_ui::routing::target_label(long);
+    let full = format!(" · {label} · {}", info.name);
     assert_eq!(h.texts(|t| t.ends_with(&full)).len(), 1, "{full}");
     h.events.push(Event::PointerMoved(names[0].center()));
     h.frames(60);
