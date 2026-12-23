@@ -8,7 +8,7 @@ It is slice S4 of `docs/av/BUILD-PLAN.md` and completes the first playable build
 Decided by the owner on 2026-12-22 (`docs/av/concepts/d-planes/concept-v2.md`): the switch `Sound | Picture` and `V` follow one stored yes or no of the piece, its picture side, and never the presence of a Shape. A sound-only piece shows no switch and `V` does nothing in it.
 
 ## Branch
-claude/two-sides, from origin/claude/av-main
+claude/two-sides-2, from origin/claude/av-main
 
 ## Requires
 #447 (shape-push), #454 (shape-line-fast) and the master sync `av-sync/2026-12-23` in `claude/av-main`. Fetch and check that all three are there before you branch.
