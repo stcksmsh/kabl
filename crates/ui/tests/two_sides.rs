@@ -631,13 +631,13 @@ const BEGUN: [(&str, Begin); 7] = [
     }),
     ("an envelope's handle", |h| {
         let face = h.added("osc.fm6", "module:ID");
-        let handles = h.painted.iter().filter_map(|s| match s {
+        let mut handles = h.painted.iter().filter_map(|s| match s {
             Shape::Circle(c) if (c.radius - 2.6 * h.ui.zoom.max(0.7)).abs() < 0.01 => {
                 face.contains(c.center).then_some(c.center)
             }
             _ => None,
         });
-        let from = handles.last().expect("an envelope");
+        let from = handles.next_back().expect("an envelope");
         pull(h, from, vec2(-6.0, 0.0));
     }),
 ];
@@ -691,7 +691,7 @@ fn a_plug_pulled_before_the_turn_stays_in_its_jack() {
     h.release();
     h.turn();
     let first = (h.shape, h.out, "in".to_string());
-    assert_eq!(h.cables(), [first.clone()]);
+    assert_eq!(h.cables(), std::slice::from_ref(&first));
 
     let from = h.hit(&format!("out:{adsr}.out")).center();
     let to = h.hit(&format!("in:{}.gate", h.shape)).center();
