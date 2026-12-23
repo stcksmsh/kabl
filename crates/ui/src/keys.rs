@@ -209,6 +209,14 @@ impl Keys {
     }
 }
 
+/// The computer keyboard is kabl's and nothing else wants it: a text field, a popup, a dialog.
+pub(crate) fn free(ui_state: &UiState, ctx: &egui::Context) -> bool {
+    ui_state.keys.computer
+        && ui_state.browser.dialog.is_none()
+        && !crate::routing::wants_text_input(ctx)
+        && !egui::Popup::is_any_open(ctx)
+}
+
 /// Computer keys for this frame, before any widget reads the keyboard: their events are
 /// taken out of the input so a key that plays never also works as a shortcut. Presses count
 /// only when nothing else wants the keyboard (a text field, a popup, a dialog: the guard the
@@ -221,10 +229,7 @@ pub fn input(ui_state: &mut UiState, ctx: &egui::Context) {
         }
         return;
     }
-    let free = ui_state.keys.computer
-        && ui_state.browser.dialog.is_none()
-        && !crate::routing::wants_text_input(ctx)
-        && !egui::Popup::is_any_open(ctx);
+    let free = free(ui_state, ctx);
     let keys = &mut ui_state.keys;
     ctx.input_mut(|i| {
         i.events.retain(|e| {

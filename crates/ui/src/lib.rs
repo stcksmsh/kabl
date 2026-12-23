@@ -54,6 +54,7 @@ mod pattern;
 mod pattern_tests;
 pub mod perform;
 mod perform_view;
+pub mod planes;
 pub mod rack;
 mod rack_editor;
 mod wheel;
@@ -223,6 +224,8 @@ impl UiState {
 /// Interaction and view state that is not part of the patch.
 pub struct UiState {
     pub composites: composites::View,
+    /// Which side of the piece is in front; never saved.
+    pub planes: planes::Planes,
     pub selected_kind: String,
     pub selected_module: Option<ModuleId>,
     /// The Sound reference the keyboard plays (`control::keys_part`); never saved.
@@ -596,6 +599,7 @@ impl Default for UiState {
     fn default() -> Self {
         UiState {
             composites: composites::View::default(),
+            planes: planes::Planes::default(),
             selected_kind: PatchEditor::known_kinds()
                 .first()
                 .copied()
@@ -1381,6 +1385,7 @@ pub fn show_with(
     }
     browser::frame_input(editor, ui_state, ui);
     ui_state.validate(editor);
+    planes::input(editor, ui_state, ui.ctx());
     if ui.input(|i| i.events.contains(&egui::Event::WindowFocused(false))) {
         ui_state.let_go();
     }
@@ -1392,7 +1397,10 @@ pub fn show_with(
         ui_state.launches.push(c);
     }
     let audio = ui_state.inspect.audio;
-    if let Some(c) = ui_state.wants.frame(audio, ui_state.zoom, now) {
+    if let Some(c) = ui_state
+        .wants
+        .frame(audio, planes::line_zoom(ui_state), now)
+    {
         ui_state.launches.push(c);
     }
     if ui_state.wants.signal(&ui_state.live, now) {
@@ -1669,7 +1677,7 @@ pub fn show_with(
                 if view_a < 1.0 {
                     ui.set_opacity(view_a);
                 }
-                show_rack(editor, ui_state, ui, &th);
+                planes::show(editor, ui_state, ui, &th);
             });
     }
     browser::dialogs(editor, ui_state, ui.ctx());
@@ -2141,7 +2149,8 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
     } else {
         Scene::Rack
     };
-    let wide = full.width() >= 1300.0;
+    // The search button's label gives its room to the Sound | Picture switch.
+    let wide = full.width() >= 1300.0 && !planes::has_switch(editor, ui_state);
     let lay = |l| egui::UiBuilder::new().layout(l);
     // Centre: the view switch, centred in the window.
     let sw = egui::Rect::from_center_size(full.center(), egui::vec2(270.0, st.metrics.control_h));
@@ -2182,7 +2191,15 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
         },
     );
     // Right, read left to right: search, undo/redo, cable tools, fit, zoom, Save.
-    let right = egui::Rect::from_min_max(egui::pos2(sw.right() + 8.0, full.min.y), full.max);
+    let mut right = egui::Rect::from_min_max(egui::pos2(sw.right() + 8.0, full.min.y), full.max);
+    // Cables and new modules are the rack's: gone while Picture is in front. The cable tools also
+    // give way to the Sound | Picture switch in a window under the app's smallest size.
+    let picture = ui_state.planes.picture();
+    let mut cables = !picture;
+    if planes::has_switch(editor, ui_state) {
+        right.min.x = planes::switch(ui_state, ui, st, right);
+        cables &= right.width() >= 310.0;
+    }
     // Rack's zoom buttons give way when the cluster, at its full width last measured, would run
     // into the view switch (a half-screen window); the wheel and Fit still zoom.
     let full_w_id = ui.id().with("toolbar-right-w");
@@ -2232,14 +2249,19 @@ fn toolbar(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, 
                             true,
                         ) {
                             let lay = composite_layout(editor.state(), ui_state);
-                            ui_state.glide_to_world(lay.bounds.expand(4.0), 1.5);
+                            let world = planes::extent(ui_state, &lay).expand(4.0);
+                            ui_state.glide_to_world(world, 1.5);
                         }
                         vsep(ui, st);
                     }
-                    cable_tools(ui, st, ui_state);
-                    vsep(ui, st);
+                    if cables {
+                        cable_tools(ui, st, ui_state);
+                        vsep(ui, st);
+                    }
                     undo_redo(editor, ui, st);
-                    add_search(editor, ui_state, ui, st, wide);
+                    if !picture {
+                        add_search(editor, ui_state, ui, st, wide);
+                    }
                 }
                 Scene::Perform => {
                     let r = kit::icon_menu(ui, st, kit::Ic::Midi, |ui| {
@@ -4199,7 +4221,7 @@ fn module_menu(editor: &mut PatchEditor, ui_state: &mut UiState, ui: &mut egui::
             let changes: Vec<_> = editor.state().modules[&m.id]
                 .params
                 .keys()
-                .filter(|k| k.starts_with(rack::FACE_PREFIX))
+                .filter(|k| k.starts_with(rack::FACE_PREFIX) && *k != planes::PICTURE_SIDE)
                 .map(|k| (m.id, k.clone(), None))
                 .collect();
             editor.set_presentation(&changes);
