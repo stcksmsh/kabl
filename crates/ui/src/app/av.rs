@@ -437,8 +437,12 @@ mod tests {
             assert!(start.elapsed() < Duration::from_secs(10), "no line came");
             block(&mut engine);
             std::thread::sleep(Duration::from_millis(1));
+            // The file is not there until the next picture has started.
+            if !second.exists() {
+                continue;
+            }
             let mut reader = LineReader::new();
-            let got = std::fs::read(&second).unwrap_or_default();
+            let got = std::fs::read(&second).unwrap();
             let (records, _) = got.as_chunks();
             let records = records.iter().filter_map(Record::from_bytes);
             let mut lines = records.filter_map(|r| reader.read(&r).copied());
