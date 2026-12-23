@@ -2126,6 +2126,8 @@ fn compile_inner(
             .zip(&modules)
             .map(|((&origin, &channel), m)| (origin, channel, m.info().kind)),
         voice_count,
+        sample_rate,
+        |id| cables_by_dest.values().flatten().any(|c| c.from_id == id),
     );
     Ok(CompiledPatch {
         modules,
@@ -2747,6 +2749,7 @@ impl CompiledPatch {
                         self.telemetry.feed(
                             *module_index,
                             self.modules[*module_index].as_ref(),
+                            &input_data,
                             output_bufs,
                             &self.buffers,
                         );

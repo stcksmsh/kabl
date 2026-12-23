@@ -182,6 +182,8 @@ impl Scene {
                 }
             }
             Kind::GateOn | Kind::GateOff | Kind::Step => self.event(&rec),
+            // Not drawn yet.
+            Kind::Line => {}
         }
     }
 
@@ -442,6 +444,7 @@ impl Scene {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use kabl_telemetry::{Line, LINE_POINTS};
 
     fn rec(kind: Kind, source: u16, index: u16, pos: u64) -> Record {
         Record {
@@ -554,6 +557,24 @@ mod tests {
         assert!(s.undrawn.is_empty());
         send(&mut s, &[clock(0, 7), rec(Kind::GateOn, 0, 0, 20)]);
         assert_eq!(s.undrawn, [2e7 + 7.0]);
+
+        // Lines and their source are known, and change nothing here.
+        let line = Line {
+            pos: 0,
+            source: 2,
+            voice: 0,
+            held: true,
+            resting: false,
+            points: [0.5; LINE_POINTS],
+        };
+        let shape = Record {
+            role: Role::Line,
+            ..rec(Kind::Source, 2, 0, 0)
+        };
+        let events = s.events;
+        send(&mut s, &[shape]);
+        send(&mut s, &line.records().collect::<Vec<_>>());
+        assert_eq!((s.unknown, s.events), (0, events));
 
         // Unknown kinds are counted; NaN and infinity do not reach the shaders.
         let mut bad = rec(Kind::GateOn, 0, 0, 0).to_bytes();

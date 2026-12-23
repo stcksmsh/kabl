@@ -17,7 +17,7 @@ use kabl_telemetry::{Kind, Record};
 use rtrb::{Consumer, Producer, RingBuffer};
 
 /// Records the ring holds: seconds of events while the picture starts or hangs. The engine
-/// leaves out levels once it is half full.
+/// leaves out lines once it is a quarter full, and levels once it is half full.
 const RING: usize = 1 << 13;
 /// How long a picture may take to end after its input has ended.
 const GRACE: Duration = Duration::from_secs(1);
@@ -193,12 +193,13 @@ fn kill_group(picture: &Child) {
 }
 
 /// Keeps what a restarted picture has to be told: the table, where each sequencer stands and
-/// the number of drops. The next callback brings the clock.
+/// the number of drops. The next callback brings the clock, and a line of every voice that has
+/// played comes within a tenth of a second or so.
 fn remember(known: &mut Vec<Record>, record: Record) {
     match record.kind {
         Kind::Table => known.retain(|k| k.kind == Kind::Drops),
         Kind::Source | Kind::Step | Kind::Drops => {}
-        Kind::Clock | Kind::GateOn | Kind::GateOff | Kind::Scalar => return,
+        Kind::Clock | Kind::GateOn | Kind::GateOff | Kind::Scalar | Kind::Line => return,
     }
     let same = |k: &&mut Record| (k.kind, k.source) == (record.kind, record.source);
     match known.iter_mut().find(same) {
@@ -213,12 +214,15 @@ mod tests {
     use super::super::{AudioHost, OutputCallback, RING_CAPACITY};
     use super::*;
     use basedrop::{Collector, Owned};
+    use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
     use kabl_engine::compile::compile;
+    use kabl_engine::graph::BLOCK;
+    use kabl_engine::keyboard::KeyEvent;
     use kabl_engine::patch_engine::PatchEngine;
     use kabl_engine::runtime::{Feedback, ToAudio};
     use kabl_engine::timeline::Timeline;
     use kabl_standalone::RingBuffer as Samples;
-    use kabl_telemetry::Role;
+    use kabl_telemetry::{Line, LineReader, Role, LINE_POINTS};
     use kabl_ui::record;
     use std::io::Read;
     use std::path::Path;
@@ -319,13 +323,28 @@ mod tests {
             head -c 160 > DIR/first";
         let (picture, mut tx) = Picture::open(&stand_in(dir.path(), script)).unwrap();
         let old = [rec(Kind::Table, 0, 9), rec(Kind::Source, 5, 0)];
+        let shape = Record {
+            role: Role::Line,
+            ..rec(Kind::Source, 2, 0)
+        };
         let table = [
-            rec(Kind::Table, 0, 2),
+            rec(Kind::Table, 0, 3),
             rec(Kind::Source, 0, 0),
             rec(Kind::Source, 1, 0),
+            shape,
             rec(Kind::Step, 1, 7),
         ];
-        let sent = [&old[..], &table[..3], &[rec(Kind::Step, 1, 6)], &table[3..]].concat();
+        let line = Line {
+            pos: 0,
+            source: 2,
+            voice: 0,
+            held: true,
+            resting: false,
+            points: [0.5; LINE_POINTS],
+        };
+        let line: Vec<Record> = line.records().collect();
+        let step = [rec(Kind::Step, 1, 6)];
+        let sent = [&old[..], &table[..4], &line, &step, &table[4..]].concat();
         for r in sent {
             tx.push(r).unwrap();
         }
@@ -338,6 +357,101 @@ mod tests {
         let got = std::fs::read(&second).unwrap();
         let expected: Vec<u8> = table.iter().flat_map(Record::to_bytes).collect();
         assert_eq!(got[..expected.len()], expected);
+    }
+
+    /// The voice has long been quiet when the picture dies: the next one still gets its line.
+    #[test]
+    fn a_restarted_picture_gets_the_line_of_a_resting_voice() {
+        let module = |kind: &str| ModuleState {
+            kind: kind.into(),
+            pos: Vec2 { x: 0.0, y: 0.0 },
+            params: Default::default(),
+        };
+        let mut patch = PatchState::new();
+        for (id, kind) in [(1, "midi.in"), (2, "shape"), (3, "out")] {
+            patch.modules.insert(id, module(kind));
+        }
+        for (id, from, to) in [
+            (1, (1, "pitch"), (2, "pitch")),
+            (2, (1, "gate"), (2, "gate")),
+            (3, (2, "out"), (3, "in")),
+        ] {
+            let port = |(id, port): (u64, &str)| PortRef::Module {
+                id,
+                port: port.into(),
+            };
+            let cable = CableState {
+                from: port(from),
+                to: port(to),
+                params: Default::default(),
+                steps: Vec::new(),
+            };
+            patch.cables.insert(id, cable);
+        }
+        let collector = Collector::new();
+        let mut engine = PatchEngine::new(&collector.handle(), &patch, 48000.0, 4).unwrap();
+        let (tx, mut rx) = RingBuffer::new(RING);
+        engine.telemetry(Some(tx));
+
+        let dir = tempfile::tempdir().unwrap();
+        let script = "if [ -e DIR/first ]; then exec cat > DIR/second; fi
+            : > DIR/first
+            exec cat > /dev/null";
+        let (picture, mut to_picture) = Picture::open(&stand_in(dir.path(), script)).unwrap();
+        let start = Instant::now();
+        while !dir.path().join("first").exists() {
+            assert!(start.elapsed() < Duration::from_secs(10), "it never came");
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        // Renders one block and hands its records on; returns the last line in them.
+        let mut lines = LineReader::new();
+        let mut block = |engine: &mut PatchEngine| {
+            engine.process_block(&mut [0.0; BLOCK], &mut [0.0; BLOCK]);
+            let mut last = None;
+            while let Ok(record) = rx.pop() {
+                last = lines.read(&record).copied().or(last);
+                while to_picture.is_full() {
+                    std::thread::sleep(Duration::from_millis(1));
+                }
+                to_picture.push(record).unwrap();
+            }
+            last
+        };
+        let note = 45;
+        engine.key(KeyEvent::On {
+            note,
+            velocity: 100,
+        });
+        for _ in 0..100 {
+            block(&mut engine);
+        }
+        engine.key(KeyEvent::Off { note });
+        let mut blocks = 0..30 * 750;
+        assert!(blocks.any(|_| block(&mut engine).is_some_and(|l| l.resting)));
+
+        assert!(signal("-9", &pid(&picture)));
+        let died = engine.rendered_samples();
+        let second = dir.path().join("second");
+        let start = Instant::now();
+        let line = loop {
+            assert!(start.elapsed() < Duration::from_secs(10), "no line came");
+            block(&mut engine);
+            std::thread::sleep(Duration::from_millis(1));
+            // The file is not there until the next picture has started.
+            if !second.exists() {
+                continue;
+            }
+            let mut reader = LineReader::new();
+            let got = std::fs::read(&second).unwrap();
+            let (records, _) = got.as_chunks();
+            let records = records.iter().filter_map(Record::from_bytes);
+            let mut lines = records.filter_map(|r| reader.read(&r).copied());
+            if let Some(line) = lines.find(|l| l.pos > died) {
+                break line;
+            }
+        };
+        assert!(line.resting && !line.held);
+        assert!(line.points.iter().any(|y| y.abs() > 0.1));
     }
 
     #[test]

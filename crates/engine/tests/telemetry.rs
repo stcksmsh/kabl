@@ -1,17 +1,19 @@
 //! The telemetry feed (`telemetry.rs`): events on the exact sample, a table that fits the patch,
-//! honest drop counts, no effect on the sound and no allocation.
+//! honest drop counts, the line of every Shape voice, no effect on the sound and
+//! no allocation.
 
 use std::collections::BTreeMap;
 
 use assert_no_alloc::{assert_no_alloc, AllocDisabler};
 use basedrop::Collector;
-use kabl_core::{CableState, ModuleState, PatchState, PortRef, Vec2};
+use kabl_core::{CableState, Composite, Definition, ModuleState, PatchState, PortRef, Vec2};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
-use kabl_engine::patch_engine::PatchEngine;
+use kabl_engine::patch_engine::{Command, PatchEngine};
 use kabl_modules::builtins::seq::param_index;
-use kabl_modules::builtins::{cell_index, make_code, with_code, DRUM_GRID_INFO, SEQ_INFO};
-use kabl_telemetry::{Kind, Record, Role};
+use kabl_modules::builtins::{cell_index, make_code, with_code, Shape, DRUM_GRID_INFO, SEQ_INFO};
+use kabl_modules::module::Push;
+use kabl_telemetry::{Kind, Line, LineReader, Record, Role, LINE_PIECES};
 use rtrb::{Consumer, RingBuffer};
 
 #[global_allocator]
@@ -108,6 +110,10 @@ struct Rig {
     c: Collector,
     /// Output so far.
     out: Vec<(f32, f32)>,
+    /// (slot, module) of the Shapes in the last table, by module.
+    shape_slots: Vec<(u16, u64)>,
+    /// Per voice: blocks since the last line of each Shape, kept by `check_lines`.
+    ages: Vec<[usize; 2]>,
 }
 
 impl Rig {
@@ -121,6 +127,8 @@ impl Rig {
             rx,
             c,
             out: Vec::new(),
+            shape_slots: Vec::new(),
+            ages: Vec::new(),
         }
     }
 
@@ -671,27 +679,32 @@ fn band() -> PatchState {
 
 #[test]
 fn nothing_allocates() {
-    let p = band();
-    for (ring, leave) in [(1 << 16, false), (40, false), (40, true), (2, false)] {
-        let mut rig = Rig::new(&p, 4, ring);
-        play(&mut rig, &p, leave);
-        assert_eq!(rig.e.telemetry_dropped() > 0, ring < 1 << 16, "ring {ring}");
+    for p in [band(), shapes()] {
+        for (ring, leave) in [(1 << 16, false), (40, false), (40, true), (2, false)] {
+            let mut rig = Rig::new(&p, 4, ring);
+            play(&mut rig, &p, leave);
+            assert_eq!(rig.e.telemetry_dropped() > 0, ring < 1 << 16, "ring {ring}");
+        }
     }
 }
 
 #[test]
 fn the_sound_is_the_same() {
-    let p = band();
+    the_sound_of_a_patch_is_the_same(&band());
+    the_sound_of_a_patch_is_the_same(&shapes());
+}
+
+fn the_sound_of_a_patch_is_the_same(p: &PatchState) {
     let render = |ring: Option<usize>, detach: bool| {
-        let mut rig = Rig::new(&p, 4, ring.unwrap_or(1));
+        let mut rig = Rig::new(p, 4, ring.unwrap_or(1));
         if ring.is_none() {
             rig.e.telemetry(None);
         }
-        play(&mut rig, &p, false);
+        play(&mut rig, p, false);
         if detach {
             rig.e.telemetry(None);
         }
-        play(&mut rig, &p, false);
+        play(&mut rig, p, false);
         assert_eq!(rig.drain().is_empty(), ring.is_none());
         rig.out
             .iter()
@@ -703,4 +716,359 @@ fn the_sound_is_the_same() {
     assert!(without == render(Some(1 << 16), false), "attached");
     assert!(without == render(Some(40), false), "overflowing");
     assert!(without == render(Some(1 << 16), true), "detached half way");
+}
+
+/// FNV-1a over `records`, without the levels of the scalars: those go through the system's libm.
+fn digest(records: &[Record]) -> u64 {
+    let bytes = records.iter().flat_map(|&r| {
+        let scalar = r.kind == Kind::Scalar;
+        let (value, aux) = if scalar { (0.0, 0.0) } else { (r.value, r.aux) };
+        Record { value, aux, ..r }.to_bytes()
+    });
+    bytes.fold(0xcbf29ce484222325, |h, b| {
+        (h ^ b as u64).wrapping_mul(0x100000001b3)
+    })
+}
+
+#[test]
+fn a_patch_without_shape_sends_what_it_always_sent() {
+    let p = band();
+    let mut rig = Rig::new(&p, 4, 1 << 16);
+    play(&mut rig, &p, false);
+    let got = rig.drain();
+    assert_eq!((got.len(), digest(&got)), (1170, 8262433215473869694));
+}
+
+const SHAPES: [u64; 2] = [30, 31];
+
+/// Two Shapes on the keyboard, each through a VCA; the second is inside a composite.
+fn shapes() -> PatchState {
+    let env = [("attack_ms", 10.0), ("sustain", 1.0), ("release_ms", 300.0)];
+    let [a, b] = SHAPES;
+    let mut p = patch(
+        &[
+            (MIDI, module("midi.in", &[])),
+            (ENV, module("env.adsr", &env)),
+            (a, module("shape", &[])),
+            (b, module("shape", &[("base_hz", 392.0)])),
+            (40, module("vca", &[("gain", 0.0)])),
+            (41, module("vca", &[("gain", 0.0)])),
+            (14, module("join", &[])),
+            (15, module("out", &[])),
+        ],
+        &[
+            (MIDI, "gate", ENV, "gate"),
+            (MIDI, "pitch", a, "pitch"),
+            (MIDI, "gate", a, "gate"),
+            (MIDI, "pitch", b, "pitch"),
+            (MIDI, "gate", b, "gate"),
+            (a, "out", 40, "in"),
+            (b, "out", 41, "in"),
+            (ENV, "out", 40, "cv"),
+            (ENV, "out", 41, "cv"),
+            (40, "out", 14, "left"),
+            (41, "out", 14, "right"),
+            (14, "out", 15, "in"),
+        ],
+    );
+    let composite = Composite {
+        name: "Voice".into(),
+        help: String::new(),
+        definition: Definition {
+            id: "test.voice".into(),
+            version: 1,
+        },
+        parent: None,
+        members: [b, 41].into(),
+        pos: Vec2 { x: 0.0, y: 0.0 },
+        ports: BTreeMap::new(),
+        controls: BTreeMap::new(),
+        next_interface: 1,
+        panel: None,
+        snapshots: Vec::new(),
+    };
+    p.composites.insert(1, composite);
+    p
+}
+
+/// The whole lines in `records`, once they have been bytes.
+fn lines(records: &[Record]) -> Vec<Line> {
+    let mut reader = LineReader::new();
+    let wire = records.iter().map(Record::to_bytes);
+    wire.filter_map(|b| {
+        let r = Record::from_bytes(&b).expect("a known kind");
+        reader.read(&r).copied()
+    })
+    .collect()
+}
+
+impl Rig {
+    /// A hand on the line of both Shapes, or let go.
+    fn push(&mut self, at: Option<Push>) {
+        for module in SHAPES {
+            assert_no_alloc(|| self.e.command(&Command::Push { module, at }));
+        }
+    }
+
+    fn ring(&mut self, shape: usize, voice: usize) -> [f32; 128] {
+        let m = self.e.active_mut().module_mut(SHAPES[shape], Some(voice));
+        *m.unwrap().as_any().downcast_ref::<Shape>().unwrap().ring()
+    }
+
+    /// Runs `blocks` blocks with the ring read after each. Every line is its voice's ring on that
+    /// sample, and each of the first `sounding` voices of both Shapes, and no other, sends one at
+    /// least every 4 blocks, also from one call to the next. Returns the number of lines.
+    fn check_lines(&mut self, blocks: usize, sounding: usize, held: bool) -> usize {
+        self.ages.resize(sounding, [0; 2]);
+        let mut count = 0;
+        for block in 0..blocks {
+            self.run(1);
+            let got = self.drain();
+            if let Some(table) = of(&got, Kind::Table).first() {
+                assert_eq!(table.pos, self.e.rendered_samples() - BLOCK as u64);
+                let sources = got.iter().filter(|r| r.kind == Kind::Source);
+                let sources = sources.filter(|r| r.role == Role::Line);
+                self.shape_slots = sources.map(|r| (r.source, r.data)).collect();
+                self.shape_slots.sort_by_key(|s| s.1);
+            }
+            self.ages.iter_mut().flatten().for_each(|age| *age += 1);
+            let lines = lines(&got);
+            assert_eq!(of(&got, Kind::Line).len(), lines.len() * LINE_PIECES);
+            count += lines.len();
+            for line in lines {
+                let what = format!("block {block}: {} of {}", line.voice, line.source);
+                assert_eq!(line.pos, self.e.rendered_samples() - 1, "{what}");
+                let mut slots = self.shape_slots.iter();
+                let shape = slots
+                    .position(|s| s.0 == line.source)
+                    .expect("in the table");
+                let voice = line.voice as usize;
+                assert!(voice < sounding, "{what} never played");
+                let ring = self.ring(shape, voice);
+                for (a, b) in line.points.iter().zip(ring) {
+                    assert!((a - b).abs() <= 1e-4, "{what}: {a}, not {b}");
+                }
+                assert_eq!((line.held, line.resting), (held, false), "{what}");
+                self.ages[voice][shape] = 0;
+            }
+            for (voice, age) in self.ages.iter().enumerate() {
+                assert!(
+                    age.iter().all(|&a| a < 4),
+                    "block {block}: voice {voice} is late"
+                );
+            }
+        }
+        count
+    }
+}
+
+const HAND: Option<Push> = Some(Push {
+    place: 0.3,
+    height: 1.0,
+});
+
+#[test]
+fn lines_are_the_rings_of_every_voice() {
+    let p = shapes();
+    let mut rig = Rig::new(&p, 8, 1 << 13);
+    // Nothing before the first note.
+    assert_eq!(rig.check_lines(100, 0, false), 0);
+    assert_eq!(
+        rig.shape_slots.iter().map(|s| s.1).collect::<Vec<_>>(),
+        SHAPES
+    );
+    for note in [45, 52, 57] {
+        rig.on(note, 0);
+    }
+    assert_eq!(rig.check_lines(400, 3, true), 400 * 2 * 3 / 4);
+    rig.push(HAND);
+    rig.check_lines(400, 3, true);
+    rig.push(None);
+    // The graph that fades in reports, from a table of its own, and an edit at any block keeps
+    // the pace.
+    let mut turns = Vec::new();
+    for k in 0..4 {
+        rig.check_lines(40 + k, 3, true);
+        assert!(!rig.e.is_swapping());
+        turns.push(rig.e.rendered_samples() / BLOCK as u64 % 4);
+        rig.swap(&p, 7);
+        assert!(rig.e.is_swapping());
+    }
+    turns.sort();
+    assert_eq!(turns, [0, 1, 2, 3]);
+    rig.check_lines(100, 3, true);
+    // All eight voices, and a ninth note that takes one over.
+    for note in 60..66 {
+        rig.on(note, 0);
+    }
+    assert_eq!(rig.check_lines(750, 8, true), 750 * 2 * 8 / 4);
+    for note in (45..70).filter(|n| [45, 52, 57, 60, 61, 62, 63, 64, 65].contains(n)) {
+        rig.off(note, 0);
+    }
+    rig.check_lines(400, 8, false);
+    // A reset is silent and starts at 0 again.
+    rig.e.reset();
+    assert_eq!(rig.check_lines(20, 0, false), 0);
+    rig.on(45, 0);
+    rig.check_lines(40, 1, true);
+}
+
+#[test]
+fn a_line_goes_out_whole_or_not_at_all() {
+    // Read now and then, rings of every size around a line's.
+    for size in 8..140 {
+        let mut rig = Rig::new(&shapes(), 4, size);
+        let mut got = Vec::new();
+        for i in 0..60 {
+            if i == 2 {
+                (60..64).for_each(|n| rig.on(n, 0));
+            }
+            rig.run(1);
+            if i % 7 < 4 {
+                got.extend(rig.drain());
+            }
+        }
+        got.extend(rig.drain());
+        let pieces = of(&got, Kind::Line).len();
+        assert_eq!(pieces, lines(&got).len() * LINE_PIECES, "ring {size}");
+        assert_eq!(pieces > 0, size >= 61, "ring {size}: {pieces}");
+        assert_eq!(rig.e.telemetry_dropped(), 0, "ring {size}");
+    }
+
+    // Nobody reads: lines leave the second quarter of the ring to the levels, and both leave half
+    // of it to the events.
+    let mut rig = Rig::new(&shapes(), 4, 128);
+    (60..64).for_each(|n| rig.on(n, 0));
+    rig.run(400);
+    assert_eq!(rig.e.telemetry_dropped(), 0, "a line left out is no drop");
+    for _ in 0..8 {
+        (60..64).for_each(|n| rig.off(n, 3));
+        (60..64).for_each(|n| rig.on(n, 9));
+        rig.run(1);
+    }
+    assert_eq!(
+        rig.e.telemetry_dropped(),
+        0,
+        "a line in the place of an event"
+    );
+    let got = rig.drain();
+    assert!(!lines(&got).is_empty());
+    let last = got.iter().rposition(|r| r.kind == Kind::Line).unwrap();
+    assert!(last < 128 / 4, "{last}");
+    assert!(of(&got[last..], Kind::Scalar).len() >= 128 / 4);
+    assert_eq!(of(&got, Kind::GateOn).len(), 4 + 8 * 4);
+    assert_eq!(of(&got, Kind::GateOff).len(), 8 * 4);
+
+    // Full: only the events count as lost, and once it is read the lines are back.
+    rig.run(400);
+    for _ in 0..40 {
+        (60..64).for_each(|n| rig.off(n, 3));
+        (60..64).for_each(|n| rig.on(n, 9));
+        rig.run(4);
+    }
+    let lost = rig.e.telemetry_dropped();
+    let got = rig.drain();
+    let events = got.iter().filter(|r| is_gate(r)).count();
+    assert_eq!(events + lost as usize, 40 * 8);
+    assert_eq!(of(&got, Kind::Line).len(), lines(&got).len() * LINE_PIECES);
+    rig.run(4);
+    assert!(!lines(&rig.drain()).is_empty());
+}
+
+/// The lines of the next `secs` seconds.
+fn played(rig: &mut Rig, secs: f32) -> Vec<Line> {
+    let mut got = Vec::new();
+    for _ in 0..(secs * SR) as usize / BLOCK {
+        rig.run(1);
+        got.extend(rig.drain());
+    }
+    lines(&got)
+}
+
+/// The resting lines of 10 s: 9 to 12 a second from each of `voices` of both Shapes, no others.
+fn check_rest(rig: &mut Rig, voices: &[u8]) {
+    let got = played(rig, 10.0);
+    assert!(got.iter().all(|l| l.resting && !l.held));
+    let mut counts = BTreeMap::new();
+    for l in &got {
+        *counts.entry((l.voice, l.source)).or_insert(0) += 1;
+    }
+    assert_eq!(counts.len(), voices.len() * 2);
+    assert!(counts.keys().all(|(voice, _)| voices.contains(voice)));
+    assert!(
+        counts.values().all(|n| (90..=120).contains(n)),
+        "{counts:?}"
+    );
+}
+
+#[test]
+fn a_resting_line_is_sent_slowly() {
+    let mut rig = Rig::new(&shapes(), 4, 1 << 13);
+    (0..3).for_each(|k| rig.on(45 + 7 * k, 0));
+    // Held lines never rest, however long.
+    let held = played(&mut rig, 60.0);
+    assert!(held.len() >= 60 * 750 * 2 * 3 / 4, "{}", held.len());
+    assert!(held.iter().all(|l| l.held && !l.resting));
+    (0..3).for_each(|k| rig.off(45 + 7 * k, 0));
+    let off = rig.e.rendered_samples();
+    let rest = played(&mut rig, 30.0);
+    let first = rest.iter().find(|l| l.resting).expect("a resting line");
+    let swung = (first.pos - off) as f32 / SR;
+    println!("lines rest {swung} s after the release");
+    assert!(swung > 1.3, "the voice sounded less than a second ago");
+    check_rest(&mut rig, &[0, 1, 2]);
+
+    // A hand wakes them, on the voices that have played, and so does a note. The hand has to move
+    // the line first.
+    let awake = |rig: &mut Rig, blocks: usize| {
+        rig.run(blocks);
+        let got = lines(&rig.drain());
+        let mut v: Vec<u8> = got.iter().filter(|l| !l.resting).map(|l| l.voice).collect();
+        v.sort();
+        v
+    };
+    rig.push(HAND);
+    rig.run(4);
+    rig.drain();
+    assert_eq!(awake(&mut rig, 4), [0, 0, 1, 1, 2, 2]);
+    rig.push(None);
+    played(&mut rig, 30.0);
+    check_rest(&mut rig, &[0, 1, 2]);
+    rig.on(60, 0);
+    assert_eq!(awake(&mut rig, 4), [3, 3]);
+    rig.off(60, 0);
+    played(&mut rig, 30.0);
+    check_rest(&mut rig, &[0, 1, 2, 3]);
+    // The voices rest in the graph after an edit too.
+    rig.swap(&shapes(), 1);
+    played(&mut rig, 5.0);
+    check_rest(&mut rig, &[0, 1, 2, 3]);
+}
+
+#[test]
+fn only_a_wired_envelope_keeps_a_voice_awake() {
+    let mut wired = shapes();
+    let env = wired.modules.get_mut(&ENV).unwrap();
+    env.params.insert("release_ms".into(), 10_000.0);
+    let mut unwired = wired.clone();
+    unwired
+        .cables
+        .retain(|_, c| c.from.module_id() != Some(ENV));
+    let mut without = unwired.clone();
+    without.modules.remove(&ENV);
+    without.cables.retain(|_, c| c.to.module_id() != Some(ENV));
+    for (p, rests) in [(wired, false), (unwired, true), (without, true)] {
+        let mut rig = Rig::new(&p, 4, 1 << 13);
+        rig.on(45, 0);
+        played(&mut rig, 1.0);
+        rig.off(45, 0);
+        played(&mut rig, 6.0);
+        if rests {
+            check_rest(&mut rig, &[0]);
+        } else {
+            let got = played(&mut rig, 1.0);
+            assert_eq!(got.len() / 2, 750 / 4);
+            assert!(got.iter().all(|l| !l.resting));
+        }
+    }
 }

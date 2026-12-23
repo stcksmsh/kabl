@@ -1,5 +1,9 @@
 //! Telemetry records: what the audio engine tells a visual process, as fixed 32-byte values.
 
+mod line;
+
+pub use line::{Line, LineReader, LINE_PIECES, LINE_POINTS};
+
 /// Size of one record on the wire (little-endian, no framing).
 pub const RECORD_BYTES: usize = 32;
 
@@ -25,10 +29,16 @@ pub enum Kind {
     Scalar,
     /// `data` events dropped since the engine started.
     Drops,
+    /// Piece `index` (0 to 15) of a voice's line at `pos`: eight points, packed into `data`,
+    /// `value` and `aux` by `Line::records` and read by `LineReader`. Those two floats are not
+    /// numbers here. `held` has bit 0 set while the gate of `voice` is high and bit 1 while
+    /// the voice rests: such a line comes about 10 times a second, others every few milliseconds.
+    /// The pieces of a line follow each other with nothing in between.
+    Line,
 }
 
 impl Kind {
-    pub const ALL: [Kind; 8] = [
+    pub const ALL: [Kind; 9] = [
         Kind::Table,
         Kind::Source,
         Kind::Clock,
@@ -37,6 +47,7 @@ impl Kind {
         Kind::Step,
         Kind::Scalar,
         Kind::Drops,
+        Kind::Line,
     ];
 }
 
@@ -52,10 +63,12 @@ pub enum Role {
     Key,
     Lfo,
     Macro,
+    /// A module whose voices send `Kind::Line`.
+    Line,
 }
 
 impl Role {
-    pub const ALL: [Role; 7] = [
+    pub const ALL: [Role; 8] = [
         Role::None,
         Role::Clock,
         Role::Step,
@@ -63,6 +76,7 @@ impl Role {
         Role::Key,
         Role::Lfo,
         Role::Macro,
+        Role::Line,
     ];
 }
 

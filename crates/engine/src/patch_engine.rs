@@ -245,7 +245,7 @@ impl PatchEngine {
         self.active.reset();
         #[cfg(feature = "av")]
         if self.telemetry.tx.is_some() {
-            self.active.telemetry.start(true);
+            self.active.telemetry.start(true, 0);
         }
         self.launches.fill(None);
         self.deferred_launches.fill(None);
@@ -654,7 +654,7 @@ impl PatchEngine {
         #[cfg(feature = "av")]
         if self.telemetry.tx.is_some() {
             // A loaded graph starts from rest, an edited one carries the notes of the one before.
-            new.telemetry.start(new.fresh);
+            new.telemetry.start(new.fresh, self.rendered);
             self.active.telemetry.on = false;
         }
     }
@@ -675,7 +675,7 @@ impl PatchEngine {
         };
         let silent = !carried && !g.started();
         if attached {
-            g.telemetry.start(silent);
+            g.telemetry.start(silent, self.rendered);
         } else {
             g.telemetry.on = false;
         }
