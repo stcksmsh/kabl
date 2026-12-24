@@ -798,6 +798,8 @@ mod tests {
             voice: 0,
             held: true,
             resting: false,
+            sounding: true,
+            pitch: 0.0,
             points: [0.0; kabl_telemetry::LINE_POINTS],
         };
         let mut shape = Record::from_bytes(&step(Kind::Source, 0, 0)).unwrap();

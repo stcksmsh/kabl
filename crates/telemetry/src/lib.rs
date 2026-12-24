@@ -29,11 +29,13 @@ pub enum Kind {
     Scalar,
     /// `data` events dropped since the engine started.
     Drops,
-    /// Piece `index` (0 to 15) of a voice's line at `pos`: eight points, packed into `data`,
+    /// One of the 16 pieces of a voice's line at `pos`: eight points, packed into `data`,
     /// `value` and `aux` by `Line::records` and read by `LineReader`. Those two floats are not
-    /// numbers here. `held` has bit 0 set while the gate of `voice` is high and bit 1 while
-    /// the voice rests: such a line comes about 10 times a second, others every few milliseconds.
-    /// The pieces of a line follow each other with nothing in between.
+    /// numbers here. Bits 0 to 3 of `index` are the number of the piece, bits 4 to 15 the pitch
+    /// of the voice in 1/16 semitone from -128. `held` has bit 0 set while the gate of `voice`
+    /// is high, bit 1 while the voice rests (such a line comes about 10 times a second, others
+    /// every few milliseconds) and bit 2 while it sounds or rings: see `Line`. The pieces of a
+    /// line follow each other with nothing in between.
     Line,
 }
 

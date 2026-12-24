@@ -2750,6 +2750,7 @@ impl CompiledPatch {
                             *module_index,
                             self.modules[*module_index].as_ref(),
                             &input_data,
+                            param_signals,
                             output_bufs,
                             &self.buffers,
                         );

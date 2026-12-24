@@ -24,8 +24,8 @@ const MOVE: f32 = 32.0;
 const KEEP: f32 = 0.955;
 const KEEP_GONE: f32 = 0.8;
 
-/// Module id and output port of a source of notes.
-type Feeder = (u64, u16);
+/// Semitones between two lines of a held voice. A new note leaps further, a glide or a bend less.
+const LEAP: f32 = 2.0;
 
 #[derive(Clone, Copy, Default)]
 struct Glide {
@@ -51,8 +51,8 @@ impl Glide {
 struct Strand {
     module: u64,
     line: Line,
-    feeder: Option<Feeder>,
-    pitch: f32,
+    /// The pitch of the line before, or this one's for a new note.
+    was: f32,
     /// A new note stands at its place at once; only lines that stay glide.
     new: bool,
     /// Seconds since the last line.
@@ -67,16 +67,19 @@ struct Strand {
 
 impl Strand {
     fn sounds(&self) -> bool {
-        !self.line.resting && self.age <= SILENT
+        self.line.sounding && self.age <= SILENT
+    }
+
+    /// Went below `other`, which is under it. The lines of two voices are not of the same moment,
+    /// so voices that glide side by side pass only when both lines of one are below the other's.
+    fn passed(&self, other: &Strand) -> bool {
+        self.line.pitch.max(self.was) < other.line.pitch.min(other.was)
     }
 }
 
 pub struct Lines {
     reader: LineReader,
-    /// The newest note of each voice number, from any source.
-    notes: [Option<(Feeder, f32)>; 256],
-    /// The voice numbers with a note since the last table.
-    played: [bool; 256],
+    /// From the bottom of the picture to the top.
     strands: Vec<Strand>,
     /// Light of the mark that is shown while no voice sounds.
     quiet: f32,
@@ -86,8 +89,6 @@ impl Lines {
     pub fn new() -> Self {
         Lines {
             reader: LineReader::new(),
-            notes: [None; 256],
-            played: [false; 256],
             strands: Vec::new(),
             quiet: 1.0,
         }
@@ -98,40 +99,27 @@ impl Lines {
         self.reader.read(rec).copied()
     }
 
-    /// After a new table the engine sends the lines of silent voices again for a second, as if
-    /// they rang.
-    pub fn table(&mut self) {
-        self.played.fill(false);
-    }
-
-    pub fn note(&mut self, feeder: Feeder, voice: u8, pitch: f32) {
-        self.played[voice as usize] = true;
-        self.notes[voice as usize] = Some((feeder, pitch));
-    }
-
     /// The newest line of a voice; `made` is the time of the callback it comes from.
     ///
-    /// A line does not say which source plays its voice. The newest note of the same voice number
-    /// when the line starts to be held does, and later notes count only from that source.
-    ///
-    /// Only a voice that is held or has had a note since the last table comes in. One that is
-    /// shown and does not rest goes on.
+    /// Only a voice that sounds comes in.
     pub fn show(&mut self, module: u64, line: Line, made: Option<f64>) {
         let known = |s: &Strand| (s.module, s.line.voice) == (module, line.voice);
-        let silent = !line.held && !self.played[line.voice as usize];
-        let at = match self.strands.iter().position(known) {
-            Some(at) if silent && self.strands[at].line.resting => return,
-            Some(at) => at,
-            None if silent || line.resting || self.strands.len() == LINES => return,
+        let (at, new) = match self.strands.iter().position(known) {
+            Some(at) => {
+                let s = &self.strands[at];
+                if !s.line.sounding && !line.sounding {
+                    return;
+                }
+                let moved = (line.pitch - s.line.pitch).abs();
+                let struck = line.held && (!s.line.held || moved > LEAP);
+                (at, moved > 0.0 && (struck || !s.sounds()))
+            }
+            None if !line.sounding || self.strands.len() == LINES => return,
             None => {
                 self.strands.push(Strand {
                     module,
-                    line: Line {
-                        held: false,
-                        ..line
-                    },
-                    feeder: None,
-                    pitch: 0.0,
+                    line,
+                    was: line.pitch,
                     new: true,
                     age: 0.0,
                     light: RINGING_LIGHT,
@@ -139,22 +127,28 @@ impl Lines {
                     height: Glide::default(),
                     undrawn: None,
                 });
-                self.strands.len() - 1
+                (self.strands.len() - 1, true)
             }
         };
         let s = &mut self.strands[at];
-        if let Some((feeder, pitch)) = self.notes[line.voice as usize].filter(|_| line.held) {
-            if !s.line.held || s.feeder == Some(feeder) {
-                s.new |= s.pitch != pitch;
-                (s.feeder, s.pitch) = (Some(feeder), pitch);
-            }
-        }
         if line.held {
             s.light = 1.0;
         }
+        s.was = if new { line.pitch } else { s.line.pitch };
+        s.new |= new;
         s.age = 0.0;
         s.undrawn = made;
         s.line = line;
+        if new {
+            let s = self.strands.remove(at);
+            let order = |a: &Strand, b: &Strand| {
+                let voice = |s: &Strand| (s.module, s.line.voice);
+                let pitch = a.line.pitch.total_cmp(&b.line.pitch);
+                pitch.then(voice(a).cmp(&voice(b)))
+            };
+            let above = self.strands.iter().position(|o| order(o, &s).is_gt());
+            self.strands.insert(above.unwrap_or(self.strands.len()), s);
+        }
     }
 
     /// Gives every line its lane, low notes low, and moves places and light on by `dt` seconds.
@@ -162,6 +156,9 @@ impl Lines {
         for s in &mut self.strands {
             // After a frame that took long, the lines that came during it are not old.
             s.age += dt.min(SILENT / 3.0);
+            if !s.sounds() {
+                s.was = s.line.pitch;
+            }
             let light = match (s.sounds(), s.line.held) {
                 (false, _) => 0.0,
                 (true, true) => 1.0,
@@ -170,10 +167,13 @@ impl Lines {
             s.light = light + (s.light - light) * (-DIM * dt).exp();
         }
         self.strands.retain(|s| s.sounds() || s.light > DARK);
-        self.strands.sort_by(|a, b| {
-            let voice = |s: &Strand| (s.module, s.line.voice);
-            a.pitch.total_cmp(&b.pitch).then(voice(a).cmp(&voice(b)))
-        });
+        for i in 1..self.strands.len() {
+            let mut at = i;
+            while at > 0 && self.strands[at].passed(&self.strands[at - 1]) {
+                self.strands.swap(at, at - 1);
+                at -= 1;
+            }
+        }
 
         let share = |s: &Strand| if s.line.held { 1.0 } else { RINGING_SHARE };
         let sounding = self.strands.iter().filter(|s| s.sounds());
@@ -224,6 +224,7 @@ mod tests {
     use crate::gpu::Look;
     use crate::scene::Scene;
     use kabl_telemetry::{Kind, Role};
+    use std::ops::{Deref, DerefMut};
 
     const FRAME: f32 = 1.0 / 60.0;
     /// Slot and module id of the Shapes; slot 0 is the source of notes.
@@ -261,19 +262,39 @@ mod tests {
         }
     }
 
-    fn scene() -> Scene {
-        let mut scene = Scene::new();
-        table(&mut scene);
-        scene
+    /// The picture and what the engine knows of each voice.
+    struct Play {
+        scene: Scene,
+        pitch: [f32; 8],
+        sounding: [bool; 8],
     }
 
-    fn note(scene: &mut Scene, voice: u8, pitch: f32) {
-        let on = Record {
-            voice,
-            aux: pitch,
-            ..rec(Kind::GateOn, Role::Key, 0)
-        };
-        scene.apply(&on.to_bytes());
+    impl Deref for Play {
+        type Target = Scene;
+        fn deref(&self) -> &Scene {
+            &self.scene
+        }
+    }
+
+    impl DerefMut for Play {
+        fn deref_mut(&mut self) -> &mut Scene {
+            &mut self.scene
+        }
+    }
+
+    fn scene() -> Play {
+        let mut scene = Scene::new();
+        table(&mut scene);
+        Play {
+            scene,
+            pitch: [0.0; 8],
+            sounding: [false; 8],
+        }
+    }
+
+    fn note(s: &mut Play, voice: u8, pitch: f32) {
+        s.pitch[voice as usize] = pitch;
+        s.sounding[voice as usize] = true;
     }
 
     fn line(source: u16, voice: u8, held: bool) -> Line {
@@ -283,6 +304,8 @@ mod tests {
             voice,
             held,
             resting: false,
+            sounding: true,
+            pitch: 0.0,
             points: [0.25; LINE_POINTS],
         }
     }
@@ -346,6 +369,7 @@ mod tests {
                 };
                 let line = Line {
                     points,
+                    pitch: s.pitch[voice as usize],
                     ..line(slot, voice, true)
                 };
                 send(&mut s, &line);
@@ -364,11 +388,14 @@ mod tests {
     }
 
     /// Sends one line of each voice (number, held) and draws a frame.
-    fn frame(s: &mut Scene, voices: &[(u8, bool)]) -> Vec<Given> {
+    fn frame(s: &mut Play, voices: &[(u8, bool)]) -> Vec<Given> {
         for &(voice, held) in voices {
             let points = [voice as f32 / 8.0; LINE_POINTS];
+            s.sounding[voice as usize] |= held;
             let line = Line {
                 points,
+                sounding: s.sounding[voice as usize],
+                pitch: s.pitch[voice as usize],
                 ..line(1, voice, held)
             };
             send(s, &line);
@@ -450,17 +477,19 @@ mod tests {
     #[test]
     fn nothing_is_left_over() {
         let chord = [(0, true), (1, true), (2, false)];
-        let rest = |s: &mut Scene, voice| {
+        let rest = |s: &mut Play, voice| {
+            s.sounding[voice as usize] = false;
             let rest = Line {
                 resting: true,
+                sounding: false,
                 ..line(1, voice, false)
             };
             send(s, &rest);
         };
-        type End<'a> = &'a dyn Fn(&mut Scene);
+        type End<'a> = &'a dyn Fn(&mut Play);
         let ends: [(&str, End); 3] = [
             ("the stream ends", &|_| {}),
-            ("a new table", &table),
+            ("a new table", &|s| table(s)),
             ("the voices rest", &|s| (0..3).for_each(|v| rest(s, v))),
         ];
         for (name, end) in ends {
@@ -528,36 +557,143 @@ mod tests {
     }
 
     #[test]
-    fn a_drum_grid_has_no_pitch() {
-        for grid in [true, false] {
-            let mut s = Scene::new();
-            let head = Record {
-                index: 4,
-                ..rec(Kind::Table, Role::None, 0)
-            };
-            let source = |slot, role, module, port| Record {
-                data: module,
-                index: port,
-                ..rec(Kind::Source, role, slot)
-            };
-            // A drum grid has a gate for each row, a sequencer has one.
-            let second = if grid { (8, 1) } else { (9, 0) };
-            for r in [
-                head,
-                source(0, Role::Key, 7, 0),
-                source(1, Role::Line, 20, 0),
-                source(2, Role::Step, 8, 0),
-                source(3, Role::Step, second.0, second.1),
-            ] {
-                s.apply(&r.to_bytes());
-            }
-            note(&mut s, 0, 12.0);
-            note(&mut s, 1, 5.0);
-            for slot in [2, 3] {
-                s.apply(&rec(Kind::GateOn, Role::Step, slot).to_bytes());
+    fn gates_do_not_move_a_line() {
+        let mut s = scene();
+        note(&mut s, 0, 12.0);
+        note(&mut s, 1, 5.0);
+        let before = frame(&mut s, &[(0, true), (1, true)]);
+        for role in [Role::Key, Role::Step] {
+            table(&mut s);
+            s.apply(&rec(Kind::Source, role, 0).to_bytes());
+            for (voice, aux) in [(0, -24.0), (1, 24.0)] {
+                let on = Record {
+                    voice,
+                    aux,
+                    ..rec(Kind::GateOn, role, 0)
+                };
+                s.apply(&on.to_bytes());
             }
             let now = frame(&mut s, &[(0, true), (1, true)]);
-            assert_eq!(of(&now, 0).middle > of(&now, 1).middle, grid);
+            for v in [0, 1] {
+                assert_eq!(of(&now, v).middle, of(&before, v).middle);
+            }
+        }
+    }
+
+    /// Two sources, a Shape each, strike the same voice number on one sample.
+    #[test]
+    fn two_shapes_stand_by_their_own_notes() {
+        for pitches in [[-12.0, 24.0], [24.0, -12.0]] {
+            for first in [0, 1] {
+                let mut s = scene();
+                for k in [first, 1 - first] {
+                    let line = Line {
+                        points: [k as f32 / 8.0; LINE_POINTS],
+                        pitch: pitches[k],
+                        ..line(SHAPES[k].0, 0, true)
+                    };
+                    send(&mut s, &line);
+                }
+                s.lines.arrange(FRAME);
+                let now = given(&s);
+                let middles = [0, 1].map(|k| of(&now, k).middle);
+                let want = pitches.map(|p| if p < 0.0 { 0.25 } else { 0.75 });
+                assert_eq!(middles, want, "Shape {first} first");
+            }
+        }
+    }
+
+    /// The picture is started while a chord is held and rings, or a note was shorter than the
+    /// time between two lines: no gate was ever seen.
+    #[test]
+    fn a_sounding_voice_comes_in_at_its_first_line() {
+        let mut s = scene();
+        for (voice, pitch) in [(0, 12.0), (1, 0.0), (2, 5.0)] {
+            note(&mut s, voice, pitch);
+        }
+        s.pitch[3] = -5.0;
+        let now = frame(&mut s, &[(3, false), (0, true), (2, false), (1, true)]);
+        assert_eq!(now.len(), 3, "voice 3 is silent");
+        let whole = 2.0 + RINGING_SHARE;
+        for (voice, middle) in [(1, 0.5), (2, 1.0 + RINGING_SHARE / 2.0), (0, whole - 0.5)] {
+            let off = of(&now, voice).middle - middle / whole;
+            assert!(off.abs() < 1e-6, "voice {voice} is off by {off}");
+        }
+        assert!((of(&now, 2).light - RINGING_LIGHT).abs() < 1e-6);
+        assert_eq!(of(&now, 0).light, 1.0);
+    }
+
+    /// A voice that is held moves from `from` to `to` over `frames`, between 0 and 7, and then
+    /// stays. Returns its places.
+    fn slide(from: f32, to: f32, frames: usize) -> Vec<f32> {
+        let mut s = scene();
+        for (voice, pitch) in [(0, from), (1, 0.0), (2, 7.0)] {
+            note(&mut s, voice, pitch);
+        }
+        let all = [(0, true), (1, true), (2, true)];
+        let mut places = vec![of(&frame(&mut s, &all), 0).middle];
+        for k in 1..=frames + 20 {
+            let part = k.min(frames) as f32 / frames as f32;
+            s.pitch[0] = from + (to - from) * part;
+            let now = frame(&mut s, &all);
+            assert!(of(&now, 1).middle < of(&now, 2).middle);
+            places.push(of(&now, 0).middle);
+        }
+        places
+    }
+
+    #[test]
+    fn a_glide_moves_a_line_past_its_neighbours() {
+        let lanes = [1.0 / 6.0, 0.5, 5.0 / 6.0];
+        // Over more than an octave, from under both to over both.
+        let up = slide(-3.0, 10.0, 60);
+        for w in up.windows(2) {
+            assert!((-1e-6..0.1).contains(&(w[1] - w[0])), "{w:?}");
+        }
+        // At 0 a quarter of the way, at 7 three quarters.
+        for (frame, lane) in [(0, 0), (13, 0), (40, 1), (80, 2)] {
+            let off = up[frame] - lanes[lane];
+            assert!(off.abs() < 0.005, "frame {frame}: off by {off}");
+        }
+        // A bend of 2 semitones across the neighbour and back.
+        let bend = slide(-1.0, 1.0, 10);
+        assert!((bend[0] - lanes[0]).abs() < 1e-6);
+        assert!((bend[30] - lanes[1]).abs() < 0.005);
+        let back = slide(1.0, -1.0, 10);
+        assert!((back[30] - lanes[0]).abs() < 0.005);
+        // Without a neighbour in the way it does not move.
+        let free = slide(1.0, 3.0, 10);
+        assert!(free.iter().all(|m| (m - lanes[1]).abs() < 1e-6));
+        // A new note without a gap stands at its place at once.
+        assert!((slide(-1.0, 9.0, 1)[1] - lanes[2]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn voices_of_one_pitch_keep_their_order() {
+        let mut s = scene();
+        let all = [(0, true), (1, true)];
+        note(&mut s, 0, 3.0);
+        note(&mut s, 1, 2.0);
+        frame(&mut s, &all);
+        // Voice 1 joins voice 0 from below, and both rise and fall, each a line ahead of the
+        // other in turn, as `base_hz` moves them.
+        s.pitch[1] = 3.0;
+        for k in 0..80 {
+            let to = 3.0 + (k as f32 * 0.2).sin() * 6.0;
+            let first = k / 10 % 2;
+            for voice in [first, 1 - first] {
+                s.pitch[voice] = to;
+                let now = frame(&mut s, &[(voice as u8, true)]);
+                assert!(of(&now, 1).middle < of(&now, 0).middle, "line {k}");
+            }
+        }
+        // The same note again: nothing moves.
+        for k in 0..60 {
+            frame(&mut s, &all.map(|(v, _)| (v, k % 20 > 2)));
+        }
+        let now = frame(&mut s, &all);
+        for (voice, middle) in [(1, 0.25), (0, 0.75)] {
+            assert!((of(&now, voice).middle - middle).abs() < 0.005);
         }
     }
 
@@ -602,8 +738,10 @@ mod tests {
         for frame in 0..200 {
             for (slot, _) in SHAPES {
                 for voice in 0..8 {
-                    note(&mut s, voice, odd[random() as usize % odd.len()]);
-                    let whole = line(slot, voice, true);
+                    let whole = Line {
+                        pitch: odd[random() as usize % odd.len()],
+                        ..line(slot, voice, true)
+                    };
                     // Some lines are cut in the middle.
                     let pieces = if random() % 3 == 0 { 7 } else { usize::MAX };
                     for r in whole.records().take(pieces) {
