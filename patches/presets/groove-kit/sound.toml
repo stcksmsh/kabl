@@ -1,0 +1,9 @@
+name = "Groove Kit"
+category = "Percussion"
+tags = [
+    "punchy",
+    "clean",
+]
+description = "Kick, snare, clap, hat and tom for house and techno grooves. Decay sets how long the kick rings, Drive how hard its edge bites."
+keys = false
+sequence = false

@@ -699,13 +699,17 @@ const LOUD_WINDOW: f64 = 5.5;
 /// gain is set by the -1 dBFS rule on the audit clip and the loudness sits about 1.4 dB under the window.
 /// Cold Cut: Ring on a sparse line peaks 2.8 dB over the stored level, so the -1 dBFS rule leaves
 /// its loudness about 0.2 dB under the window.
-/// Hat: a short noise hit, -29.25 dBFS at a peak of -2.37, so the ceiling leaves at most 1 dB
-/// of the 4.75 dB it lacks.
-const LOUD_EXCEPTIONS: [&str; 5] = [
+/// Hat: a short noise hit, -29.25 dBFS at a peak of -2.37, so the ceiling leaves 1.37 dB of
+/// the 4.75 dB it lacks, and 1 dB is the largest whole-dB step.
+/// Groove Kit -24.68, Still Kit -25.11: a kit has no limiter, and all its drums struck together
+/// stay at or below -0.3 dBFS (`no_kit_clips_with_all_its_drums_together`). 1 dB more breaks that.
+const LOUD_EXCEPTIONS: [&str; 7] = [
     "presets/cold-cut",
     "presets/deep-field",
+    "presets/groove-kit",
     "presets/hat",
     "presets/salt-flat",
+    "presets/still-kit",
     "presets/velvet-tine",
 ];
 

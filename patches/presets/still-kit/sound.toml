@@ -1,0 +1,9 @@
+name = "Still Kit"
+category = "Percussion"
+tags = [
+    "soft",
+    "clean",
+]
+description = "A slow, calm kit: a long clean kick under a clear hat, with the snare, clap and tom held back."
+keys = false
+sequence = false

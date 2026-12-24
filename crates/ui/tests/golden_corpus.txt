@@ -45,6 +45,8 @@ presets/cotton-mill 983cfe1ce290c2e3
 presets/dead-calm a51a46b54f44d052
 presets/deep-field 5a16720379d46c33
 presets/depth-charge 8fedd63bb725c132
+presets/dock-kit 28f15256f25b8755
+presets/drum-kit 0c91febea9f99b2d
 presets/dry-cleaner d636c3f87002be9f
 presets/dry-creek d692070291cdac98
 presets/dune-buggy d58758335cfc91e4
@@ -53,17 +55,20 @@ presets/fault-line b37312561a004f88
 presets/fire-escape 652f11a8839ab562
 presets/fog-bank a808f80d820a32b8
 presets/gantry 5812659383e4ebf5
+presets/gantry-kit c879d3bb6fa75509
 presets/glacier 717bd1409921bfbc
 presets/glass-coast e5c291f3402bd0ca
 presets/glass-elevator 8e9d2ecc883f8bf6
 presets/glass-needle 37ad520d2c7ad96a
 presets/gossamer a643274f38b62fd7
+presets/groove-kit ae23281497764b59
 presets/gumdrop 504e5f4b4cc1bc2f
 presets/gutter 54e8562d96d538ff
 presets/hand-bell 719c43e0a97c8bbe
 presets/hat def1d4f0393bc2ad
 presets/horn-section 41777543bafe73dd
 presets/hot-wire 22dff63d48120a8b
+presets/impact-kit 237d282b28b06155
 presets/kick b565866406110681
 presets/lamp-oil 38eaf886af21754e
 presets/lantern 19ca75f972f7ea1e
@@ -103,6 +108,7 @@ presets/slate-roof 814298bc0156f721
 presets/snare 011a72cd1333fe05
 presets/snowmelt 4bb81c27eadc4f28
 presets/sock-puppet 9468c9145ae92312
+presets/soft-kit 42c4ad997863d819
 presets/soft-sine 224169d4f5587486
 presets/spark-plug 1d4efc67c7d59819
 presets/spillway e628919dcb4a9b33
@@ -110,6 +116,7 @@ presets/spinet 93de193f12809280
 presets/spun-sugar 036a85ef9d0a01e8
 presets/static-garden f5acab95eef30617
 presets/steel-toe 9e2d8a044dd250c0
+presets/still-kit 1afd59ee28f450a1
 presets/still-water a20a80b7dad122dd
 presets/stoop-sale cb3d08afb604a458
 presets/tail-light 7593dbb79702a0c9

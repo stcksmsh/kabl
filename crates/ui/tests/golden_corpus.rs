@@ -24,7 +24,7 @@ use kabl_engine::golden::{chord_render, patch_dirs, SampleHash};
 use kabl_engine::sound_ref::expand;
 use kabl_ui::cues;
 
-const COUNT: usize = 134;
+const COUNT: usize = 141;
 const BLOCKS: usize = 6000;
 /// Some corpus patches run past full scale (expressive/lead peaks near 1.06), so the non-Linux
 /// check only guards against a blow-up.
