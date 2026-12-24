@@ -35,7 +35,7 @@ pub(crate) struct AudioHost {
     pub(crate) _stream: Option<cpal::Stream>,
     /// Dropped after the stream, whose engine feeds it: the picture ends with its input.
     #[cfg(feature = "av")]
-    pub(crate) _picture: Option<av::Picture>,
+    pub(crate) picture: Option<av::Picture>,
     /// The `--input` device, if asked for and open; dropped with the output stream.
     pub(crate) _input: Option<cpal::Stream>,
     /// The input device vanished while playing (its error callback fired).
@@ -196,7 +196,7 @@ impl AudioHost {
             preview: None,
             _stream: None,
             #[cfg(feature = "av")]
-            _picture: None,
+            picture: None,
             _input: None,
             input_lost: None,
             asio: Vec::new(),
@@ -413,10 +413,13 @@ impl AudioHost {
         let take_input = request.input;
 
         #[cfg(feature = "av")]
-        let picture = av::Picture::start().map(|(picture, tx)| {
+        let picture = {
+            // The engine feeds the ring with any piece: once the stream plays, nothing but the
+            // control queue reaches it, so a picture opened later could not be given a ring.
+            let (picture, tx) = av::Picture::new();
             engine.telemetry(Some(tx));
             picture
-        });
+        };
 
         let mut callback = OutputCallback {
             engine,
@@ -548,7 +551,7 @@ impl AudioHost {
             asio_open_failed: asio_tried.filter(|_| stream.is_none()),
             _stream: stream,
             #[cfg(feature = "av")]
-            _picture: picture,
+            picture: Some(picture),
             _input: input_stream,
             input_lost: take_input.then_some(input_lost),
             asio,
