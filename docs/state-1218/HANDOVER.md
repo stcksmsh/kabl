@@ -4,12 +4,13 @@ Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role
 
 ## Where things stand
 - origin/master is 60517499. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card).
-- `claude/kit-presets-2`: a builder is at work on it.
+- `claude/kit-presets-2`, PR #469 @cad8c289: first review must-fix (peak rule over repeated strikes, truthful texts, own linker for previews); a builder is at work on it.
+- `claude/help-flag`: a builder is at work on it.
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
 1. `claude/kit-presets-2`: receive the builder, `slice verify`, review, `nonslop ci <n> --timeout 7200` (no pipe), merge with the full sha, clean up. Send Kosta its solo clip per kit.
-2. `help-flag.md` (approved by Kosta 12-23): register and dispatch.
+2. `claude/help-flag` (approved by Kosta 12-23): the same steps.
 3. `kit-card-2.md`: facts checked at 77b160f7; register and dispatch.
 4. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
