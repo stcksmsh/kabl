@@ -8,7 +8,10 @@ use std::task::{Context, Poll, Waker};
 
 use wgpu::*;
 
+use kabl_telemetry::LINE_POINTS;
+
 use crate::fail;
+use crate::lines::{Lines, LINES};
 use crate::scene::{Scene, CELLS, HITS, RINGS, ROWS};
 
 /// Segments of a stroke, and vertices of its triangle strip.
@@ -16,37 +19,60 @@ const SEGMENTS: u32 = 128;
 const STROKE: u32 = 2 * (SEGMENTS + 1);
 const HDR: TextureFormat = TextureFormat::Rgba16Float;
 
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Look {
+    Lines,
     Lattice,
     Rings,
 }
 
 impl Look {
     /// Looks share the uniform block, the strokes, the core and the picture passes; each file
-    /// adds `vs_trail` for the feedback image, how far that image moves (`DRIFT`), and `vs_sharp`
-    /// for the layer above it.
+    /// adds `vs_trail` for the feedback image, how far that image moves (`DRIFT`), `vs_sharp`
+    /// for the layer above it, and how much light the last pass adds (`FLASH`, `BLOOM`,
+    /// `BACKGROUND`).
     fn wgsl(self) -> String {
         let look = match self {
+            Look::Lines => include_str!("lines.wgsl"),
             Look::Lattice => include_str!("lattice.wgsl"),
             Look::Rings => include_str!("rings.wgsl"),
         };
         format!(
             "const ROWS = {ROWS}u; const CELLS = {CELLS}u; const HITS = {HITS}u; \
-             const RINGS = {RINGS}u; const SEGMENTS = {SEGMENTS}u;\n{SHARED}{look}"
+             const RINGS = {RINGS}u; const SEGMENTS = {SEGMENTS}u; const LINES = {LINES}u; \
+             const POINTS = {LINE_POINTS}u;\n{SHARED}{look}"
         )
     }
 
-    fn trail(self) -> u32 {
+    /// Fragment shader that ages the trail image.
+    fn warp(self) -> &'static str {
         match self {
-            Look::Lattice => 2 * HITS as u32 + RINGS as u32,
-            Look::Rings => RINGS as u32,
+            Look::Lines => "fs_fade",
+            Look::Lattice | Look::Rings => "fs_warp",
+        }
+    }
+
+    /// Fragment shader that puts the trail image under the sharp layer.
+    fn copy(self) -> &'static str {
+        match self {
+            Look::Lines => "fs_mark",
+            Look::Lattice | Look::Rings => "fs_trail",
+        }
+    }
+
+    /// Fragment shader and instances of the strokes that leave a trail.
+    fn trail(self) -> (&'static str, u32) {
+        match self {
+            Look::Lines => ("fs_veil", LINES as u32),
+            Look::Lattice => ("fs_stroke", 2 * HITS as u32 + RINGS as u32),
+            Look::Rings => ("fs_stroke", RINGS as u32),
         }
     }
 
     /// Fragment shader, vertices and instances of the sharp layer.
     fn sharp(self) -> (&'static str, u32, u32) {
         match self {
+            Look::Lines => ("fs_line", STROKE, LINES as u32),
             Look::Lattice => ("fs_cell", 4, (ROWS * CELLS) as u32),
             Look::Rings => ("fs_stroke", STROKE, RINGS as u32),
         }
@@ -241,9 +267,9 @@ fn fs_compose(@builtin(position) at: vec4f) -> @location(0) vec4f {
     let n = p - 0.5;
     let sharp = textureLoad(image, vec2u(at.xy), 0).rgb;
     let soft = textureSampleLevel(bloom, smooth_sampler, p, 0.0).rgb;
-    let background = vec3f(0.010, 0.011, 0.018) * (1.0 - n.y);
+    let background = BACKGROUND * (1.0 - n.y);
     let vignette = 1.0 - 0.55 * (n.x * n.x * 1.2 + n.y * n.y * 1.6);
-    let v = (sharp + 0.9 * soft + scene.flash * 0.05 + background) * 1.15 * vignette;
+    let v = (sharp + BLOOM * soft + scene.flash * FLASH + background) * 1.15 * vignette;
     let tone = v * (2.51 * v + 0.03) / (v * (2.43 * v + 0.59) + 0.14);
     var h = u32(at.x) * 0x9E3779B1u ^ u32(at.y) * 0x85EBCA77u ^ u32(scene.frame) * 0xC2B2AE3Du;
     h = (h ^ (h >> 15u)) * 0x2C1B3C6Du;
@@ -312,10 +338,20 @@ impl Device {
 
 pub struct Gpu {
     gpu: Device,
-    look: Look,
+    /// The look asked for, or `Lines` and the one for a piece without a Shape.
+    looks: Vec<Passes>,
     input: Buffer,
+    lines: Buffer,
+    lines_group: BindGroup,
     sampler: Sampler,
     layout: BindGroupLayout,
+    images: Images,
+    /// Which of the two trail images the last frame wrote.
+    last: usize,
+}
+
+struct Passes {
+    look: Look,
     warp: RenderPipeline,
     trail: RenderPipeline,
     core: RenderPipeline,
@@ -325,9 +361,6 @@ pub struct Gpu {
     blur_x: RenderPipeline,
     blur_y: RenderPipeline,
     compose: RenderPipeline,
-    images: Images,
-    /// Which of the two trail images the last frame wrote.
-    last: usize,
 }
 
 struct Images {
@@ -403,41 +436,16 @@ fn extent(size: (u32, u32)) -> Extent3d {
     }
 }
 
-impl Gpu {
-    pub fn new(gpu: Device, look: Look, format: TextureFormat, size: (u32, u32)) -> Gpu {
-        let device = &gpu.device;
+impl Passes {
+    fn new(
+        device: &wgpu::Device,
+        layout: &PipelineLayout,
+        look: Look,
+        format: TextureFormat,
+    ) -> Passes {
         let module = device.create_shader_module(ShaderModuleDescriptor {
             label: None,
             source: ShaderSource::Wgsl(look.wgsl().into()),
-        });
-        let texture = BindingType::Texture {
-            sample_type: TextureSampleType::Float { filterable: true },
-            view_dimension: TextureViewDimension::D2,
-            multisampled: false,
-        };
-        let uniform = BindingType::Buffer {
-            ty: BufferBindingType::Uniform,
-            has_dynamic_offset: false,
-            min_binding_size: None,
-        };
-        let sampler = BindingType::Sampler(SamplerBindingType::Filtering);
-        let entries: Vec<_> = (0..)
-            .zip([uniform, sampler, texture, texture])
-            .map(|(binding, ty)| BindGroupLayoutEntry {
-                binding,
-                visibility: ShaderStages::VERTEX_FRAGMENT,
-                ty,
-                count: None,
-            })
-            .collect();
-        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
-            label: None,
-            entries: &entries,
-        });
-        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
-            label: None,
-            bind_group_layouts: &[Some(&layout)],
-            immediate_size: 0,
         });
         let pipeline = |vertex: &str, fragment: &str, format: TextureFormat| {
             let full = vertex == "vs_full";
@@ -448,7 +456,7 @@ impl Gpu {
             };
             device.create_render_pipeline(&RenderPipelineDescriptor {
                 label: Some(fragment),
-                layout: Some(&pipeline_layout),
+                layout: Some(layout),
                 vertex: VertexState {
                     module: &module,
                     entry_point: Some(vertex),
@@ -478,31 +486,99 @@ impl Gpu {
                 cache: None,
             })
         };
-        let input = device.create_buffer(&BufferDescriptor {
+        Passes {
+            look,
+            warp: pipeline("vs_full", look.warp(), HDR),
+            trail: pipeline("vs_trail", look.trail().0, HDR),
+            core: pipeline("vs_core", "fs_stroke", HDR),
+            copy: pipeline("vs_full", look.copy(), HDR),
+            sharp: pipeline("vs_sharp", look.sharp().0, HDR),
+            bright: pipeline("vs_full", "fs_bright", HDR),
+            blur_x: pipeline("vs_full", "fs_blur_x", HDR),
+            blur_y: pipeline("vs_full", "fs_blur_y", HDR),
+            compose: pipeline("vs_full", "fs_compose", format),
+        }
+    }
+}
+
+impl Gpu {
+    /// Without a `look` the scene chooses.
+    pub fn new(gpu: Device, look: Option<Look>, format: TextureFormat, size: (u32, u32)) -> Gpu {
+        let device = &gpu.device;
+        let texture = BindingType::Texture {
+            sample_type: TextureSampleType::Float { filterable: true },
+            view_dimension: TextureViewDimension::D2,
+            multisampled: false,
+        };
+        let uniform = BindingType::Buffer {
+            ty: BufferBindingType::Uniform,
+            has_dynamic_offset: false,
+            min_binding_size: None,
+        };
+        let sampler = BindingType::Sampler(SamplerBindingType::Filtering);
+        let entries: Vec<_> = (0..)
+            .zip([uniform, sampler, texture, texture])
+            .map(|(binding, ty)| BindGroupLayoutEntry {
+                binding,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty,
+                count: None,
+            })
+            .collect();
+        let layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
             label: None,
-            size: Scene::new().input(size).len() as u64,
-            usage: BufferUsages::UNIFORM | BufferUsages::COPY_DST,
-            mapped_at_creation: false,
+            entries: &entries,
+        });
+        let lines_layout = device.create_bind_group_layout(&BindGroupLayoutDescriptor {
+            label: None,
+            entries: &[BindGroupLayoutEntry {
+                binding: 0,
+                visibility: ShaderStages::VERTEX_FRAGMENT,
+                ty: BindingType::Buffer {
+                    ty: BufferBindingType::Storage { read_only: true },
+                    has_dynamic_offset: false,
+                    min_binding_size: None,
+                },
+                count: None,
+            }],
+        });
+        let pipeline_layout = device.create_pipeline_layout(&PipelineLayoutDescriptor {
+            label: None,
+            bind_group_layouts: &[Some(&layout), Some(&lines_layout)],
+            immediate_size: 0,
+        });
+        let buffer = |size: usize, usage| {
+            device.create_buffer(&BufferDescriptor {
+                label: None,
+                size: size as u64,
+                usage: usage | BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            })
+        };
+        let input = buffer(Scene::new().input(size).len(), BufferUsages::UNIFORM);
+        let lines = buffer(Lines::new().input().len(), BufferUsages::STORAGE);
+        let lines_group = device.create_bind_group(&BindGroupDescriptor {
+            label: None,
+            layout: &lines_layout,
+            entries: &[BindGroupEntry {
+                binding: 0,
+                resource: lines.as_entire_binding(),
+            }],
         });
         let sampler = device.create_sampler(&SamplerDescriptor {
             mag_filter: FilterMode::Linear,
             min_filter: FilterMode::Linear,
             ..Default::default()
         });
+        let looks = look.map_or(vec![Look::Lines, Look::Lattice], |look| vec![look]);
+        let passes = |look| Passes::new(device, &pipeline_layout, look, format);
         Gpu {
-            look,
-            warp: pipeline("vs_full", "fs_warp", HDR),
-            trail: pipeline("vs_trail", "fs_stroke", HDR),
-            core: pipeline("vs_core", "fs_stroke", HDR),
-            copy: pipeline("vs_full", "fs_trail", HDR),
-            sharp: pipeline("vs_sharp", look.sharp().0, HDR),
-            bright: pipeline("vs_full", "fs_bright", HDR),
-            blur_x: pipeline("vs_full", "fs_blur_x", HDR),
-            blur_y: pipeline("vs_full", "fs_blur_y", HDR),
-            compose: pipeline("vs_full", "fs_compose", format),
+            looks: looks.into_iter().map(passes).collect(),
             images: Images::new(device, &layout, &input, &sampler, size),
             last: 0,
             input,
+            lines,
+            lines_group,
             sampler,
             layout,
             gpu,
@@ -545,6 +621,9 @@ impl Gpu {
         let images = &self.images;
         let queue = &self.gpu.queue;
         queue.write_buffer(&self.input, 0, &scene.input(images.size));
+        queue.write_buffer(&self.lines, 0, &scene.lines.input());
+        let wanted = self.looks.iter().find(|p| p.look == scene.look());
+        let looks = wanted.unwrap_or(&self.looks[0]);
         let mut encoder = self.gpu.device.create_command_encoder(&Default::default());
         type Step<'a> = (&'a RenderPipeline, Range<u32>, Range<u32>);
         let mut pass = |to: &TextureView, from: &BindGroup, steps: &[Step]| {
@@ -558,6 +637,7 @@ impl Gpu {
                 ..Default::default()
             });
             pass.set_bind_group(0, from, &[]);
+            pass.set_bind_group(1, &self.lines_group, &[]);
             for (pipeline, vertices, instances) in steps {
                 pass.set_pipeline(pipeline);
                 pass.draw(vertices.clone(), instances.clone());
@@ -565,30 +645,32 @@ impl Gpu {
         };
         let old = self.last;
         let new = 1 - old;
-        let (_, vertices, instances) = self.look.sharp();
+        let (_, vertices, instances) = looks.look.sharp();
+        // The core is no part of the lines.
+        let core = |i: Range<u32>| if looks.look == Look::Lines { 0..0 } else { i };
         pass(
             &images.trail[new],
             &images.from_trail[old],
             &[
-                (&self.warp, 0..3, 0..1),
-                (&self.trail, 0..STROKE, 0..self.look.trail()),
-                (&self.core, 0..STROKE, 2..4),
+                (&looks.warp, 0..3, 0..1),
+                (&looks.trail, 0..STROKE, 0..looks.look.trail().1),
+                (&looks.core, 0..STROKE, core(2..4)),
             ],
         );
         pass(
             &images.hdr,
             &images.from_trail[new],
             &[
-                (&self.copy, 0..3, 0..1),
-                (&self.sharp, 0..vertices, 0..instances),
-                (&self.core, 0..STROKE, 0..2),
+                (&looks.copy, 0..3, 0..1),
+                (&looks.sharp, 0..vertices, 0..instances),
+                (&looks.core, 0..STROKE, core(0..2)),
             ],
         );
         let [blur_0, blur_1] = &images.blur;
-        pass(blur_0, &images.from_hdr, &[(&self.bright, 0..3, 0..1)]);
-        pass(blur_1, &images.from_blur[0], &[(&self.blur_x, 0..3, 0..1)]);
-        pass(blur_0, &images.from_blur[1], &[(&self.blur_y, 0..3, 0..1)]);
-        pass(target, &images.to_compose, &[(&self.compose, 0..3, 0..1)]);
+        pass(blur_0, &images.from_hdr, &[(&looks.bright, 0..3, 0..1)]);
+        pass(blur_1, &images.from_blur[0], &[(&looks.blur_x, 0..3, 0..1)]);
+        pass(blur_0, &images.from_blur[1], &[(&looks.blur_y, 0..3, 0..1)]);
+        pass(target, &images.to_compose, &[(&looks.compose, 0..3, 0..1)]);
         self.last = new;
         queue.submit([encoder.finish()]);
     }
@@ -614,24 +696,36 @@ mod tests {
     #[test]
     fn shaders_validate() {
         use wgpu::naga::valid::{Capabilities, ValidationFlags, Validator};
-        for look in [Look::Lattice, Look::Rings] {
+        for look in [Look::Lines, Look::Lattice, Look::Rings] {
             let source = look.wgsl();
             let module = naga::front::wgsl::parse_str(&source)
                 .unwrap_or_else(|e| panic!("{look:?}: {}", e.emit_to_string(&source)));
             Validator::new(ValidationFlags::all(), Capabilities::empty())
                 .validate(&module)
                 .unwrap_or_else(|e| panic!("{look:?}: {}", e.emit_to_string(&source)));
-            for name in ["vs_trail", "vs_sharp", look.sharp().0] {
+            for name in [
+                "vs_trail",
+                "vs_sharp",
+                look.warp(),
+                look.copy(),
+                look.trail().0,
+                look.sharp().0,
+            ] {
                 assert!(module.entry_points.iter().any(|e| e.name == name));
             }
-            // The block the shader declares is the one `Scene::input` packs.
-            let declared = module.types.iter().find_map(|(_, t)| match t.inner {
-                naga::TypeInner::Struct { span, .. } if t.name.as_deref() == Some("Scene") => {
-                    Some(span as usize)
-                }
-                _ => None,
-            });
-            assert_eq!(declared, Some(Scene::new().input((1, 1)).len()));
+            // The blocks the shader declares are the ones that `input` packs.
+            let declared = |name| {
+                module.types.iter().find_map(|(_, t)| match t.inner {
+                    naga::TypeInner::Struct { span, .. } if t.name.as_deref() == Some(name) => {
+                        Some(span as usize)
+                    }
+                    _ => None,
+                })
+            };
+            assert_eq!(declared("Scene"), Some(Scene::new().input((1, 1)).len()));
+            if look == Look::Lines {
+                assert_eq!(declared("Lines"), Some(Lines::new().input().len()));
+            }
         }
     }
 
@@ -691,11 +785,11 @@ mod tests {
         );
     }
 
+    const SIZE: (u32, u32) = (640, 400);
+
     /// Draws ten frames; with `hit`, a gate arrives before the last one.
     fn frames(look: Look, hit: bool) -> Vec<u8> {
-        let size = (640, 400);
-        let device = device();
-        let mut gpu = Gpu::new(device, look, TextureFormat::Rgba8Unorm, size);
+        let mut gpu = Gpu::new(device(), Some(look), TextureFormat::Rgba8Unorm, SIZE);
         let target = gpu.offscreen();
         let view = target.create_view(&Default::default());
         let rec = |kind, index| Record {
@@ -721,11 +815,14 @@ mod tests {
             }
             gpu.draw(&scene, &view);
         }
+        pixels(&gpu, &target)
+    }
 
-        let row = size.0 * 4;
+    fn pixels(gpu: &Gpu, target: &Texture) -> Vec<u8> {
+        let row = SIZE.0 * 4;
         let copy = gpu.device().create_buffer(&BufferDescriptor {
             label: None,
-            size: (row * size.1) as u64,
+            size: (row * SIZE.1) as u64,
             usage: BufferUsages::COPY_DST | BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -740,7 +837,7 @@ mod tests {
                     rows_per_image: None,
                 },
             },
-            extent(size),
+            extent(SIZE),
         );
         gpu.gpu.queue.submit([encoder.finish()]);
         copy.map_async(MapMode::Read, .., |r| r.unwrap());
@@ -761,6 +858,100 @@ mod tests {
             let hit = frames(look, true);
             let changed = quiet.iter().zip(&hit).filter(|(a, b)| a.abs_diff(**b) > 20);
             assert!(changed.count() > 100, "{look:?} ignores the event");
+        }
+    }
+
+    /// Each step of a resize empties the trail image.
+    #[test]
+    fn the_mark_stays_while_the_window_is_resized() {
+        let mut gpu = Gpu::new(device(), None, TextureFormat::Rgba8Unorm, SIZE);
+        let target = gpu.offscreen();
+        let view = target.create_view(&Default::default());
+        let mut scene = Scene::new();
+        let mut draw = |frames, resize| {
+            for _ in 0..frames {
+                scene.advance(1.0 / 60.0);
+                if resize {
+                    gpu.resize(SIZE);
+                }
+                gpu.draw(&scene, &view);
+            }
+            pixels(&gpu, &target)[4 * (200 * SIZE.0 as usize + 320)]
+        };
+        let still = draw(60, false);
+        assert!((30..200).contains(&still), "{still}");
+        assert!(draw(5, true).abs_diff(still) <= 1);
+    }
+
+    /// Three voices with a different wave each: the bright pixels are at their points.
+    #[test]
+    fn lines_are_drawn_at_their_points() {
+        let mut gpu = Gpu::new(device(), None, TextureFormat::Rgba8Unorm, SIZE);
+        let target = gpu.offscreen();
+        let view = target.create_view(&Default::default());
+        let rec = |kind, role, index| Record {
+            pos: 0,
+            data: 0,
+            value: 3.0,
+            aux: 0.0,
+            source: 0,
+            index,
+            kind,
+            role,
+            voice: 0,
+            held: 0,
+        };
+        let mut scene = Scene::new();
+        let mut draw = |scene: &mut Scene| {
+            scene.advance(1.0 / 60.0);
+            scene.lines.arrange(1.0 / 60.0);
+            gpu.draw(scene, &view);
+            pixels(&gpu, &target)
+        };
+        scene.apply(&rec(Kind::Table, Role::None, 1).to_bytes());
+        scene.apply(&rec(Kind::Source, Role::Line, 0).to_bytes());
+        let brightness = |image: &[u8], x: usize, y: usize| image[4 * (y * SIZE.0 as usize + x)];
+        let mut before = Vec::new();
+        for _ in 0..30 {
+            before = draw(&mut scene);
+        }
+        // Before any note there is a dim mark.
+        let mark = brightness(&before, 320, 200);
+        assert!((30..200).contains(&mark), "{mark}");
+
+        let wave = |voice: usize, i: usize| {
+            0.4 * (i as f32 * std::f32::consts::TAU * (voice + 1) as f32 / 128.0).sin()
+        };
+        for voice in 0..3 {
+            let line = kabl_telemetry::Line {
+                pos: 0,
+                source: 0,
+                voice: voice as u8,
+                held: true,
+                resting: false,
+                points: std::array::from_fn(|i| wave(voice, i)),
+            };
+            for r in line.records() {
+                scene.apply(&r.to_bytes());
+            }
+        }
+        let image = draw(&mut scene);
+        let height = SIZE.1 as f32;
+        let unit = 0.46 * (1.0f32 / 3.0).powf(0.7) * height;
+        for i in [0, 17, 32, 64, 99, 127] {
+            // The pixel whose centre is nearest to the point.
+            let x = i * SIZE.0 as usize / 128;
+            for voice in 0..3 {
+                let middle = (0.95 - 0.9 * (voice as f32 + 0.5) / 3.0) * height;
+                let at = middle - wave(voice, i) * unit;
+                let lane = (at as usize).saturating_sub(40)..(at as usize + 40).min(400);
+                let peak = lane.max_by_key(|&y| brightness(&image, x, y)).unwrap();
+                assert!(
+                    (peak as f32 + 0.5 - at).abs() < 2.5,
+                    "voice {voice}, point {i}: drawn at {peak}, is at {at}"
+                );
+                assert!(brightness(&image, x, peak) > 200);
+            }
         }
     }
 }

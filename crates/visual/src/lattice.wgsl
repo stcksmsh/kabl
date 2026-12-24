@@ -3,6 +3,9 @@
 
 /// Trails hardly move, so that beams and arcs stay on their cells.
 const DRIFT = 0.2;
+const FLASH = 0.05;
+const BLOOM = 0.9;
+const BACKGROUND = vec3f(0.010, 0.011, 0.018);
 
 fn row_height() -> f32 {
     return min(scene.size.y * 0.22 / max(scene.rows, 1.0), 30.0 * unit());
