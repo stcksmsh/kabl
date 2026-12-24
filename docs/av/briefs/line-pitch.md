@@ -10,7 +10,7 @@ claude/line-pitch, from origin/claude/av-main
 #471 (picture-opens) and the master sync #472 merged into `claude/av-main`.
 
 ## Scope
-In: crates/telemetry/src/**, crates/engine/src/telemetry.rs, crates/engine/tests/telemetry.rs, crates/engine/examples/telemetry_dump.rs, crates/visual/src/lines.rs, crates/visual/src/scene.rs, crates/visual/src/gpu.rs, crates/visual/src/main.rs, crates/ui/src/app/av.rs
+In: crates/telemetry/src/**, crates/engine/src/telemetry.rs, crates/engine/src/compile.rs, crates/engine/tests/telemetry.rs, crates/engine/examples/telemetry_dump.rs, crates/visual/src/lines.rs, crates/visual/src/scene.rs, crates/visual/src/gpu.rs, crates/visual/src/main.rs, crates/ui/src/app/av.rs
 Out: `crates/modules/**`; `crates/ui/**` except the tests in `app/av.rs`; the look of the picture; the size of a record; the other record kinds; `docs/**`.
 
 ## Facts
