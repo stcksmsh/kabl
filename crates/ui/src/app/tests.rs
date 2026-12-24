@@ -1225,3 +1225,97 @@ fn a_mode_change_while_a_pad_is_held_leaves_no_stuck_note() {
     let played: Vec<_> = std::iter::from_fn(|| r.notes.pop().ok().map(|n| n.1)).collect();
     assert_eq!(played, [off(49)]);
 }
+
+/// The options named in the app's sources and in the log's, outside the table and the tests.
+fn options_read() -> std::collections::BTreeSet<String> {
+    let ui = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+    let mut files: Vec<_> = std::fs::read_dir(ui.join("src/app"))
+        .unwrap()
+        .map(|e| e.unwrap().path())
+        .filter(|p| !p.ends_with("tests.rs"))
+        .collect();
+    let crates = ui.parent().unwrap();
+    files.push(crates.join("standalone/src/applog.rs"));
+    let mut read = std::collections::BTreeSet::new();
+    for file in files {
+        let mut source = std::fs::read_to_string(&file).unwrap();
+        if let Some(table) = source.find("const OPTIONS") {
+            let end = table + source[table..].find("\n];").unwrap();
+            source.replace_range(table..end, "");
+        }
+        let code = source.split("#[cfg(test)]\nmod tests {").next().unwrap();
+        for quoted in code.split("\"--").skip(1) {
+            let name = quoted.split('"').next().unwrap();
+            // Empty is the `starts_with("--")` of the check itself.
+            if !name.is_empty() {
+                read.insert(format!("--{name}"));
+            }
+        }
+    }
+    read
+}
+
+#[test]
+fn every_option_read_is_in_the_help() {
+    let listed = OPTIONS.iter().map(|o| o.0.to_string()).collect();
+    // Both ways: an unlisted option fails, and so does a scan that no longer finds the readers.
+    assert_eq!(options_read(), listed);
+    for (name, ..) in OPTIONS {
+        assert!(options_text().contains(&format!("  {name} ")), "{name}");
+    }
+}
+
+#[test]
+fn unknown_options_are_refused_and_known_ones_are_not() {
+    let check = |rest: &[&str]| {
+        let args: Vec<String> = std::iter::once("kabl-ui")
+            .chain(rest.iter().copied())
+            .map(String::from)
+            .collect();
+        check_args(&args)
+    };
+    for switch in ["--perform", "--browser", "--input", "--no-rt"] {
+        assert_eq!(check(&[switch]), ArgsCheck::Run, "{switch}");
+    }
+    for option in [
+        "--patch",
+        "--size",
+        "--midi",
+        "--rate",
+        "--frames",
+        "--record-dir",
+        "--log-level",
+    ] {
+        assert_eq!(check(&[option, "x"]), ArgsCheck::Run, "{option}");
+        // A value that is missing is left to the app, as before.
+        assert_eq!(check(&[option]), ArgsCheck::Run, "{option}");
+    }
+    let hepl = ArgsCheck::Unknown("--hepl".into());
+    assert_eq!(check(&["--hepl"]), hepl);
+    assert_eq!(check(&["--no-rt", "--hepl"]), hepl);
+    assert_eq!(check(&["--rate", "--hepl"]), hepl);
+    assert_eq!(check(&["-x"]), ArgsCheck::Unknown("-x".into()));
+    assert_eq!(check(&["song.kabl", "-psn_0_12345"]), ArgsCheck::Run);
+    assert_eq!(check(&["--midi", "-odd name"]), ArgsCheck::Run);
+    assert_eq!(check(&["--help"]), ArgsCheck::Help);
+    assert_eq!(check(&["-h"]), ArgsCheck::Help);
+    assert_eq!(check(&["--patch", "--help"]), ArgsCheck::Help);
+    assert_eq!(check(&["--hepl", "--help"]), ArgsCheck::Help);
+}
+
+#[test]
+fn only_windows_opens_on_an_unknown_option() {
+    let args = |a: &str| vec!["kabl-ui".to_string(), a.to_string()];
+    assert_eq!(
+        answer(&args("--hepl"), true),
+        Answer::Open(Some("--hepl".into()))
+    );
+    assert!(matches!(answer(&args("--hepl"), false), Answer::Exit(2, _)));
+    for windows in [true, false] {
+        assert!(matches!(
+            answer(&args("--help"), windows),
+            Answer::Exit(0, _)
+        ));
+        assert_eq!(answer(&args("--no-rt"), windows), Answer::Open(None));
+    }
+}
