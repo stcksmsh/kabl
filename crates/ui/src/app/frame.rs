@@ -17,6 +17,8 @@ pub(crate) struct App {
     /// `KABL_LINE_FILE` only.
     pub(crate) line: Option<Arc<Mutex<LineLatency>>>,
     pub(crate) audio: AudioHost,
+    #[cfg(feature = "av")]
+    pub(crate) wish: Arc<av::Wish>,
     pub(crate) midi: Midi,
     /// `KABL_HITS_FILE`: where to write the drawn target rects (for scripted real-input runs).
     pub(crate) hits_file: Option<String>,
@@ -157,6 +159,8 @@ impl eframe::App for App {
         self.write_files(ui, ui_state, editor, delivery, latency, *stale_cc);
         // Document changes and queued commands to the audio thread (runtime values or a graph).
         control::deliver(editor, ui_state, delivery);
+        #[cfg(feature = "av")]
+        self.wish.follow(editor, self.audio.picture.as_mut());
         self.advance_start(ui_state, delivery, ready_at_frame_start, start_rev);
         // A compile happened (here or on the control thread): the inspector checks whether
         // its readings still describe the patch.

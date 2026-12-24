@@ -299,6 +299,8 @@ pub(crate) fn run() -> eframe::Result<()> {
                 latency_at: std::time::Instant::now(),
                 line,
                 audio,
+                #[cfg(feature = "av")]
+                wish: av::Wish::from_env(),
                 midi,
                 hits_file: std::env::var("KABL_HITS_FILE").ok(),
                 peaks,
