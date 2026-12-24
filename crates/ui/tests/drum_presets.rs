@@ -230,7 +230,7 @@ struct Kit {
 const KITS: [Kit; 7] = [
     Kit {
         folder: "groove-kit",
-        trim: -2.0,
+        trim: -6.0,
         drums: &[
             (
                 "kick",
@@ -251,7 +251,7 @@ const KITS: [Kit; 7] = [
     },
     Kit {
         folder: "still-kit",
-        trim: -3.0,
+        trim: -5.0,
         drums: &[
             (
                 "kick",
@@ -334,7 +334,7 @@ const KITS: [Kit; 7] = [
     },
     Kit {
         folder: "gantry-kit",
-        trim: 0.0,
+        trim: -5.0,
         drums: &[
             (
                 "kick",
@@ -661,6 +661,38 @@ fn every_kit_is_todays_voices() {
         }
         println!("NULL {}: {worst:.1} dB", k.folder);
     }
+}
+
+/// The highest peak of all drums of the kit struck together, over every velocity and with the
+/// hat closed or open, in dBFS.
+fn together_db(kit: &PatchState) -> f64 {
+    let state = expand(kit, &Linker::new(Some(patches()), None));
+    let mut peak = 0.0_f32;
+    for hat in [42, 46] {
+        for velocity in 1..=127 {
+            let mut c = compile(&state, 48000.0, 8).unwrap();
+            c.for_each_drum_pad(|d| {
+                for note in [36, 38, 39, hat, 45] {
+                    d.note_on(0, note, velocity);
+                }
+            });
+            for _ in 0..24000 / BLOCK {
+                c.process_block();
+                let both = c.left().iter().chain(c.right());
+                peak = both.fold(peak, |m, v| m.max(v.abs()));
+            }
+        }
+    }
+    20.0 * f64::from(peak).log10()
+}
+
+#[test]
+fn no_kit_clips_with_all_its_drums_together() {
+    let peaks = KITS.map(|k| (k.folder, together_db(&kit(k.folder))));
+    println!("TOGETHER {peaks:.2?}");
+    let over = peaks.iter().filter(|(_, db)| *db > 0.0);
+    let over: Vec<_> = over.collect();
+    assert!(over.is_empty(), "above 0 dBFS: {over:.2?}");
 }
 
 /// RMS of the left and the right side.

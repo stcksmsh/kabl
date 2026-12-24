@@ -6,7 +6,9 @@
         "x": 24.0,
         "y": 20.0
       },
-      "params": {}
+      "params": {
+        "level_db": -5.0
+      }
     },
     "2": {
       "kind": "out",

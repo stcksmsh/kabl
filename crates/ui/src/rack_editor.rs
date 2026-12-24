@@ -1999,23 +1999,38 @@ mod tests {
         for dir in pieces {
             let log = kabl_core::load(&dir).unwrap();
             let p = log.state();
+            let kits = kabl_engine::sound_ref::members(p);
             for scope in std::iter::once(None).chain(p.composites.keys().copied().map(Some)) {
                 let view = UiState {
                     scope,
                     ..Default::default()
                 };
                 let at = format!("{} in {scope:?}", dir.display());
-                let owner = |id| {
+                let owner = |id: &ModuleId| {
                     let mut c = p.composites.iter();
                     c.find(|(_, c)| c.members.contains(id)).map(|(&c, _)| c)
                 };
+                // A slot next to its kit is a row of the kit's card, not an item.
+                let rows: Vec<_> = kits
+                    .iter()
+                    .flat_map(|(&k, slots)| slots.iter().map(move |&s| (k, s)))
+                    .filter(|(k, s)| owner(k) == scope && owner(s) == scope)
+                    .collect();
                 let modules = p.modules.keys().filter(|id| owner(id) == scope);
+                let modules = modules.filter(|id| rows.iter().all(|(_, s)| s != *id));
                 let cards = p.composites.iter().filter(|(_, c)| c.parent == scope);
                 let want: Vec<_> = modules
                     .map(|&id| Item::Module(id))
                     .chain(cards.map(|(&id, _)| Item::Composite(id)))
                     .collect();
-                let mut placed = items(&layout(p, &view));
+                let lay = layout(p, &view);
+                let cards = lay.mods.iter();
+                let mut drawn: Vec<_> = cards
+                    .flat_map(|m| m.slots.iter().map(move |s| (m.id, s.id)))
+                    .collect();
+                drawn.sort();
+                assert_eq!(drawn, rows, "{at}: the rows of the kits");
+                let mut placed = items(&lay);
                 placed.sort_by_key(|(item, _)| *item);
                 let got: Vec<_> = placed.iter().map(|(item, _)| *item).collect();
                 assert_eq!(got, want, "{at}");
