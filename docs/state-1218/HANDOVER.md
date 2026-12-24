@@ -3,12 +3,12 @@
 Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role: `/nonslop:coordinator`, V1 only (V2 has its own session and the clone `kabl-av`).
 
 ## Where things stand
-- origin/master is 98b14e62. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card). Merged 12-24: #469 (seven factory kits), #470 (`--help`).
-- `claude/kit-card-2`: a builder is at work on it.
+- origin/master is bb5f752b. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card). Merged 12-24: #469 (seven factory kits), #470 (`--help`), #473 (kit lists).
+- Nothing is running. PAUSED by Kosta 12-24 ("Stop all heavy work"): wait for his word.
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
-1. `claude/kit-card-2`: receive the builder, `slice verify`, review, `nonslop ci <n> --timeout 7200` (no pipe), merge with the full sha, clean up.
+1. On his word: `nonslop slice new` and dispatch raw-names-2, then docs-patch-paths; both briefs are in `.claude/tmp/coord1221/`.
 2. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
 Briefs are in `.claude/tmp/coord1221/` of this worktree. Every builder prompt says: no new lint suppressions without Kosta's approval.
