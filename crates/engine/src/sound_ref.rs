@@ -45,7 +45,9 @@ use kabl_modules::builtins::{GAIN_INFO, KIT_SLOT_INFO, OUT_INFO, SOUND_INFO, SOU
 use kabl_modules::{registry, ParamInfo, PortDirection, PortType};
 
 use crate::compile::DEFAULT_ROUTE_AMOUNT;
-use crate::kit::expand_kits;
+use crate::kit::{self, expand_kits};
+
+pub use crate::kit::members;
 
 // The ids of the expanded patch, which never meet:
 // - A document's own are below bit 62 ([`fits`]).
@@ -142,6 +144,17 @@ pub fn expand_for(doc: &PatchState, linker: &Linker, keys: Option<ModuleId>) -> 
 pub fn expands(doc: &PatchState, linker: &Linker, r: ModuleId) -> bool {
     doc.modules.get(&r).is_some_and(|m| m.kind == SOUND_KIND)
         && linked(doc, linker, r, fits(doc)).is_some()
+}
+
+/// Whether [`expand`] replaces `r`, a reference or an inline drum kit, by something that plays:
+/// a kit, inline or a part's, needs a slot with a hit.
+pub fn plays(doc: &PatchState, linker: &Linker, r: ModuleId) -> bool {
+    match doc.modules.get(&r).map(|m| m.kind.as_str()) {
+        Some(SOUND_KIND) => linked(doc, linker, r, fits(doc))
+            .is_some_and(|l| l.kit.is_none_or(|k| kit::plays(&l.state, linker, k))),
+        Some(KIT_KIND) => fits(doc) && in_range(r) && kit::plays(doc, linker, r),
+        _ => false,
+    }
 }
 
 /// Every id in `doc` is below the namespace the expansion uses.

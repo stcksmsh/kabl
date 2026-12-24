@@ -1,0 +1,9 @@
+name = "Gantry Kit"
+category = "Percussion"
+tags = [
+    "hard",
+    "punchy",
+]
+description = "A hard techno kit: a driven kick, a short snare, a clap, a dry hat and a low tom."
+keys = false
+sequence = false

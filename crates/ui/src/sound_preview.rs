@@ -2,10 +2,11 @@
 //!
 //! **Clip source.** Each sound's clip is rendered offline, once, on a worker thread: the sound's
 //! own patch is compiled into a private `PatchEngine`, a short category phrase is played into
-//! its keyboard (a sequence sound just runs its clocks), and the result is levelled to one
-//! loudness. The clip is cached for the session. This works for every sound, factory or user,
-//! needs no shipped audio and never goes stale; the cost is a render of at most `MAX_SECS`
-//! seconds, started when a sound is selected, long before most people press play.
+//! its keyboard (a sequence sound just runs its clocks, a drum hit or kit is struck through its
+//! pads), and the result is levelled to one loudness. The clip is cached for the session. This
+//! works for every sound, factory or user, needs no shipped audio and never goes stale; the cost
+//! is a render of at most `MAX_SECS` seconds, started when a sound is selected, long before most
+//! people press play.
 //!
 //! **Output.** The clip is handed to the audio callback of the app's own output stream
 //! (`Voice`, mixed on top of the rack), so it uses the same device, level meter and recorder
@@ -13,6 +14,7 @@
 
 use crate::library::Meta;
 use basedrop::{Handle, Shared};
+use kabl_core::sound_ref::{Linker, KIT_KIND, PAD_KIND};
 use kabl_core::PatchState;
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
@@ -125,28 +127,101 @@ fn phrase(shelf: Option<&str>) -> &'static [Note] {
     }
 }
 
-/// Renders the clip of the sound in `file`. Runs on a worker thread; touches no shared state
-/// (a sound that carries code is not rendered: loading it asks first).
-pub fn render(file: &Path, meta: &Meta, rate: f32) -> Result<Clip, String> {
+/// One strike of a drum: seconds from the start, MIDI note, velocity.
+type Strike = (f32, u8, u8);
+
+/// The strikes of a hit or a kit whose hits are in place: every pad once, in the order of the
+/// slots, then a bar of eighths with each drum where its note belongs. A hit alone is struck
+/// four times instead, at different velocities.
+fn strikes(state: &PatchState) -> Vec<Strike> {
+    let pads = state.modules.values().filter(|m| m.kind == PAD_KIND);
+    // A pad without a note takes any key.
+    let notes: Vec<u8> = pads
+        .map(|m| match m.params.get("note") {
+            Some(&n) if n >= 0.0 => n.round().min(127.0) as u8,
+            _ => 36,
+        })
+        .collect();
+    let is_kit = state.modules.values().any(|m| m.kind == KIT_KIND);
+    if let ([note], false) = (&notes[..], is_kit) {
+        return [(0.0, 110), (1.0, 80), (2.0, 50), (3.0, 120)]
+            .map(|(t, velocity)| (t, *note, velocity))
+            .to_vec();
+    }
+    // The bar ends half a second before the clip does, however many drums there are.
+    let solo = (1.75 / notes.len().max(1) as f32).min(0.35);
+    let eighth = 0.22;
+    let mut out: Vec<Strike> = Vec::new();
+    for (i, &note) in notes.iter().enumerate() {
+        out.push((i as f32 * solo, note, 110));
+        let last = [7 - i % 4];
+        let steps: &[usize] = match note {
+            35 | 36 => &[0, 3, 4],
+            37..=40 => &[2, 6],
+            42 | 44 | 46 => &[0, 1, 2, 3, 4, 5, 6, 7],
+            _ => &last,
+        };
+        let bar = notes.len() as f32 * solo;
+        out.extend(steps.iter().map(|&s| {
+            let velocity = if s % 2 == 0 { 100 } else { 75 };
+            (bar + s as f32 * eighth, note, velocity)
+        }));
+    }
+    out
+}
+
+/// Whether `state` is a drum hit or kit that only its pads play: no keyboard and no clock.
+fn is_drums(state: &PatchState) -> bool {
+    let drums = |kind: &str| kind == KIT_KIND || kind == PAD_KIND;
+    Meta::play_of(state) == (false, false) && state.modules.values().any(|m| drums(&m.kind))
+}
+
+/// The clip of a drum hit or kit, with the hits `linker` finds. A slot without one is silent.
+pub fn render_drums(state: &PatchState, linker: &Linker, rate: f32) -> Result<Clip, String> {
+    let state = kabl_engine::sound_ref::expand(state, linker);
+    let mut events = Vec::new();
+    for (t, note, velocity) in strikes(&state) {
+        let on = (t * rate) as usize;
+        events.push((on, KeyEvent::On { note, velocity }));
+        events.push((on + (0.1 * rate) as usize, KeyEvent::Off { note }));
+    }
+    if events.is_empty() {
+        return Err(SILENT.into());
+    }
+    let mut engine = compiled(&state, rate)?;
+    finish(run(&mut engine, events, rate), rate as u32, None)
+}
+
+/// Renders the clip of the sound in `file`, a kit with the hits `linker` finds. Runs on a worker
+/// thread (a sound that carries code is not rendered: loading it asks first).
+pub fn render(file: &Path, meta: &Meta, linker: &Linker, rate: f32) -> Result<Clip, String> {
     let (log, _, code) =
         kabl_core::format::load_kabl_full(file).map_err(|e| format!("unreadable: {e:?}"))?;
     if !code.is_empty() {
         return Err("runs custom code: load it to hear it".into());
     }
+    if is_drums(log.state()) {
+        return render_drums(log.state(), linker, rate);
+    }
     render_state(log.state(), meta.shelf(), rate)
 }
 
-/// The render itself, from a state (tests call this).
-pub fn render_state(state: &PatchState, shelf: Option<&str>, rate: f32) -> Result<Clip, String> {
+const SILENT: &str = "makes no sound on its own";
+
+fn compiled(state: &PatchState, rate: f32) -> Result<PatchEngine, String> {
     let collector = basedrop::Collector::new();
-    let mut engine = PatchEngine::new(&collector.handle(), state, rate, 8)
-        .map_err(|e| format!("does not compile: {e}"))?;
+    PatchEngine::new(&collector.handle(), state, rate, 8)
+        .map_err(|e| format!("does not compile: {e}"))
+}
+
+/// The render of a sound with a keyboard or a clock, from a state (tests call this).
+pub fn render_state(state: &PatchState, shelf: Option<&str>, rate: f32) -> Result<Clip, String> {
+    let mut engine = compiled(state, rate)?;
     let (keys, sequence) = Meta::play_of(state);
     if !keys && !sequence {
-        return Err("makes no sound on its own".into());
+        return Err(SILENT.into());
     }
-    // (frame, on?, note)
-    let mut events: Vec<(usize, bool, u8)> = Vec::new();
+    let mut events = Vec::new();
     if sequence {
         for (&id, m) in &state.modules {
             if m.kind == "clock" {
@@ -159,11 +234,22 @@ pub fn render_state(state: &PatchState, shelf: Option<&str>, rate: f32) -> Resul
         for &(t, len, note) in phrase(shelf) {
             let on = (t * rate) as usize;
             let off = (((t + len).min(MAX_SECS - 0.5)) * rate) as usize;
-            events.push((on, true, note));
-            events.push((off, false, note));
+            events.push((on, KeyEvent::On { note, velocity: 96 }));
+            events.push((off, KeyEvent::Off { note }));
         }
-        events.sort_by_key(|e| (e.0, e.1));
     }
+    let bpm = state
+        .modules
+        .values()
+        .find(|m| m.kind == "clock")
+        .map(|m| m.params.get("bpm").copied().unwrap_or(120.0));
+    finish(run(&mut engine, events, rate), rate as u32, bpm)
+}
+
+/// `MAX_SECS` of `engine`, interleaved, with `events` at their frames (a note-off before a
+/// note-on of the same frame).
+fn run(engine: &mut PatchEngine, mut events: Vec<(usize, KeyEvent)>, rate: f32) -> Vec<f32> {
+    events.sort_by_key(|(at, e)| (*at, matches!(e, KeyEvent::On { .. })));
     let total = (MAX_SECS * rate) as usize / BLOCK * BLOCK;
     let mut samples = Vec::with_capacity(total * 2);
     let (mut l, mut r) = ([0f32; BLOCK], [0f32; BLOCK]);
@@ -171,13 +257,7 @@ pub fn render_state(state: &PatchState, shelf: Option<&str>, rate: f32) -> Resul
     let mut at = 0;
     while at < total {
         while next < events.len() && events[next].0 < at + BLOCK {
-            let (_, on, note) = events[next];
-            let ev = if on {
-                KeyEvent::On { note, velocity: 96 }
-            } else {
-                KeyEvent::Off { note }
-            };
-            engine.key_at(MidiEvent::new(Source::Preview, 0, ev), 0);
+            engine.key_at(MidiEvent::new(Source::Preview, 0, events[next].1), 0);
             next += 1;
         }
         engine.process_block(&mut l, &mut r);
@@ -187,12 +267,7 @@ pub fn render_state(state: &PatchState, shelf: Option<&str>, rate: f32) -> Resul
         }
         at += BLOCK;
     }
-    let bpm = state
-        .modules
-        .values()
-        .find(|m| m.kind == "clock")
-        .map(|m| m.params.get("bpm").copied().unwrap_or(120.0));
-    finish(samples, rate as u32, bpm)
+    samples
 }
 
 /// Levels and fades a raw render and draws its peaks.
@@ -406,6 +481,8 @@ pub struct Previews {
     want: Option<String>,
     /// The selection the browser last acted on (a new one ends the old preview).
     pub seen: Option<String>,
+    /// When the hits each kit refers to were last saved, `None` for one that is missing.
+    hits: HashMap<String, Vec<Option<SystemTime>>>,
     /// Last use of each cached id (a counter), for eviction.
     used: HashMap<String, u64>,
     tick: u64,
@@ -428,6 +505,15 @@ impl Previews {
 
     pub fn available(&self) -> bool {
         self.player.is_some()
+    }
+
+    /// Drops the clip of the kit `id` when one of its hits was saved, deleted or came back since
+    /// the last call.
+    pub fn follow_hits(&mut self, id: &str, hits: Vec<Option<SystemTime>>) {
+        let old = self.hits.insert(id.to_string(), hits);
+        if old.is_some_and(|old| old != self.hits[id]) {
+            self.slots.remove(id);
+        }
     }
 
     /// Makes sure `id`'s clip is rendering or rendered (cheap to call every frame).
@@ -453,9 +539,11 @@ impl Previews {
             return;
         }
         let (file, meta) = (file.to_path_buf(), meta.clone());
+        // Another process can save a hit, so each render reads the files again.
+        let linker = crate::library::new_linker();
         let handle = std::thread::Builder::new()
             .name("kabl-sound-preview".into())
-            .spawn(move || render(&file, &meta, rate))
+            .spawn(move || render(&file, &meta, &linker, rate))
             .expect("spawn one preview render worker");
         self.slots
             .insert(id.to_string(), (stamp, Slot::Rendering(handle)));
@@ -655,5 +743,21 @@ mod tests {
         assert!(!p.slots.contains_key("s1"));
         p.forget("s0");
         assert!(!p.slots.contains_key("s0"));
+    }
+
+    #[test]
+    fn a_kits_clip_goes_when_one_of_its_hits_changes() {
+        let mut p = Previews::default();
+        let (saved, now) = (Some(SystemTime::UNIX_EPOCH), Some(SystemTime::now()));
+        for (hits, stays) in [
+            (vec![saved, None], true),
+            (vec![saved, None], true),
+            (vec![now, None], false),
+            (vec![now, saved], false),
+        ] {
+            p.slots.insert("kit".into(), (None, Slot::Ready(clip())));
+            p.follow_hits("kit", hits.clone());
+            assert_eq!(p.slots.contains_key("kit"), stays, "{hits:?}");
+        }
     }
 }

@@ -206,6 +206,7 @@ pub(crate) fn repack(log: &mut PatchLog, lift: &[(f32, usize)]) {
         moving: None,
         edit_banks: None,
         edit_pages: None,
+        kit_levels: None,
     };
     let mut slots: Vec<Slot> = rack::layout(&visible, &view)
         .mods

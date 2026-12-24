@@ -1,0 +1,9 @@
+name = "Dock Kit"
+category = "Percussion"
+tags = [
+    "hard",
+    "dirty",
+]
+description = "Three drums for a dense mix: a hard, driven kick, a clap and a hat, and nothing on the snare and tom keys."
+keys = false
+sequence = false

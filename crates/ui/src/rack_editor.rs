@@ -1,5 +1,6 @@
 //! Rack interaction is presentation-only until a drop or face Apply commits one transaction.
 use crate::*;
+use kabl_core::sound_ref::{KIT_KIND, SLOT_KIND};
 use kabl_core::{CompositeId, Op};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
@@ -93,6 +94,7 @@ struct Key {
     skins: bool,
     edit_view: HashMap<ModuleId, usize>,
     edit_page: HashMap<ModuleId, usize>,
+    kit_levels: BTreeSet<ModuleId>,
     /// What can change without an edit, per shown module: the address of its `ModuleInfo` (never
     /// freed, so it identifies one) and, for a part, how many controls its Sound has now.
     outside: Vec<(Option<usize>, Option<usize>)>,
@@ -121,26 +123,50 @@ fn shown(p: &PatchState, view: &UiState) -> PatchState {
         .iter()
         .filter(|(id, _)| in_scope(id) && !nested.contains(id))
         .map(|(&id, m)| {
-            // The face choice and order; no other param moves anything.
+            // The face choice and order, and whether a slot has an open note; no other param
+            // moves anything.
             let face = m.params.range(rack::FACE_PREFIX.to_string()..);
+            let open = (m.kind == SLOT_KIND)
+                .then(|| m.params.get_key_value("open_note"))
+                .flatten();
             let m = kabl_core::ModuleState {
                 kind: m.kind.clone(),
                 pos: m.pos,
                 params: face
                     .take_while(|(k, _)| k.starts_with(rack::FACE_PREFIX))
+                    .chain(open)
                     .map(|(k, &v)| (k.clone(), v))
                     .collect(),
             };
             (id, m)
         })
         .collect();
-    // The jacks a macro draws off its face are those with a cable.
+    let kind = |r: &PortRef| match r {
+        PortRef::Module { id, .. } => modules.get(id).map(|m| m.kind.as_str()),
+        _ => None,
+    };
+    let drums = |r: &PortRef| matches!(kind(r), Some(KIT_KIND | SLOT_KIND));
+    // The kit of a slot can be in another scope: a cable to a second kit here must not pass as
+    // the slot's place.
+    let kits = if modules.values().any(|m| m.kind == SLOT_KIND) {
+        kabl_engine::sound_ref::members(p)
+    } else {
+        Default::default()
+    };
+    let in_its_kit = |c: &kabl_core::CableState| {
+        let (from, to) = (c.from.module_id(), c.to.module_id());
+        from.zip(to)
+            .is_some_and(|(s, k)| kits.get(&k).is_some_and(|slots| slots.contains(&s)))
+    };
+    // The jacks a macro draws off its face are those with a cable. A kit's rows are the slots
+    // cabled to it, and a slot's optional jacks show while they have a cable.
     let cables = p
         .cables
         .iter()
         .filter(|(_, c)| {
-            let from = c.from.module_id().and_then(|id| modules.get(&id));
-            from.is_some_and(|m| m.kind == "macro")
+            kind(&c.from) == Some("macro")
+                || (drums(&c.from) || drums(&c.to))
+                    && (!kit_card::is_membership(p, c) || in_its_kit(c))
         })
         .map(|(&id, c)| {
             let c = kabl_core::CableState {
@@ -189,6 +215,7 @@ fn module_layout(p: &PatchState, view: &UiState) -> Layout {
         skins: view.skins,
         edit_view: view.edit_view.clone(),
         edit_page: view.edit_page.clone(),
+        kit_levels: view.kit_levels.clone(),
     };
     let mut memo = view.rack_memo.borrow_mut();
     match &memo.last {
@@ -538,6 +565,7 @@ pub(crate) fn more(
             float: true,
             edit_banks: Some(&view.edit_view),
             edit_pages: Some(&view.edit_page),
+            kit_levels: Some(&view.kit_levels),
             skins: view.skins,
             ..Default::default()
         },
@@ -1967,23 +1995,38 @@ mod tests {
         for dir in pieces {
             let log = kabl_core::load(&dir).unwrap();
             let p = log.state();
+            let kits = kabl_engine::sound_ref::members(p);
             for scope in std::iter::once(None).chain(p.composites.keys().copied().map(Some)) {
                 let view = UiState {
                     scope,
                     ..Default::default()
                 };
                 let at = format!("{} in {scope:?}", dir.display());
-                let owner = |id| {
+                let owner = |id: &ModuleId| {
                     let mut c = p.composites.iter();
                     c.find(|(_, c)| c.members.contains(id)).map(|(&c, _)| c)
                 };
+                // A slot next to its kit is a row of the kit's card, not an item.
+                let rows: Vec<_> = kits
+                    .iter()
+                    .flat_map(|(&k, slots)| slots.iter().map(move |&s| (k, s)))
+                    .filter(|(k, s)| owner(k) == scope && owner(s) == scope)
+                    .collect();
                 let modules = p.modules.keys().filter(|id| owner(id) == scope);
+                let modules = modules.filter(|id| rows.iter().all(|(_, s)| s != *id));
                 let cards = p.composites.iter().filter(|(_, c)| c.parent == scope);
                 let want: Vec<_> = modules
                     .map(|&id| Item::Module(id))
                     .chain(cards.map(|(&id, _)| Item::Composite(id)))
                     .collect();
-                let mut placed = items(&layout(p, &view));
+                let lay = layout(p, &view);
+                let cards = lay.mods.iter();
+                let mut drawn: Vec<_> = cards
+                    .flat_map(|m| m.slots.iter().map(move |s| (m.id, s.id)))
+                    .collect();
+                drawn.sort();
+                assert_eq!(drawn, rows, "{at}: the rows of the kits");
+                let mut placed = items(&lay);
                 placed.sort_by_key(|(item, _)| *item);
                 let got: Vec<_> = placed.iter().map(|(item, _)| *item).collect();
                 assert_eq!(got, want, "{at}");

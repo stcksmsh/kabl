@@ -300,14 +300,19 @@ static LINKER: OnceLock<Arc<Linker>> = OnceLock::new();
 /// [`find_factory_dir`], user Sounds under the default user root's `sounds/` (where `user:<name>`
 /// lives). One per process, so its cache is shared and a Sound file is read once per rescan.
 pub fn linker() -> Arc<Linker> {
-    LINKER
-        .get_or_init(|| {
-            Arc::new(Linker::new(
-                find_factory_dir(),
-                Some(default_user_root().join("sounds")),
-            ))
-        })
-        .clone()
+    LINKER.get_or_init(|| Arc::new(new_linker())).clone()
+}
+
+/// A linker over the same folders as [`linker`] with a cache of its own, for a worker that must
+/// read the files as they are now and must not put an old Sound into the shared cache.
+pub fn new_linker() -> Linker {
+    Linker::new(find_factory_dir(), Some(default_user_root().join("sounds")))
+}
+
+/// `doc` as it plays with every preset missing: what a check of the document itself compiles, so
+/// a preset that does not compile cannot keep the user from the piece that refers to it.
+pub fn without_presets(doc: &PatchState) -> PatchState {
+    kabl_engine::sound_ref::expand(doc, &Linker::new(None, None))
 }
 
 /// Sounds [`link`] did not find, with how many times each was looked up on disk. The linker
@@ -463,7 +468,7 @@ pub fn read_patch_scoped(
     let scope = kabl_standalone::code_load::stand_in_missing_in(log.state(), &scope);
     // Only checks that the song builds: it must not take the live graph's settings cells.
     kabl_engine::compile::compile_scoped(
-        log.state(),
+        &without_presets(log.state()),
         48000.0,
         kabl_standalone::DEFAULT_VOICE_COUNT,
         &scope.detached(),

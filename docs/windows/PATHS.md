@@ -41,7 +41,8 @@ Builds before this kept both folders in `%APPDATA%\kabl`. The first `user_dir()`
 In a plugin, `current_exe()` is the host's binary (the DAW), not kabl, so nothing is found next to the executable. A plugin finds the factory content where kabl's own installs put it:
 
 - Linux: under `/usr/local/share` or `/usr/share` (`$XDG_DATA_DIRS`), or in `$XDG_DATA_HOME/kabl`, then `~/.local/share/kabl`, where `install.sh` puts it by default (it does not read `XDG_DATA_HOME`, so both are searched). With another `--prefix`, only the overrides find it.
-- Windows: `<Program Files>\kabl\share\kabl`. The installer always installs there (`DisableDirPage=yes`); plugins copied by hand from the portable zip need `share\kabl` copied there too.
+- Windows: `<Program Files>\kabl\share\kabl`. The installer's wizard offers no other folder (`DisableDirPage=yes`); plugins copied by hand from the portable zip need `share\kabl` copied there too.
+- Windows, after `setup.exe /DIR=<dir>`: `kabl-ui.exe` finds its content in `<dir>\share\kabl`, next to itself; a plugin does not look there. Set `KABL_FACTORY_DIR` to `<dir>\share\kabl\patches` and `KABL_FACTORY_COMPOSITES_DIR` to `<dir>\share\kabl\factory-composites` where the host can see them.
 
 Elsewhere, set `KABL_FACTORY_DIR` and `KABL_FACTORY_COMPOSITES_DIR`. The checkout's copy comes before the install locations, so a development build on a machine with kabl installed keeps using the checkout.
 

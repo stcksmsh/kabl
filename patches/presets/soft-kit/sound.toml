@@ -1,0 +1,9 @@
+name = "Soft Kit"
+category = "Percussion"
+tags = [
+    "soft",
+    "warm",
+]
+description = "A quiet kit that stays behind the music: a warm kick, with the snare, clap, hat and a high, short tom far below it."
+keys = false
+sequence = false

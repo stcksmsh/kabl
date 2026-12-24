@@ -548,7 +548,7 @@ fn lit_cables_dim_over_crossed_cards_too() {
 }
 
 /// Space's jack labels are face text: the cable that runs across "IN Feedback mod" dims there,
-/// as over a title.
+/// as over a title. Only points on the canvas count: cables outside it are not dimmed.
 #[test]
 fn the_cable_over_spaces_feedback_mod_label_dims() {
     let mut hits = 0;
@@ -570,7 +570,7 @@ fn the_cable_over_spaces_feedback_mod_label_dims() {
             for s in &r.strokes {
                 let full = s.full();
                 for (q, a) in s.points() {
-                    if labels.iter().any(|l| l.contains(q)) {
+                    if r.canvas.contains(q) && labels.iter().any(|l| l.contains(q)) {
                         hits += 1;
                         if f32::from(a) > f32::from(full) * DIMMED + 2.0 {
                             bad.push(format!("{name} at {size:?}: {q:?} alpha {a} of {full}"));

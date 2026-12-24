@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use egui::{pos2, vec2, Align2, CornerRadius, Id, Painter, Rect, Sense, Ui};
 use kabl_core::sound_ref::{Linked, SoundRef, DRY, SOUND_KIND};
-use kabl_core::{ModuleId, Op, ParamTarget, PatchState, PortRef};
+use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
 use kabl_engine::sound_ref::has_partition;
 use kabl_modules::builtins::MACRO_INFO;
 use kabl_modules::ParamInfo;
@@ -30,11 +30,11 @@ pub const PITCH: f32 = 56.0;
 /// on the right.
 const TAG_H: f32 = 16.0;
 /// The Keys tag's width, and the Changed chip's, which sits left of it with a gap.
-const KEYS_W: f32 = 40.0;
+pub(crate) const KEYS_W: f32 = 40.0;
 const CHANGED_W: f32 = 58.0;
 /// The Full / Dry toggle's width: what the narrowest card leaves beside Changed and Keys.
 const FX_W: f32 = 50.0;
-const TAG_GAP: f32 = 4.0;
+pub(crate) const TAG_GAP: f32 = 4.0;
 const ROW_GAP: f32 = 8.0;
 /// Pixels of vertical drag for the whole knob travel, as on every rack knob.
 const SWEEP_PX: f32 = 150.0;
@@ -206,12 +206,30 @@ fn centres(r: Rect, n: usize) -> Vec<egui::Pos2> {
         .collect()
 }
 
-/// Whether part `id`'s note jacks are free, so the keyboard may play it.
-fn uncabled(state: &PatchState, id: ModuleId) -> bool {
-    !state.cables.values().any(|c| {
-        matches!(&c.to, PortRef::Module { id: to, port }
-            if *to == id && matches!(port.as_str(), "gate" | "pitch" | "velocity"))
-    })
+/// The "Keys" tag of a part's or a drum kit's card in `tag` (screen px), recorded as `key`.
+pub(crate) fn keys_tag(
+    ui_state: &mut UiState,
+    ui: &mut Ui,
+    painter: &Painter,
+    tag: Rect,
+    z: f32,
+    key: String,
+    tip: &str,
+) {
+    let st = ui_state.style.clone();
+    painter.rect_filled(tag, CornerRadius::same((3.0 * z) as u8), st.roles.accent);
+    if let Some(font) = kit::face::face_font(&st, style::Role::Label, z) {
+        painter.text(
+            tag.center(),
+            Align2::CENTER_CENTER,
+            "Keys",
+            font,
+            st.roles.on_accent,
+        );
+    }
+    ui.interact(tag, Id::new(("kabl-keys-tag", &key)), Sense::hover())
+        .on_hover_text(tip);
+    ui_state.record(key, tag);
 }
 
 /// Draws part `m`'s card in its `Decor::Part` rect and applies its edits.
@@ -233,25 +251,22 @@ pub fn draw(
     // leave the Keys tag blank and the `+N` count missing on a rack zoomed out to fit.
     let caption = kit::face::face_font(&st, style::Role::Label, z);
 
-    let keys = ui_state.keys_part == Some(id) && uncabled(editor.state(), id);
+    let keys = ui_state.keys_part == Some(id) && crate::control::uncabled(editor.state(), id);
     if keys {
         let tag = xf.r(Rect::from_min_size(
             pos2(r.right() - KEYS_W, r.top()),
             vec2(KEYS_W, TAG_H),
         ));
-        ui_state.record(format!("part-keys:{id}"), tag);
-        painter.rect_filled(tag, CornerRadius::same((3.0 * z) as u8), st.roles.accent);
-        if let Some(font) = caption.clone() {
-            painter.text(
-                tag.center(),
-                Align2::CENTER_CENTER,
-                "Keys",
-                font,
-                st.roles.on_accent,
-            );
-        }
-        ui.interact(tag, Id::new(("kabl-part-keys", id)), Sense::hover())
-            .on_hover_text("The keyboard plays this part");
+        let key = format!("part-keys:{id}");
+        keys_tag(
+            ui_state,
+            ui,
+            painter,
+            tag,
+            z,
+            key,
+            "The keyboard plays this part",
+        );
     }
 
     let message = match linked(editor.state(), id) {

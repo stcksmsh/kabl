@@ -92,7 +92,7 @@ fn move_routes(
 }
 
 /// The slots of each kit, by id. A slot cabled to two kits is in the one with the lower id.
-fn members(doc: &PatchState) -> BTreeMap<ModuleId, BTreeSet<ModuleId>> {
+pub fn members(doc: &PatchState) -> BTreeMap<ModuleId, BTreeSet<ModuleId>> {
     let mut by_slot: BTreeMap<ModuleId, ModuleId> = BTreeMap::new();
     for (s, k) in doc.cables.values().filter_map(|c| membership(doc, c)) {
         by_slot.entry(s).and_modify(|x| *x = k.min(*x)).or_insert(k);
@@ -113,6 +113,18 @@ fn membership(doc: &PatchState, c: &CableState) -> Option<(ModuleId, ModuleId)> 
         }
         _ => None,
     }
+}
+
+/// The hit slot `s` of `doc` plays, `None` when it is empty, missing or not a hit.
+fn hit(doc: &PatchState, linker: &Linker, s: ModuleId) -> Option<Arc<Linked>> {
+    linked(doc, linker, s, true).filter(|l| l.hit)
+}
+
+/// Whether kit `k` of `doc`, a piece or a drum kit preset, has a slot that plays.
+pub(crate) fn plays(doc: &PatchState, linker: &Linker, k: ModuleId) -> bool {
+    members(doc)
+        .get(&k)
+        .is_some_and(|slots| slots.iter().any(|&s| hit(doc, linker, s).is_some()))
 }
 
 /// Replaces every kit of `out`, a document with its parts expanded, by the hits of its slots.
@@ -165,7 +177,7 @@ fn expand_kit(
     let soloed = slots.iter().any(|s| on(s, "solo"));
     let playing: Vec<(ModuleId, Arc<Linked>)> = slots
         .iter()
-        .filter_map(|&s| Some((s, linked(doc, linker, s, true).filter(|l| l.hit)?)))
+        .filter_map(|&s| Some((s, hit(doc, linker, s)?)))
         .take(KIT_SLOTS)
         .collect();
     if playing.is_empty() {

@@ -32,11 +32,16 @@ What the installer does (per machine, needs admin):
 | `%CommonProgramFiles%\CLAP\kabl.clap` | `CLAP\kabl.clap` |
 | Start menu | `kabl`, starting `kabl-ui.exe` |
 
-The folder cannot be chosen (`DisableDirPage=yes`, `UsePreviousAppDir=no`): a plugin runs inside
-the DAW, so it cannot look next to itself, and searches `Program Files\kabl\share\kabl` for the
+The wizard does not let the folder be chosen (`DisableDirPage=yes`, `UsePreviousAppDir=no`): a
+plugin runs inside the DAW, so it cannot look next to itself, and searches `Program Files\kabl\share\kabl` for the
 factory content after `KABL_FACTORY_DIR` / `KABL_FACTORY_COMPOSITES_DIR` and `share\kabl` next to
 the running program (`docs/windows/PATHS.md`). With the portable zip, plugins copied by hand need
 `share\kabl` copied to `C:\Program Files\kabl\share\kabl`, or those variables.
+
+`setup.exe /DIR=<dir>` still installs to another folder. `kabl-ui.exe` then finds its content next
+to itself, but the plugins do not find that folder: set `KABL_FACTORY_DIR` to
+`<dir>\share\kabl\patches` and `KABL_FACTORY_COMPOSITES_DIR` to
+`<dir>\share\kabl\factory-composites` where the host can see them.
 
 It shows `LICENSE` (GPL-3.0-or-later) before installing. It changes no `PATH` and writes no
 registry keys beyond Inno Setup's uninstall entry. An upgrade replaces the factory content

@@ -1,0 +1,9 @@
+name = "Drum Kit"
+category = "Percussion"
+tags = [
+    "warm",
+    "punchy",
+]
+description = "An all-round kit through one warm filter. Kick Tune moves the pitch of the kick, Bus Tone darkens the whole kit."
+keys = false
+sequence = false
