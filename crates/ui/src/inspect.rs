@@ -554,7 +554,8 @@ pub type EngineOutput = Result<Option<ModuleId>, String>;
 /// The `out` module the engine plays for `state` (the last in its schedule), or the compile
 /// error. Compiles the patch: cache it per topology (`Inspect::output`).
 pub fn engine_output(state: &PatchState) -> EngineOutput {
-    kabl_engine::compile::compile(state, 48000.0, 1)
+    let state = kabl_engine::sound_ref::expand(state, &crate::library::linker());
+    kabl_engine::compile::compile(&state, 48000.0, 1)
         .map(|c| c.output_module())
         .map_err(|e| e.to_string())
 }

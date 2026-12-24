@@ -1,11 +1,12 @@
 //! Module and composite names as the rack shows them, never by id: `VCA`, or `VCA (1)`,
 //! `VCA (2)` when several in one list share a name, numbered in rack order. A Sound reference
-//! goes by its Sound's name, `Afterglow (missing)` when the Sound cannot be found.
+//! goes by its Sound's name, `Afterglow (missing)` when the Sound cannot be found, and a drum
+//! kit's slot by its hit's name in the same way.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
-use kabl_core::sound_ref::{Linked, Linker, SOUND_KIND};
+use kabl_core::sound_ref::{Linked, Linker, SLOT_KIND, SOUND_KIND};
 use kabl_core::{CompositeId, Exposure, ModuleId, PatchState, PortRef, Vec2};
 use kabl_modules::registry;
 
@@ -39,9 +40,15 @@ pub fn names_by(
 
 /// The name a Sound reference goes by: the Sound's name stored with the reference (the
 /// module's rack name when none was stored), followed by ` (missing)` when `linker` cannot find
-/// the Sound. `None` when `id` is not a `sound` module holding a reference.
+/// the Sound. `None` when `id` is not a `sound` or `kit.slot` module holding a reference.
 pub fn sound_title(state: &PatchState, id: ModuleId, linker: &Linker) -> Option<String> {
     title_by(state, id, |p| linker.link(p))
+}
+
+/// The name of the hit in slot `id` ([`sound_title`]), without a number; `None` when the slot is
+/// empty.
+pub(crate) fn hit_name(state: &PatchState, id: ModuleId) -> Option<String> {
+    title_by(state, id, crate::library::link)
 }
 
 /// [`sound_title`] with `link` finding the Sound.
@@ -50,12 +57,13 @@ fn title_by(
     id: ModuleId,
     link: impl Fn(&str) -> Option<Arc<Linked>>,
 ) -> Option<String> {
-    if state.modules.get(&id)?.kind != SOUND_KIND {
+    let kind = state.modules.get(&id)?.kind.as_str();
+    if !matches!(kind, SOUND_KIND | SLOT_KIND) {
         return None;
     }
     let r = state.sounds.get(&id)?;
     let name = if r.name.is_empty() {
-        rack_name(SOUND_KIND)
+        rack_name(kind)
     } else {
         &r.name
     };

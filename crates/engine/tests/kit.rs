@@ -15,7 +15,7 @@ use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
 use kabl_engine::patch_engine::PatchEngine;
 use kabl_engine::runtime::{runtime_changes, ParamSet};
-use kabl_engine::sound_ref::{expand, expand_for, expands, partition, PartitionError};
+use kabl_engine::sound_ref::{expand, expand_for, expands, partition, plays, PartitionError};
 use kabl_modules::builtins::{cell_index, make_code, with_code, DRUM_GRID_INFO};
 
 #[global_allocator]
@@ -1193,4 +1193,42 @@ fn the_sum_holds_every_slot() {
         assert_same(&want[0], &got[0], &format!("{n} slots, left"));
         assert_same(&want[1], &got[1], &format!("{n} slots, right"));
     }
+}
+
+#[test]
+fn a_slot_of_a_part_can_move_to_an_inline_kit() {
+    let (dir, linker) = library();
+    save_sound(dir.path(), "kit", &trio());
+    // An inline kit with a hat on 42, and a part whose snare on 38 goes into it.
+    let mut doc = kit(&[("hat", &[("note", 42.0)])]);
+    add(&mut doc, PART, SOUND_KIND, &[]);
+    refer(&mut doc, PART, "kit");
+    let heard = |doc: &PatchState, id: u64, note: u8| {
+        let doc = expand(&listen_to(doc, jack(id, "out")), &linker);
+        peak(&render(&doc, 100, &[(100, note, 110)])[0]) > 0.01
+    };
+    assert_eq!([KIT, PART].map(|id| heard(&doc, id, 38)), [false, true]);
+    let snare = format!("out.{}", slot(1));
+    wire(&mut doc, (PART, &snare), (KIT, "slots"));
+    assert_eq!([KIT, PART].map(|id| heard(&doc, id, 38)), [true, false]);
+    // The other slots stay where they were.
+    assert_eq!([KIT, PART].map(|id| heard(&doc, id, 36)), [false, true]);
+}
+
+#[test]
+fn a_kit_preset_without_hits_expands_but_does_not_play() {
+    let (dir, linker) = library();
+    let gone = || kit(&[("no-such-hit", &[]), ("nor-this", &[])]);
+    save_sound(dir.path(), "gone", &gone());
+    save_sound(
+        dir.path(),
+        "one",
+        &kit(&[("no-such-hit", &[]), ("kick", &[])]),
+    );
+    let asked = |doc: &PatchState, id| (expands(doc, &linker, id), plays(doc, &linker, id));
+    assert_eq!(asked(&part(PART, "gone"), PART), (true, false));
+    assert_eq!(asked(&part(PART, "one"), PART), (true, true));
+    // An inline kit is no reference: `expands` never names it.
+    assert_eq!(asked(&gone(), KIT), (false, false));
+    assert_eq!(asked(&kit(&[("kick", &[])]), KIT), (false, true));
 }

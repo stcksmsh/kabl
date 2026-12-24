@@ -1,0 +1,271 @@
+{
+  "modules": {
+    "1": {
+      "kind": "kit",
+      "pos": {
+        "x": 204.0,
+        "y": 20.0
+      },
+      "params": {
+        "level_db": -8.0
+      }
+    },
+    "2": {
+      "kind": "out",
+      "pos": {
+        "x": 594.0,
+        "y": 20.0
+      },
+      "params": {}
+    },
+    "3": {
+      "kind": "macro",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "cc.m1": 20.0,
+        "cc.m2": 21.0,
+        "m1": 0.30824378,
+        "m2": 0.2,
+        "pin.m1": 1.0,
+        "pin.m2": 2.0
+      }
+    },
+    "10": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "k.2.decay_ms": 160.0,
+        "k.2.drive_db": 3.0,
+        "level_db": 1.0,
+        "note": 36.0
+      }
+    },
+    "11": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "k.2.decay_ms": 220.0,
+        "level_db": -4.0,
+        "note": 38.0,
+        "pan": -0.1
+      }
+    },
+    "12": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "k.2.level_db": -9.0,
+        "level_db": 0.0,
+        "note": 39.0,
+        "pan": 0.1
+      }
+    },
+    "13": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "choke": 1.0,
+        "k.2.level_db": -11.0,
+        "level_db": 0.0,
+        "note": 42.0,
+        "open_note": 46.0,
+        "pan": 0.25,
+        "pedal_note": 44.0
+      }
+    },
+    "14": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "level_db": -3.0,
+        "note": 45.0,
+        "pan": -0.2
+      }
+    }
+  },
+  "cables": {
+    "1": {
+      "from": {
+        "Module": {
+          "id": 10,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "2": {
+      "from": {
+        "Module": {
+          "id": 11,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "3": {
+      "from": {
+        "Module": {
+          "id": 12,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "4": {
+      "from": {
+        "Module": {
+          "id": 13,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "5": {
+      "from": {
+        "Module": {
+          "id": 14,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "6": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "7": {
+      "from": {
+        "Module": {
+          "id": 3,
+          "port": "m1"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 10,
+          "param": "k.2.decay_ms"
+        }
+      },
+      "params": {
+        "amount": 0.2064471
+      },
+      "steps": []
+    },
+    "8": {
+      "from": {
+        "Module": {
+          "id": 3,
+          "port": "m2"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 10,
+          "param": "k.2.drive_db"
+        }
+      },
+      "params": {
+        "amount": 0.16666669
+      },
+      "steps": []
+    }
+  },
+  "labels": {
+    "3": {
+      "name.m1": "Decay",
+      "name.m2": "Drive"
+    }
+  },
+  "sounds": {
+    "10": {
+      "preset": "factory:presets/kick",
+      "hash": "708bc53f75387949713fc16301afb293d32db55adf245cca42e1c8333371f9ec",
+      "name": "Kick"
+    },
+    "11": {
+      "preset": "factory:presets/snare",
+      "hash": "426ca73fb7476f41a3ebad85feb2089721a8b42555598d34a9f32b09fa8150e7",
+      "name": "Snare"
+    },
+    "12": {
+      "preset": "factory:presets/clap",
+      "hash": "a106862f11ba81f4884c6775e546079672d134b890692ce55b63fc4db7fd152c",
+      "name": "Clap"
+    },
+    "13": {
+      "preset": "factory:presets/hat",
+      "hash": "c7d3787bc61091651d31a5cd9799f1dfc03f7cb7f381172dc2c40c7f1f1b47c1",
+      "name": "Hat"
+    },
+    "14": {
+      "preset": "factory:presets/tom",
+      "hash": "ef376a997a99ac48f72962c46ddc141ea54912d31d6995bf89cb131e359f83ab",
+      "name": "Tom"
+    }
+  }
+}

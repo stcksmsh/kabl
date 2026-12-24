@@ -1,0 +1,149 @@
+{
+  "modules": {
+    "1": {
+      "kind": "drum.pad",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {}
+    },
+    "2": {
+      "kind": "drum.hat",
+      "pos": {
+        "x": 214.0,
+        "y": 20.0
+      },
+      "params": {
+        "open_ms": 150.0,
+        "pin.level_db": 0.0
+      }
+    },
+    "3": {
+      "kind": "out",
+      "pos": {
+        "x": 404.0,
+        "y": 20.0
+      },
+      "params": {}
+    }
+  },
+  "cables": {
+    "1": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "gate"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "closed"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "2": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "open"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "open"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "3": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "velocity"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "velocity"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "4": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "accent"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "accent"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "5": {
+      "from": {
+        "Module": {
+          "id": 2,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 3,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "6": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "pitch"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 2,
+          "param": "tune_st"
+        }
+      },
+      "params": {
+        "amount": 2.5
+      },
+      "steps": []
+    },
+    "7": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "wheel"
+        }
+      },
+      "to": {
+        "Param": {
+          "id": 2,
+          "param": "open_ms"
+        }
+      },
+      "params": {
+        "amount": 0.38826928
+      },
+      "steps": []
+    }
+  }
+}

@@ -1951,6 +1951,11 @@ fn prepare_clip(ui_state: &mut UiState, id: &str) {
         return;
     };
     let rate = ui_state.sample_rate.max(8000.0);
+    let linker = crate::library::linker();
+    let hits = e.refs.iter().map(|r| linker.path(&r.preset));
+    let saved = |file: std::path::PathBuf| std::fs::metadata(file).and_then(|m| m.modified()).ok();
+    let hits = hits.map(|file| file.and_then(saved)).collect();
+    ui_state.browser.clips.follow_hits(id, hits);
     ui_state.browser.clips.ensure(id, &e.dir, &e.meta, rate);
 }
 

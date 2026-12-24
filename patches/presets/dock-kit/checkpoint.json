@@ -1,0 +1,148 @@
+{
+  "modules": {
+    "1": {
+      "kind": "kit",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "level_db": -4.0
+      }
+    },
+    "2": {
+      "kind": "out",
+      "pos": {
+        "x": 594.0,
+        "y": 20.0
+      },
+      "params": {}
+    },
+    "10": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "k.2.decay_ms": 300.0,
+        "k.2.drive_db": 10.0,
+        "k.2.tune_hz": 50.0,
+        "level_db": 1.0,
+        "note": 36.0
+      }
+    },
+    "12": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "k.2.level_db": -9.0,
+        "level_db": 0.0,
+        "note": 39.0,
+        "pan": 0.1
+      }
+    },
+    "13": {
+      "kind": "kit.slot",
+      "pos": {
+        "x": 24.0,
+        "y": 20.0
+      },
+      "params": {
+        "choke": 1.0,
+        "k.2.level_db": -10.0,
+        "level_db": 0.0,
+        "note": 42.0,
+        "open_note": 46.0,
+        "pan": 0.25,
+        "pedal_note": 44.0
+      }
+    }
+  },
+  "cables": {
+    "1": {
+      "from": {
+        "Module": {
+          "id": 10,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "2": {
+      "from": {
+        "Module": {
+          "id": 12,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "3": {
+      "from": {
+        "Module": {
+          "id": 13,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 1,
+          "port": "slots"
+        }
+      },
+      "params": {},
+      "steps": []
+    },
+    "4": {
+      "from": {
+        "Module": {
+          "id": 1,
+          "port": "out"
+        }
+      },
+      "to": {
+        "Module": {
+          "id": 2,
+          "port": "in"
+        }
+      },
+      "params": {},
+      "steps": []
+    }
+  },
+  "sounds": {
+    "10": {
+      "preset": "factory:presets/kick",
+      "hash": "708bc53f75387949713fc16301afb293d32db55adf245cca42e1c8333371f9ec",
+      "name": "Kick"
+    },
+    "12": {
+      "preset": "factory:presets/clap",
+      "hash": "a106862f11ba81f4884c6775e546079672d134b890692ce55b63fc4db7fd152c",
+      "name": "Clap"
+    },
+    "13": {
+      "preset": "factory:presets/hat",
+      "hash": "c7d3787bc61091651d31a5cd9799f1dfc03f7cb7f381172dc2c40c7f1f1b47c1",
+      "name": "Hat"
+    }
+  }
+}

@@ -7,13 +7,24 @@
 //! - `kabl [--patch <file.kabl>]`: compiles the patch (or `default_patch()`) and renders a short
 //!   chord to `target/spike-renders/standalone_selftest.wav`, proving the synthesis path works.
 //!   `--midi` (the old live-play port choice) is ignored with a warning: use `kabl-ui`.
+//! - `kabl --help` (or `-h`): prints the options and exits.
 
+use std::io::Write;
 use std::path::Path;
 
 use kabl_core::{Op, PatchLog, PatchState, Source};
 use kabl_engine::graph::BLOCK;
 use kabl_engine::voice_allocator::VoiceAllocator;
 use kabl_standalone::{default_patch, DEFAULT_VOICE_COUNT};
+
+const HELP: &str = "\
+usage: kabl [options]
+  --patch <file.kabl>         render a short chord with this patch, not the default one
+  --save-default <file.kabl>  write the default patch to this file and render nothing
+  --midi                      ignored with a warning: live play is in kabl-ui
+  --log-level <level>         log detail: off, error, warn, info, debug or trace
+  --help                      print these options and exit (also -h)
+";
 
 fn main() {
     let args: Vec<String> = std::env::args().collect();
@@ -26,6 +37,12 @@ fn main() {
             eprintln!("kabl: {msg}");
             std::process::exit(1);
         }
+        return;
+    }
+    // Before the logger: asking for help writes no file.
+    if args.iter().skip(1).any(|a| a == "--help" || a == "-h") {
+        // Not `print!`: a closed pipe (`| head`) must not turn this into a panic.
+        let _ = std::io::stdout().write_all(HELP.as_bytes());
         return;
     }
     let (level, bad_level) = kabl_standalone::applog::level_from(&args);
