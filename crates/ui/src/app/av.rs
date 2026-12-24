@@ -450,11 +450,19 @@ mod tests {
         }
     }
 
+    /// What stand-ins have written to a file: nothing before the first one has made it.
+    fn written(path: &Path) -> String {
+        match std::fs::read_to_string(path) {
+            Err(e) if e.kind() == ErrorKind::NotFound => String::new(),
+            text => text.unwrap(),
+        }
+    }
+
     /// The first line of a file that a stand-in writes.
     fn first_line(path: &Path) -> String {
         let mut text = String::new();
         wait("it never came", || {
-            text = std::fs::read_to_string(path).unwrap_or_default();
+            text = written(path);
             text.contains('\n')
         });
         text.lines().next().unwrap().into()
@@ -586,7 +594,7 @@ mod tests {
         /// The ids of all pictures started so far from `name`.
         fn starts(&self, name: &str) -> Vec<String> {
             let path = self.dir.path().join(format!("{name}.starts"));
-            let text = std::fs::read_to_string(path).unwrap_or_default();
+            let text = written(&path);
             text.lines().map(String::from).collect()
         }
 
@@ -758,7 +766,7 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let command = stand_in(dir.path(), "echo $$ >> DIR/starts; exit 1");
         let (_picture, mut tx) = open(&command);
-        let starts = || std::fs::read_to_string(dir.path().join("starts")).unwrap_or_default();
+        let starts = || written(&dir.path().join("starts"));
         let off = || {
             let starts = starts();
             let again = |pid| logged(&format!("died again (pid={pid},"));
