@@ -191,7 +191,7 @@ fn expose(
 }
 pub fn encapsulate(
     editor: &mut PatchEditor,
-    members: BTreeSet<ModuleId>,
+    mut members: BTreeSet<ModuleId>,
     children: BTreeSet<CompositeId>,
     name: &str,
 ) -> Result<CompositeId, String> {
@@ -200,6 +200,15 @@ pub fn encapsulate(
     }
     let mut p = editor.state().clone();
     let id = next_group(editor.log())?;
+    // A kit is one thing: its slots go where it goes.
+    let kits = kabl_engine::sound_ref::members(&p);
+    let slots: Vec<ModuleId> = members
+        .iter()
+        .filter_map(|m| kits.get(m))
+        .flatten()
+        .copied()
+        .collect();
+    members.extend(slots);
     if members
         .iter()
         .any(|m| p.composites.values().any(|c| c.members.contains(m)))
@@ -221,8 +230,12 @@ pub fn encapsulate(
                 .flat_map(|&child| kabl_core::composite::leaves(&p, child)),
         )
         .collect();
+    // A slot in a kit has no card, so its stored position does not place the composite.
+    let slot = |m: &&ModuleId| kits.values().any(|s| s.contains(*m));
     let pos = all
         .iter()
+        .filter(|m| !slot(m))
+        .chain(all.iter().filter(slot))
         .find_map(|m| p.modules.get(m))
         .map(|m| m.pos)
         .ok_or("Missing selected module")?;
@@ -1425,7 +1438,9 @@ pub fn panel(editor: &mut PatchEditor, view: &mut crate::UiState, ctx: &egui::Co
             let state = editor.state().clone();
             let ungrouped = state.modules.keys().copied().filter(|id| !state.composites.values().any(|c| c.members.contains(id)));
             let names = crate::names::names_of(&state, ungrouped);
-            let mut listed: Vec<_> = names.iter().collect();
+            let kits = kabl_engine::sound_ref::members(&state);
+            let in_kit = |id| kits.values().any(|slots| slots.contains(id));
+            let mut listed: Vec<_> = names.iter().filter(|(id, _)| !in_kit(id)).collect();
             listed.sort_by_key(|&(&id, _)| crate::names::rack_order(state.modules[&id].pos, id));
             for (&id, name) in listed {
                 let mut selected = view.composites.members.contains(&id);

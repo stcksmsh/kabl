@@ -9,6 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use egui::RichText;
+use kabl_core::sound_ref::{KIT_KIND, SLOT_KIND};
 use kabl_core::{ModuleId, PatchState, PortRef};
 use kabl_engine::patch_engine::Command;
 use kabl_engine::probe::{ProbeReport, ProbeStatus, ProbeTarget, GATE_THRESHOLD, PROBE_LANES};
@@ -698,6 +699,10 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
         else {
             continue;
         };
+        // A kit and its slots play from the keyboard with no cable at `gate`.
+        if matches!(info.kind, KIT_KIND | SLOT_KIND) {
+            continue;
+        }
         for p in info
             .ports
             .iter()

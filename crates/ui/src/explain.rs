@@ -18,7 +18,7 @@
 use std::collections::{BTreeSet, VecDeque};
 
 use egui::{Color32, RichText, Vec2 as EguiVec2};
-use kabl_core::{CableId, CompositeId, ModuleId, PatchState, PortRef};
+use kabl_core::{CableId, CableState, CompositeId, ModuleId, PatchState, PortRef};
 use kabl_modules::{registry, ParamInfo, PortDirection};
 
 use crate::names::rack_name;
@@ -1411,7 +1411,8 @@ fn module(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, id: M
     path_line(state, ui, id);
     // Connections, from the cables.
     let mut ins = Vec::new();
-    for c in state.cables.values() {
+    let cabled = |c: &&CableState| !crate::kit_card::is_membership(state, c);
+    for c in state.cables.values().filter(cabled) {
         if let (PortRef::Module { id: f, port: fp }, PortRef::Module { id: t, port: tp }) =
             (&c.from, &c.to)
         {
@@ -1423,6 +1424,7 @@ fn module(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, id: M
     let sent: Vec<(&str, Dest)> = output_ports(state, id)
         .into_iter()
         .flat_map(|p| outgoing(state, id, p).into_iter().map(move |d| (p, d)))
+        .filter(|(_, d)| cabled(&&state.cables[&d.cable]))
         .collect();
     let dests: Vec<Dest> = sent.iter().map(|(_, d)| d.clone()).collect();
     let names = dest_names(state, &dests);
