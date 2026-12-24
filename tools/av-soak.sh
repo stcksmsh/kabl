@@ -12,7 +12,7 @@
 # piece with a picture side: its picture is killed after a third of the time, comes back, is killed
 # again after two thirds and stays off, or the run fails.
 set -eu
-[ $# -eq 4 ] || [ $# -eq 5 ] || { sed -n '2,15s/^# \{0,1\}//p' "$0" >&2; exit 2; }
+[ $# -eq 4 ] || [ $# -eq 5 ] || { sed -n '2,13s/^# \{0,1\}//p' "$0" >&2; exit 2; }
 mode=$1 secs=$2 bin=$(cd "$3" && pwd)
 piece=${5:+$(realpath "$5")}
 patch=$(cd "$(dirname "$0")/../patches/composition" && pwd)
