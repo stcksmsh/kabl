@@ -30,8 +30,8 @@ use rtrb::{Consumer, Producer, RingBuffer};
 const RING: usize = 1 << 13;
 /// How long a picture may take to end after its input has ended.
 const GRACE: Duration = Duration::from_secs(1);
-/// How long closing the host waits in all, for what even a kill does not end: a program stuck in
-/// a driver.
+/// How long closing the host waits in all. The pump never waits for the picture, so this is only
+/// for a picture that even a kill does not end (it is stuck in a driver).
 const LIMIT: Duration = Duration::from_millis(1500);
 /// How often a picture is started for one piece: once, and once more after a crash.
 const STARTS: u8 = 2;
@@ -239,12 +239,14 @@ impl Running {
 
     /// How it ended, once it has. What it has started and left running ends with it.
     fn poll(&mut self) -> Option<io::Result<ExitStatus>> {
-        let ended = self.child.try_wait().transpose();
-        if ended.is_some() || self.ending.is_some_and(|since| since.elapsed() > GRACE) {
-            // After `try_wait` the id is free, but the system gives out all others before it again.
+        let ended = match has_ended(&self.child) {
+            Ok(ended) => ended,
+            Err(e) => return Some(Err(e)),
+        };
+        if ended || self.ending.is_some_and(|since| since.elapsed() > GRACE) {
             kill_group(&self.child);
         }
-        ended
+        ended.then(|| self.child.wait())
     }
 }
 
@@ -298,16 +300,53 @@ fn pump(mut rx: Consumer<Record>, wish: &Wish) {
     }
 }
 
-/// Kills the picture and every program it started that is still in its group. That none is left
-/// is no error; one that cannot be killed shows in `Picture::drop`.
+/// Whether the picture has ended. Unlike `Child::try_wait` this does not reap it, so its id still
+/// belongs to it and `kill_group` can reach nobody else. An error means that the id is not held.
+fn has_ended(picture: &Child) -> io::Result<bool> {
+    extern "C" {
+        fn waitid(id_type: i32, id: u32, info: *mut u64, options: i32) -> i32;
+    }
+    const P_PID: i32 = 1;
+    const WNOHANG: i32 = 1;
+    const WEXITED: i32 = 4;
+    const WNOWAIT: i32 = if cfg!(target_os = "linux") {
+        0x0100_0000
+    } else {
+        0x20
+    };
+    // At least as large and as aligned as `siginfo_t` (128 bytes on Linux).
+    let mut info = [0u64; 32];
+    // SAFETY: `waitid` (libc, always linked by std on Unix) writes one `siginfo_t` to `info`.
+    let failed = unsafe {
+        waitid(
+            P_PID,
+            picture.id(),
+            info.as_mut_ptr(),
+            WEXITED | WNOHANG | WNOWAIT,
+        )
+    } != 0;
+    if failed {
+        return Err(io::Error::last_os_error());
+    }
+    // The info starts with the signal number: SIGCHLD, or still 0 if the picture runs.
+    Ok(info[0] != 0)
+}
+
+/// Kills the picture and every program it started that is still in its group. Only for a picture
+/// that has not been reaped: after that its id may be someone else's. That none is left is no
+/// error; one that cannot be killed shows in `Picture::drop`.
 fn kill_group(picture: &Child) {
     extern "C" {
         fn kill(pid: i32, signal: i32) -> i32;
     }
     const SIGKILL: i32 = 9;
+    // -1 would be every process of the user, and 0 our own group.
+    let Some(id) = i32::try_from(picture.id()).ok().filter(|&id| id > 1) else {
+        return;
+    };
     // SAFETY: `kill` (libc, always linked by std on Unix) takes two numbers and touches no memory
     // of ours. The group is the picture's own: `Wish::start` makes it with `process_group(0)`.
-    unsafe { kill(-(picture.id() as i32), SIGKILL) };
+    unsafe { kill(-id, SIGKILL) };
 }
 
 /// Keeps what a picture that starts later has to be told: the table, where each sequencer stands and
@@ -423,7 +462,8 @@ mod tests {
         }
     }
 
-    /// Fills the pipe and the ring: the pump takes no more once it is stuck in a write.
+    /// Fills the picture's input and the ring: the pump takes no more from the ring while it has
+    /// records that the picture does not read.
     fn flood(tx: &mut Producer<Record>) {
         let start = Instant::now();
         while start.elapsed() < Duration::from_millis(200) {
@@ -433,13 +473,28 @@ mod tests {
         assert!(tx.is_full());
     }
 
-    /// `kill SIGNAL PID`: whether there was such a process. Only ever one process: a negative
-    /// number would reach a whole group, or everything the user runs.
-    fn signal(signal: &str, pid: &str) -> bool {
-        assert!(pid.parse::<u32>().unwrap() > 1);
+    /// A process id, never one that `kill` takes for a group (0, negative) or for init.
+    fn one(pid: &str) -> i32 {
+        let id = pid.parse().unwrap();
+        assert!(id > 1, "{pid}");
+        id
+    }
+
+    fn runs(pid: &str) -> bool {
         let mut kill = Command::new("kill");
-        kill.args([signal, pid]).stderr(Stdio::null());
+        kill.args(["-0", &one(pid).to_string()])
+            .stderr(Stdio::null());
         kill.status().unwrap().success()
+    }
+
+    /// Kills a picture that this test program has started and that still runs.
+    fn crash(pid: &str) {
+        let id = one(pid).to_string();
+        let parent = Command::new("ps").args(["-o", "ppid=", "-p", &id]).output();
+        let parent = String::from_utf8(parent.unwrap().stdout).unwrap();
+        assert_eq!(parent.trim(), std::process::id().to_string(), "not ours");
+        let mut kill = Command::new("kill");
+        assert!(kill.args(["-9", &id]).status().unwrap().success());
     }
 
     fn wait(what: &str, mut done: impl FnMut() -> bool) {
@@ -570,6 +625,14 @@ mod tests {
             let _ = self.ctx.end_pass();
         }
 
+        /// From now on `kabl-visual` never reads and does not end with its input. It ends by itself
+        /// long after `wait` has given up.
+        fn freeze(&self) {
+            let place = self.dir.path().join("kabl-visual").display().to_string();
+            let script = format!("#!/bin/sh\necho $$ >> {place}.starts\nexec sleep 30");
+            program(&place, &script);
+        }
+
         fn edit(&mut self, edit: impl FnOnce(&mut PatchEditor)) {
             edit(&mut self.app.core.lock().unwrap().editor);
             self.frame();
@@ -605,8 +668,8 @@ mod tests {
             let starts = self.starts("kabl-visual");
             assert_eq!(starts.len(), n, "started too often");
             let (last, before) = starts.split_last().unwrap();
-            assert!(signal("-0", last), "it does not run");
-            assert!(!before.iter().any(|pid| signal("-0", pid)), "two at once");
+            assert!(runs(last), "it does not run");
+            assert!(!before.iter().any(|pid| runs(pid)), "two at once");
             last.clone()
         }
 
@@ -614,7 +677,7 @@ mod tests {
         fn none(&mut self, n: usize) {
             wait("it still runs", || {
                 let starts = self.starts("kabl-visual");
-                !starts.iter().any(|pid| signal("-0", pid))
+                !starts.iter().any(|pid| runs(pid))
             });
             self.settle();
             assert_eq!(self.starts("kabl-visual").len(), n);
@@ -698,15 +761,15 @@ mod tests {
         logged("");
         let mut stage = Stage::new(|_| None);
         stage.load(true);
-        assert!(signal("-9", &stage.runs(1)));
+        crash(&stage.runs(1));
         let second = stage.runs(2);
-        assert!(signal("-9", &second));
+        crash(&second);
         stage.none(2);
         assert_eq!(logged(&format!("died again (pid={second},")), 1);
         stage.reopen_audio();
         stage.none(2);
         stage.load(true);
-        assert!(signal("-9", &stage.runs(3)));
+        crash(&stage.runs(3));
         stage.runs(4);
     }
 
@@ -714,15 +777,30 @@ mod tests {
     #[test]
     fn loading_a_sound_only_piece_ends_a_frozen_picture() {
         let mut stage = Stage::new(|_| None);
-        let place = stage.dir.path().join("kabl-visual").display().to_string();
-        let script = format!("#!/bin/sh\necho $$ >> {place}.starts\nexec sleep 1000");
-        program(&place, &script);
+        stage.freeze();
         stage.load(true);
         stage.runs(1);
         flood(&mut stage.records);
         stage.load(false);
         stage.none(1);
         assert!(!stage.records.is_full(), "the pump is stuck");
+    }
+
+    /// The old picture has not ended yet when the side is there again: the next one waits for it,
+    /// and the end of the old one does not count as a crash.
+    #[test]
+    fn the_picture_side_comes_back_before_the_old_picture_has_ended() {
+        logged("");
+        let mut stage = Stage::new(|_| None);
+        stage.freeze();
+        stage.load(true);
+        let first = stage.runs(1);
+        stage.edit(|editor| planes::set_picture_side(editor, false));
+        std::thread::sleep(GRACE / 4);
+        stage.edit(|editor| planes::set_picture_side(editor, true));
+        assert!(runs(&first));
+        stage.runs(2);
+        assert_eq!(logged(&format!("(pid={first}")), 0);
     }
 
     #[test]
@@ -734,7 +812,7 @@ mod tests {
             stage.none(0);
             let starts = stage.starts("other.sh");
             assert_eq!(starts.len(), 1);
-            assert!(signal("-0", &starts[0]));
+            assert!(runs(&starts[0]));
         }
         // Set but empty.
         let mut stage = Stage::new(|_| Some(String::new()));
@@ -889,7 +967,7 @@ mod tests {
         let mut blocks = 0..30 * 750;
         assert!(blocks.any(|_| block(&mut engine).is_some_and(|l| l.resting)));
 
-        assert!(signal("-9", &pid));
+        crash(&pid);
         let died = engine.rendered_samples();
         let second = dir.path().join("second");
         let start = Instant::now();
@@ -917,11 +995,11 @@ mod tests {
     #[test]
     fn closing_the_host_never_waits_for_a_frozen_picture() {
         let dir = tempfile::tempdir().unwrap();
-        let script = "echo $$ > DIR/pid; exec sleep 1000";
+        let script = "echo $$ > DIR/pid; exec sleep 20";
         let (picture, mut tx) = open(&stand_in(dir.path(), script));
         let pid = first_line(&dir.path().join("pid"));
         flood(&mut tx);
-        assert!(signal("-0", &pid));
+        assert!(runs(&pid));
         let host = AudioHost {
             picture: Some(picture),
             ..AudioHost::offline(Collector::new(), String::new())
@@ -931,42 +1009,55 @@ mod tests {
         drop(host);
         let took = start.elapsed();
         assert!(took < Duration::from_secs(2), "{took:?}");
-        assert!(!signal("-0", &pid));
+        assert!(!runs(&pid));
     }
 
-    /// The picture starts a program that holds the pipe and never reads: first one that ends with
-    /// the picture's group, then one that has left it, which only the time limit helps against.
+    /// The picture starts a program that holds its input and never reads: first one that ends with
+    /// the picture's group, then one that has left the group and is not waited for.
     #[test]
     fn closing_the_host_never_waits_for_a_grandchild() {
         for (start, in_group) in [("", true), ("setsid ", false)] {
             let dir = tempfile::tempdir().unwrap();
-            let script = format!("{start}sh -c 'echo $PPID $$ > DIR/pid; exec sleep 1000'\n:");
+            // It ends by itself, but not before the checks below are over.
+            let script = format!("{start}sh -c 'echo $PPID $$ > DIR/pid; exec sleep 10'\n:");
             let (picture, mut tx) = open(&stand_in(dir.path(), &script));
             let line = first_line(&dir.path().join("pid"));
             let pids: Vec<&str> = line.split(' ').collect();
             flood(&mut tx);
-            assert!(pids.iter().all(|pid| signal("-0", pid)));
+            assert!(pids.iter().all(|pid| runs(pid)));
             drop(tx);
-            let (done, closed) = std::sync::mpsc::channel();
-            std::thread::spawn(move || {
-                drop(picture);
-                done.send(())
-            });
-            let in_time = closed.recv_timeout(Duration::from_secs(2)).is_ok();
-            // The end of the grandchild also frees a pump that is still in its write.
-            if !in_group || !in_time {
-                signal("-9", pids[1]);
-            }
             let start = Instant::now();
-            while pids.iter().any(|pid| signal("-0", pid)) {
-                if start.elapsed() > Duration::from_secs(5) {
-                    signal("-9", pids[1]);
-                    panic!("left behind: one of {pids:?}, in the group: {in_group}");
+            drop(picture);
+            let took = start.elapsed();
+            assert!(took < LIMIT, "{took:?}, in the group: {in_group}");
+            assert!(!runs(pids[0]));
+            if in_group {
+                // Whoever inherits it has to reap it first.
+                while runs(pids[1]) {
+                    assert!(start.elapsed() < Duration::from_secs(5), "left behind");
+                    std::thread::sleep(Duration::from_millis(10));
                 }
-                std::thread::sleep(Duration::from_millis(10));
             }
-            assert!(in_time, "in the group: {in_group}");
         }
+    }
+
+    /// A picture that no kill ends cannot be made here, but a pump that goes on can: its engine is
+    /// still there.
+    #[test]
+    fn closing_the_host_waits_for_the_limit_at_most() {
+        let dir = tempfile::tempdir().unwrap();
+        let (picture, tx) = open(&stand_in(
+            dir.path(),
+            "echo $$ > DIR/pid; exec cat > /dev/null",
+        ));
+        let pid = first_line(&dir.path().join("pid"));
+        let start = Instant::now();
+        drop(picture);
+        let took = start.elapsed();
+        assert!(took >= LIMIT && took < LIMIT * 2, "{took:?}");
+        assert!(runs(&pid));
+        drop(tx);
+        wait("it still runs", || !runs(&pid));
     }
 
     /// The production callback on `patches/composition`, from the first one, which sends the
