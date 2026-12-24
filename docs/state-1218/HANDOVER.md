@@ -3,16 +3,14 @@
 Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role: `/nonslop:coordinator`, V1 only (V2 has its own session and the clone `kabl-av`).
 
 ## Where things stand
-- origin/master is 60517499. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card).
-- `claude/kit-presets-2`, PR #469 @cad8c289: first review must-fix (peak rule over repeated strikes, truthful texts, own linker for previews); a builder is at work on it.
-- `claude/help-flag`: a builder is at work on it.
+- origin/master is ff013c8a. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card). Merged 12-24: #469 (seven factory kits).
+- `claude/help-flag`, PR #470 @d3afb60a: ec4fe12f was reviewed clean; the new head only merges master in. Verify, confirmation of the merge and CI are running.
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
-1. `claude/kit-presets-2`: receive the builder, `slice verify`, review, `nonslop ci <n> --timeout 7200` (no pipe), merge with the full sha, clean up. Send Kosta its solo clip per kit.
-2. `claude/help-flag` (approved by Kosta 12-23): the same steps.
-3. `kit-card-2.md`: facts checked at 77b160f7; register and dispatch.
-4. "raw-names-2" (STATE, In flight): write the brief, dispatch.
+1. #470: `slice verify`, `slice review --sha`, `nonslop ci 470 --timeout 7200` (no pipe), merge with the full sha, clean up.
+2. `kit-card-2.md`: facts checked at 77b160f7; register and dispatch.
+3. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
 Briefs are in `.claude/tmp/coord1221/` of this worktree. Every builder prompt says: no new lint suppressions without Kosta's approval.
 
