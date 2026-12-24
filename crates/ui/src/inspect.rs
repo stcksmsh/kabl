@@ -561,6 +561,31 @@ pub fn engine_output(state: &PatchState) -> EngineOutput {
         .map_err(|e| e.to_string())
 }
 
+/// The kits and slots among `near`, or with a slot there, whose `gate` needs a cable, as the
+/// engine runs a kit: it hears the keys until one of its note jacks or a slot's `gate` or `open`
+/// is cabled, and its cabled `gate` plays every slot that has neither. A slot in no kit is silent
+/// with or without a cable, so it is never named.
+fn kit_open_gates(state: &PatchState, near: &BTreeSet<ModuleId>) -> Vec<ModuleId> {
+    let cabled = |m: ModuleId, jack: &str| {
+        let mut cables = state.cables.values();
+        cables.any(|c| matches!(&c.to, PortRef::Module { id, port } if *id == m && port == jack))
+    };
+    let mut open = Vec::new();
+    for (k, slots) in kabl_engine::sound_ref::members(state) {
+        let apart = !near.contains(&k) && slots.is_disjoint(near);
+        if apart || cabled(k, "gate") {
+            continue;
+        }
+        let own = |s: ModuleId| cabled(s, "gate") || cabled(s, "open");
+        if slots.iter().any(|&s| own(s)) {
+            open.extend(slots.iter().copied().filter(|&s| !own(s)));
+        } else if cabled(k, "pitch") || cabled(k, "velocity") {
+            open.push(k);
+        }
+    }
+    open
+}
+
 /// The stored base value of `param` on module `id`, else its default.
 fn base(state: &PatchState, id: ModuleId, param: &str) -> Option<f32> {
     let p = explain::param_of(state, id, param)?;
@@ -699,7 +724,7 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
         else {
             continue;
         };
-        // A kit and its slots play from the keyboard with no cable at `gate`.
+        // A kit and its slots have their own rule: see `kit_open_gates`.
         if matches!(info.kind, KIT_KIND | SLOT_KIND) {
             continue;
         }
@@ -716,6 +741,9 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
                 open_gates.push(format!("{} {}", title(state, m), p.name));
             }
         }
+    }
+    for m in kit_open_gates(state, &near) {
+        open_gates.push(format!("{} gate", title(state, m)));
     }
     // Signal inputs a stage on the path needs to pass audio, with no cable (an unplugged input
     // reads silence). Optional inputs (cv, clock, a mixer's other channels, a stereo pair's

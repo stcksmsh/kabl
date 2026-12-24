@@ -1172,3 +1172,112 @@ fn an_uncabled_kit_is_not_an_open_gate() {
         assert!(open[0].contains("gate"), "{open:?}");
     }
 }
+
+#[test]
+fn a_silent_drum_is_an_open_gate() {
+    test_sounds();
+    const CLOCK: u64 = 300;
+    // Slot 1 is "Kick", slot 2 "Snare", both through a VCA to the output; 4 is in no kit.
+    let mut base = piece(2);
+    refer(&mut base, 2, "kick", "Snare");
+    add(&mut base, 4, SLOT_KIND, 600.0);
+    add(&mut base, 201, "vca", 800.0);
+    add(&mut base, OUT, "out", 1200.0);
+    add(&mut base, CLOCK, "clock", 1600.0);
+    connect(&mut base, jack(KIT, "out"), jack(201, "in"));
+    connect(&mut base, jack(201, "out"), jack(OUT, "in"));
+    let clocks = std::collections::HashMap::new();
+    let cx = kabl_ui::inspect::Context {
+        clock_running: &clocks,
+        output_level: Some(0.0),
+        tap: None,
+        midi_input: None,
+        sample_rate: 48000.0,
+        output: None,
+    };
+    let cases: [(&[(u64, &str)], &str); 7] = [
+        (&[], ""),
+        (&[(1, "gate")], "No cable into: Snare gate."),
+        (&[(1, "open")], "No cable into: Snare gate."),
+        (&[(KIT, "velocity")], "No cable into: Kit gate."),
+        (&[(KIT, "pitch")], "No cable into: Kit gate."),
+        (&[(KIT, "gate")], ""),
+        (&[(KIT, "gate"), (1, "gate")], ""),
+    ];
+    for (cabled, expected) in cases {
+        let mut p = base.clone();
+        for &(id, port) in cabled {
+            connect(&mut p, jack(CLOCK, "gate"), jack(id, port));
+        }
+        for focus in [None, Some(KIT), Some(2), Some(4)] {
+            let facts = kabl_ui::inspect::diagnose(&p, focus, &cx).facts;
+            let open = facts.iter().filter(|l| l.contains("gate."));
+            let open: Vec<&str> = open.map(String::as_str).collect();
+            // The loose slot is on no path to the kit.
+            let expected = if focus == Some(4) { "" } else { expected };
+            assert_eq!(open.concat(), expected, "{cabled:?} {focus:?}");
+        }
+    }
+}
+
+#[test]
+fn a_composite_nests_the_one_that_holds_the_slots() {
+    use kabl_ui::composites::encapsulate;
+    test_sounds();
+    // The inner composite holds some or all slots, one level down or two.
+    for (held, deep) in [
+        (vec![1], false),
+        (vec![1, 2, 3], false),
+        (vec![1, 2, 3], true),
+    ] {
+        let mut editor = PatchEditor::seed_from(&played());
+        let slots = held.iter().copied().collect();
+        let mut child = encapsulate(&mut editor, slots, BTreeSet::new(), "Drums").unwrap();
+        if deep {
+            let inner = BTreeSet::from([child]);
+            child = encapsulate(&mut editor, BTreeSet::new(), inner, "Around").unwrap();
+        }
+        let id = encapsulate(
+            &mut editor,
+            BTreeSet::from([KIT]),
+            BTreeSet::from([child]),
+            "Kit",
+        )
+        .unwrap();
+        let state = editor.state();
+        assert_eq!(state.composites[&child].parent, Some(id));
+        let all = kabl_core::composite::leaves(state, id);
+        assert_eq!(all, BTreeSet::from([KIT, 1, 2, 3]), "{held:?} {deep}");
+        let own = &state.composites[&id].members;
+        assert!(held.iter().all(|s| !own.contains(s)), "{own:?}");
+    }
+}
+
+#[test]
+fn a_slot_whose_kit_is_grouped_is_offered() {
+    let mut p = played();
+    nest(&mut p, &[KIT]);
+    let mut t = H::new(&p);
+    t.ui.composites.panel = true;
+    t.frame();
+    t.frame();
+    for slot in 1..=3 {
+        assert!(t.has(&format!("composite:select:{slot}")), "slot {slot}");
+    }
+}
+
+#[test]
+fn a_ticked_slot_put_into_a_kit_is_no_longer_ticked() {
+    let mut p = played();
+    add(&mut p, 4, SLOT_KIND, 1600.0);
+    let mut t = H::new(&p);
+    t.ui.composites.panel = true;
+    t.frame();
+    t.frame();
+    let tick = t.hit("composite:select:4").center();
+    t.click(tick, PointerButton::Primary);
+    assert_eq!(t.ui.composites.members, BTreeSet::from([4]));
+    t.editor.connect(jack(4, "out"), jack(KIT, "slots"));
+    t.frame();
+    assert!(t.ui.composites.members.is_empty());
+}
