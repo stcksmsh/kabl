@@ -230,7 +230,7 @@ struct Kit {
 const KITS: [Kit; 7] = [
     Kit {
         folder: "groove-kit",
-        trim: -6.0,
+        trim: -8.0,
         drums: &[
             (
                 "kick",
@@ -251,7 +251,7 @@ const KITS: [Kit; 7] = [
     },
     Kit {
         folder: "still-kit",
-        trim: -5.0,
+        trim: -7.0,
         drums: &[
             (
                 "kick",
@@ -334,7 +334,7 @@ const KITS: [Kit; 7] = [
     },
     Kit {
         folder: "gantry-kit",
-        trim: -5.0,
+        trim: -6.0,
         drums: &[
             (
                 "kick",
@@ -388,7 +388,7 @@ const KITS: [Kit; 7] = [
     },
     Kit {
         folder: "dock-kit",
-        trim: -2.0,
+        trim: -4.0,
         drums: &[
             (
                 "kick",
@@ -663,36 +663,56 @@ fn every_kit_is_todays_voices() {
     }
 }
 
-/// The highest peak of all drums of the kit struck together, over every velocity and with the
-/// hat closed or open, in dBFS.
-fn together_db(kit: &PatchState) -> f64 {
-    let state = expand(kit, &Linker::new(Some(patches()), None));
+/// The highest peak of all drums of `kit` struck together `strikes` times in one engine, `every`
+/// frames apart, with the hat's `hat` note. The noise and the hat's oscillators run on between
+/// strikes, so each strike has another peak.
+fn together(kit: &PatchState, hat: u8, velocity: u8, strikes: usize, every: usize) -> f32 {
+    let mut c = compile(kit, 48000.0, 8).unwrap();
     let mut peak = 0.0_f32;
-    for hat in [42, 46] {
-        for velocity in 1..=127 {
-            let mut c = compile(&state, 48000.0, 8).unwrap();
-            c.for_each_drum_pad(|d| {
-                for note in [36, 38, 39, hat, 45] {
-                    d.note_on(0, note, velocity);
-                }
-            });
-            for _ in 0..24000 / BLOCK {
-                c.process_block();
-                let both = c.left().iter().chain(c.right());
-                peak = both.fold(peak, |m, v| m.max(v.abs()));
+    for _ in 0..strikes {
+        c.for_each_drum_pad(|d| {
+            for note in [36, 38, 39, hat, 45] {
+                d.note_on(0, note, velocity);
             }
+        });
+        for _ in 0..every / BLOCK {
+            c.process_block();
+            let both = c.left().iter().chain(c.right());
+            peak = both.fold(peak, |m, v| m.max(v.abs()));
         }
     }
-    20.0 * f64::from(peak).log10()
+    peak
+}
+
+/// The highest peak in dBFS of 200 strikes at full velocity in one engine, and of one strike in
+/// a new engine at every velocity.
+fn together_db(k: &Kit) -> [f64; 2] {
+    let state = expand(&kit(k.folder), &Linker::new(Some(patches()), None));
+    let seconds = if k.folder == "impact-kit" { 4 } else { 1 };
+    let hats = [42, 46];
+    let long = hats.map(|hat| together(&state, hat, 127, 200, seconds * 48000));
+    let sweep = hats.map(|hat| {
+        let peaks = (1..=127).map(|velocity| together(&state, hat, velocity, 1, 24000));
+        peaks.fold(0.0, f32::max)
+    });
+    [long, sweep].map(|p| 20.0 * f64::from(p[0].max(p[1])).log10())
 }
 
 #[test]
 fn no_kit_clips_with_all_its_drums_together() {
-    let peaks = KITS.map(|k| (k.folder, together_db(&kit(k.folder))));
-    println!("TOGETHER {peaks:.2?}");
-    let over = peaks.iter().filter(|(_, db)| *db > 0.0);
-    let over: Vec<_> = over.collect();
-    assert!(over.is_empty(), "above 0 dBFS: {over:.2?}");
+    let peaks = std::thread::scope(|s| {
+        let jobs = KITS.each_ref().map(|k| s.spawn(move || together_db(k)));
+        jobs.map(|j| j.join().unwrap())
+    });
+    let mut over = Vec::new();
+    for (k, [long, sweep]) in KITS.iter().zip(peaks) {
+        let line = format!("{}: long run {long:.2}, sweep {sweep:.2} dBFS", k.folder);
+        println!("TOGETHER {line}");
+        if long.max(sweep) > -0.3 {
+            over.push(line);
+        }
+    }
+    assert!(over.is_empty(), "above -0.3 dBFS: {over:#?}");
 }
 
 /// RMS of the left and the right side.

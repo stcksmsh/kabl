@@ -38,7 +38,7 @@ type Drum = (&'static str, f32, &'static [(&'static str, f32)]);
 pub(crate) const KITS: [(&str, f32, &[Drum]); 7] = [
     (
         "groove-kit",
-        -6.0,
+        -8.0,
         &[
             ("kick", 0.0, &[]),
             ("snare", -4.0, &[("decay_ms", 220.0)]),
@@ -49,7 +49,7 @@ pub(crate) const KITS: [(&str, f32, &[Drum]); 7] = [
     ),
     (
         "still-kit",
-        -5.0,
+        -7.0,
         &[
             ("kick", -3.0, &[("decay_ms", 500.0), ("drive_db", 0.0)]),
             ("snare", -9.0, &[("decay_ms", 220.0)]),
@@ -86,7 +86,7 @@ pub(crate) const KITS: [(&str, f32, &[Drum]); 7] = [
     ),
     (
         "gantry-kit",
-        -5.0,
+        -6.0,
         &[
             (
                 "kick",
@@ -113,7 +113,7 @@ pub(crate) const KITS: [(&str, f32, &[Drum]); 7] = [
     ),
     (
         "dock-kit",
-        -2.0,
+        -4.0,
         &[
             (
                 "kick",

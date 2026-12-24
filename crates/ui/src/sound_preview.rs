@@ -539,7 +539,8 @@ impl Previews {
             return;
         }
         let (file, meta) = (file.to_path_buf(), meta.clone());
-        let linker = crate::library::linker();
+        // Another process can save a hit, so each render reads the files again.
+        let linker = crate::library::new_linker();
         let handle = std::thread::Builder::new()
             .name("kabl-sound-preview".into())
             .spawn(move || render(&file, &meta, &linker, rate))

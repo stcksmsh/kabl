@@ -300,14 +300,13 @@ static LINKER: OnceLock<Arc<Linker>> = OnceLock::new();
 /// [`find_factory_dir`], user Sounds under the default user root's `sounds/` (where `user:<name>`
 /// lives). One per process, so its cache is shared and a Sound file is read once per rescan.
 pub fn linker() -> Arc<Linker> {
-    LINKER
-        .get_or_init(|| {
-            Arc::new(Linker::new(
-                find_factory_dir(),
-                Some(default_user_root().join("sounds")),
-            ))
-        })
-        .clone()
+    LINKER.get_or_init(|| Arc::new(new_linker())).clone()
+}
+
+/// A linker over the same folders as [`linker`] with a cache of its own, for a worker that must
+/// read the files as they are now and must not put an old Sound into the shared cache.
+pub fn new_linker() -> Linker {
+    Linker::new(find_factory_dir(), Some(default_user_root().join("sounds")))
 }
 
 /// `doc` as it plays with every preset missing: what a check of the document itself compiles, so

@@ -2,9 +2,9 @@
 //! loudness, and the browser state machine plays, stops and follows the selection.
 
 use kabl_core::sound_ref::{Linker, SoundRef};
-use kabl_core::{ModuleId, Op, ParamTarget, PatchState};
+use kabl_core::{ModuleId, Op, ParamTarget, PatchState, Source as Author};
 use kabl_ui::library::{self, Library, Origin};
-use kabl_ui::sound_preview::{self, ClipLook, MAX_SECS};
+use kabl_ui::sound_preview::{self, ClipLook, Previews, MAX_SECS};
 use kabl_ui::UiState;
 
 fn factory() -> Library {
@@ -140,6 +140,57 @@ fn a_kit_with_a_user_hit_plays_that_hit() {
         clip(&kit, &linker()).unwrap_err(),
         "makes no sound on its own"
     );
+}
+
+#[test]
+fn a_hit_saved_by_another_process_is_in_the_next_clip() {
+    let lib = factory();
+    let user = tempfile::tempdir().unwrap();
+    // KABL_USER_DIR is process-wide; no other test in this file reads it.
+    std::env::set_var("KABL_USER_DIR", user.path());
+    let sounds = user.path().join("sounds");
+    std::fs::create_dir_all(&sounds).unwrap();
+    let save = |hit: &str| {
+        let hit = lib.read(&format!("factory:presets/{hit}")).unwrap();
+        kabl_core::format::save_kabl(&sounds.join("mine.kabl"), &hit).unwrap();
+    };
+
+    let mut kit = lib.read("factory:presets/impact-kit").unwrap();
+    for id in slots(kit.state()) {
+        let value = Some(SoundRef {
+            preset: "user:mine".into(),
+            hash: String::new(),
+            name: String::new(),
+        });
+        kit.append(Op::SetSound { id, value }, 0, Author::User);
+    }
+    let file = user.path().join("kit.kabl");
+    kabl_core::format::save_kabl(&file, &kit).unwrap();
+    let entry = lib.entries.iter().find(|e| e.id.ends_with("/impact-kit"));
+    let meta = &entry.unwrap().meta;
+    let clip = || {
+        let mut clips = Previews::default();
+        clips.ensure("kit", &file, meta, 48000.0);
+        while matches!(clips.look("kit"), ClipLook::Rendering) {
+            std::thread::sleep(std::time::Duration::from_millis(5));
+            clips.poll();
+        }
+        match clips.look("kit") {
+            ClipLook::Ready(clip) => clip.samples.clone(),
+            ClipLook::Failed(why) => panic!("{why}"),
+            _ => panic!("no clip"),
+        }
+    };
+
+    save("snare");
+    let snare = clip();
+    assert!(clip() == snare);
+    save("kick");
+    assert!(clip() != snare, "the clip still has the old hit");
+    // Nor did the worker leave the old hit for the rest of the app.
+    let linked = library::linker().link("user:mine").unwrap();
+    let kick = lib.read("factory:presets/kick").unwrap();
+    assert_eq!(linked.state.modules, kick.state().modules);
 }
 
 #[test]

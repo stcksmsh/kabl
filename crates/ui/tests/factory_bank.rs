@@ -701,11 +701,15 @@ const LOUD_WINDOW: f64 = 5.5;
 /// its loudness about 0.2 dB under the window.
 /// Hat: a short noise hit, -29.25 dBFS at a peak of -2.37, so the ceiling leaves 1.37 dB of
 /// the 4.75 dB it lacks, and 1 dB is the largest whole-dB step.
-const LOUD_EXCEPTIONS: [&str; 5] = [
+/// Groove Kit -24.68, Still Kit -25.11: a kit has no limiter, and all its drums struck together
+/// stay at or below -0.3 dBFS (`no_kit_clips_with_all_its_drums_together`). 1 dB more breaks that.
+const LOUD_EXCEPTIONS: [&str; 7] = [
     "presets/cold-cut",
     "presets/deep-field",
+    "presets/groove-kit",
     "presets/hat",
     "presets/salt-flat",
+    "presets/still-kit",
     "presets/velvet-tine",
 ];
 
