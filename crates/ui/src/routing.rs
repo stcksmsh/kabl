@@ -7,6 +7,8 @@
 //! range (`PortType::nominal_range`). They are what the routes *can* reach, not measured
 //! telemetry, and the drawer says so.
 
+use std::borrow::Cow;
+
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Vec2 as EguiVec2};
 use kabl_core::{CableId, CompositeId, ModuleId, ParamTarget, PatchState, PortRef};
 use kabl_engine::compile::DEFAULT_ROUTE_AMOUNT;
@@ -699,16 +701,36 @@ pub fn short_name(kind: &str) -> &'static str {
         .unwrap_or("?")
 }
 
-/// [`short_name`] for a badge at a jack or knob. A badge sits over the label of the jack below,
-/// and these names are wide enough to cover it on the Filter and Logic faces.
-pub fn badge_name(kind: &str) -> &'static str {
-    match kind {
+/// The widest a name in a badge may be, in points at zoom 1. A badge sits over the label of the
+/// jack below, and a wider name covers it on the Filter and Logic faces.
+const BADGE_NAME_WIDTH: f32 = 40.5;
+
+/// [`short_name`] for a badge at a jack or knob, no wider than [`BADGE_NAME_WIDTH`]. A plug-in's
+/// author chooses its name, so one that does not fit is cut and ends in "..".
+pub fn badge_name(ctx: &egui::Context, kind: &str) -> Cow<'static, str> {
+    let name = match kind {
         "seq" => "Seq",
         "arp" => "Arp",
         "drum.pad" => "Pad",
         "sound.pitch" => "Pitch",
         _ => short_name(kind),
+    };
+    let fits = |s: &str| {
+        let font = egui::FontId::proportional(10.5);
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, Color32::WHITE));
+        galley.size().x <= BADGE_NAME_WIDTH
+    };
+    if fits(name) {
+        return name.into();
     }
+    let mut cut = String::new();
+    for c in name.chars() {
+        if !fits(&format!("{cut}{c}..")) {
+            break;
+        }
+        cut.push(c);
+    }
+    format!("{}..", cut.trim_end()).into()
 }
 
 /// The kinds with a short name.
@@ -1269,7 +1291,7 @@ pub(crate) fn param_knob_named(
                     .modules
                     .get(&routes[0].from_id)
                     .map_or("", |m| m.kind.as_str());
-                format!("< {}", badge_name(kind))
+                format!("< {}", badge_name(painter.ctx(), kind))
             } else {
                 format!("< {} mods", routes.len())
             };

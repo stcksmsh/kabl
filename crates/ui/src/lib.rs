@@ -5162,6 +5162,7 @@ fn draw_control(
 
 /// Short text badge for a jack in Hidden view: where its cables go or come from.
 fn jack_badge(
+    ctx: &egui::Context,
     editor: &PatchEditor,
     id: ModuleId,
     port: &str,
@@ -5172,7 +5173,7 @@ fn jack_badge(
         state
             .modules
             .get(&mid)
-            .map_or("?", |m| routing::badge_name(&m.kind))
+            .map_or("?".into(), |m| routing::badge_name(ctx, &m.kind))
     };
     let here = PortRef::Module {
         id,
@@ -5347,7 +5348,7 @@ fn draw_jacks(
             port.width == 2 || port.name == "stereo",
         );
         let badge = (ui_state.cable_view == CableView::Hidden)
-            .then(|| jack_badge(editor, m.id, port.name, port.direction))
+            .then(|| jack_badge(ui.ctx(), editor, m.id, port.name, port.direction))
             .flatten();
         if badge.is_some() {
             painter.circle_stroke(

@@ -2,7 +2,10 @@
 
 use egui::{vec2, Pos2, RawInput, Rect};
 use kabl_core::{Op, PatchState, PortRef, Vec2};
+use kabl_modules::code::CodeScope;
 use kabl_modules::registry;
+use kabl_modules::PortDirection;
+use kabl_standalone::code_load::stand_in_missing_in;
 use kabl_ui::rack::{RACK_X, UNIT};
 use kabl_ui::{routing, show, CableView, PatchEditor, UiState};
 
@@ -55,6 +58,11 @@ fn rack(kinds: &[&str], cables: &[(PortRef, PortRef)]) -> PatchState {
 
 /// Every text the rack draws at zoom 1 with its cables hidden, and where.
 fn drawn(p: &PatchState) -> Vec<(String, Rect)> {
+    show_hidden(p).1
+}
+
+/// [`drawn`], with the context that drew it: its fonts are the app's.
+fn show_hidden(p: &PatchState) -> (egui::Context, Vec<(String, Rect)>) {
     let mut editor = PatchEditor::seed_from(p);
     let mut ui = UiState::default();
     ui.browser_open = false;
@@ -92,7 +100,12 @@ fn drawn(p: &PatchState) -> Vec<(String, Rect)> {
     }
     let mut out = Vec::new();
     shapes.iter().for_each(|s| texts(&s.shape, &mut out));
-    out
+    (ctx, out)
+}
+
+/// Registers stand-ins for the kinds nothing provides, as opening a song does.
+fn load_missing(p: &PatchState) {
+    stand_in_missing_in(p, &CodeScope::new());
 }
 
 fn badges(p: &PatchState) -> Vec<String> {
@@ -121,30 +134,76 @@ fn every_known_kind_has_a_name_and_an_unknown_one_does_not() {
 }
 
 #[test]
-fn a_missing_module_stays_unnamed() {
+fn a_kind_never_registered_reads_unknown() {
     let p = rack(&["gone.plugin", "out"], &[(jack(1, "out"), jack(2, "in"))]);
     assert!(badges(&p).contains(&"< ?".to_string()), "{:?}", badges(&p));
 }
 
-/// A badge covers part of the label of the jack below if its name is long: "Notch" under the
-/// Filter's Band, "Xor" under Logic's Or.
+/// Without its plug-in a module goes by its kind id, the name its stand-in has.
+#[test]
+fn a_missing_plugin_is_named_by_its_id() {
+    let p = rack(&["x.gizmo", "out"], &[(jack(1, "out"), jack(2, "in"))]);
+    load_missing(&p);
+    assert!(
+        badges(&p).contains(&"< x.gizmo".to_string()),
+        "{:?}",
+        badges(&p)
+    );
+}
+
+#[test]
+fn a_long_plugin_name_is_cut_and_a_built_in_one_is_not() {
+    let (ctx, _) = show_hidden(&PatchState::new());
+    kabl_modules::code::host::register_examples().unwrap();
+    for kind in kinds() {
+        let name = routing::badge_name(&ctx, kind);
+        assert!(!name.ends_with(".."), "{kind}: {name}");
+    }
+    for long in [
+        "acme.granular-shimmer",
+        "\u{e4}rger.\u{fc}berl\u{e4}nge-\u{e9}cho",
+    ] {
+        load_missing(&rack(&[long], &[]));
+        let name = routing::badge_name(&ctx, long);
+        let kept = name.strip_suffix("..").unwrap_or_else(|| panic!("{name}"));
+        assert!(!kept.is_empty() && long.starts_with(kept), "{name}");
+    }
+}
+
+/// A badge covers part of the label of the jack below if its name is wide: "Notch" under the
+/// Filter's inputs, "Xor" under Logic's.
 #[test]
 fn long_names_leave_the_next_jacks_label_clear() {
-    for (face, port, below) in [("filter.svf", "bp", "Notch"), ("logic", "or", "Xor")] {
+    for (face, below) in [("filter.svf", "Notch"), ("logic", "Xor")] {
+        let ports = registry::info_for(face).unwrap().ports;
+        let inputs: Vec<_> = ports
+            .iter()
+            .filter(|p| p.direction == PortDirection::Input)
+            .map(|p| (jack(2, "out"), jack(1, p.name)))
+            .collect();
         for (kind, badge) in [
-            ("seq", "> Seq"),
-            ("arp", "> Arp"),
-            ("drum.pad", "> Pad"),
-            ("sound.pitch", "> Pitch"),
+            ("seq", "< Seq"),
+            ("arp", "< Arp"),
+            ("drum.pad", "< Pad"),
+            ("sound.pitch", "< Pitch"),
+            // Plug-ins nothing provides, with wide letters.
+            ("WWWWWWWWWWWW", "< W"),
+            (
+                "\u{dc}\u{dc}\u{dc}\u{dc}\u{dc}\u{dc}\u{dc}\u{dc}\u{dc}",
+                "< \u{dc}",
+            ),
         ] {
-            let texts = drawn(&rack(&[face, kind], &[(jack(1, port), jack(2, "in"))]));
-            let find = |s: &str| texts.iter().find(|t| t.0 == s).map(|t| t.1);
-            let (Some(b), Some(l)) = (find(badge), find(below)) else {
-                panic!("{face} {kind}: {texts:?}");
-            };
-            // The pill is wider than its text.
-            let cut = b.expand2(vec2(6.0, 1.0)).intersect(l);
-            assert!(!cut.is_positive(), "{badge} covers {below}: {cut:?}");
+            let p = rack(&[face, kind], &inputs);
+            load_missing(&p);
+            let texts = drawn(&p);
+            let l = texts.iter().find(|t| t.0 == below).expect(below).1;
+            let found: Vec<_> = texts.iter().filter(|t| t.0.starts_with(badge)).collect();
+            assert_eq!(found.len(), inputs.len(), "{face} {kind}: {texts:?}");
+            for (b, rect) in found {
+                // The pill is wider than its text.
+                let cut = rect.expand2(vec2(6.0, 1.0)).intersect(l);
+                assert!(!cut.is_positive(), "{b} covers {below}: {cut:?}");
+            }
         }
     }
 }
