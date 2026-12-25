@@ -17,8 +17,8 @@ claude/held-lines, from origin/claude/av-main
 `line-pitch` merged into `claude/av-main`.
 
 ## Scope
-In: crates/visual/src/lines.rs, crates/visual/src/lines.wgsl, crates/visual/src/scene.rs, crates/visual/src/gpu.rs, crates/visual/src/main.rs, crates/telemetry/src/**, crates/engine/src/telemetry.rs, crates/engine/tests/telemetry.rs
-Out: `crates/modules/**`, the voices and how notes choose them, `crates/ui/**` except tests that count records in `app/av.rs` (ask first), the look of a line, `docs/**`.
+In: crates/ui/src/app/av.rs, crates/visual/src/lines.rs, crates/visual/src/lines.wgsl, crates/visual/src/scene.rs, crates/visual/src/gpu.rs, crates/visual/src/main.rs, crates/telemetry/src/**, crates/engine/src/telemetry.rs, crates/engine/tests/telemetry.rs
+Out: `crates/modules/**`, the voices and how notes choose them, `crates/ui/**` except the `Line` literal in the test of `app/av.rs`, the look of a line, `docs/**`.
 
 ## Facts
 Read on 2026-12-25, before `line-pitch` was merged. Check them against the merged code first.
