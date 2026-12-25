@@ -603,6 +603,25 @@ mod tests {
         }
     }
 
+    /// Two Shapes on one keyboard: every pair stands the same way round.
+    #[test]
+    fn shapes_of_one_pitch_stand_by_their_module() {
+        for first in [0, 1] {
+            let mut s = scene();
+            for k in [first, 1 - first] {
+                let points = [k as f32 / 8.0; LINE_POINTS];
+                let line = Line {
+                    points,
+                    ..line(SHAPES[k].0, 0, true)
+                };
+                send(&mut s, &line);
+            }
+            s.lines.arrange(FRAME);
+            let now = given(&s);
+            assert_eq!([0, 1].map(|k| of(&now, k).middle), [0.25, 0.75]);
+        }
+    }
+
     /// The picture is started while a chord is held and rings, or a note was shorter than the
     /// time between two lines: no gate was ever seen.
     #[test]
