@@ -10,7 +10,7 @@ You are the coordinator for V2 only. The V1 coordinator works in `/secondary/Pro
 - `claude/av-main` started at master 14fe0696. Every V2 PR targets it, never master. Nothing goes to master until Kosta says so.
 - The full tests (ci.yml and the graphical recovery check) run for PRs to `claude/av-main` since cd5b669d and c7d7dbf6. Before trusting a green PR, check that `test`, `lint`, `windows` and `recovery` are listed, not only `strip`.
 - Local, untracked files copied from V1: `CLAUDE.md` (paths adapted), `.cargo/config.toml` (shared target dir).
-- `.nonslop.toml` is edited locally by Kosta (this state file, `max_in_flight = 6`); the committed copy still has V1's values. The `nonslop` command is not on PATH: run `cli/nonslop` in the plugin's cache folder.
+- `.nonslop.toml` on the V2 line names this state file and `max_in_flight = 6` (committed by Kosta 12-25, 334a2e8e). If the V2 line ever goes into master, leave these lines out: V1 has its own. The `nonslop` command is not on PATH: run `cli/nonslop` in the plugin's cache folder.
 - `nonslop status` lists every V1 branch as "behind claude/av-main": ignore all but `av-*`.
 
 ## In flight (12-22: RESUMED, Kosta: "Resume dev"; the parking of 15:15Z is over)
