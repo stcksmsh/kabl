@@ -4,11 +4,11 @@ Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role
 
 ## Where things stand
 - origin/master is 3b5d55c8. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card). Merged 12-24: #469 (seven factory kits), #470 (`--help`), #473 (kit lists), #475 (badge names).
-- `claude/docs-patch-paths`: a builder is at work on it (V1 unpaused by Kosta 12-25).
+- PAUSED by Kosta 12-25 ("NO HEAVY WORK"): no builders, builds or renders until he says so. `claude/docs-patch-paths` (#476 @b81d20dd) is verified and reviewed clean, only CI is open.
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
-1. `claude/docs-patch-paths`: receive, `slice verify`, review, CI, merge, clean up. Then brief the next small slices listed in STATE.
+1. #476: merge when CI is green, clean up. On his word: `nonslop slice new` and dispatch silent-kit-why (brief in `.claude/tmp/coord1221/`).
 2. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
 Briefs are in `.claude/tmp/coord1221/` of this worktree. Every builder prompt says: no new lint suppressions without Kosta's approval.
