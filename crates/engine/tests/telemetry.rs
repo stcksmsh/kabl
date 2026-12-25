@@ -1204,15 +1204,8 @@ fn a_line_says_if_its_voice_sounds() {
         let want = [(0, false), (1, true), (2, true)];
         assert_eq!(sounding(&got), want.into(), "edit {generation}");
     }
-    // Voice 1 has rung out and has not rested yet: it is not dropped by an edit.
-    played(&mut rig, 0.6);
-    rig.swap(&shapes(), 5);
-    assert_eq!(
-        sounding(&played(&mut rig, 0.1)),
-        [(0, false), (1, true), (2, true)].into()
-    );
     played(&mut rig, 30.0);
-    rig.swap(&shapes(), 6);
+    rig.swap(&shapes(), 5);
     assert_eq!(
         sounding(&played(&mut rig, 0.1)),
         [(0, false), (1, false), (2, true)].into()
@@ -1224,6 +1217,25 @@ fn a_line_says_if_its_voice_sounds() {
         sounding(&played(&mut rig, 0.1)),
         [(0, true), (1, false), (2, true), (3, true)].into()
     );
+
+    // Without an envelope only the graph before the edit knows that the voice has been played: it
+    // was let go a moment ago and has not rested.
+    let mut p = shapes();
+    p.cables.retain(|_, c| c.from.module_id() != Some(ENV));
+    let mut rig = Rig::new(&p, 4, 1 << 13);
+    rig.on(45, 0);
+    played(&mut rig, 0.5);
+    rig.off(45, 0);
+    for generation in 1..5 {
+        assert_eq!(sounding(&played(&mut rig, 0.1)), [(0, true)].into());
+        rig.swap(&p, generation);
+    }
+    // Two graphs after it has rested, no longer.
+    played(&mut rig, 30.0);
+    for generation in 5..7 {
+        rig.swap(&p, generation);
+        assert_eq!(sounding(&played(&mut rig, 0.1)), [(0, false)].into());
+    }
 }
 
 /// 3 ms, at every place between two looks, with an envelope and without one: some never have
