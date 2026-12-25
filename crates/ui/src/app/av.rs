@@ -882,6 +882,8 @@ mod tests {
             voice: 0,
             held: true,
             resting: false,
+            sounding: true,
+            pitch: 0.0,
             points: [0.5; LINE_POINTS],
         };
         let line: Vec<Record> = line.records().collect();

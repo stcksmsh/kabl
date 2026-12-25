@@ -876,11 +876,17 @@ mod tests {
                 }
                 gpu.draw(&scene, &view);
             }
-            pixels(&gpu, &target)[4 * (200 * SIZE.0 as usize + 320)]
+            // The middle row is the mark. Its mean, because the grain changes a pixel by more
+            // than 2 levels from frame to frame.
+            let row = 4 * SIZE.0 as usize;
+            let image = pixels(&gpu, &target);
+            let mark = image[200 * row..][..row].iter().step_by(4);
+            mark.map(|&v| v as f32).sum::<f32>() / SIZE.0 as f32
         };
         let still = draw(60, false);
-        assert!((30..200).contains(&still), "{still}");
-        assert!(draw(5, true).abs_diff(still) <= 1);
+        assert!((30.0..200.0).contains(&still), "{still}");
+        let resized = draw(5, true);
+        assert!((resized - still).abs() <= 1.0, "{resized}, not {still}");
     }
 
     /// Three voices with a different wave each: the bright pixels are at their points.
@@ -929,6 +935,8 @@ mod tests {
                 voice: voice as u8,
                 held: true,
                 resting: false,
+                sounding: true,
+                pitch: voice as f32,
                 points: std::array::from_fn(|i| wave(voice, i)),
             };
             for r in line.records() {

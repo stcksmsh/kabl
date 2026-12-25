@@ -10,6 +10,15 @@ const PER_PIECE: usize = 8;
 const SCALE: f32 = 16384.0;
 const OFFSET: f32 = 32768.0;
 
+/// `index` holds the piece number in these low bits and the pitch above them.
+const PIECE_BITS: u32 = 4;
+/// Steps per semitone and the step of pitch 0: 12 bits hold -128 to just under 128.
+const PITCH_SCALE: f32 = 16.0;
+const PITCH_ZERO: f32 = 2048.0;
+const PITCH_MAX: u16 = 4095;
+
+const _: () = assert!(LINE_PIECES == 1 << PIECE_BITS);
+
 /// One voice's line at sample `pos`.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Line {
@@ -21,6 +30,12 @@ pub struct Line {
     pub held: bool,
     /// The voice has gone quiet, and its lines come about 10 times a second.
     pub resting: bool,
+    /// The voice has had its gate high or its wired envelopes up since it last rested, so it
+    /// still rings. A silent voice whose line is sent all the same, as after a new table, has not.
+    pub sounding: bool,
+    /// What the voice plays, in semitones from C4: kept from -128 to 128 on the wire, to 1/32.
+    /// What is no number is 0.
+    pub pitch: f32,
     /// Kept from -2 to 2 on the wire, to 1/32768.
     pub points: [f32; LINE_POINTS],
 }
@@ -28,8 +43,12 @@ pub struct Line {
 impl Line {
     /// The records of the line, in the order `LineReader` expects them.
     pub fn records(&self) -> impl Iterator<Item = Record> + '_ {
+        let pitch = if self.pitch.is_nan() { 0.0 } else { self.pitch };
+        // The cast stops at 0.
+        let pitch = (pitch * PITCH_SCALE + PITCH_ZERO + 0.5) as u16;
+        let pitch = pitch.min(PITCH_MAX) << PIECE_BITS;
         let pieces = self.points.as_chunks::<PER_PIECE>().0.iter().enumerate();
-        pieces.map(|(index, points)| {
+        pieces.map(move |(index, points)| {
             let mut b = [0; 2 * PER_PIECE];
             for (b, y) in b.as_chunks_mut().0.iter_mut().zip(points) {
                 // The cast stops at both ends.
@@ -43,11 +62,11 @@ impl Line {
                 value: f32::from_bits(u32_at(8)),
                 aux: f32::from_bits(u32_at(12)),
                 source: self.source,
-                index: index as u16,
+                index: index as u16 | pitch,
                 kind: Kind::Line,
                 role: Role::Line,
                 voice: self.voice,
-                held: self.held as u8 | (self.resting as u8) << 1,
+                held: self.held as u8 | (self.resting as u8) << 1 | (self.sounding as u8) << 2,
             }
         })
     }
@@ -70,6 +89,8 @@ impl LineReader {
                 voice: 0,
                 held: false,
                 resting: false,
+                sounding: false,
+                pitch: 0.0,
                 points: [0.0; LINE_POINTS],
             },
             read: 0,
@@ -79,23 +100,28 @@ impl LineReader {
     /// Takes the next record of the stream, of any kind. Returns the line that it completes: only
     /// one whose pieces came one after the other, each once and in order.
     pub fn read(&mut self, r: &Record) -> Option<&Line> {
-        let head = |l: &Line| (l.pos, l.source, l.voice, l.held, l.resting);
-        let new = (r.pos, r.source, r.voice, r.held & 1 != 0, r.held & 2 != 0);
+        let head = |l: &Line| {
+            let state = (l.held, l.resting, l.sounding);
+            (l.pos, l.source, l.voice, state, l.pitch)
+        };
+        let state = (r.held & 1 != 0, r.held & 2 != 0, r.held & 4 != 0);
+        let pitch = ((r.index >> PIECE_BITS) as f32 - PITCH_ZERO) / PITCH_SCALE;
+        let new = (r.pos, r.source, r.voice, state, pitch);
         let next = if self.read > 0 && head(&self.line) == new {
             self.read
         } else {
             0
         };
         self.read = 0;
-        if r.kind != Kind::Line || r.index as usize != next {
+        if r.kind != Kind::Line || r.index as usize % LINE_PIECES != next {
             return None;
         }
         (
             self.line.pos,
             self.line.source,
             self.line.voice,
-            self.line.held,
-            self.line.resting,
+            (self.line.held, self.line.resting, self.line.sounding),
+            self.line.pitch,
         ) = new;
         let mut b = [0; 2 * PER_PIECE];
         b[..8].copy_from_slice(&r.data.to_le_bytes());
@@ -131,6 +157,8 @@ mod tests {
             voice,
             held: true,
             resting: false,
+            sounding: true,
+            pitch: voice as f32 - 7.0625,
             points: std::array::from_fn(|i| (i as f32 * 0.37 + pos as f32 + voice as f32).sin()),
         }
     }
@@ -147,8 +175,10 @@ mod tests {
     }
 
     fn same(a: &Line, b: &Line) -> bool {
-        let head = |l: &Line| (l.pos, l.source, l.voice, l.held, l.resting);
+        let state = |l: &Line| (l.held, l.resting, l.sounding);
+        let head = |l: &Line| (l.pos, l.source, l.voice, l.pitch);
         head(a) == head(b)
+            && state(a) == state(b)
             && a.points
                 .iter()
                 .zip(b.points)
@@ -162,7 +192,8 @@ mod tests {
     #[test]
     fn a_line_survives_the_wire() {
         let mut edges = line(u64::MAX, 255);
-        (edges.held, edges.resting) = (false, true);
+        (edges.held, edges.resting, edges.sounding) = (false, true, false);
+        edges.pitch = -128.0;
         edges.points[..8].copy_from_slice(&[0.0, -2.0, 2.0, 1.0, -1.0, -1e-4, 1.99, -0.007]);
         for l in [line(5, 0), edges] {
             let r = records(&l);
@@ -177,6 +208,70 @@ mod tests {
         far.points[..3].copy_from_slice(&[9.0, -9.0, f32::NAN]);
         let got = lines(&records(&far))[0].points;
         assert!(got[0] > 1.9999 && got[1] == -2.0 && got[2].abs() <= 2.0);
+    }
+
+    #[test]
+    fn pitch_and_state_survive_the_wire() {
+        let at = |pitch| Line {
+            pitch,
+            ..line(5, 1)
+        };
+        let back = |pitch| {
+            let got = lines(&records(&at(pitch)));
+            assert_eq!(got.len(), 1, "{pitch}");
+            assert!(same(&at(got[0].pitch), &got[0]), "{pitch} changed the rest");
+            got[0].pitch
+        };
+        for step in -2048..2048 {
+            let pitch = step as f32 / 16.0;
+            assert_eq!(back(pitch), pitch);
+            assert!((back(pitch + 0.03) - pitch - 0.03).abs() <= 1.0 / 16.0);
+        }
+        for (pitch, kept) in [
+            (128.0, 127.9375),
+            (1e9, 127.9375),
+            (f32::INFINITY, 127.9375),
+            (-128.1, -128.0),
+            (f32::NEG_INFINITY, -128.0),
+            (f32::NAN, 0.0),
+        ] {
+            assert_eq!(back(pitch), kept, "{pitch}");
+        }
+        // Each bit of `held` alone and with the others.
+        for bits in 0..8 {
+            let sent = Line {
+                held: bits & 1 != 0,
+                resting: bits & 2 != 0,
+                sounding: bits & 4 != 0,
+                ..line(5, 1)
+            };
+            let r = records(&sent);
+            assert!(r.iter().all(|r| r.held == bits));
+            assert!(same(&lines(&r)[0], &sent), "{bits}");
+        }
+    }
+
+    #[test]
+    fn pieces_of_two_pitches_or_states_make_no_line() {
+        let one = line(100, 0);
+        let others = [
+            Line {
+                pitch: one.pitch + 0.0625,
+                ..one
+            },
+            Line {
+                sounding: false,
+                ..one
+            },
+        ];
+        let a = records(&one);
+        for other in others {
+            let b = records(&other);
+            for at in 1..LINE_PIECES {
+                assert!(lines(&[&a[..at], &b[at..]].concat()).is_empty(), "{at}");
+            }
+            assert_eq!(lines(&[&a[..5], &b].concat()).len(), 1);
+        }
     }
 
     #[test]

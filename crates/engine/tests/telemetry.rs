@@ -10,6 +10,7 @@ use kabl_core::{CableState, Composite, Definition, ModuleState, PatchState, Port
 use kabl_engine::graph::BLOCK;
 use kabl_engine::keyboard::{KeyEvent, MidiEvent, Source};
 use kabl_engine::patch_engine::{Command, PatchEngine};
+use kabl_engine::runtime::RuntimeTarget;
 use kabl_modules::builtins::seq::param_index;
 use kabl_modules::builtins::{cell_index, make_code, with_code, Shape, DRUM_GRID_INFO, SEQ_INFO};
 use kabl_modules::module::Push;
@@ -1070,5 +1071,212 @@ fn only_a_wired_envelope_keeps_a_voice_awake() {
             assert_eq!(got.len() / 2, 750 / 4);
             assert!(got.iter().all(|l| !l.resting));
         }
+    }
+}
+
+/// Every line of the next `secs` seconds says the pitch that `plays` gives for its Shape, voice
+/// and time in samples.
+fn check_pitch(rig: &mut Rig, what: &str, secs: f32, plays: impl Fn(u64, u8, u64) -> f32) {
+    let mut got = Vec::new();
+    for _ in 0..(secs * SR) as usize / BLOCK {
+        rig.run(1);
+        got.extend(rig.drain());
+    }
+    for r in got.iter().filter(|r| r.role == Role::Line) {
+        if r.kind == Kind::Source && !rig.shape_slots.contains(&(r.source, r.data)) {
+            rig.shape_slots.push((r.source, r.data));
+        }
+    }
+    let lines = lines(&got);
+    assert!(lines.len() > 50, "{what}: {} lines", lines.len());
+    for l in lines {
+        let shape = rig.shape_slots.iter().find(|s| s.0 == l.source).unwrap().1;
+        let want = plays(shape, l.voice, l.pos);
+        let who = format!("{what}: voice {} of {shape} at {}", l.voice, l.pos);
+        assert!(
+            (l.pitch - want).abs() <= 1.0 / 16.0,
+            "{who}: {}, not {want}",
+            l.pitch
+        );
+    }
+}
+
+#[test]
+fn a_line_says_what_its_voice_plays() {
+    let semitones = |hz: f32| 12.0 * (hz / 261.63).log2();
+    let bases = |shape| {
+        if shape == SHAPES[0] {
+            0.0
+        } else {
+            semitones(392.0)
+        }
+    };
+    let chord = [-15.0, -8.0, -3.0, 24.0];
+    let mut rig = Rig::new(&shapes(), 4, 1 << 13);
+    for (k, note) in [45, 52, 57, 84].into_iter().enumerate() {
+        rig.on(note, 17 * k);
+    }
+    check_pitch(&mut rig, "a chord", 0.2, |shape, voice, _| {
+        chord[voice as usize] + bases(shape)
+    });
+    for (bend, by) in [(16383, 2.0), (0, -2.0), (10240, 0.5), (8192, 0.0)] {
+        rig.key(KeyEvent::Bend(bend), 0);
+        check_pitch(&mut rig, "a bend", 0.2, |shape, voice, _| {
+            chord[voice as usize] + by + bases(shape)
+        });
+    }
+    // The knob, while the chord is held.
+    for hz in [277.18, 65.4] {
+        let target = RuntimeTarget::Param {
+            id: SHAPES[0],
+            kind: "shape",
+            index: 0,
+        };
+        assert!(rig.e.active_mut().set_runtime(target, hz, true));
+        rig.run(48);
+        rig.drain();
+        check_pitch(&mut rig, "base_hz", 0.2, |shape, voice, _| {
+            let base = if shape == SHAPES[0] {
+                semitones(hz)
+            } else {
+                bases(shape)
+            };
+            chord[voice as usize] + base
+        });
+    }
+
+    // Nothing plugged into the pitch: every voice plays the base.
+    let mut p = shapes();
+    let pitch = |to: &PortRef| matches!(to, PortRef::Module { port, .. } if port == "pitch");
+    p.cables.retain(|_, c| !pitch(&c.to));
+    let mut rig = Rig::new(&p, 4, 1 << 13);
+    rig.on(45, 0);
+    rig.on(84, 0);
+    check_pitch(&mut rig, "no pitch", 0.2, |shape, _, _| bases(shape));
+
+    // A glide, a straight line over an octave in 0.1 s: the line has the end of its block.
+    let mut p = shapes();
+    let midi = p.modules.get_mut(&MIDI).unwrap();
+    midi.params
+        .extend([("glide".into(), 1.0), ("glide_ms".into(), 100.0)]);
+    let mut rig = Rig::new(&p, 1, 1 << 13);
+    rig.on(48, 0);
+    check_pitch(&mut rig, "before the glide", 0.2, |shape, _, _| {
+        -12.0 + bases(shape)
+    });
+    let start = rig.e.rendered_samples();
+    rig.on(60, 0);
+    check_pitch(&mut rig, "the glide", 0.2, |shape, _, pos| {
+        let part = (pos - start) as f32 / (0.1 * SR);
+        -12.0 * (1.0 - part.min(1.0)) + bases(shape)
+    });
+}
+
+/// Per voice of the lines, whether they say that it sounds: all of them, or none.
+fn sounding(lines: &[Line]) -> BTreeMap<u8, bool> {
+    let mut voices = BTreeMap::new();
+    for l in lines {
+        let first = *voices.entry(l.voice).or_insert(l.sounding);
+        assert_eq!(first, l.sounding, "voice {} at {}", l.voice, l.pos);
+    }
+    voices
+}
+
+#[test]
+fn a_line_says_if_its_voice_sounds() {
+    let mut rig = Rig::new(&shapes(), 4, 1 << 13);
+    rig.on(45, 0);
+    assert_eq!(sounding(&played(&mut rig, 1.0)), [(0, true)].into());
+    rig.off(45, 0);
+    let out = played(&mut rig, 30.0);
+    assert!(out.iter().all(|l| l.sounding != l.resting));
+    // Voice 0 has rested for long. Voice 1 rings, voice 2 is held.
+    rig.on(52, 0);
+    rig.on(57, 0);
+    played(&mut rig, 0.5);
+    rig.off(52, 0);
+    played(&mut rig, 0.1);
+    for generation in 1..5 {
+        rig.swap(&shapes(), generation);
+        let got = played(&mut rig, 0.04);
+        // The new graph sends the line of a silent voice at the full rate, not resting.
+        assert!(got.iter().any(|l| l.voice == 0 && !l.resting));
+        let want = [(0, false), (1, true), (2, true)];
+        assert_eq!(sounding(&got), want.into(), "edit {generation}");
+    }
+    played(&mut rig, 30.0);
+    rig.swap(&shapes(), 5);
+    assert_eq!(
+        sounding(&played(&mut rig, 0.1)),
+        [(0, false), (1, false), (2, true)].into()
+    );
+    // A note brings a silent voice back.
+    rig.on(64, 0);
+    rig.on(69, 0);
+    assert_eq!(
+        sounding(&played(&mut rig, 0.1)),
+        [(0, true), (1, false), (2, true), (3, true)].into()
+    );
+
+    // Without an envelope only the graph before the edit knows that the voice has been played: it
+    // was let go a moment ago and has not rested.
+    let mut p = shapes();
+    p.cables.retain(|_, c| c.from.module_id() != Some(ENV));
+    let mut rig = Rig::new(&p, 4, 1 << 13);
+    rig.on(45, 0);
+    played(&mut rig, 0.5);
+    rig.off(45, 0);
+    for generation in 1..5 {
+        assert_eq!(sounding(&played(&mut rig, 0.1)), [(0, true)].into());
+        rig.swap(&p, generation);
+    }
+    // Two graphs after it has rested, no longer.
+    played(&mut rig, 30.0);
+    for generation in 5..7 {
+        rig.swap(&p, generation);
+        assert_eq!(sounding(&played(&mut rig, 0.1)), [(0, false)].into());
+    }
+}
+
+/// 3 ms, at every place between two looks, with an envelope and without one: some never have
+/// their gate high at a look.
+#[test]
+fn a_short_note_sounds() {
+    let mut without = shapes();
+    without
+        .cables
+        .retain(|_, c| c.from.module_id() != Some(ENV));
+    for p in [shapes(), without] {
+        let mut missed = 0;
+        for start in (0..256).step_by(32) {
+            for edit in [false, true] {
+                let mut rig = Rig::new(&p, 1, 1 << 13);
+                // The voice has rested, so its line goes out now and then.
+                rig.on(45, 0);
+                rig.run(8);
+                rig.off(45, 0);
+                while !lines(&rig.drain()).last().is_some_and(|l| l.resting) {
+                    rig.run(200);
+                }
+                rig.run(start / BLOCK);
+                rig.on(60, start % BLOCK);
+                let end = start % BLOCK + 144;
+                rig.run(end / BLOCK);
+                rig.off(60, end % BLOCK);
+                rig.run(1);
+                if edit {
+                    rig.swap(&p, 1);
+                }
+                rig.run(8);
+                let got = lines(&rig.drain());
+                missed += got.iter().all(|l| !l.held) as usize;
+                let last = &got[got.len() - 2..];
+                assert!(
+                    last.iter().all(|l| l.sounding && !l.resting),
+                    "{start}, edit {edit}: {got:?}"
+                );
+            }
+        }
+        assert!(missed > 0, "every note was seen at a look");
     }
 }
