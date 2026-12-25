@@ -5168,16 +5168,11 @@ fn jack_badge(
     dir: PortDirection,
 ) -> Option<String> {
     let state = editor.state();
-    let slot = state.modules.get(&id).is_some_and(|m| m.kind == SLOT_KIND);
     let name = |mid: ModuleId| {
         state
             .modules
             .get(&mid)
-            .map_or("?", |m| match routing::short_name(&m.kind) {
-                // A drum is mostly played by a clock, which has no short name.
-                "?" if slot => names::rack_name(&m.kind),
-                name => name,
-            })
+            .map_or("?", |m| routing::badge_name(&m.kind))
     };
     let here = PortRef::Module {
         id,

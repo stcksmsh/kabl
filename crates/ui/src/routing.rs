@@ -691,9 +691,29 @@ pub fn base_value(state: &PatchState, id: ModuleId, param: &ParamInfo) -> f32 {
     m.params.get(param.name).copied().unwrap_or(param.default)
 }
 
-/// Short module name for badges: `LFO`, `ADSR`, `Osc`.
+/// A module's name in little room: the short one where there is one (`LFO`, `Osc`), else the
+/// module's own. "?" only for a kind nobody knows.
 pub fn short_name(kind: &str) -> &'static str {
+    table_name(kind)
+        .or_else(|| registry::info_for(kind).map(|i| i.name))
+        .unwrap_or("?")
+}
+
+/// [`short_name`] for a badge at a jack or knob. A badge sits over the label of the jack below,
+/// and these names are wide enough to cover it on the Filter and Logic faces.
+pub fn badge_name(kind: &str) -> &'static str {
     match kind {
+        "seq" => "Seq",
+        "arp" => "Arp",
+        "drum.pad" => "Pad",
+        "sound.pitch" => "Pitch",
+        _ => short_name(kind),
+    }
+}
+
+/// The kinds with a short name.
+fn table_name(kind: &str) -> Option<&'static str> {
+    Some(match kind {
         "midi.in" => "MIDI",
         "osc.va" => "Osc",
         "osc.fm" => "FM",
@@ -742,8 +762,8 @@ pub fn short_name(kind: &str) -> &'static str {
         "drum.cowbell" => "Cowbell",
         "midi.note" => "Note",
         "drum.grid" => "Grid",
-        _ => "?",
-    }
+        _ => return None,
+    })
 }
 
 /// Text drawn after the cables (values, pills, badges), so a cable never hides a value.
@@ -1249,7 +1269,7 @@ pub(crate) fn param_knob_named(
                     .modules
                     .get(&routes[0].from_id)
                     .map_or("", |m| m.kind.as_str());
-                format!("< {}", short_name(kind))
+                format!("< {}", badge_name(kind))
             } else {
                 format!("< {} mods", routes.len())
             };
@@ -2606,7 +2626,7 @@ mod tests {
             .collect();
         assert!(drums.len() >= 6, "only {} drum kinds", drums.len());
         for kind in drums {
-            assert_ne!(short_name(kind), "?", "{kind} has no short name");
+            assert!(table_name(kind).is_some(), "{kind} has no short name");
         }
     }
 
