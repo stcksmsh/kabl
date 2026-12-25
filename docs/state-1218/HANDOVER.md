@@ -3,12 +3,12 @@
 Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role: `/nonslop:coordinator`, V1 only (V2 has its own session and the clone `kabl-av`).
 
 ## Where things stand
-- origin/master is bb5f752b. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card). Merged 12-24: #469 (seven factory kits), #470 (`--help`), #473 (kit lists).
-- `claude/raw-names-2`: a builder is at work on it (V1 unpaused by Kosta 12-25).
+- origin/master is 3b5d55c8. Merged 12-23: #451 to #453, #455 to #458, #462, #450 (kits, nested), #448 (rim and snap, both accepted by Kosta for 1.0), #465 (drum hits as presets), #464 (the kit card). Merged 12-24: #469 (seven factory kits), #470 (`--help`), #473 (kit lists), #475 (badge names).
+- `claude/docs-patch-paths`: a builder is at work on it (V1 unpaused by Kosta 12-25).
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
-1. `claude/raw-names-2`: receive, `slice verify`, review, CI, merge, clean up. Then `nonslop slice new` and dispatch docs-patch-paths (brief in `.claude/tmp/coord1221/`).
+1. `claude/docs-patch-paths`: receive, `slice verify`, review, CI, merge, clean up. Then brief the next small slices listed in STATE.
 2. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
 Briefs are in `.claude/tmp/coord1221/` of this worktree. Every builder prompt says: no new lint suppressions without Kosta's approval.
