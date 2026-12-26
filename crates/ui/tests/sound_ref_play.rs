@@ -678,12 +678,13 @@ fn a_piece_on_a_preset_that_does_not_compile_opens() {
         let log = kabl_ui::library::read_patch(&file, &Default::default()).unwrap();
         assert_eq!(log.state(), e.state());
 
-        // The first delivery reports the preset, and removing the part clears the error.
+        // The first delivery names the preset and plays without it.
         let mut editor = PatchEditor::from_log(log);
         let mut h = H::new(Some(editor.state()));
         let mut ui = UiState::default();
         control::deliver(&mut editor, &mut ui, &mut h.d);
-        let error = h.d.compile_error.clone().unwrap();
+        assert_eq!(h.d.compile_error, None);
+        let error = &h.d.broken[BROKEN].error;
         assert!(error.contains("no.such.kind"), "{error}");
         editor.edit(vec![Op::RemoveModule { id: 1 }]);
         control::deliver(&mut editor, &mut ui, &mut h.d);

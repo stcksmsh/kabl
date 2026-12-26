@@ -1319,3 +1319,148 @@ fn only_windows_opens_on_an_unknown_option() {
         assert_eq!(answer(&args("--no-rt"), windows), Answer::Open(None));
     }
 }
+
+/// The app opens a piece with one part that does not compile: the audio starts, as on any other
+/// piece, and the other part sounds.
+#[test]
+fn a_piece_with_a_broken_preset_starts_and_plays_the_rest() {
+    use kabl_core::sound_ref::{Linker, SoundRef, SOUND_KIND};
+    use kabl_core::{Op, PatchState, PortRef};
+    let modules = |p: &mut PatchState, kinds: &[(u64, &str)]| {
+        for &(id, kind) in kinds {
+            p.apply(&Op::AddModule {
+                id,
+                kind: kind.into(),
+                pos: Default::default(),
+            });
+        }
+    };
+    let connect = |p: &mut PatchState, id, from, to: (u64, &str)| {
+        p.apply(&Op::Connect {
+            id,
+            from: PortRef::Module {
+                id: from,
+                port: "out".into(),
+            },
+            to: PortRef::Module {
+                id: to.0,
+                port: to.1.into(),
+            },
+        });
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut good = PatchState::new();
+    modules(&mut good, &[(1, "osc.va"), (2, "out")]);
+    connect(&mut good, 1, 1, (2, "in"));
+    let mut broken = good.clone();
+    modules(&mut broken, &[(3, "no.such.kind")]);
+    let mut piece = PatchState::new();
+    modules(
+        &mut piece,
+        &[(1, SOUND_KIND), (2, SOUND_KIND), (3, "mixer"), (4, "out")],
+    );
+    for (id, name, p) in [(1, "good", good), (2, "broken", broken)] {
+        let file = dir.path().join(format!("{name}.kabl"));
+        kabl_core::format::save_kabl(&file, PatchEditor::seed_from(&p).log()).unwrap();
+        piece.apply(&Op::SetSound {
+            id,
+            value: Some(SoundRef {
+                preset: format!("user:{name}"),
+                hash: String::new(),
+                name: name.into(),
+            }),
+        });
+        connect(&mut piece, id, id, (3, &format!("in{id}")));
+    }
+    connect(&mut piece, 3, 3, (4, "in"));
+
+    // The app as `startup` builds it, on a stream that calls back but plays nowhere.
+    let mut audio = AudioHost::offline(basedrop::Collector::new(), String::new());
+    let timing = Arc::new(CallbackTiming::default());
+    audio.timing = Some(timing.clone());
+    audio.gate.store(u64::MAX, Ordering::Relaxed);
+    let (tx, mut graphs) = rtrb::RingBuffer::new(control::QUEUE);
+    let mut delivery = Delivery::new(
+        Some(tx),
+        audio.collector.handle(),
+        Arc::new(Feedback::default()),
+        48000.0,
+        8,
+        Some(&piece),
+    );
+    delivery.async_compile = true;
+    delivery.linker = Arc::new(Linker::new(None, Some(dir.path().into())));
+    let compile_notice = CompileNotice::new(&delivery);
+    let core = Arc::new(Mutex::new(Core {
+        editor: PatchEditor::seed_from(&piece),
+        ui: UiState::default(),
+        delivery,
+        latency: None,
+        progress: None,
+        record_finish: None,
+        record_dir: String::new(),
+        record_last: None,
+        cc_cutoff: f64::NEG_INFINITY,
+        stale_cc: 0,
+    }));
+    let now = std::time::Instant::now();
+    let mut app = App {
+        core: core.clone(),
+        compile_notice,
+        latency_at: now,
+        audio,
+        midi: Midi::new(rtrb::RingBuffer::new(64).0).0,
+        hits_file: None,
+        hits_written: String::new(),
+        stats_file: None,
+        peaks: Arc::new(record::PeakTap::default()),
+        meter_at: now,
+        watchdog: (0, now),
+        log: None,
+        health: Health::new(),
+        request: AudioRequest {
+            rate: None,
+            frames: None,
+            realtime: false,
+            device: None,
+            input: false,
+        },
+        outputs: Vec::new(),
+        asio_fallback: None,
+        asio_failed: None,
+        output_scanned: now,
+        phase: AudioPhase::Starting,
+        retry: None,
+        session: 1,
+        pending_notes: None,
+        pending_recorder: None,
+        record_finish: None,
+        record_last: None,
+        control_stop: Arc::new(AtomicBool::new(false)),
+        control_thread: None,
+    };
+    let ctx = egui::Context::default();
+    let mut frame = eframe::Frame::_new_kittest();
+    while app.phase == AudioPhase::Starting && now.elapsed().as_secs() < 20 {
+        timing.count.fetch_add(1, Ordering::Relaxed);
+        // Stops the scan for real outputs, which has nothing to find here.
+        app.output_scanned = std::time::Instant::now();
+        ctx.begin_pass(egui::RawInput::default());
+        let mut ui = egui::Ui::new(ctx.clone(), egui::Id::new("root"), Default::default());
+        eframe::App::ui(&mut app, &mut ui, &mut frame);
+        drop(ctx.end_pass());
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    assert_eq!(app.phase, AudioPhase::Running, "{}", app.audio.status);
+    assert_eq!(app.audio.gate.load(Ordering::Relaxed), u64::MAX);
+    let core = core.lock().unwrap();
+    assert!(core.ui.broken.contains_key("user:broken"));
+    let Ok(kabl_engine::runtime::ToAudio::Graph(mut graph)) = graphs.pop() else {
+        panic!("no graph sent");
+    };
+    let sounds = (0..100).any(|_| {
+        graph.process_block();
+        graph.left().iter().any(|s| s.abs() > 0.01)
+    });
+    assert!(sounds, "the good part plays");
+}
