@@ -356,12 +356,20 @@ D00 is not complete. D02 was subsequently authorized and merged; D03 cloud engin
   crate: it reformats the untouched `rev2_proto` / `rev2_env_ab` examples; use `rustfmt` on
   the files you changed.
 
-Launch (real audio + MIDI). The newest demo is `--patch patches/sound-palette --perform --rate 48000 --frames 256`
-(checklist: `docs/sound-palette-batch/CHECKLIST.md`); Composition's is `--patch patches/composition`:
+`kabl-ui` opens `.kabl` files, not patch folders. Pack the demo patches first, from the
+repository root:
 
-    cargo run --release -p kabl-ui -- --patch patches/reference            # 1440×900
-    cargo run --release -p kabl-ui -- --patch patches/reference --size 1280x800
-    cargo run --release -p kabl-ui -- --patch patches/crowded
+    cargo run --release -p kabl-standalone -- pack-tree patches target/patches
+
+Running it again overwrites the packed files in `target/patches`, including anything saved into
+them from the app.
+
+Launch (real audio + MIDI). The newest demo is `--patch target/patches/sound-palette.kabl --perform --rate 48000 --frames 256`
+(checklist: `docs/sound-palette-batch/CHECKLIST.md`); Composition's is `--patch target/patches/composition.kabl`:
+
+    cargo run --release -p kabl-ui -- --patch target/patches/reference.kabl            # 1440×900
+    cargo run --release -p kabl-ui -- --patch target/patches/reference.kabl --size 1280x800
+    cargo run --release -p kabl-ui -- --patch target/patches/crowded.kabl
 
 ## What exists (owner-approved)
 
@@ -379,7 +387,7 @@ Launch (real audio + MIDI). The newest demo is `--patch patches/sound-palette --
 ## Sequencing — closed (Kosta approved the walkthrough, af0585b)
 
 `clock` (BPM, 16th-note gate) and the 8-step `seq` module (pitch plus OFF/ON gate per step,
-length, reset input, and a step light fed by the first audio → UI queue) are both global rate. The demo is `cargo run --release -p kabl-ui -- --patch patches/sequence`.
+length, reset input, and a step light fed by the first audio → UI queue) are both global rate. The demo is `cargo run --release -p kabl-ui -- --patch target/patches/sequence.kabl`.
 The `decisions.md` entry "Shared clock + basic pitch/gate sequencing" lists what was built and
 what was deliberately left out.
 
@@ -389,7 +397,7 @@ Supervisor scope: two interlocking sequences from one shared clock. Built: clock
 (`Clock::command`, `Transport::{Run, Stop, Restart}`, sent UI → audio through an `rtrb` queue in
 `crates/ui/src/main.rs`, never in the op log), the clock's `reset` output, `clock.div`, and
 `seq.transpose`. Module panel sliders now use the knob's formatter. The demo is
-`cargo run --release -p kabl-ui -- --patch patches/interlocking` (built by
+`cargo run --release -p kabl-ui -- --patch target/patches/interlocking.kabl` (built by
 `crates/ui/tests/interlocking.rs`; rewrite it with `-- --ignored`). Record:
 `docs/interlocking-sequences/README.md` (video, screenshots, verification, deferred items).
 Deferred, not blockers: toolbar transport copy; Fit density of the four-row demo. Next scope
@@ -400,7 +408,7 @@ goes through the supervisor.
 `delay` (global): mono in, stereo out, clock-synced or free time, feedback, mix, tone in the
 loop, MONO/PING. `Module::carry_from` carries its 4 s lines across live swaps (audio thread,
 no allocation). Load now builds a `fresh` graph that carries nothing. The demo is
-`cargo run --release -p kabl-ui -- --patch patches/echo` (built by `crates/ui/tests/echo.rs`;
+`cargo run --release -p kabl-ui -- --patch target/patches/echo.kabl` (built by `crates/ui/tests/echo.rs`;
 rewrite it with `cargo test -p kabl-ui --test echo write_echo_patch -- --ignored`, keeping the
 name filter, because the file includes `interlocking.rs` and its writer). Record, video, clips, timings and the listening checklist:
 `docs/echo/README.md`. Timing harness: `crates/ui/examples/bench_echo.rs`. Next scope goes

@@ -368,6 +368,7 @@ pub(crate) fn lists(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui:
         .filter(|(_, c)| {
             matches!(c.from, PortRef::Module { .. }) && matches!(c.to, PortRef::Module { .. })
         })
+        .filter(|(_, c)| !crate::kit_card::is_membership(state, c))
         .map(|(&id, _)| id)
         .collect();
     let routes: Vec<CableId> = state

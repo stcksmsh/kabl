@@ -74,6 +74,7 @@ mod theme_tests;
 
 pub use editor::PatchEditor;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::time::{Duration, Instant};
 
@@ -5345,18 +5346,14 @@ fn jack_badge(
     id: ModuleId,
     port: &str,
     dir: PortDirection,
+    name_of: impl Fn(&str) -> Cow<'static, str>,
 ) -> Option<String> {
     let state = editor.state();
-    let slot = state.modules.get(&id).is_some_and(|m| m.kind == SLOT_KIND);
     let name = |mid: ModuleId| {
         state
             .modules
             .get(&mid)
-            .map_or("?", |m| match routing::short_name(&m.kind) {
-                // A drum is mostly played by a clock, which has no short name.
-                "?" if slot => names::rack_name(&m.kind),
-                name => name,
-            })
+            .map_or("?".into(), |m| name_of(&m.kind))
     };
     let here = PortRef::Module {
         id,
@@ -5531,7 +5528,11 @@ fn draw_jacks(
             port.width == 2 || port.name == "stereo",
         );
         let badge = (ui_state.cable_view == CableView::Hidden)
-            .then(|| jack_badge(editor, m.id, port.name, port.direction))
+            .then(|| {
+                jack_badge(editor, m.id, port.name, port.direction, |k| {
+                    routing::badge_name(ui.ctx(), k)
+                })
+            })
             .flatten();
         if badge.is_some() {
             painter.circle_stroke(
@@ -5540,10 +5541,16 @@ fn draw_jacks(
                 Stroke::new(3.0 * z, th.signal(port.port_type)),
             );
         }
-        let resp = match &badge {
-            // A row's badge can be cut short.
-            Some(b) if row => resp.on_hover_text(b),
-            _ => resp,
+        // A row's badge can be cut short.
+        let hover = (row && badge.is_some())
+            .then(|| {
+                let full = routing::badge_full_name;
+                jack_badge(editor, m.id, port.name, port.direction, full)
+            })
+            .flatten();
+        let resp = match hover {
+            Some(h) => resp.on_hover_text(h),
+            None => resp,
         };
         if let Some(b) = badge {
             let (b, size) = if row {
