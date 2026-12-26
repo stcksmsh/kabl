@@ -1,22 +1,22 @@
 {
-    "language_name": "",
+    "language_name": "Engelska",
     "settings": {
-        "language": ""
+        "language": "Språk"
     },
     "first_run": {
         "pluck_line": {
-            "name": "",
-            "blurb": ""
+            "name": "Plocklinje",
+            "blurb": "Ett sågtands-plock över en mollpentatonisk slinga, punkterade ekon, ett kort rum. Cutoff-filtret slår upp på varje ton."
         },
         "warm_pulse": {
-            "name": "",
-            "blurb": ""
+            "name": "Varm puls",
+            "blurb": "En fyrkantsvågsbas, långsam och rund; filtret andas vid varje anslag."
         },
         "glass_arp": {
-            "name": "",
-            "blurb": ""
+            "name": "Glasharpa",
+            "blurb": "Ett ljust triangelarpeggio över en durseptima, långa ekon och ett rymligt rum."
         },
-        "brightness": "",
-        "space": ""
+        "brightness": "Ljusstyrka",
+        "space": "Rum"
     }
 }
