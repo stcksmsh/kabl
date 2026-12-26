@@ -6,7 +6,7 @@ The owner played the first build with the picture. His words: "Mashing A duplica
 The rule, agreed with him on 2026-12-25:
 1. While keys are held: one line for each held note, and no other.
 2. A key let go while others are held: its line fades out quickly and the others take its room.
-3. Everything let go: only the note that began last stays, alone and at full size, and fades with its sound. When it is silent only the quiet mark is left.
+3. Everything let go: only the note let go last stays, alone and at full size, and fades with its sound. When it is silent only the quiet mark is left. (Corrected 2026-12-26: his words were "held or last started ringing", and a note starts ringing when its key goes up. It is always a line that was shown until then, so nothing older or unseen ever comes in.)
 4. The same note struck again: the same line, struck again, never a second one.
 The sound does not change: the older notes ring on unseen.
 
@@ -31,18 +31,18 @@ Read on 2026-12-25, before `line-pitch` was merged. Check them against the merge
 - A Shape stays silent and sends no line until a gate has risen once.
 
 ## Constraints
-- Decided after that review: a line carries a count of its strikes (2 bits, one more at every strike the engine sees since the last look) and the loudness of its voice (3 bits, 0 is silent), both in `held`. The count replaces `LEAP`: a new note is a new count, and a bend, glide or `base_hz` step of any size is not. A line's note began when its count changed; among those that changed within 4 blocks the highest pitch is the last. After a restart of the picture the highest ringing note counts as the last.
+- Decided after that review: a line carries a count of its strikes (2 bits, one more at every strike the engine sees since the last look) and the loudness of its voice (3 bits, 0 is silent), both in `held`. The count replaces `LEAP`: a new note is a new count, and a bend, glide or `base_hz` step of any size is not. A line's note began when its count changed; among notes let go within 0.05 s of each other the one that began last stays, and of those that began within 4 blocks the highest. After a restart of the picture the highest ringing note stays.
 - A hand on the line of a silent Shape shows nothing in the picture: it shows what sounds.
 - "Same note" means the same Shape and the same pitch within half a semitone at the strike. A bend or glide does not make another note.
 - A hold shorter than a frame is still seen: the last note rule shows it.
-- The rule holds per picture, not per Shape: with two Shapes, held notes of both are shown; when nothing is held in either, the last begun of all.
+- The rule holds per picture, not per Shape: with two Shapes, held notes of both are shown; when nothing is held in either, the one let go last of all.
 - The fade under rule 2 takes at most 0.15 s, the room is taken within 0.3 s. Under rule 3 the light follows the loudness of the voice; the line's shape stays the received one to the end.
 - No flicker at fast repeats of a key, at legato, or when a sequencer's notes leave a gap of a few milliseconds: with everything let go for less than 0.05 s nothing visible changes.
 - A drone or a Shape whose gate is always high counts as held.
 - The picture's code should get smaller where the lanes for ringing voices go.
 
 ## Edges
-- One key at 10 strikes a second; two keys in turn; a trill; a chord let go one key after another, and all at once (the last begun stays; if several began on the same sample, the highest).
+- One key at 10 strikes a second; two keys in turn; a trill; a chord let go one key after another, and all at once (see the constraint on notes let go together).
 - A held chord with one note struck again on top.
 - 16 held voices; a voice taken over by another note.
 - A live edit, a new piece, a restarted picture while notes are held or ring.
@@ -56,7 +56,7 @@ Read on 2026-12-25, before `line-pitch` was merged. Check them against the merge
 Tests are in `crates/visual` unless another place is named, and drive the picture with lines as the engine sends them.
 1. Mashing one key 20 times shows one line at every frame; the test fails if a second one has light at any time.
 2. A chord of n held keys shows n lines, also right after other notes were let go; fails if a released one still has light 0.15 s after its release or room 0.3 s after it.
-3. All let go: one line, the last begun, reaches full size within 0.3 s and is dark within 0.1 s of its voice's silence; fails if it stays longer or goes earlier than the sound.
+3. All let go: one line, the one let go last, reaches full size within 0.3 s and is dark within 0.1 s of its voice's silence; fails if it stays longer or goes earlier than the sound.
 4. Repeats, legato and sequencer gaps under 0.05 s: fails if the light of the shown note dips by more than a tenth.
 5. The edges above for edit, new piece, restart, two Shapes and the octave step each have a test; in the engine, tests for `sounding` and the count across an edit queued during a fade, a load that reuses module ids, a reset and a detached feed, and none of them can wait for ever.
 6. The points drawn are still the engine's, the order is still by pitch, broken input is still harmless: the existing tests keep their assertions, except those that state the old rule for ringing voices, named one by one in the PR.
