@@ -16,8 +16,15 @@ const PIECE_BITS: u32 = 4;
 const PITCH_SCALE: f32 = 16.0;
 const PITCH_ZERO: f32 = 2048.0;
 const PITCH_MAX: u16 = 4095;
+/// `held` holds three flags, then the strikes, then the loudness.
+const STRIKES_AT: u32 = 3;
+const LOUDNESS_AT: u32 = 5;
+const STRIKES_MASK: u8 = 3;
 
 const _: () = assert!(LINE_PIECES == 1 << PIECE_BITS);
+
+/// The highest `Line::loudness`.
+pub const LOUDEST: u8 = 7;
 
 /// One voice's line at sample `pos`.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,6 +40,12 @@ pub struct Line {
     /// The voice has had its gate high or its wired envelopes up since it last rested, so it
     /// still rings. A silent voice whose line is sent all the same, as after a new table, has not.
     pub sounding: bool,
+    /// Goes up by one, 3 to 0, when the voice was struck since its line before, however short the
+    /// note was. Strikes between two lines count as one.
+    pub strikes: u8,
+    /// Of the voice's wired envelopes, from 1 just above silence to `LOUDEST` in equal steps of
+    /// decibels; 0 is silent. A voice without one is at `LOUDEST` while it sounds.
+    pub loudness: u8,
     /// What the voice plays, in semitones from C4: kept from -128 to 128 on the wire, to 1/32.
     /// What is no number is 0.
     pub pitch: f32,
@@ -47,6 +60,11 @@ impl Line {
         // The cast stops at 0.
         let pitch = (pitch * PITCH_SCALE + PITCH_ZERO + 0.5) as u16;
         let pitch = pitch.min(PITCH_MAX) << PIECE_BITS;
+        let held = self.held as u8
+            | (self.resting as u8) << 1
+            | (self.sounding as u8) << 2
+            | (self.strikes & STRIKES_MASK) << STRIKES_AT
+            | self.loudness.min(LOUDEST) << LOUDNESS_AT;
         let pieces = self.points.as_chunks::<PER_PIECE>().0.iter().enumerate();
         pieces.map(move |(index, points)| {
             let mut b = [0; 2 * PER_PIECE];
@@ -66,7 +84,7 @@ impl Line {
                 kind: Kind::Line,
                 role: Role::Line,
                 voice: self.voice,
-                held: self.held as u8 | (self.resting as u8) << 1 | (self.sounding as u8) << 2,
+                held,
             }
         })
     }
@@ -90,6 +108,8 @@ impl LineReader {
                 held: false,
                 resting: false,
                 sounding: false,
+                strikes: 0,
+                loudness: 0,
                 pitch: 0.0,
                 points: [0.0; LINE_POINTS],
             },
@@ -101,10 +121,12 @@ impl LineReader {
     /// one whose pieces came one after the other, each once and in order.
     pub fn read(&mut self, r: &Record) -> Option<&Line> {
         let head = |l: &Line| {
-            let state = (l.held, l.resting, l.sounding);
+            let state = (l.held, l.resting, l.sounding, l.strikes, l.loudness);
             (l.pos, l.source, l.voice, state, l.pitch)
         };
-        let state = (r.held & 1 != 0, r.held & 2 != 0, r.held & 4 != 0);
+        let strikes = r.held >> STRIKES_AT & STRIKES_MASK;
+        let flag = |bit: u8| r.held & bit != 0;
+        let state = (flag(1), flag(2), flag(4), strikes, r.held >> LOUDNESS_AT);
         let pitch = ((r.index >> PIECE_BITS) as f32 - PITCH_ZERO) / PITCH_SCALE;
         let new = (r.pos, r.source, r.voice, state, pitch);
         let next = if self.read > 0 && head(&self.line) == new {
@@ -120,7 +142,13 @@ impl LineReader {
             self.line.pos,
             self.line.source,
             self.line.voice,
-            (self.line.held, self.line.resting, self.line.sounding),
+            (
+                self.line.held,
+                self.line.resting,
+                self.line.sounding,
+                self.line.strikes,
+                self.line.loudness,
+            ),
             self.line.pitch,
         ) = new;
         let mut b = [0; 2 * PER_PIECE];
@@ -158,6 +186,8 @@ mod tests {
             held: true,
             resting: false,
             sounding: true,
+            strikes: voice % 4,
+            loudness: 7 - voice % 8,
             pitch: voice as f32 - 7.0625,
             points: std::array::from_fn(|i| (i as f32 * 0.37 + pos as f32 + voice as f32).sin()),
         }
@@ -175,7 +205,7 @@ mod tests {
     }
 
     fn same(a: &Line, b: &Line) -> bool {
-        let state = |l: &Line| (l.held, l.resting, l.sounding);
+        let state = |l: &Line| (l.held, l.resting, l.sounding, l.strikes, l.loudness);
         let head = |l: &Line| (l.pos, l.source, l.voice, l.pitch);
         head(a) == head(b)
             && state(a) == state(b)
@@ -238,17 +268,28 @@ mod tests {
             assert_eq!(back(pitch), kept, "{pitch}");
         }
         // Each bit of `held` alone and with the others.
-        for bits in 0..8 {
+        for bits in 0..=255 {
             let sent = Line {
                 held: bits & 1 != 0,
                 resting: bits & 2 != 0,
                 sounding: bits & 4 != 0,
+                strikes: bits >> 3 & 3,
+                loudness: bits >> 5,
                 ..line(5, 1)
             };
             let r = records(&sent);
             assert!(r.iter().all(|r| r.held == bits));
             assert!(same(&lines(&r)[0], &sent), "{bits}");
         }
+        // Too large a number does not spill into its neighbour.
+        let far = Line {
+            strikes: 6,
+            loudness: 255,
+            ..line(5, 1)
+        };
+        let got = lines(&records(&far))[0];
+        assert_eq!((got.strikes, got.loudness), (2, LOUDEST));
+        assert_eq!((got.held, got.resting, got.sounding), (true, false, true));
     }
 
     #[test]
@@ -263,6 +304,8 @@ mod tests {
                 sounding: false,
                 ..one
             },
+            Line { strikes: 3, ..one },
+            Line { loudness: 1, ..one },
         ];
         let a = records(&one);
         for other in others {

@@ -936,6 +936,8 @@ mod tests {
                 held: true,
                 resting: false,
                 sounding: true,
+                strikes: 0,
+                loudness: 7,
                 pitch: voice as f32,
                 points: std::array::from_fn(|i| wave(voice, i)),
             };

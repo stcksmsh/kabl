@@ -1,5 +1,6 @@
-// Lines: every voice of a Shape as one line over the whole width. The trail image stands still
-// and fades, so a line that moves leaves a faint veil where it was.
+// Lines: every held note of a Shape as one line over the whole width, or with every key up the
+// note let go last. The trail image stands still and fades, so a line that moves leaves a
+// faint veil where it was.
 
 const DRIFT = 0.0;
 const FLASH = 0.0;
@@ -25,7 +26,7 @@ struct Line {
 /// Packed by `Lines::input`.
 struct Lines {
     count: f32,
-    /// Light of the mark that is shown while no voice sounds.
+    /// Light of the mark that is shown while no line is.
     quiet: f32,
     /// Part of the trail image that is left after 1/60 s.
     keep: f32,

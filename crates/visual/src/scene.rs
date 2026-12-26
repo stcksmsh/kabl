@@ -173,6 +173,7 @@ impl Scene {
             Kind::Clock => {
                 if rec.value >= 1.0 {
                     self.clock = Some(rec);
+                    self.lines.rate = rec.value;
                 }
             }
             Kind::Drops => self.drops = rec.data,
@@ -590,6 +591,8 @@ mod tests {
             held: true,
             resting: false,
             sounding: true,
+            strikes: 0,
+            loudness: 7,
             pitch: 0.0,
             points: [0.5; LINE_POINTS],
         };
