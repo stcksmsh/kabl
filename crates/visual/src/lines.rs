@@ -1219,8 +1219,8 @@ mod tests {
                 for between in [0.12, 0.004, 0.0] {
                     for release in [0.7, 0.05] {
                         let mut e = engine(4, release);
-                        for v in 0..4 {
-                            e.on(v, pitches[v]);
+                        for (v, pitch) in pitches.into_iter().enumerate() {
+                            e.on(v, pitch);
                             e.play(apart);
                         }
                         e.play(0.1);
