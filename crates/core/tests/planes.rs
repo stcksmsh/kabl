@@ -4,6 +4,7 @@
 use std::path::Path;
 
 use kabl_core::format::{load, read_kabl, save, write_kabl, FormatError};
+use kabl_core::planes::needs_v2;
 use kabl_core::{Op, PatchLog, PortRef, Source, Vec2};
 
 fn add(id: u64, kind: &str) -> Op {
@@ -69,6 +70,21 @@ fn a_piece_with_something_of_v2_is_written_as_100() {
     }
 }
 
+/// The rule on a patch as it stands, which a plugin state and a box package go by.
+#[test]
+fn a_patch_with_a_picture_module_or_a_wire_at_a_picture_socket_needs_v2() {
+    let needs = |kind: &str, from: &str, to: &str| {
+        let log = log_of([add(1, "osc.va"), add(2, kind), wire(from, to)]);
+        assert_eq!(log.state().cables.len(), 1);
+        needs_v2(log.state())
+    };
+    assert!(!needs("vca", "out", "in"));
+    assert!(needs("picture.any", "out", "in"));
+    assert!(needs("vca", "picture.out", "in"));
+    assert!(needs("vca", "out", "picture.in"));
+    assert!(!needs("picture", "pictures", "picture"));
+}
+
 #[test]
 fn a_plain_piece_is_written_as_before() {
     let log = log_of([add(1, "osc.va"), add(2, "vca"), wire("out", "in")]);
@@ -97,7 +113,7 @@ fn a_plain_piece_is_written_as_before() {
 fn a_removed_shape_keeps_100_because_the_history_holds_it() {
     let mut log = log_of([add(1, "osc.va"), add(2, "shape")]);
     log.append(Op::RemoveModule { id: 2 }, 90_000, Source::User);
-    assert!(!kabl_core::planes::needs_v2(log.state()));
+    assert!(!needs_v2(log.state()));
     assert_eq!(number(&log), 100);
 }
 

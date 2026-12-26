@@ -2082,6 +2082,42 @@ mod tests {
             .unwrap();
         assert_eq!(saved(&q).0, 5);
     }
+    /// A save that embeds code is 6, and 100 with a Shape beside the code module.
+    #[test]
+    fn a_state_with_a_shape_and_embedded_code_is_version_100() {
+        kabl_modules::code::host::register_examples().unwrap();
+        let mut editor = PatchEditor::seed_from(&kabl_standalone::default_patch());
+        kabl_ui::code_examples::add(&mut editor, "demo.bitfilter", Default::default()).unwrap();
+        let mut patch = editor.state().clone();
+        let saved = |patch: &kabl_core::PatchState| {
+            let p = instrument();
+            let mut state = p.shared.snapshot();
+            state.patch = patch.clone();
+            p.shared.load(state).unwrap();
+            let (state, scope) = p.shared.snapshot_for_save();
+            state.validate_in(&scope).unwrap();
+            assert!(state.embedded().unwrap().is_some(), "the save carries code");
+            state
+        };
+        assert_eq!(saved(&patch).version, 6);
+        patch.modules.insert(
+            900,
+            kabl_core::ModuleState {
+                kind: "shape".into(),
+                pos: Default::default(),
+                params: Default::default(),
+            },
+        );
+        let state = saved(&patch);
+        assert_eq!(state.version, 100);
+        let bytes = serde_json::to_vec(&state).unwrap();
+        let q = instrument();
+        q.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+        assert_eq!(
+            serde_json::to_vec(&q.shared.snapshot_for_save().0).unwrap(),
+            bytes
+        );
+    }
     /// A cable with a full pattern A, pattern B and morph (every slot, plus amount and bypass)
     /// is a valid project; one param more is not. A cap of 32 once rejected such a project on
     /// reload in a host.
