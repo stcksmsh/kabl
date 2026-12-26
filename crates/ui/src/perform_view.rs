@@ -1554,13 +1554,11 @@ fn macro_moves(state: &kabl_core::PatchState, id: ModuleId, port: &str) -> Vec<S
 
 /// "LFO", "Ladder": a module's short kind name.
 fn module_short(state: &kabl_core::PatchState, id: ModuleId) -> String {
-    let Some(m) = state.modules.get(&id) else {
-        return "?".into();
-    };
-    match (routing::short_name(&m.kind), registry::info_for(&m.kind)) {
-        ("?", Some(info)) => info.name.into(),
-        (s, _) => s.into(),
-    }
+    state
+        .modules
+        .get(&id)
+        .map_or("?", |m| routing::short_name(&m.kind))
+        .into()
 }
 
 /// "Ladder · Cutoff": a module's short name and the label of one of its params.

@@ -203,7 +203,15 @@ awaiting Kosta's review.**
     known cloud stream stall hit twice (one perf run and one logging run).
   - Workspace tests: 520 passed, 0 failed, 15 ignored.
 
-    cargo run --release -p kabl-ui -- --patch patches/init-keyboard --perform --rate 48000 --frames 256
+`kabl-ui` opens `.kabl` files, not patch folders. Pack the demo patches first, from the
+repository root:
+
+    cargo run --release -p kabl-standalone -- pack-tree patches target/patches
+
+Running it again overwrites the packed files in `target/patches`, including anything saved into
+them from the app.
+
+    cargo run --release -p kabl-ui -- --patch target/patches/init-keyboard.kabl --perform --rate 48000 --frames 256
 
 **D02 Musical controls that explain themselves (owner-authorized, 2026-09-25): built,
 awaiting Kosta's review.**
@@ -226,7 +234,7 @@ awaiting Kosta's review.**
 - **Evidence limits.** The evidence is scripted in the cloud (Xvfb, PipeWire null sink, fifo
   MIDI stand-in). It is not laptop, controller or beginner evidence.
 
-    cargo run --release -p kabl-ui -- --patch patches/palette/pad --perform --rate 48000 --frames 256
+    cargo run --release -p kabl-ui -- --patch target/patches/palette/pad.kabl --perform --rate 48000 --frames 256
 
 **D01 Find, play and save a sound (owner-authorized, 2026-09-25): built, awaiting Kosta's
 review.** A Sounds panel with Factory and Your Sounds, search, categories, favorites and
@@ -271,7 +279,7 @@ was produced in a cloud container (no sound card, fifo MIDI stand-in, slower VM)
 piece had late callbacks/xruns at 256 frames there and twice the stream stalled after an
 xrun burst — to be checked on the laptop. 407 tests pass, clippy clean. Pi 4 unmeasured.
 
-    cargo run --release -p kabl-ui -- --patch patches/sound-palette --perform --rate 48000 --frames 256
+    cargo run --release -p kabl-ui -- --patch target/patches/sound-palette.kabl --perform --rate 48000 --frames 256
 
 **Current handover (supersedes every older handover note below):** the approved revision-2 rack
 is the production canvas, on real editor/engine state. Kosta reviewed it hands-on and approved
@@ -279,7 +287,7 @@ it; the migration is closed. Details, screenshots, verification and limits:
 [`rack-migration/README.md`](rack-migration/README.md). Handover for the next agent:
 [`HANDOFF.md`](HANDOFF.md).
 
-    cargo run --release -p kabl-ui -- --patch patches/reference          # add --size 1280x800
+    cargo run --release -p kabl-ui -- --patch target/patches/reference.kabl          # add --size 1280x800
 
 What is real now (production `kabl-ui`, op log, engine, file format):
 
@@ -305,7 +313,7 @@ listed in `decisions.md` ("Rack migration closed"). Pi 4 unmeasured.
 Sequencing (owner go-ahead, 2026-09-23): the new `clock` module (BPM, 16th-note gate) and the
 8-step `seq` module (pitch knob plus OFF/ON gate per step) make repeating patterns playable, with a playing-step light, a pattern length (advanced
 control) and a reset input.
-Try it with `cargo run --release -p kabl-ui -- --patch patches/sequence`. Details and what was
+Try it with `cargo run --release -p kabl-ui -- --patch target/patches/sequence.kabl`. Details and what was
 left out are in the `decisions.md` entry "Shared clock + basic pitch/gate sequencing".
 Kosta approved the walkthrough videos; slice closed at af0585b.
 
@@ -313,7 +321,7 @@ Kosta approved the walkthrough videos; slice closed at af0585b.
 transport (Stop/Run and Restart buttons on the clock face, runtime commands that are never in
 the op log, and a `reset` output), the `clock.div` divider (/1–/8), and sequencer transpose
 (±24 st, advanced). Module panel pitch sliders now read like the knobs. The demo is
-`cargo run --release -p kabl-ui -- --patch patches/interlocking`: a 7-step bass on 16ths
+`cargo run --release -p kabl-ui -- --patch target/patches/interlocking.kabl`: a 7-step bass on 16ths
 against a 5-step lead on 8ths. Record, video, screenshots and verification (218 tests pass,
 clippy clean): [`interlocking-sequences/README.md`](interlocking-sequences/README.md).
 Rationale: `decisions.md`, "Interlocking sequences: transport, clock divider, transpose".
@@ -327,7 +335,7 @@ low-pass in the loop. MONO/PING mode. A readout shows `sync`/`held`/`unlocked`/`
 time in use. The echo tail survives live edits, overlapping swaps and transport stops
 (`Module::carry_from` copies the delay lines at fade start, no allocation). A Load now starts
 fresh (no state carried). The demo is
-`cargo run --release -p kabl-ui -- --patch patches/echo`. Record, walkthrough video, A/B clips,
+`cargo run --release -p kabl-ui -- --patch target/patches/echo.kabl`. Record, walkthrough video, A/B clips,
 callback timings and a listening checklist: [`echo/README.md`](echo/README.md). Rationale:
 `decisions.md`, "Delay: first echo module". 240 tests pass, clippy clean. Pi 4 unmeasured.
 
@@ -337,7 +345,7 @@ output) and gate length (CLOCK default / LENGTH), a Perform panel of pinned cont
 transport included), MIDI CC learn with soft takeover, and a stereo WAV recorder of the final
 output. Engine: voice-rate chains no `midi.in` reaches run once (renders unchanged, the demo's
 callback 2.4× cheaper). The demo is
-`cargo run --release -p kabl-ui -- --patch patches/performance --perform --rate 48000 --frames 256`. Record, 6-minute
+`cargo run --release -p kabl-ui -- --patch target/patches/performance.kabl --perform --rate 48000 --frames 256`. Record, 6-minute
 take recorded by kabl, walkthrough, screenshots, timings and the hands-on checklist:
 [`performance-batch/README.md`](performance-batch/README.md). Rationale: `decisions.md`,
 "Performance batch" and its follow-up. Follow-up (same day, owner-authorized): pin labels
@@ -356,7 +364,7 @@ kept, replace and cancel), a `cues` module with up to eight named section cues, 
 (FWD/REV/PEND) and per-step probability, a clock-synced `lfo` (1/16 to 8 bars, glides onto
 the beat, holds tempo when stopped), a `macro` module with four named performance knobs, and
 MIDI button actions (launch, cancel, transport) beside the continuous mappings. The demo is
-`cargo run --release -p kabl-ui -- --patch patches/composition --perform --rate 48000 --frames 256`.
+`cargo run --release -p kabl-ui -- --patch target/patches/composition.kabl --perform --rate 48000 --frames 256`.
 Record, 9-minute take recorded by kabl, walkthrough, screenshots, timings and the hands-on
 checklist: [`composition-batch/README.md`](composition-batch/README.md) and
 [`composition-batch/CHECKLIST.md`](composition-batch/CHECKLIST.md). Rationale:

@@ -7,6 +7,8 @@
 //! range (`PortType::nominal_range`). They are what the routes *can* reach, not measured
 //! telemetry, and the drawer says so.
 
+use std::borrow::Cow;
+
 use egui::{Color32, Id, Pos2, Rect, Sense, Stroke, Vec2 as EguiVec2};
 use kabl_core::{CableId, CompositeId, ModuleId, ParamTarget, PatchState, PortRef};
 use kabl_engine::compile::DEFAULT_ROUTE_AMOUNT;
@@ -691,9 +693,56 @@ pub fn base_value(state: &PatchState, id: ModuleId, param: &ParamInfo) -> f32 {
     m.params.get(param.name).copied().unwrap_or(param.default)
 }
 
-/// Short module name for badges: `LFO`, `ADSR`, `Osc`.
+/// A module's name in little room: the short one where there is one (`LFO`, `Osc`), else the
+/// module's own. "?" only for a kind nobody knows.
 pub fn short_name(kind: &str) -> &'static str {
+    table_name(kind)
+        .or_else(|| registry::info_for(kind).map(|i| i.name))
+        .unwrap_or("?")
+}
+
+/// The widest a name in a badge may be, in points at zoom 1. A badge sits over the label of the
+/// jack below, and a wider name covers it on the Filter and Logic faces.
+const BADGE_NAME_WIDTH: f32 = 40.5;
+
+/// What a badge calls `kind` when there is room. A plug-in may have no name: its kind id then.
+pub fn badge_full_name(kind: &str) -> Cow<'static, str> {
     match kind {
+        "seq" => "Seq",
+        "arp" => "Arp",
+        "drum.pad" => "Pad",
+        "sound.pitch" => "Pitch",
+        _ if short_name(kind).trim().is_empty() => return kind.to_string().into(),
+        _ => short_name(kind),
+    }
+    .into()
+}
+
+/// [`badge_full_name`] for a badge at a jack or knob, no wider than [`BADGE_NAME_WIDTH`]. A
+/// plug-in's author chooses its name, so one that does not fit is cut and ends in "..".
+pub fn badge_name(ctx: &egui::Context, kind: &str) -> Cow<'static, str> {
+    let name = badge_full_name(kind);
+    let fits = |s: &str| {
+        let font = egui::FontId::proportional(10.5);
+        let galley = ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, Color32::WHITE));
+        galley.size().x <= BADGE_NAME_WIDTH
+    };
+    if fits(&name) {
+        return name;
+    }
+    let mut cut = String::new();
+    for c in name.chars() {
+        if !fits(&format!("{cut}{c}..")) {
+            break;
+        }
+        cut.push(c);
+    }
+    format!("{}..", cut.trim_end()).into()
+}
+
+/// The kinds with a short name.
+fn table_name(kind: &str) -> Option<&'static str> {
+    Some(match kind {
         "midi.in" => "MIDI",
         "osc.va" => "Osc",
         "osc.fm" => "FM",
@@ -742,8 +791,8 @@ pub fn short_name(kind: &str) -> &'static str {
         "drum.cowbell" => "Cowbell",
         "midi.note" => "Note",
         "drum.grid" => "Grid",
-        _ => "?",
-    }
+        _ => return None,
+    })
 }
 
 /// Text drawn after the cables (values, pills, badges), so a cable never hides a value.
@@ -1249,7 +1298,7 @@ pub(crate) fn param_knob_named(
                     .modules
                     .get(&routes[0].from_id)
                     .map_or("", |m| m.kind.as_str());
-                format!("< {}", short_name(kind))
+                format!("< {}", badge_name(painter.ctx(), kind))
             } else {
                 format!("< {} mods", routes.len())
             };
@@ -2606,7 +2655,7 @@ mod tests {
             .collect();
         assert!(drums.len() >= 6, "only {} drum kinds", drums.len());
         for kind in drums {
-            assert_ne!(short_name(kind), "?", "{kind} has no short name");
+            assert!(table_name(kind).is_some(), "{kind} has no short name");
         }
     }
 
