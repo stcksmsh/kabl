@@ -1158,6 +1158,10 @@ pub fn rename_definition(root: &Path, id: &str, name: &str) -> Result<(), String
     let write = staged.iter().try_for_each(|(_, path, stage)| {
         let mut pkg = crate::panels::read_package(path)?;
         pkg.patch.composites.get_mut(&pkg.root).unwrap().name = name.to_string();
+        // An earlier build saved a Shape under V1's numbers; written again, V1 must refuse it.
+        if needs_v2(&pkg.patch) {
+            pkg.schema = V2_SCHEMA_VERSION;
+        }
         let bytes = serde_json::to_vec_pretty(&pkg).map_err(|e| e.to_string())?;
         decode(&bytes)?;
         std::fs::write(stage, &bytes).map_err(|e| format!("{}: {e}", stage.display()))
@@ -1865,20 +1869,26 @@ mod tests {
         assert_eq!(exported(&mapped), 4);
     }
 
+    /// `p` with a Shape beside its boxes.
+    fn with_shape(p: &PatchState) -> (PatchState, ModuleId) {
+        let mut p = p.clone();
+        let id = p.modules.keys().max().unwrap() + 1;
+        let shape = kabl_core::ModuleState {
+            kind: "shape".into(),
+            pos: Default::default(),
+            params: Default::default(),
+        };
+        p.modules.insert(id, shape);
+        (p, id)
+    }
+
     /// A Shape in the box moves the package to 100; with it gone, the box is what it was.
     #[test]
     fn a_package_with_a_shape_is_schema_100() {
         let (plain, _) = faceless();
         assert_eq!(exported(&plain), 3);
         // A Shape beside the box is not in its package.
-        let mut beside = plain.clone();
-        let id = plain.modules.keys().max().unwrap() + 1;
-        let shape = kabl_core::ModuleState {
-            kind: "shape".into(),
-            pos: Default::default(),
-            params: Default::default(),
-        };
-        beside.modules.insert(id, shape.clone());
+        let (mut beside, id) = with_shape(&plain);
         assert_eq!(exported(&beside), 3);
         // The whole way: into the box, out as a package, into another piece.
         beside.composites.get_mut(&1).unwrap().members.insert(id);
@@ -1887,6 +1897,38 @@ mod tests {
         let mut other = PatchEditor::seed_from(&PatchState::default());
         insert(&mut other, &pkg).unwrap();
         assert!(other.state().modules.values().any(|m| m.kind == "shape"));
+    }
+
+    /// An earlier build saved a box with a Shape under V1's numbers: a rename writes it as 100. A
+    /// box without one keeps the number it had, whatever it uses.
+    #[test]
+    fn a_rename_moves_only_a_package_with_a_shape_to_100() {
+        let (plain, _) = faceless();
+        let (mut shaped, id) = with_shape(&plain);
+        shaped.composites.get_mut(&1).unwrap().members.insert(id);
+        for old in 1..=4 {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("composites/box");
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = |version: u32| dir.join(format!("v{version}.json"));
+            for (version, p) in [(1, &plain), (2, &shaped)] {
+                let mut pkg = package(p, 1).unwrap();
+                pkg.schema = old;
+                let c = pkg.patch.composites.get_mut(&1).unwrap();
+                c.definition = Definition {
+                    id: "box".into(),
+                    version,
+                };
+                std::fs::write(file(version), serde_json::to_vec(&pkg).unwrap()).unwrap();
+            }
+            rename_definition(root.path(), "box", "Night Box").unwrap();
+            let written = [1, 2].map(|version| {
+                let pkg = crate::panels::read_package(&file(version)).unwrap();
+                assert_eq!(pkg.patch.composites[&1].name, "Night Box");
+                pkg.schema
+            });
+            assert_eq!(written, [old, 100]);
+        }
     }
 
     #[test]
