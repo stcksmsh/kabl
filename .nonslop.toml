@@ -33,7 +33,7 @@ stop_retries = 2
 
 [state]
 # The single handover file the coordinator keeps. Printed at every session start.
-file = "docs/STATE.md"
+file = "docs/av/STATE.md"
 
 [env]
 # Project-relative scratch root. Hook logs go to <scratch>/nonslop/. Must be git-ignored.
@@ -51,6 +51,9 @@ notes = [
   "Every commit is signed off (`git commit -s`), per CONTRIBUTING.md.",
   "Set pull request bodies with `gh api -X PATCH repos/stcksmsh/kabl/pulls/<n> -F body=@<file>`; `gh pr edit` fails on this machine.",
 ]
+
+[slice]
+max_in_flight = 6
 
 [merge]
 # Coordinator merges once verify, review (current head) and CI are green (Kosta, 2026-11-24).
