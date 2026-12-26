@@ -2,7 +2,7 @@
 
 mod line;
 
-pub use line::{Line, LineReader, LINE_PIECES, LINE_POINTS};
+pub use line::{Line, LineReader, LINE_PIECES, LINE_POINTS, LOUDEST};
 
 /// Size of one record on the wire (little-endian, no framing).
 pub const RECORD_BYTES: usize = 32;
@@ -34,8 +34,9 @@ pub enum Kind {
     /// numbers here. Bits 0 to 3 of `index` are the number of the piece, bits 4 to 15 the pitch
     /// of the voice in 1/16 semitone from -128. `held` has bit 0 set while the gate of `voice`
     /// is high, bit 1 while the voice rests (such a line comes about 10 times a second, others
-    /// every few milliseconds) and bit 2 while it sounds or rings: see `Line`. The pieces of a
-    /// line follow each other with nothing in between.
+    /// every few milliseconds) and bit 2 while it sounds or rings; bits 3 and 4 count its strikes
+    /// and bits 5 to 7 are its loudness: see `Line`. The pieces of a line follow each other with
+    /// nothing in between.
     Line,
 }
 

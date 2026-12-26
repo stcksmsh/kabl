@@ -590,6 +590,8 @@ mod tests {
             held: true,
             resting: false,
             sounding: true,
+            strikes: 0,
+            loudness: 7,
             pitch: 0.0,
             points: [0.5; LINE_POINTS],
         };

@@ -14,7 +14,7 @@ use kabl_engine::runtime::RuntimeTarget;
 use kabl_modules::builtins::seq::param_index;
 use kabl_modules::builtins::{cell_index, make_code, with_code, Shape, DRUM_GRID_INFO, SEQ_INFO};
 use kabl_modules::module::Push;
-use kabl_telemetry::{Kind, Line, LineReader, Record, Role, LINE_PIECES};
+use kabl_telemetry::{Kind, Line, LineReader, Record, Role, LINE_PIECES, LOUDEST};
 use rtrb::{Consumer, RingBuffer};
 
 #[global_allocator]
@@ -1255,9 +1255,11 @@ fn a_short_note_sounds() {
                 rig.on(45, 0);
                 rig.run(8);
                 rig.off(45, 0);
-                while !lines(&rig.drain()).last().is_some_and(|l| l.resting) {
+                let rests = |rig: &mut Rig| {
                     rig.run(200);
-                }
+                    lines(&rig.drain()).last().is_some_and(|l| l.resting)
+                };
+                assert!((0..40).any(|_| rests(&mut rig)), "it never rests");
                 rig.run(start / BLOCK);
                 rig.on(60, start % BLOCK);
                 let end = start % BLOCK + 144;
@@ -1279,4 +1281,143 @@ fn a_short_note_sounds() {
         }
         assert!(missed > 0, "every note was seen at a look");
     }
+}
+
+/// The strikes that the lines of voice 0 of the first Shape count, one line after the other.
+fn strikes(got: &[Line], before: u8) -> usize {
+    let mut last = before;
+    let mut count = 0;
+    for l in got
+        .iter()
+        .filter(|l| l.voice == 0 && l.source == got[0].source)
+    {
+        assert!(
+            [last, (last + 1) % 4].contains(&l.strikes),
+            "after {last}: {l:?}"
+        );
+        count += (l.strikes != last) as usize;
+        last = l.strikes;
+    }
+    count
+}
+
+#[test]
+fn a_line_counts_the_strikes_of_its_voice() {
+    // Notes and gaps down to one block, from every place between two looks. No two strikes are
+    // closer than a look.
+    for start in (0..256).step_by(16) {
+        let mut rig = Rig::new(&shapes(), 1, 1 << 13);
+        rig.on(45, 0);
+        let mut got = played(&mut rig, 0.1);
+        rig.run(start / BLOCK);
+        for (note, gap) in [(20, 20), (3, 8), (4, 1), (1, 4), (3, 3), (4, 1)] {
+            rig.off(45, start % BLOCK);
+            rig.run(gap);
+            rig.on(45, start % BLOCK);
+            rig.run(note);
+        }
+        // The key of a voice that is held, struck again: the gate is low for one sample.
+        rig.on(45, start % BLOCK);
+        got.extend(played(&mut rig, 0.1));
+        let last = got.last().unwrap();
+        assert!(last.held);
+        // Eight strikes with the first one, none lost and none twice.
+        assert_eq!(strikes(&got, 0), 8, "start {start}");
+        // A held key and its release are no strikes.
+        let before = last.strikes;
+        rig.off(45, 0);
+        assert_eq!(strikes(&played(&mut rig, 0.5), before), 0);
+    }
+}
+
+/// What a line says outlasts all that can happen to the graph and the ring.
+#[test]
+fn strikes_and_sounding_outlast_the_graph() {
+    let last = |got: &[Line]| *got.iter().rfind(|l| l.voice == 0).expect("a line");
+    let mut rig = Rig::new(&shapes(), 1, 1 << 13);
+    rig.on(45, 0);
+    let mut before = last(&played(&mut rig, 0.1));
+    assert_eq!((before.strikes, before.sounding), (1, true));
+
+    // An edit that waits for the fade of the one before; a key is struck in the first fade, while
+    // the second edit waits, or in its fade.
+    for when in 0..3 {
+        rig.swap(&shapes(), 1);
+        rig.run(1);
+        rig.swap(&shapes(), 2);
+        let fade = rig.e.crossfade_samples() / BLOCK;
+        rig.run([0, fade / 2, fade + 2][when]);
+        rig.off(45, 0);
+        rig.run(1);
+        rig.on(45, 0);
+        let got = played(&mut rig, 0.2);
+        assert!(!rig.e.is_swapping(), "both edits are done");
+        assert_eq!(strikes(&got, before.strikes), 1, "strike {when}");
+        assert!(got.iter().all(|l| l.sounding), "strike {when}");
+        before = last(&got);
+    }
+
+    type Event = fn(&mut Rig);
+    let events: [(&str, Event); 3] = [
+        ("a load that has the same modules", |rig| {
+            rig.load(&shapes(), 3)
+        }),
+        ("a reset", |rig| rig.e.reset()),
+        ("a ring that is taken away", |rig| {
+            rig.e.telemetry(None);
+            rig.run(400);
+            let (tx, rx) = RingBuffer::new(1 << 13);
+            rig.e.telemetry(Some(tx));
+            rig.rx = rx;
+        }),
+    ];
+    for (what, event) in events {
+        // A voice that was let go long ago, and one that is let go before the event.
+        for wait in [6.0, 0.1] {
+            rig.off(45, 0);
+            before = last(&played(&mut rig, wait));
+            event(&mut rig);
+            let got = played(&mut rig, 0.1);
+            assert_eq!(strikes(&got, before.strikes), 0, "{what}");
+            if wait > 1.0 {
+                assert!(got.iter().all(|l| !l.sounding), "{what}");
+            }
+            rig.on(45, 0);
+            let got = played(&mut rig, 0.1);
+            assert_eq!(strikes(&got, before.strikes), 1, "{what}, after {wait} s");
+            assert!(last(&got).sounding && last(&got).held, "{what}");
+        }
+    }
+}
+
+#[test]
+fn a_line_says_how_loud_its_voice_is() {
+    let mut rig = Rig::new(&shapes(), 1, 1 << 13);
+    rig.on(45, 0);
+    played(&mut rig, 0.1);
+    assert!(played(&mut rig, 0.1).iter().all(|l| l.loudness == LOUDEST));
+    rig.off(45, 0);
+    let start = rig.out.len() as u64;
+    let got = played(&mut rig, 5.0);
+    assert!(got.windows(2).all(|w| w[0].loudness >= w[1].loudness));
+    for level in 0..LOUDEST {
+        // Seven equal parts of the 80 dB, 9.2 times the 300 ms of the release.
+        let want = 0.3 * 10_000f32.ln() * (LOUDEST - level) as f32 / LOUDEST as f32;
+        let at = got.iter().find(|l| l.loudness == level).unwrap().pos - start;
+        let off = at as f32 / SR - want;
+        assert!(off.abs() < 0.02, "loudness {level} is off by {off} s");
+    }
+    // It is silent long before it rests.
+    assert!(got.iter().any(|l| l.loudness == 0 && l.sounding));
+
+    // Without an envelope there is nothing to go by.
+    let mut p = shapes();
+    p.cables.retain(|_, c| c.from.module_id() != Some(ENV));
+    let mut rig = Rig::new(&p, 1, 1 << 13);
+    rig.on(45, 0);
+    played(&mut rig, 0.1);
+    rig.off(45, 0);
+    let got = played(&mut rig, 7.0);
+    assert!(got.iter().all(|l| l.loudness == LOUDEST * l.sounding as u8));
+    assert!(got.last().unwrap().loudness == 0);
 }
