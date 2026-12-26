@@ -12,16 +12,22 @@ pub const LINES: usize = 64;
 /// A sounding voice sends a line every few milliseconds. After this many seconds without one,
 /// its piece or its engine is gone.
 const SILENT: f32 = 0.15;
+/// After this many seconds without any line the picture starts again. It is less than `SILENT`:
+/// the voices are forgotten all at once or not at all.
+const STALL: f32 = 0.1;
 /// Samples between two lines of a sounding voice. The voices take turns, so what happens on one
 /// sample is told over this many.
 const TURNS: u64 = 256;
-/// Seconds that a key counts as down after it was let go, unless another note begins: a gap of
-/// 0.05 s changes nothing.
+/// Seconds that a key counts as down after it was let go: a gap of 0.05 s changes nothing.
 const HOLD: f32 = 0.055;
+/// Fingers of one chord come down within this many seconds. A note that begins just after a key
+/// was let go keeps that key down for so long, or until `CHANGE`: the key may be struck again.
+const SPREAD: f32 = 0.04;
+const CHANGE: f32 = 0.08;
 /// Keys let go within this many seconds of each other leave together.
 const TOGETHER: f32 = 0.02;
 /// Light per second of a line that comes back or leaves.
-const FADE: f32 = 15.0;
+const FADE: f32 = 20.0;
 /// Rate per second at which a ringing note's light follows its loudness, slow enough that the
 /// steps of the loudness are not seen.
 const FOLLOW: f32 = 3.5;
@@ -60,15 +66,8 @@ impl Glide {
     }
 }
 
-/// A note that began and has no place yet.
-#[derive(Clone, Copy)]
-struct Strike {
-    /// What the voice played before, unless another note began since.
-    before: Option<f32>,
-    pitch: f32,
-}
-
 /// The last note of a voice. It stays while the voice sounds, shown or not.
+#[derive(Clone)]
 struct Strand {
     module: u64,
     line: Line,
@@ -76,15 +75,22 @@ struct Strand {
     was: f32,
     /// The sample of the first line of its note.
     begun: u64,
-    struck: Option<Strike>,
+    /// The pitch of a note that began and has no place yet.
+    struck: Option<f32>,
     /// A new note has its light at once.
     new: bool,
-    /// Seconds since the key was last down, or infinite when another note began after that.
+    /// The voice plays another note, or its engine is gone: this is only what was seen of it.
+    taken: bool,
+    /// The sample at which its key was let go before the last strike, or 0 for a new note.
+    left: u64,
+    /// The sample of the last line with the key down.
+    up: u64,
+    /// Seconds since then, or infinite when the key was never seen down.
     let_go: f32,
+    /// The key counts as down until `let_go` is this.
+    stay: f32,
     /// The highest loudness since then.
     peak: u8,
-    /// With every key up, another note was the last, or this one until it was silent.
-    over: bool,
     /// Seconds since the last line.
     age: f32,
     light: f32,
@@ -107,14 +113,23 @@ impl Strand {
     }
 }
 
+/// Whether two notes of one Shape are the same.
+fn same(a: f32, b: f32) -> bool {
+    (a - b).abs() <= SAME
+}
+
 pub struct Lines {
     reader: LineReader,
     /// From the bottom of the picture to the top.
     strands: Vec<Strand>,
     /// The sample of the newest line.
     pos: u64,
+    /// Seconds since then.
+    age: f32,
     /// The sample of the first line of all.
     start: Option<u64>,
+    /// The note that began last, of several the highest: first sample, pitch, module and voice.
+    newest: Option<(u64, f32, u64, u8)>,
     /// Light of the mark that is shown while no line is.
     quiet: f32,
 }
@@ -125,7 +140,9 @@ impl Lines {
             reader: LineReader::new(),
             strands: Vec::new(),
             pos: 0,
+            age: 0.0,
             start: None,
+            newest: None,
             quiet: 1.0,
         }
     }
@@ -139,17 +156,22 @@ impl Lines {
     ///
     /// Only a voice that sounds comes in.
     pub fn show(&mut self, module: u64, line: Line, made: Option<f64>) {
-        if line.pos < self.pos {
-            // The engine started over: nothing sounds from before.
+        if line.pos < self.pos || self.age > STALL {
+            // The engine started over, or the sound stood still. What sounds now was struck
+            // before, nobody knows in which order.
             for s in &mut self.strands {
-                (s.begun, s.age) = (0, f32::INFINITY);
+                (s.taken, s.line.held, s.age) = (true, false, f32::INFINITY);
             }
-            self.start = None;
+            (self.start, self.newest) = (None, None);
         }
-        self.pos = line.pos;
+        (self.pos, self.age) = (line.pos, 0.0);
         let start = *self.start.get_or_insert(line.pos);
-        let known = |s: &Strand| (s.module, s.line.voice) == (module, line.voice);
+        let known = |s: &Strand| !s.taken && (s.module, s.line.voice) == (module, line.voice);
         let Some(at) = self.strands.iter().position(known) else {
+            if line.sounding && self.strands.len() == LINES {
+                let taken = self.strands.iter().position(|s| s.taken);
+                taken.map(|at| self.strands.remove(at));
+            }
             if line.sounding && self.strands.len() < LINES {
                 // What sounds when the picture starts was struck before.
                 let rings = !line.held && line.pos < start.saturating_add(TURNS);
@@ -158,14 +180,14 @@ impl Lines {
                     line,
                     was: line.pitch,
                     begun: line.pos,
-                    struck: Some(Strike {
-                        before: None,
-                        pitch: line.pitch,
-                    }),
+                    struck: Some(line.pitch),
                     new: false,
+                    taken: false,
+                    left: 0,
+                    up: line.pos,
                     let_go: if rings { f32::INFINITY } else { 0.0 },
+                    stay: HOLD,
                     peak: line.loudness,
-                    over: false,
                     age: 0.0,
                     light: 0.0,
                     middle: Glide::default(),
@@ -182,21 +204,29 @@ impl Lines {
         // The count alone is not enough: it starts over with a module that comes back.
         let rose = line.held && !s.line.held || !s.line.sounding;
         let struck = line.strikes != s.line.strikes || rose;
+        // Another note takes the voice: the line of the one before it leaves as if let go.
+        let other = struck && s.light > 0.0 && !same(s.line.pitch, line.pitch);
+        let before = other.then(|| s.clone());
+        if other {
+            s.light = 0.0;
+        }
         if struck {
-            let last = s.let_go.is_finite().then_some(s.line.pitch);
-            let before = s.struck.map_or(last, |first| first.before);
-            let pitch = line.pitch;
-            s.struck = Some(Strike { before, pitch });
-            (s.begun, s.over) = (line.pos, false);
+            s.left = if s.light > 0.0 { s.up } else { 0 };
+            (s.struck, s.begun) = (Some(line.pitch), line.pos);
         }
         if struck || line.held {
-            (s.let_go, s.peak) = (0.0, line.loudness);
+            (s.up, s.let_go, s.stay) = (line.pos, 0.0, HOLD);
+            s.peak = line.loudness;
         }
         s.peak = s.peak.max(line.loudness);
         s.was = s.line.pitch;
         s.age = 0.0;
         s.undrawn = made;
         s.line = line;
+        if let Some(mut s) = before.filter(|_| self.strands.len() < LINES) {
+            (s.taken, s.line.held, s.struck, s.undrawn) = (true, false, None, None);
+            self.strands.insert(at, s);
+        }
     }
 
     /// A key that is down in the last line of another voice may have come up before this note
@@ -209,33 +239,34 @@ impl Lines {
     }
 
     /// Gives the note that began the line of the same note before it, or its own place by pitch.
-    fn strike(&mut self, at: usize, Strike { before, pitch }: Strike) {
-        let same = |a: f32| (a - pitch).abs() <= SAME;
+    fn strike(&mut self, at: usize, pitch: f32) {
+        for o in &mut self.strands {
+            if !o.line.held && o.let_go < o.stay {
+                o.stay = o.stay.max(o.let_go + SPREAD).min(CHANGE);
+            }
+        }
         let s = &mut self.strands[at];
         (s.struck, s.was) = (None, s.line.pitch);
-        if s.light > 0.0 && before.is_some_and(same) {
+        let (module, begun) = (s.module, s.begun);
+        let later = |n: (u64, f32, u64, u8)| begun >= n.0.saturating_add(TURNS) || pitch >= n.1;
+        if self.newest.is_none_or(later) {
+            self.newest = Some((begun, pitch, module, s.line.voice));
+        }
+        if s.light > 0.0 {
             s.light = 1.0;
             return;
         }
-        s.light = 0.0;
-        let (module, begun) = (s.module, s.begun);
-        let again =
-            |o: &Strand| o.module == module && !o.line.held && o.light > 0.0 && same(o.line.pitch);
-        let stays = |o: &Strand| again(o) && o.let_go.is_finite();
-        let place = self.strands.iter().position(stays);
-        for o in self.strands.iter_mut().filter(|o| again(o)) {
-            (o.light, o.let_go) = (0.0, f32::INFINITY);
-        }
-        if let Some(place) = place {
+        let again = |o: &Strand| {
+            o.module == module && !o.line.held && o.light > 0.0 && same(o.line.pitch, pitch)
+        };
+        if let Some(place) = self.strands.iter().position(again) {
             self.strands.swap(at, place);
-            let Strand { middle, height, .. } = self.strands[at];
+            let old = &mut self.strands[at];
+            (old.light, old.let_go) = (0.0, f32::INFINITY);
+            let (middle, height, up) = (old.middle, old.height, old.up);
             let s = &mut self.strands[place];
-            (s.middle, s.height, s.light) = (middle, height, 1.0);
+            (s.middle, s.height, s.left, s.light) = (middle, height, up, 1.0);
             return;
-        }
-        let up = |o: &&mut Strand| !o.line.held && o.begun.saturating_add(TURNS) <= begun;
-        for o in self.strands.iter_mut().filter(up) {
-            o.let_go = f32::INFINITY;
         }
         let mut s = self.strands.remove(at);
         s.new = true;
@@ -248,22 +279,13 @@ impl Lines {
         self.strands.insert(above.unwrap_or(self.strands.len()), s);
     }
 
-    /// With every key up: the note that began last, of several the highest. The others do not
-    /// come back when it is silent.
-    fn last(&mut self) -> Option<usize> {
-        let rings = |s: &&Strand| !s.over && s.sounds() && s.line.loudness > 0;
-        let ringing = self.strands.iter().filter(rings);
-        let newest = ringing.map(|s| s.begun).max()?;
-        let last = |s: &&Strand| rings(s) && s.begun.saturating_add(TURNS) > newest;
-        let ringing = self.strands.iter().enumerate();
-        let last = ringing
-            .filter(|(_, s)| last(s))
-            .max_by(|(_, a), (_, b)| a.line.pitch.total_cmp(&b.line.pitch))
-            .map(|(at, _)| at);
-        for (at, s) in self.strands.iter_mut().enumerate() {
-            s.over |= Some(at) != last;
-        }
-        last
+    /// With every key up: the note that began last. When it is silent, no older one follows.
+    fn last(&self) -> Option<usize> {
+        let (_, _, module, voice) = self.newest?;
+        let last = |s: &Strand| !s.taken && (s.module, s.line.voice) == (module, voice);
+        let at = self.strands.iter().position(last)?;
+        let s = &self.strands[at];
+        (s.sounds() && s.line.loudness > 0).then_some(at)
     }
 
     /// Per strand whether its key counts as down.
@@ -271,15 +293,39 @@ impl Lines {
         let sounding = self.strands.iter().filter(|s| s.sounds());
         let latest = sounding.map(|s| s.let_go).fold(f32::INFINITY, f32::min);
         let down = |s: &Strand| {
-            let down = s.let_go < HOLD || latest < HOLD && s.let_go < latest + TOGETHER;
+            let down = s.let_go < s.stay || latest < HOLD && s.let_go < latest + TOGETHER;
             down && s.sounds() && (s.light > 0.0 || !self.waits(s))
         };
         self.strands.iter().map(down).collect()
     }
 
+    /// Per strand whether it has a lane of its own. A key that was let go has it until another
+    /// note begins that can stand there, one that was not down together with it: the picture does
+    /// not make room for both.
+    fn lanes(&self, down: &[bool]) -> Vec<bool> {
+        let mut lanes = down.to_vec();
+        let mut new: Vec<_> = self.strands.iter().zip(down).filter(|s| *s.1).collect();
+        // The first to begin has the fewest keys to choose from.
+        new.sort_by_key(|(n, _)| n.begun);
+        for (n, _) in new {
+            let left = |&at: &usize| {
+                let s = &self.strands[at];
+                let apart = s.up < n.begun && s.begun >= n.left;
+                lanes[at] && !s.line.held && s.light > 0.0 && apart
+            };
+            let off = |at: &usize| (self.strands[*at].line.pitch - n.line.pitch).abs();
+            let near = |a: &usize, b: &usize| off(a).total_cmp(&off(b));
+            if let Some(at) = (0..lanes.len()).filter(left).min_by(near) {
+                lanes[at] = false;
+            }
+        }
+        lanes
+    }
+
     /// Gives every line that is shown its lane, low notes low, and moves places and light on by
     /// `dt` seconds.
     pub fn arrange(&mut self, dt: f32) {
+        self.age += dt.min(SILENT / 3.0);
         for s in &mut self.strands {
             // After a frame that took long, the lines that came during it are not old.
             s.age += dt.min(SILENT / 3.0);
@@ -293,8 +339,8 @@ impl Lines {
             let struck = ready.filter_map(|(at, s)| Some((s.begun, at, s.struck?)));
             struck.min_by_key(|s| (s.0, s.1))
         };
-        while let Some((_, at, strike)) = first(self) {
-            self.strike(at, strike);
+        while let Some((_, at, pitch)) = first(self) {
+            self.strike(at, pitch);
         }
         for i in 1..self.strands.len() {
             let mut at = i;
@@ -305,17 +351,21 @@ impl Lines {
         }
 
         let down = self.down();
-        let held = down.iter().filter(|&&d| d).count();
+        let mut lanes = self.lanes(&down);
+        let held = lanes.iter().filter(|&&l| l).count();
         let last = if held == 0 { self.last() } else { None };
+        if let Some(at) = last {
+            lanes[at] = true;
+        }
         let height = 1.0 / held.max(1) as f32;
         let mut from = 0.0;
         for (at, (s, down)) in self.strands.iter_mut().zip(down).enumerate() {
             let shown = down || last == Some(at);
             // A line that leaves fades where it is.
-            if shown {
+            if lanes[at] {
                 (s.middle.to, s.height.to) = (from + height / 2.0, height);
                 from += height;
-                if s.light == 0.0 || s.new {
+                if s.light == 0.0 {
                     s.middle.jump();
                     s.height.jump();
                 }
@@ -649,7 +699,10 @@ mod tests {
         // The highest note takes the lowest voice: its line does not cross the others.
         note(&mut s, 0, 24.0);
         let now = frame(&mut s, &[(0, true), (1, true), (2, true)]);
-        assert!((of(&now, 0).middle - 5.0 / 6.0).abs() < 1e-3);
+        // What it played before leaves as the lowest line.
+        let new = now.last().unwrap();
+        assert_eq!((new.points[0], new.light), (0.0, 1.0));
+        assert!((new.middle - 5.0 / 6.0).abs() < 1e-3);
     }
 
     #[test]
@@ -1034,7 +1087,8 @@ mod tests {
         pitch: f32,
         held: bool,
         strikes: u8,
-        /// The sample of the last release.
+        /// The samples of the last strike and the last release.
+        on: u64,
         up: u64,
         sounding: bool,
     }
@@ -1044,6 +1098,8 @@ mod tests {
         scene: Scene,
         pos: u64,
         voices: Vec<Voice>,
+        /// Time constant of the decay to 0 while the key is down, in seconds.
+        decay: f32,
         /// Time constant of the release in seconds.
         release: f32,
         /// `base_hz`, in semitones.
@@ -1059,6 +1115,7 @@ mod tests {
             scene,
             pos: 0,
             voices: vec![Voice::default(); voices],
+            decay: f32::INFINITY,
             release,
             base: 0.0,
             seen: Vec::new(),
@@ -1069,6 +1126,7 @@ mod tests {
         fn on(&mut self, voice: usize, pitch: f32) {
             let v = &mut self.voices[voice];
             (v.pitch, v.held, v.sounding) = (pitch, true, true);
+            v.on = self.pos;
             v.strikes = (v.strikes + 1) % 4;
         }
 
@@ -1079,12 +1137,10 @@ mod tests {
         /// The envelope of a voice, 0 once it is under a ten-thousandth.
         fn envelope(&self, voice: usize) -> f32 {
             let v = self.voices[voice];
-            let since = (self.pos - v.up) as f32 / SR;
-            let e = if v.held {
-                1.0
-            } else {
-                (-since / self.release).exp()
-            };
+            let up = if v.held { self.pos } else { v.up };
+            let secs = |from: u64, to: u64| to.saturating_sub(from) as f32 / SR;
+            let decay = secs(v.on, up) / self.decay;
+            let e = (-decay - secs(up, self.pos) / self.release).exp();
             if v.sounding && e > 1e-4 {
                 e
             } else {
@@ -1105,9 +1161,11 @@ mod tests {
                         continue;
                     }
                     let e = self.envelope(n);
+                    let mut points = [n as f32 / 16.0; LINE_POINTS];
+                    points[1] = v.pitch / 32.0;
                     let line = Line {
                         pos: self.pos,
-                        points: [n as f32 / 16.0; LINE_POINTS],
+                        points,
                         pitch: v.pitch + self.base,
                         strikes: v.strikes,
                         loudness: (7.0 * (1.0 + e.log10() / 4.0)).ceil() as u8,
@@ -1140,6 +1198,11 @@ mod tests {
     fn number(now: &[Given]) -> Vec<usize> {
         let voice = |g: &Given| (g.points[0] * 16.0).round() as usize;
         now.iter().map(voice).collect()
+    }
+
+    /// The notes as they were struck, from the bottom.
+    fn pitches(now: &[Given]) -> Vec<f32> {
+        now.iter().map(|g| (g.points[1] * 32.0).round()).collect()
     }
 
     /// Item 1: every strike takes the next voice, or the same one.
@@ -1260,6 +1323,43 @@ mod tests {
         }
     }
 
+    /// The last note is silent before its key comes up, and an older one still rings.
+    #[test]
+    fn no_older_note_follows_a_silent_one() {
+        for (rested, others) in [(false, 1), (true, 1), (false, 3), (true, 3)] {
+            let mut e = engine(8, 0.4);
+            e.decay = 0.04;
+            for v in 0..others {
+                e.on(v, 12.0 + v as f32);
+            }
+            e.play(0.05);
+            (0..others).for_each(|v| e.off(v));
+            e.play(0.01);
+            e.on(5, 0.0);
+            let start = e.pos;
+            // A lower note on the same sample is no more the last than an older one.
+            e.on(6, -3.0);
+            e.play(0.02);
+            e.off(6);
+            e.play(1.5);
+            assert_eq!((e.envelope(5), e.envelope(6) > 0.0), (0.0, true));
+            assert!(e.after(start, 0.15).all(|now| number(now) == [5]));
+            if rested {
+                e.voices[5].sounding = false;
+                e.play(0.1);
+            }
+            e.off(5);
+            let up = e.pos;
+            e.play(0.4);
+            assert!(e.envelope(0) > 1e-3, "the older one rings");
+            for now in e.after(up, 0.0) {
+                assert!(number(now).iter().all(|&n| n == 5), "{:?}", number(now));
+            }
+            assert!(e.after(up, 0.15).all(Vec::is_empty));
+            assert!(e.scene.lines.quiet > 0.9);
+        }
+    }
+
     /// The voices tell of one release in turn, a frame can fall in between, and the first of them
     /// can be the one that stays.
     #[test]
@@ -1288,22 +1388,134 @@ mod tests {
         for voices in [1, 4] {
             for gap in [0.0, 0.004, 0.02, 0.049] {
                 for release in [0.7, 0.002] {
-                    for pitches in [[3.0; 4], [0.0, 7.0, 3.0, 12.0]] {
+                    for notes in [[3.0; 4], [0.0, 7.0, 3.0, 12.0]] {
                         let mut e = engine(voices, release);
                         for k in 0..24 {
                             let voice = k % voices;
-                            e.on(voice, pitches[k % 4]);
+                            e.on(voice, notes[k % 4]);
                             let start = e.pos;
                             e.play(0.12);
                             e.off(voice);
                             e.play(gap);
                             // The first line of a note comes within 256 samples.
                             for now in e.after(start, 0.006) {
-                                let at = number(now).iter().position(|&n| n == voice);
+                                let struck = pitches(now);
+                                let mut at = (0..now.len()).filter(|&n| struck[n] == notes[k % 4]);
+                                let at = at.next().filter(|_| at.next().is_none());
                                 let light = at.map_or(0.0, |at| now[at].light);
                                 let what = format!("{voices} voices, {gap} s, {release} s");
                                 assert!(light >= 0.9, "{what}, note {k}: {light}");
                                 assert_eq!(now[at.unwrap()].height, 1.0, "{what}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// A key is up again before a frame, and the next one is down: the first line has a place too.
+    #[test]
+    fn a_tap_before_another_note_has_its_place() {
+        for at in 0..13 {
+            let mut e = engine(8, 0.7);
+            e.play(at as f32 * BLOCK as f32 / SR);
+            e.on(0, 5.0);
+            e.play(0.006);
+            e.off(0);
+            e.on(1, 9.0);
+            e.play(0.05);
+            for g in e.seen.iter().flat_map(|(_, now)| now) {
+                assert!(g.height >= 0.5, "block {at}: {g:?}");
+            }
+        }
+    }
+
+    /// A chord let go and the next one struck, `spread` seconds from its first key to its last.
+    fn change(to: [f32; 3], voices: [usize; 3], times: (f32, f32, f32)) {
+        let from = [0.0, 4.0, 7.0];
+        let (before, gap, spread) = times;
+        let what = format!("{to:?} on {voices:?}, {times:?}");
+        let mut e = engine(8, 0.7);
+        (0..3).for_each(|v| e.on(v, from[v]));
+        e.play(before);
+        (0..3).for_each(|v| e.off(v));
+        e.play(gap);
+        let start = e.pos;
+        for k in 0..3 {
+            e.on(voices[k], to[k]);
+            e.play(if k < 2 { spread / 2.0 } else { 0.4 });
+        }
+        let mut chord = to;
+        chord.sort_by(f32::total_cmp);
+        let mut last: Vec<Option<f32>> = vec![None; 3];
+        for now in e.after(start, 0.0) {
+            let struck = pitches(now);
+            for (k, pitch) in chord.into_iter().enumerate() {
+                let mine: Vec<_> = (0..now.len()).filter(|&n| struck[n] == pitch).collect();
+                assert!(mine.len() <= 1, "{what}: {pitch} twice");
+                let kept = from.iter().position(|&p| p == pitch);
+                let Some(&at) = mine.first() else {
+                    assert!(
+                        kept.is_none() && last[k].is_none(),
+                        "{what}: {pitch} is gone"
+                    );
+                    continue;
+                };
+                let g = &now[at];
+                assert!(g.light >= 0.9, "{what}: {pitch} has light {}", g.light);
+                assert!(g.height < 0.34, "{what}: {pitch} is {} high", g.height);
+                if let Some(was) = last[k] {
+                    let moved = (g.middle - was).abs();
+                    assert!(moved < 0.2, "{what}: {pitch} jumps by {moved}");
+                }
+                if kept == Some(k) {
+                    let off = (g.middle - (k as f32 + 0.5) / 3.0).abs();
+                    assert!(off < 1e-3, "{what}: {pitch} moves by {off}");
+                }
+                last[k] = Some(g.middle);
+            }
+        }
+        for now in e.after(start, spread + 0.15) {
+            assert_eq!(pitches(now), chord, "{what}");
+        }
+        for (k, g) in given(&e.scene).iter().enumerate() {
+            assert!((g.middle - (k as f32 + 0.5) / 3.0).abs() < 0.005, "{what}");
+        }
+    }
+
+    /// Item 4 for chords: one, two or all of the notes are struck again.
+    #[test]
+    fn a_change_of_chord_keeps_the_common_notes() {
+        let chords = [
+            [0.0, 5.0, 9.0],
+            [0.0, 2.0, 9.0],
+            [-1.0, 4.0, 9.0],
+            [-1.0, 2.0, 7.0],
+            [-3.0, 0.0, 5.0],
+            [0.0, 4.0, 9.0],
+            [0.0, 3.0, 7.0],
+            [0.0, 4.0, 7.0],
+        ];
+        let orders = [
+            [0, 1, 2],
+            [0, 2, 1],
+            [1, 0, 2],
+            [1, 2, 0],
+            [2, 0, 1],
+            [2, 1, 0],
+        ];
+        for chord in chords {
+            for order in orders {
+                // On free voices, and on the ones that ring.
+                for voices in orders {
+                    for first in [3, 0] {
+                        for gap in [0.0, 0.02, 0.04] {
+                            for spread in [0.0, 0.01, 0.03] {
+                                let to = order.map(|k| chord[k]);
+                                let voices = voices.map(|v| v + first);
+                                let before = 0.1 + 0.0013 * (voices[0] + order[0] * 4) as f32;
+                                change(to, voices, (before, gap, spread));
                             }
                         }
                     }
@@ -1327,8 +1539,11 @@ mod tests {
                     let new = now.iter().find(|g| g.points[0] == voice as f32 / 16.0);
                     let new = new.expect("the new note");
                     assert_eq!((new.light, new.middle, new.height), (1.0, 0.5, 1.0));
-                    // What is left of the other key only fades.
-                    assert!(now.len() <= 2 && now.iter().filter(|g| g.light == 1.0).count() == 1);
+                    // The other key may be struck again at once. Then it only fades.
+                    assert!(now.len() <= 2);
+                }
+                for now in e.after(start, 0.1 - gap) {
+                    assert_eq!(now.iter().filter(|g| g.light == 1.0).count(), 1);
                 }
             }
         }
@@ -1337,13 +1552,23 @@ mod tests {
         e.on(7, -12.0);
         for k in 0..20 {
             e.on(k % 7, (k % 2) as f32);
-            e.play(0.1);
+            let start = e.pos;
+            e.play(0.11);
             e.off(k % 7);
-        }
-        for now in e.after(0, 0.02) {
-            let full = now.iter().filter(|g| g.light == 1.0);
-            assert_eq!(full.count(), 2);
-            assert_eq!(number(now)[0], 7);
+            // The new note waits for the next line of the held one.
+            for now in e.after(start, 0.011) {
+                let new = now.iter().find(|g| g.points[0] == (k % 7) as f32 / 16.0);
+                let new = new.expect("the new note");
+                assert_eq!((new.light, new.middle, new.height), (1.0, 0.75, 0.5));
+                assert_eq!(
+                    (number(now)[0], now[0].middle, now[0].light),
+                    (7, 0.25, 1.0)
+                );
+                assert!(now.len() <= 3);
+            }
+            for now in e.after(start, 0.1) {
+                assert_eq!(now.iter().filter(|g| g.light == 1.0).count(), 2);
+            }
         }
     }
 
@@ -1381,9 +1606,12 @@ mod tests {
         assert_eq!(e.lit(), (0..16).collect::<Vec<_>>());
         e.on(0, 30.0);
         e.play(0.03);
+        let now = given(&e.scene);
+        assert_eq!((now[16].points[0], now[16].light), (0.0, 1.0));
+        // Its old line leaves as if the key was let go.
+        e.play(0.12);
         let all: Vec<usize> = (1..16).chain([0]).collect();
         assert_eq!(e.lit(), all);
-        assert_eq!(given(&e.scene).last().unwrap().light, 1.0);
         // A voice that rings, unseen, is taken too.
         e.off(3);
         e.play(0.3);
@@ -1462,6 +1690,37 @@ mod tests {
             for now in e.after(start, 0.006) {
                 assert_eq!(number(now), want);
                 assert_eq!(now[0].height, 1.0 / want.len() as f32);
+            }
+        }
+    }
+
+    /// The sound stands still for longer than a line lives, as when its device is opened again.
+    #[test]
+    fn a_stall_does_not_show_the_ringing_notes() {
+        for held in [0, 2] {
+            for frames in [5, 7, 8, 9, 10, 11, 12, 15, 60] {
+                let mut e = engine(8, 0.7);
+                for (v, pitch) in [7.0, 0.0, 4.0, 12.0, 2.0].into_iter().enumerate() {
+                    e.on(v, pitch);
+                    e.play(0.05);
+                }
+                (held..5).for_each(|v| e.off(v));
+                e.play(0.3);
+                for _ in 0..frames {
+                    e.scene.lines.arrange(FRAME);
+                }
+                let start = e.pos;
+                e.play(0.5);
+                // Nobody knows any more that voice 4 began last: the highest is there.
+                let highest = if frames < 7 { 4 } else { 3 };
+                let want: &[usize] = if held > 0 { &[1, 0] } else { &[highest] };
+                for now in e.after(start, 0.0) {
+                    let known = |n: &usize| want.contains(n) || held == 0 && *n == 4;
+                    assert!(number(now).iter().all(known), "{frames}: {:?}", number(now));
+                }
+                for now in e.after(start, 0.1) {
+                    assert_eq!(number(now), want, "{frames}");
+                }
             }
         }
     }
