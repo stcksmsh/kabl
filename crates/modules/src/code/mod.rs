@@ -178,8 +178,8 @@ fn builtin_clash(kind: &str) -> Result<(), LoadError> {
 }
 
 /// Registers a code module under its key and makes it the latest of its kind. Refuses a kind
-/// that belongs to a built-in or to the picture. Another blob of the same kind keeps running for the songs that
-/// use it.
+/// that belongs to a built-in or to the picture. Another blob of the same kind keeps running for
+/// the songs that use it.
 pub fn register(group: Arc<CodeGroup>) -> Result<(), LoadError> {
     install(group, true)
 }

@@ -41,10 +41,10 @@ pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 const OLDEST_SCHEMA_VERSION: u32 = 8;
 
 /// The lowest schema that can hold `log`, checked against every entry `save` writes (its op
-/// and its inverse): v100 when it adds something V1 does not know; else v12 when it sets or clears a Sound reference; else v11 when a control has
-/// a mapping; else v10 when a composite uses a face element or field v9 lacks (see
-/// `composite::needs_faces`); else v9 when a composite port binds a cable parameter or feeds
-/// several targets; else v8.
+/// and its inverse): v100 when it adds something V1 does not know; else v12 when it sets or
+/// clears a Sound reference; else v11 when a control has a mapping; else v10 when a composite
+/// uses a face element or field v9 lacks (see `composite::needs_faces`); else v9 when a
+/// composite port binds a cable parameter or feeds several targets; else v8.
 pub fn schema_for(log: &PatchLog) -> u32 {
     fn any(op: &crate::Op, f: &impl Fn(&crate::Composite) -> bool) -> bool {
         match op {
@@ -122,10 +122,8 @@ impl std::fmt::Debug for FormatError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let (name, field): (_, &dyn std::fmt::Debug) = match self {
             FormatError::UnknownSchemaVersion(n) => {
-                return write!(
-                f,
-                "this piece was made with a newer kabl (file format {n}); update kabl to open it"
-            )
+                let newer = "this piece was made with a newer kabl; update kabl to open it";
+                return write!(f, "{newer} (file format {n})");
             }
             FormatError::BadMagic => return f.write_str("BadMagic"),
             FormatError::Io(e) => ("Io", e),
