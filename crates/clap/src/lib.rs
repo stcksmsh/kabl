@@ -643,8 +643,7 @@ impl Shared {
     /// The state of the document `c` holds.
     fn snapshot_of(&self, c: &Control) -> SoundState {
         SoundState {
-            // 5: stereo ports (`in`, `out`); older builds do not know them.
-            version: 5,
+            version: sound_state::version_for(&c.patch, false),
             patch: c.patch.clone(),
             output_gain: self.native_value(0, false),
             lanes: c.lanes.clone(),
@@ -671,7 +670,7 @@ impl Shared {
             std::time::Duration::from_millis(100),
         );
         if !code.is_empty() {
-            state.version = 6;
+            state.version = sound_state::version_for(&state.patch, true);
             state.code = Some(sound_state::encode_code(&code));
         }
         (state, scope)
@@ -2049,6 +2048,39 @@ mod tests {
             .params
             .insert("base_hz".into(), f32::INFINITY);
         assert!(p.shared.load(state).is_err());
+    }
+    /// Saved as 100 while a Shape stands in the patch, also when saved as 5 before; the plain
+    /// project stays 5.
+    #[test]
+    fn a_state_with_a_shape_is_version_100_through_save_and_load() {
+        let p = instrument();
+        let saved = |p: &Instrument| {
+            let (state, scope) = p.shared.snapshot_for_save();
+            state.validate_in(&scope).unwrap();
+            (state.version, serde_json::to_vec(&state).unwrap())
+        };
+        let (plain, plain_bytes) = saved(&p);
+        assert_eq!(plain, 5);
+        let mut state = p.shared.snapshot();
+        state.patch.modules.insert(
+            900,
+            kabl_core::ModuleState {
+                kind: "shape".into(),
+                pos: Default::default(),
+                params: Default::default(),
+            },
+        );
+        assert_eq!(state.version, 5);
+        p.shared.load(state).unwrap();
+        let (version, bytes) = saved(&p);
+        assert_eq!(version, 100);
+        let q = instrument();
+        q.shared.load(SoundState::decode(&bytes).unwrap()).unwrap();
+        assert_eq!(saved(&q), (100, bytes));
+        q.shared
+            .load(SoundState::decode(&plain_bytes).unwrap())
+            .unwrap();
+        assert_eq!(saved(&q).0, 5);
     }
     /// A cable with a full pattern A, pattern B and morph (every slot, plus amount and bypass)
     /// is a valid project; one param more is not. A cap of 32 once rejected such a project on

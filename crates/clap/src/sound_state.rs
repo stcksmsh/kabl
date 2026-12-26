@@ -1,5 +1,6 @@
 //! Versioned complete sound state: graph, parameter bases, routing and labels, never keys or
 //! device/session machinery. Built-ins have no external audio/code dependencies in D07.
+use kabl_core::planes::V2_SCHEMA_VERSION;
 use kabl_core::PatchState;
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,17 @@ pub struct SoundState {
     /// lower-case hex of `Embedded::to_bytes`. Absent when the patch has no code modules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub code: Option<String>,
+}
+/// The lowest version that holds `patch`: 100 when V1 does not know something in it, else 6 with
+/// embedded code, else 5 (stereo ports `in` and `out`; older builds do not know them).
+pub fn version_for(patch: &PatchState, code: bool) -> u32 {
+    if kabl_core::planes::needs_v2(patch) {
+        V2_SCHEMA_VERSION
+    } else if code {
+        6
+    } else {
+        5
+    }
 }
 /// Lower-case hex of `code` for the state.
 pub fn encode_code(code: &kabl_core::embedded::Embedded) -> String {
@@ -128,8 +140,11 @@ impl SoundState {
                 "Sound state made by an older kabl development build; not supported".into(),
             );
         }
-        if self.version > 6 {
-            return Err("Unsupported sound state version".into());
+        if self.version > 6 && self.version != V2_SCHEMA_VERSION {
+            return Err(format!(
+                "Sound state made with a newer kabl (version {}); update kabl to open it",
+                self.version
+            ));
         }
         if !self.output_gain.is_finite() || !(0.0..=1.0).contains(&self.output_gain) {
             return Err("Invalid output gain".into());
@@ -299,6 +314,28 @@ mod table_tests {
         }
         assert!(state(5).validate().is_ok());
         assert!(state(7).validate().is_err());
+    }
+
+    #[test]
+    fn a_patch_with_a_shape_is_version_100_with_code_and_without() {
+        let mut patch = kabl_standalone::default_patch();
+        assert_eq!([false, true].map(|code| version_for(&patch, code)), [5, 6]);
+        patch.modules.values_mut().next().unwrap().kind = "shape".into();
+        assert_eq!(
+            [100; 2],
+            [false, true].map(|code| version_for(&patch, code))
+        );
+    }
+
+    #[test]
+    fn no_version_between_6_and_100_is_accepted() {
+        for v in 5..=300 {
+            let read = state(v).validate();
+            assert_eq!(read.is_ok(), matches!(v, 5 | 6 | 100), "{v}: {read:?}");
+            if let Err(e) = read {
+                assert!(e.contains("made with a newer kabl"), "{e}");
+            }
+        }
     }
 
     #[test]
