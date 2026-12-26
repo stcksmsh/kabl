@@ -1,5 +1,6 @@
 //! Instance editing and immutable portable definitions, entirely on the control/UI side.
 use crate::PatchEditor;
+use kabl_core::planes::{needs_v2, V2_SCHEMA_VERSION};
 use kabl_core::{
     CableId, Composite, CompositeId, Definition, Exposure, ModuleId, Op, PatchLog, PatchState,
     PortRef, Source,
@@ -588,7 +589,9 @@ fn snapshot(p: &PatchState, root: CompositeId) -> Result<Package, String> {
     // Like the patch format, a package moves to its next schema only when it uses what an older
     // reader refuses, so that reader says "unsupported" rather than "invalid public binding".
     let uses = |f: fn(&Composite) -> bool| snapshot.composites.values().any(f);
-    let schema = if uses(kabl_core::composite::maps_controls) {
+    let schema = if needs_v2(&snapshot) {
+        V2_SCHEMA_VERSION
+    } else if uses(kabl_core::composite::maps_controls) {
         4
     } else if uses(kabl_core::composite::needs_faces) {
         3
@@ -628,8 +631,14 @@ pub fn decode(bytes: &[u8]) -> Result<Package, String> {
         schema: u32,
     }
     let head: Head = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if !(1..=4).contains(&head.schema) {
-        return Err("Unsupported or incomplete composite package".into());
+    match head.schema {
+        1..=4 | V2_SCHEMA_VERSION => {}
+        0 => return Err("Unsupported or incomplete composite package".into()),
+        n => {
+            return Err(format!(
+                "Unsupported composite package: it was made with a newer kabl (format {n})"
+            ))
+        }
     }
     let pkg: Package = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if !pkg.patch.composites.contains_key(&pkg.root)
@@ -1854,6 +1863,44 @@ mod tests {
             scales: vec![scale(0.0, 1.0)],
         });
         assert_eq!(exported(&mapped), 4);
+    }
+
+    /// A Shape in the box moves the package to 100; with it gone, the box is what it was.
+    #[test]
+    fn a_package_with_a_shape_is_schema_100() {
+        let (plain, _) = faceless();
+        assert_eq!(exported(&plain), 3);
+        // A Shape beside the box is not in its package.
+        let mut beside = plain.clone();
+        let id = plain.modules.keys().max().unwrap() + 1;
+        let shape = kabl_core::ModuleState {
+            kind: "shape".into(),
+            pos: Default::default(),
+            params: Default::default(),
+        };
+        beside.modules.insert(id, shape.clone());
+        assert_eq!(exported(&beside), 3);
+        // The whole way: into the box, out as a package, into another piece.
+        beside.composites.get_mut(&1).unwrap().members.insert(id);
+        assert_eq!(exported(&beside), 100);
+        let pkg = package(&beside, 1).unwrap();
+        let mut other = PatchEditor::seed_from(&PatchState::default());
+        insert(&mut other, &pkg).unwrap();
+        assert!(other.state().modules.values().any(|m| m.kind == "shape"));
+    }
+
+    #[test]
+    fn decode_accepts_no_package_schema_between_4_and_100() {
+        let (p, _) = faceless();
+        let mut pkg = package(&p, 1).unwrap();
+        for n in 0..=300 {
+            pkg.schema = n;
+            let back = decode(&serde_json::to_vec(&pkg).unwrap());
+            assert_eq!(back.is_ok(), (1..=4).contains(&n) || n == 100, "{n}");
+            if let Err(e) = back {
+                assert_eq!(e.contains("made with a newer kabl"), n > 4, "{n}: {e}");
+            }
+        }
     }
 
     /// The exported package keeps a snapshot clock inside the composite and drops one outside.

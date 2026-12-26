@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::log::PatchLog;
 use crate::op::Entry;
+use crate::planes::{op_needs_v2, V2_SCHEMA_VERSION};
 
 /// v2 adds `PortRef::Param` (modulation routes), `Op::UnsetParam` and `Op::Group`; v3 adds
 /// `Op::SetLabel`; v4 adds `Op::SetComposite`; v5 adds `Op::SetTable` (embedded wavetables); v6
@@ -33,14 +34,17 @@ use crate::op::Entry;
 ///
 /// v12 adds `Op::SetSound`, a module that refers to a Sound (`sound_ref`). A file is written as
 /// v12 only when its log sets or clears a reference.
+///
+/// This is the highest number V1 has. A file is written as v100 (`V2_SCHEMA_VERSION`) only when
+/// its log ever adds something of the picture plane (see `planes`); the numbers between are V1's.
 pub const CURRENT_SCHEMA_VERSION: u32 = 12;
 const OLDEST_SCHEMA_VERSION: u32 = 8;
 
 /// The lowest schema that can hold `log`, checked against every entry `save` writes (its op
-/// and its inverse): v12 when it sets or clears a Sound reference; else v11 when a control has
-/// a mapping; else v10 when a composite uses a face element or field v9 lacks (see
-/// `composite::needs_faces`); else v9 when a composite port binds a cable parameter or feeds
-/// several targets; else v8.
+/// and its inverse): v100 when it adds something V1 does not know; else v12 when it sets or
+/// clears a Sound reference; else v11 when a control has a mapping; else v10 when a composite
+/// uses a face element or field v9 lacks (see `composite::needs_faces`); else v9 when a
+/// composite port binds a cable parameter or feeds several targets; else v8.
 pub fn schema_for(log: &PatchLog) -> u32 {
     fn any(op: &crate::Op, f: &impl Fn(&crate::Composite) -> bool) -> bool {
         match op {
@@ -64,6 +68,12 @@ pub fn schema_for(log: &PatchLog) -> u32 {
     if log
         .entries()
         .iter()
+        .any(|e| op_needs_v2(&e.op) || op_needs_v2(&e.inverse))
+    {
+        V2_SCHEMA_VERSION
+    } else if log
+        .entries()
+        .iter()
         .any(|e| sets_sound(&e.op) || sets_sound(&e.inverse))
     {
         CURRENT_SCHEMA_VERSION
@@ -83,11 +93,11 @@ struct Meta {
     schema_version: u32,
 }
 
-#[derive(Debug)]
 pub enum FormatError {
     Io(io::Error),
     Json(serde_json::Error),
     Toml(String),
+    /// A file from a newer kabl, with its format number.
     UnknownSchemaVersion(u32),
     /// A file from an older development build (schema below the current one); the text says so.
     Unsupported(String),
@@ -104,6 +114,31 @@ pub enum FormatError {
     TooLarge(usize),
     /// A custom-code blob over the 2 MiB cap, or otherwise unusable embedded code.
     Code(crate::embedded::EmbedError),
+}
+
+/// The derived text, but plain words for a piece from a newer kabl: `{:?}` is what every caller
+/// shows the user.
+impl std::fmt::Debug for FormatError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let (name, field): (_, &dyn std::fmt::Debug) = match self {
+            FormatError::UnknownSchemaVersion(n) => {
+                let newer = "this piece was made with a newer kabl; update kabl to open it";
+                return write!(f, "{newer} (file format {n})");
+            }
+            FormatError::BadMagic => return f.write_str("BadMagic"),
+            FormatError::Io(e) => ("Io", e),
+            FormatError::Json(e) => ("Json", e),
+            FormatError::Toml(e) => ("Toml", e),
+            FormatError::Unsupported(e) => ("Unsupported", e),
+            FormatError::Composite(e) => ("Composite", e),
+            FormatError::UnknownContainerVersion(n) => ("UnknownContainerVersion", n),
+            FormatError::UnknownDictionary(n) => ("UnknownDictionary", n),
+            FormatError::Corrupt(e) => ("Corrupt", e),
+            FormatError::TooLarge(n) => ("TooLarge", n),
+            FormatError::Code(e) => ("Code", e),
+        };
+        f.debug_tuple(name).field(field).finish()
+    }
 }
 
 impl From<io::Error> for FormatError {
@@ -151,9 +186,17 @@ pub fn load(dir: &Path) -> Result<PatchLog, FormatError> {
     replay(&fs::read_to_string(dir.join("log.jsonl"))?)
 }
 
-/// Accepts v8 to v12. Older development builds wrote other port names and are
-/// not supported (nothing is fixed before 1.0), so they get a clear refusal instead of a guess.
+/// Accepts V1's range and v100, and nothing between: those are numbers V1 has yet to give out.
 fn check_schema(schema_version: u32) -> Result<(), FormatError> {
+    if schema_version == V2_SCHEMA_VERSION {
+        return Ok(());
+    }
+    check_v1_schema(schema_version)
+}
+
+/// V1's own check: accepts v8 to v12. Older development builds wrote other port names and are
+/// not supported (nothing is fixed before 1.0), so they get a clear refusal instead of a guess.
+fn check_v1_schema(schema_version: u32) -> Result<(), FormatError> {
     if (OLDEST_SCHEMA_VERSION..=CURRENT_SCHEMA_VERSION).contains(&schema_version) {
         Ok(())
     } else if schema_version < OLDEST_SCHEMA_VERSION {
@@ -519,4 +562,19 @@ pub fn pack_tree(src: &Path, dst: &Path) -> Result<usize, FormatError> {
         }
     }
     Ok(n)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn v1_refuses_a_v2_piece_and_says_it_is_newer() {
+        for n in 8..=12 {
+            check_v1_schema(n).unwrap();
+        }
+        let e = check_v1_schema(V2_SCHEMA_VERSION).unwrap_err();
+        assert!(matches!(e, FormatError::UnknownSchemaVersion(100)));
+        assert!(format!("{e:?}").contains("made with a newer kabl"), "{e:?}");
+    }
 }
