@@ -1282,17 +1282,44 @@ fn a_ticked_slot_put_into_a_kit_is_no_longer_ticked() {
     assert!(t.ui.composites.members.is_empty());
 }
 
-/// The kit `KIT` (slot 1) or, with `part`, a Sound part in its place, and after it in the rack one
-/// kit per further id of `others`, each with the slot `id + 10`, all into a mixer at the output.
-fn keyboard_rivals(part: bool, others: &[u64]) -> PatchState {
+/// Two more Sounds in [`test_sounds`]' library: `keyed`, which the keys play, and `beat`, a kit
+/// preset that cables its own gate.
+fn rival_sounds() {
     test_sounds();
-    let mut p = if part {
-        let mut p = PatchState::new();
-        add(&mut p, KIT, SOUND_KIND, RACK_X);
-        refer(&mut p, KIT, "tone", "Tone");
-        p
-    } else {
-        piece(1)
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    ONCE.call_once(|| {
+        let root = Path::new(env!("CARGO_TARGET_TMPDIR")).join("kit-card-user");
+        let mut keyed = PatchState::new();
+        add(&mut keyed, 1, "midi.in", 0.0);
+        add(&mut keyed, 2, "osc.va", 0.0);
+        add(&mut keyed, 3, "out", 0.0);
+        connect(&mut keyed, jack(1, "pitch"), jack(2, "pitch"));
+        connect(&mut keyed, jack(2, "out"), jack(3, "in"));
+        let mut beat = piece(1);
+        add(&mut beat, 2, "clock", 0.0);
+        add(&mut beat, OUT, "out", 0.0);
+        connect(&mut beat, jack(2, "gate"), jack(KIT, "gate"));
+        connect(&mut beat, jack(KIT, "out"), jack(OUT, "in"));
+        for (name, p) in [("keyed", keyed), ("beat", beat)] {
+            let log = PatchEditor::seed_from(&p);
+            let path = root.join("sounds").join(format!("{name}.kabl"));
+            kabl_core::format::save_kabl(&path, log.log()).unwrap();
+        }
+    });
+}
+
+/// The kit `KIT` (slot 1) or a Sound part on `part` in its place, and after it in the rack one
+/// kit per further id of `others`, each with the slot `id + 10`, all into a mixer at the output.
+fn keyboard_rivals(part: Option<&str>, others: &[u64]) -> PatchState {
+    rival_sounds();
+    let mut p = match part {
+        Some(sound) => {
+            let mut p = PatchState::new();
+            add(&mut p, KIT, SOUND_KIND, RACK_X);
+            refer(&mut p, KIT, sound, sound);
+            p
+        }
+        None => piece(1),
     };
     add(&mut p, 201, "mixer", 4000.0);
     add(&mut p, OUT, "out", 4400.0);
@@ -1333,7 +1360,7 @@ fn title_of(p: &PatchState, id: u64) -> String {
 
 #[test]
 fn why_no_sound_names_the_part_or_kit_that_has_the_keyboard() {
-    for part in [false, true] {
+    for part in [None, Some("keyed")] {
         let p = keyboard_rivals(part, &[101]);
         let line = format!(
             "The keyboard plays {}. Select {} to play it instead.",
@@ -1345,7 +1372,7 @@ fn why_no_sound_names_the_part_or_kit_that_has_the_keyboard() {
             assert_eq!(
                 keyboard_lines(&p, focus, Some(KIT)),
                 [line.as_str()],
-                "part: {part}, focus: {focus:?}"
+                "part: {part:?}, focus: {focus:?}"
             );
         }
     }
@@ -1353,7 +1380,7 @@ fn why_no_sound_names_the_part_or_kit_that_has_the_keyboard() {
 
 #[test]
 fn several_silent_kits_share_one_line() {
-    let p = keyboard_rivals(false, &[101, 102]);
+    let p = keyboard_rivals(None, &[101, 102]);
     let line = format!(
         "The keyboard plays {}. Select {} or {} to play it instead.",
         title_of(&p, KIT),
@@ -1366,7 +1393,7 @@ fn several_silent_kits_share_one_line() {
 #[test]
 fn no_keyboard_line_without_a_silent_kit_to_select() {
     let none: [String; 0] = [];
-    let mut p = keyboard_rivals(false, &[101]);
+    let mut p = keyboard_rivals(None, &[101]);
     // The examined kit has the keys.
     for focus in [101, 111] {
         assert_eq!(keyboard_lines(&p, Some(focus), Some(101)), none, "{focus}");
@@ -1381,7 +1408,7 @@ fn no_keyboard_line_without_a_silent_kit_to_select() {
 
 #[test]
 fn the_why_panel_reads_the_keyboard() {
-    let p = keyboard_rivals(false, &[101]);
+    let p = keyboard_rivals(None, &[101]);
     let mut t = H::new(&p);
     t.ui.drawer_open = true;
     t.ui.inspect.open = true;
@@ -1391,4 +1418,29 @@ fn the_why_panel_reads_the_keyboard() {
     t.frame();
     let painted: String = t.painted().into_iter().map(|t| t.0).collect();
     assert!(painted.contains("The keyboard plays"), "{painted}");
+}
+
+#[test]
+fn a_part_is_offered_and_owns_the_keys_only_when_a_key_reaches_it() {
+    let none: [String; 0] = [];
+    // `tone` plays itself; `beat` is a kit preset.
+    for (sound, reached) in [("keyed", true), ("tone", false), ("beat", false)] {
+        let p = keyboard_rivals(Some(sound), &[101]);
+        let line = |owner, offered| {
+            format!(
+                "The keyboard plays {}. Select {} to play it instead.",
+                title_of(&p, owner),
+                title_of(&p, offered)
+            )
+        };
+        let offered = keyboard_lines(&p, None, Some(101));
+        let owner = keyboard_lines(&p, Some(111), Some(KIT));
+        if reached {
+            assert_eq!(offered, [line(101, KIT)], "{sound}");
+            assert_eq!(owner, [line(KIT, 101)], "{sound}");
+        } else {
+            assert_eq!(offered, none, "{sound}");
+            assert_eq!(owner, none, "{sound}");
+        }
+    }
 }

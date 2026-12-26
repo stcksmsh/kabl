@@ -9,7 +9,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
 
 use egui::RichText;
-use kabl_core::sound_ref::{KIT_KIND, SLOT_KIND};
+use kabl_core::sound_ref::{Linker, KIT_KIND, SLOT_KIND, SOUND_KIND};
 use kabl_core::{ModuleId, PatchState, PortRef};
 use kabl_engine::patch_engine::Command;
 use kabl_engine::probe::{ProbeReport, ProbeStatus, ProbeTarget, GATE_THRESHOLD, PROBE_LANES};
@@ -586,6 +586,18 @@ fn kit_open_gates(state: &PatchState, near: &BTreeSet<ModuleId>) -> Vec<ModuleId
     open
 }
 
+/// Whether the keys surely reach `id`, an uncabled part or kit. A part's preset needs its own
+/// `midi.in`, or it may play itself. That leaves out every kit preset, which cannot have one and
+/// may cable its own gates: a missing line is better than a false one.
+fn keys_reach(state: &PatchState, linker: &Linker, id: ModuleId) -> bool {
+    if state.modules.get(&id).is_none_or(|m| m.kind != SOUND_KIND) {
+        return true;
+    }
+    let preset = state.sounds.get(&id).and_then(|s| linker.link(&s.preset));
+    kabl_engine::sound_ref::plays(state, linker, id)
+        && preset.is_some_and(|l| l.state.modules.values().any(|m| m.kind == "midi.in"))
+}
+
 /// The line for the uncabled parts and kits among `near`, or with a slot there, that would play
 /// from the keys but for `keys` having them. None when `focus` is `keys` or one of its slots.
 fn keys_elsewhere(
@@ -596,17 +608,17 @@ fn keys_elsewhere(
 ) -> Option<String> {
     let kits = kabl_engine::sound_ref::members(state);
     let owns = |k: ModuleId, m: ModuleId| k == m || kits.get(&k).is_some_and(|s| s.contains(&m));
-    if !crate::control::uncabled(state, keys) || focus.is_some_and(|f| owns(keys, f)) {
+    let linker = crate::library::linker();
+    let playable = |id| crate::control::uncabled(state, id) && keys_reach(state, &linker, id);
+    if !playable(keys) || focus.is_some_and(|f| owns(keys, f)) {
         return None;
     }
-    let linker = crate::library::linker();
     let silent: Vec<String> = state
         .modules
         .keys()
         .copied()
         .filter(|&id| id != keys && near.iter().any(|&m| owns(id, m)))
-        .filter(|&id| crate::control::uncabled(state, id))
-        .filter(|&id| kabl_engine::sound_ref::plays(state, &linker, id))
+        .filter(|&id| playable(id) && kabl_engine::sound_ref::plays(state, &linker, id))
         .map(|id| title(state, id))
         .collect();
     (!silent.is_empty()).then(|| {

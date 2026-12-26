@@ -240,6 +240,17 @@ fn a_plugin_without_a_name_goes_by_its_id() {
         let expected = format!("< {kind}");
         assert!(badges(&p).contains(&expected), "{:?}", badges(&p));
     }
+    // An id too wide for the badge is cut like a name.
+    let kind = "t.nameless-granular-shimmer";
+    plugin(kind, "");
+    let found = badges(&rack(&[kind, "out"], &[(jack(1, "out"), jack(2, "in"))]));
+    let kept = found
+        .iter()
+        .find_map(|b| b.strip_prefix("< ")?.strip_suffix(".."));
+    assert!(
+        kept.is_some_and(|k| !k.is_empty() && kind.starts_with(k)),
+        "{found:?}"
+    );
 }
 
 #[test]
