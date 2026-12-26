@@ -38,7 +38,7 @@ Read on 2026-12-25, before `line-pitch` was merged. Check them against the merge
 - The rule holds per picture, not per Shape: with two Shapes, held notes of both are shown; when nothing is held in either, the one let go last of all.
 - The fade under rule 2 takes at most 0.15 s, the room is taken within 0.3 s. Under rule 3 the light follows the loudness of the voice; the line's shape stays the received one to the end.
 - No flicker at fast repeats of a key, at legato, or when a sequencer's notes leave a gap of a few milliseconds: with everything let go for less than 0.05 s nothing visible changes.
-- Decided by the coordinator 2026-12-26, for the owner to judge by playing: at the moment of a strike a trill and the first key of a spread chord look the same. A single note after a single one makes the old line leave at once, so that trills are clean. The price: after a single note, a chord spread over more than about 5 ms that contains the same note but does not begin with it may dip or redraw that one line for a few frames. That case is outside rule 4 and item 4.
+- Decided by the coordinator 2026-12-26, for the owner to judge by playing: at the moment of a strike a trill and the first key of a spread chord look the same. A single note after a single one makes the old line leave at once, so that trills are clean. The price: after a single note, alone or over held notes, a chord spread over more than about 5 ms that contains the same note but does not begin with it may dip or redraw that one line for a few frames. That case is outside rule 4 and item 4.
 - A drone or a Shape whose gate is always high counts as held.
 - The picture's code should get smaller where the lanes for ringing voices go.
 
