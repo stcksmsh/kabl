@@ -121,7 +121,7 @@ pub fn param_help(kind: &str, param: &str) -> Option<&'static str> {
         ("osc.fm6", p) if p.starts_with("vel") => {
             "How much key velocity scales this operator: 0 ignores it, 1 follows it fully."
         }
-        ("osc.wt", "base_hz") => {
+        ("osc.wt" | "shape", "base_hz") => {
             "Tuning: the frequency played at pitch 0 (C4 = 261.63 Hz). With a keyboard or \
              sequencer on the pitch jack, every note is shifted by the same ratio."
         }
@@ -521,7 +521,8 @@ pub fn port_help(kind: &str, port: &str) -> Option<&'static str> {
         ("vca", "in") => "The signal to be made louder or quieter.",
         ("osc.va", "pitch") => "Pitch in semitones from the Frequency setting.",
         ("osc.va", "sync") => "Restarts the wave on each rising edge (hard sync).",
-        ("osc.fm" | "osc.fm6" | "osc.wt", "pitch") => {
+        ("shape", "gate") => "Each rising gate plucks the line.",
+        ("osc.fm" | "osc.fm6" | "osc.wt" | "shape", "pitch") => {
             "Pitch in semitones from the Frequency setting."
         }
         ("osc.fm", "pm") => {

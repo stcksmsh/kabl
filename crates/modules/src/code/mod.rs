@@ -161,7 +161,16 @@ static REGISTRY: RwLock<BTreeMap<CodeHash, Arc<CodeGroup>>> = RwLock::new(BTreeM
 /// (a running group or a stand-in).
 static LATEST: RwLock<BTreeMap<String, CodeHash>> = RwLock::new(BTreeMap::new());
 
+/// Kinds that start with this belong to kabl's picture. The same text as
+/// `kabl_core::planes::PICTURE_PREFIX`, which this crate cannot see.
+pub const PICTURE_PREFIX: &str = "picture.";
+
 fn builtin_clash(kind: &str) -> Result<(), LoadError> {
+    if kind.starts_with(PICTURE_PREFIX) {
+        return Err(LoadError::Invalid(format!(
+            "`{kind}`: names that start with `{PICTURE_PREFIX}` belong to kabl's picture"
+        )));
+    }
     if crate::registry::all_infos().iter().any(|i| i.kind == kind) {
         return Err(LoadError::Invalid(format!("`{kind}` is a built-in module")));
     }
@@ -169,7 +178,7 @@ fn builtin_clash(kind: &str) -> Result<(), LoadError> {
 }
 
 /// Registers a code module under its key and makes it the latest of its kind. Refuses a kind
-/// that belongs to a built-in. Another blob of the same kind keeps running for the songs that
+/// that belongs to a built-in or to the picture. Another blob of the same kind keeps running for the songs that
 /// use it.
 pub fn register(group: Arc<CodeGroup>) -> Result<(), LoadError> {
     install(group, true)
