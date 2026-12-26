@@ -277,6 +277,7 @@ impl Control {
             self.rejected = None;
             self.clear_reports();
             self.view.loaded = false;
+            self.view.broken_notice = Default::default();
             self.view.load_stopped = false;
             self.view.launches.clear();
             self.view.transport.clear();
@@ -301,15 +302,10 @@ impl Control {
             // Standalone deliberately permits existing runtime controls after a failed graph.
             // Plugin recall requires the entire candidate to compile before accepting it.
             if self.rejected.is_some() {
-                if let Err(error) = kabl_engine::compile::compile_scoped(
-                    &kabl_engine::sound_ref::expand(self.editor.state(), &self.delivery.linker),
-                    self.rate,
-                    VOICES,
-                    &self.scope.detached(),
-                ) {
+                if let Err(error) = self.delivery.check(self.editor.state()) {
                     self.rejected = Some(self.editor.state().clone());
                     self.editor.take_dirty();
-                    self.view.last_message = Some(error.to_string());
+                    self.view.last_message = Some(error);
                     self.delivery.flush();
                     return false;
                 }
@@ -512,9 +508,9 @@ fn prepare_keyed(
     delivery.scope = Some(scope.clone());
     // The state keeps its Sound references; the engine plays their expansion, which the
     // delivery then holds as sent, so the first `deliver` does not compile it again.
-    let playing = delivery.adopt(patch, keys);
-    let mut engine = PatchEngine::new_scoped(handle, &playing, rate, VOICES, scope)
-        .map_err(|e| e.to_string())?;
+    let mut engine = delivery.adopt(patch, keys, |playing| {
+        PatchEngine::new_scoped(handle, playing, rate, VOICES, scope).map_err(|e| e.to_string())
+    })?;
     engine.reset();
     let (cc_tx, cc_rx) = rtrb::RingBuffer::new(256);
     let (reports_tx, reports_rx) = rtrb::RingBuffer::new(256);
@@ -753,6 +749,7 @@ impl Shared {
             .sync_all_in(&c.patch, &c.scope, &c.lanes, &c.expose);
         // Keep library and view preferences; discard commands, keys and CC pickup.
         c.view.loaded = false;
+        c.view.broken_notice = Default::default();
         c.view.load_stopped = false;
         c.view.launches.clear();
         c.view.transport.clear();
@@ -1837,6 +1834,120 @@ mod tests {
         p.session = Some(session);
         drop(c);
         p
+    }
+    /// A part on Afterglow and one on a preset with an unknown module kind, on a mixer.
+    fn piece_with(preset: &str) -> kabl_core::PatchState {
+        use kabl_core::{sound_ref::SoundRef, Op, PortRef};
+        let mut p = kabl_core::PatchState::new();
+        for (id, kind) in [(1, "sound"), (2, "sound"), (3, "mixer"), (4, "out")] {
+            p.apply(&Op::AddModule {
+                id,
+                kind: kind.into(),
+                pos: kabl_core::Vec2::default(),
+            });
+        }
+        for (id, preset) in [(1, "factory:presets/afterglow"), (2, preset)] {
+            p.apply(&Op::SetSound {
+                id,
+                value: Some(SoundRef {
+                    preset: preset.into(),
+                    hash: String::new(),
+                    name: String::new(),
+                }),
+            });
+        }
+        for (id, to, port) in [(1, 3, "in1"), (2, 3, "in2"), (3, 4, "in")] {
+            p.apply(&Op::Connect {
+                id,
+                from: PortRef::Module {
+                    id,
+                    port: "out".into(),
+                },
+                to: PortRef::Module {
+                    id: to,
+                    port: port.into(),
+                },
+            });
+        }
+        p
+    }
+    /// Loads the project, activates the plugin and holds a note; its output, left then right.
+    fn activated(patch: kabl_core::PatchState) -> (Instrument, Vec<f32>) {
+        struct Host;
+        impl ActivateContext<Instrument> for Host {
+            fn plugin_api(&self) -> PluginApi {
+                PluginApi::Clap
+            }
+            fn execute(&self, _: ()) {}
+            fn set_latency_samples(&self, _: u32) {}
+            fn set_current_voice_capacity(&self, _: u32) {}
+        }
+        let mut p = instrument();
+        let mut state = p.shared.snapshot();
+        state.patch = patch;
+        state.lanes = crate::automation::per_slot_serde::empty();
+        let state = SoundState::decode(&serde_json::to_vec(&state).unwrap()).unwrap();
+        p.shared.load(state).unwrap();
+        let config = BufferConfig {
+            sample_rate: 48000.0,
+            min_buffer_size: None,
+            max_buffer_size: 512,
+            process_mode: ProcessMode::Realtime,
+        };
+        assert!(p.activate(&Instrument::AUDIO_IO_LAYOUTS[0], &config, &mut Host));
+        let on = kabl_engine::keyboard::KeyEvent::On {
+            note: 60,
+            velocity: 100,
+        };
+        p.session.as_mut().unwrap().engine.key(on);
+        let mut out = Vec::new();
+        for _ in 0..300 {
+            let (mut l, mut r) = (
+                [0.0; kabl_engine::graph::BLOCK],
+                [0.0; kabl_engine::graph::BLOCK],
+            );
+            p.shared.control.lock().unwrap().pump();
+            p.render(&mut l, &mut r);
+            out.extend(l);
+            out.extend(r);
+        }
+        (p, out)
+    }
+    /// In a process of its own: the user library is read once, from `KABL_USER_DIR`.
+    #[test]
+    fn a_broken_preset_is_as_silent_as_a_missing_one() {
+        const NAME: &str = "tests::a_broken_preset_is_as_silent_as_a_missing_one";
+        if std::env::var_os("KABL_BROKEN_PRESET_CHILD").is_none() {
+            let dir =
+                std::env::temp_dir().join(format!("kabl-broken-preset-{}", std::process::id()));
+            std::fs::create_dir_all(dir.join("sounds")).unwrap();
+            let mut editor = PatchEditor::seed_from(&piece_with("user:none"));
+            editor.add_module("no.such.kind", kabl_core::Vec2::default());
+            for id in [1, 2] {
+                editor.remove_module(id);
+            }
+            kabl_core::format::save_kabl(&dir.join("sounds/broken.kabl"), editor.log()).unwrap();
+            let child = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture"])
+                .env("KABL_BROKEN_PRESET_CHILD", "1")
+                .env("KABL_USER_DIR", &dir)
+                .output()
+                .unwrap();
+            std::fs::remove_dir_all(&dir).unwrap();
+            let text = String::from_utf8_lossy(&child.stdout);
+            let errors = String::from_utf8_lossy(&child.stderr);
+            assert!(child.status.success(), "{text}{errors}");
+            assert!(text.contains("1 passed"), "{text}");
+            return;
+        }
+        let (p, broken) = activated(piece_with("user:broken"));
+        let c = p.shared.control.lock().unwrap();
+        let error = &c.view.broken["user:broken"].error;
+        assert!(error.contains("no.such.kind"), "{error}");
+        assert_eq!(c.view.keys_part, Some(1));
+        let (_, missing) = activated(piece_with("user:none"));
+        assert!(broken.iter().any(|s| s.abs() > 0.01), "the good part plays");
+        assert_eq!(broken, missing);
     }
     #[test]
     fn state_rejection_is_atomic_even_when_queue_is_full() {

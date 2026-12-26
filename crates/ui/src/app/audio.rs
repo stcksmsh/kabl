@@ -343,8 +343,7 @@ impl AudioHost {
             .and_then(|s| s.parse::<u64>().ok())
             .unwrap_or(30);
 
-        // The first `deliver` compiles the parts and kits. For a preset that fails then,
-        // `advance_start` names the error and mutes the output until Retry.
+        // The first `deliver` compiles the parts and kits, and leaves out a preset that fails.
         let song = &kabl_ui::library::without_presets(patch);
         let mut engine = match PatchEngine::new(&handle, song, sample_rate, DEFAULT_VOICE_COUNT) {
             Ok(e) => e,

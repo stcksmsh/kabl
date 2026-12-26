@@ -21,6 +21,9 @@
 //! - **The keyboard plays one part.** Of the references whose note jacks are uncabled, only
 //!   [`keys_part`] keeps its `midi.in`; the others are gated off. It follows the selection,
 //!   which never enters the document, so a change costs one recompile and nothing in the log.
+//! - **A broken preset is silent.** When the expansion does not compile, the presets are compiled
+//!   one by one; those that fail are left out as missing ones are, and the rest plays
+//!   ([`build`]). An error no preset has on its own is the document's.
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
@@ -28,11 +31,14 @@ use std::sync::Arc;
 use std::thread::JoinHandle;
 
 use basedrop::{Handle, Owned};
-use kabl_core::sound_ref::{Linker, KIT_KIND, SLOT_KIND, SOUND_KIND};
-use kabl_core::{ModuleId, PatchState, PortRef};
-use kabl_engine::compile::{compile_scoped, CompiledPatch};
+use kabl_core::sound_ref::{
+    Linked, Linker, DRY, KIT_KIND, MAX_INNER_ID, PAD_KIND, SLOT_KIND, SOUND_KIND,
+};
+use kabl_core::{ModuleId, Op, PatchState, PortRef};
+use kabl_engine::compile::{compile_scoped, CompileError, CompiledPatch};
 use kabl_engine::patch_engine::Command;
 use kabl_engine::runtime::{runtime_changes, Feedback, ParamSet, RuntimeTarget, ToAudio};
+use kabl_engine::sound_ref::namespaced;
 use kabl_modules::builtins::Transport;
 
 use crate::snapshots::MorphRequest;
@@ -75,6 +81,29 @@ pub struct Counts {
     pub dropped_actions: u64,
 }
 
+/// A preset that is found but does not compile. The parts and drums on it are silent, as those on
+/// a missing one are.
+#[derive(Debug, Clone)]
+pub struct BrokenPreset {
+    pub name: String,
+    pub error: String,
+    /// The version that failed: the linker holds another one once the library is read again.
+    linked: Arc<Linked>,
+}
+
+/// The popup that names a piece's broken presets: once per opened piece.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum BrokenNotice {
+    /// The piece was opened and its first compile has not ended.
+    #[default]
+    Pending,
+    Open,
+    Closed,
+}
+
+/// The broken presets of a document, by the id its references hold.
+pub type Broken = BTreeMap<String, BrokenPreset>;
+
 /// The control side of the audio queues.
 pub struct Delivery {
     tx: Option<rtrb::Producer<ToAudio>>,
@@ -97,6 +126,8 @@ pub struct Delivery {
     /// The selection and part `keys` was last worked out for: unchanged, with an unchanged
     /// document, it need not be worked out (and Sounds looked up) again.
     keys_for: Option<(Option<ModuleId>, Option<ModuleId>)>,
+    /// The document's broken presets, as the last compile that failed found them.
+    pub broken: Arc<Broken>,
     held_graph: Option<Owned<CompiledPatch>>,
     /// The newest value per target, with its send-order key: the revision of the oldest
     /// value it coalesced, so a coalesced edit keeps its place before a later command.
@@ -119,7 +150,7 @@ pub struct Delivery {
     pub scope: Option<kabl_modules::code::CodeScope>,
     /// Resolves the Sound references a document holds (`library::linker` unless set).
     pub linker: Arc<Linker>,
-    compiling: Option<JoinHandle<Result<CompiledPatch, String>>>,
+    compiling: Option<JoinHandle<Built<CompiledPatch>>>,
     next_compile: Option<CompileRequest>,
     compile_fresh: bool,
     compile_stopped: bool,
@@ -127,10 +158,216 @@ pub struct Delivery {
 
 struct CompileRequest {
     doc: PatchState,
+    references: Option<References>,
     generation: u64,
     rev: u64,
     fresh: bool,
     stopped: bool,
+}
+
+/// A document with Sound references or drum kits, and what it takes to expand it again.
+struct References {
+    doc: PatchState,
+    broken: Arc<Broken>,
+    selected: Option<ModuleId>,
+    keys: Option<ModuleId>,
+    linker: Arc<Linker>,
+    sample_rate: f32,
+    voice_count: usize,
+    scope: kabl_modules::code::CodeScope,
+}
+
+/// What plays once the broken presets are left out.
+struct Silenced {
+    broken: Arc<Broken>,
+    keys: Option<ModuleId>,
+    expanded: PatchState,
+}
+
+/// What [`build`] made, and what it left out for that.
+type Built<T> = (Result<T, String>, Option<Silenced>);
+
+impl References {
+    /// The broken presets with those found now, each compiled alone; `None` when no other one
+    /// fails.
+    fn find_broken(&self) -> Option<Arc<Broken>> {
+        let mut broken = (*self.broken).clone();
+        self.find_broken_in(&self.doc, &mut broken);
+        (broken.len() > self.broken.len()).then(|| Arc::new(broken))
+    }
+
+    /// Adds the broken presets among the references of `doc`, a piece or a drum kit preset.
+    fn find_broken_in(&self, doc: &PatchState, broken: &mut Broken) {
+        let kits = kabl_engine::sound_ref::members(doc);
+        let mut tried = BTreeSet::new();
+        for (&id, m) in &doc.modules {
+            let Some(sound) = doc.sounds.get(&id) else {
+                continue;
+            };
+            if broken.contains_key(&sound.preset) {
+                continue;
+            }
+            let Some(linked) = self.linker.link(&sound.preset) else {
+                continue;
+            };
+            let mut alone = PatchState::new();
+            alone.modules.insert(id, m.clone());
+            alone.sounds.insert(id, sound.clone());
+            if m.kind == SLOT_KIND {
+                // A slot plays its hit only in a kit.
+                let Some(kit) = kits.iter().find(|(_, slots)| slots.contains(&id)) else {
+                    continue;
+                };
+                alone.modules.insert(*kit.0, doc.modules[kit.0].clone());
+                let cables = doc.cables.iter().filter(|(_, c)| {
+                    let slots = matches!(&c.to, PortRef::Module { port, .. } if port == "slots");
+                    slots && c.from.module_id() == Some(id) && c.to.module_id() == Some(*kit.0)
+                });
+                alone.cables.extend(cables.map(|(&id, c)| (id, c.clone())));
+            }
+            // A part that plays dry leaves some of the preset's modules out.
+            let dry = m.params.get(DRY).is_some_and(|&v| v >= 0.5);
+            if !tried.insert((&sound.preset, &m.kind, dry)) {
+                continue;
+            }
+            let Err(mut error) = self.compiles(&alone, broken) else {
+                continue;
+            };
+            if linked.kit.is_some() {
+                // The fault may be in a drum the kit preset names, and not in the kit preset.
+                self.find_broken_in(&linked.state, broken);
+                match self.compiles(&alone, broken) {
+                    Ok(()) => continue,
+                    Err(own) => error = own,
+                }
+            }
+            log::warn!(target: "graph", "preset {} does not compile: {error}; what plays it is silent", sound.preset);
+            let found = BrokenPreset {
+                name: linked.name.clone(),
+                error: in_words(&error),
+                linked,
+            };
+            broken.insert(sound.preset.clone(), found);
+        }
+    }
+
+    /// Whether `doc` compiles without the `broken` presets; the live graph's settings are left
+    /// alone.
+    fn compiles(&self, doc: &PatchState, broken: &Broken) -> Result<(), CompileError> {
+        let scope = self.scope.detached();
+        let expanded = expand_without(doc, broken, &self.linker, None);
+        compile_scoped(&expanded, self.sample_rate, self.voice_count, &scope).map(|_| ())
+    }
+}
+
+/// `error` for the user: the ids it holds are those of the expansion, which nothing shows.
+fn in_words(error: &CompileError) -> String {
+    match error {
+        CompileError::Composite(message) => message.clone(),
+        CompileError::UnknownKind { kind, .. } => format!("unknown module \"{kind}\""),
+        CompileError::UnknownPort { kind, port, .. } => {
+            format!("a cable uses \"{port}\", which the module \"{kind}\" does not have")
+        }
+        CompileError::UnknownParam { param, .. } => {
+            format!("a cable moves \"{param}\", which its module does not have")
+        }
+        CompileError::CableRoute { .. } => {
+            "a cable that moves a setting of another cable cannot work".into()
+        }
+        CompileError::MissingModule { .. } => "a cable leads to a module that is missing".into(),
+        CompileError::Cycle(_) => "its modules cannot be put in order".into(),
+        CompileError::TooManyPorts { kind, what, .. } => {
+            format!("the module \"{kind}\" has too many {what}")
+        }
+    }
+}
+
+/// `make` of the expanded document. When that fails because of presets, `make` of the expansion
+/// without them, and what that is.
+fn build<T>(
+    expanded: &PatchState,
+    references: Option<&References>,
+    mut make: impl FnMut(&PatchState) -> Result<T, String>,
+) -> Built<T> {
+    let error = match make(expanded) {
+        Ok(made) => return (Ok(made), None),
+        Err(error) => error,
+    };
+    let Some((r, broken)) = references.and_then(|r| Some((r, r.find_broken()?))) else {
+        return (Err(error), None);
+    };
+    let keys = keys_part_with(&r.doc, r.selected, r.keys, &r.linker, &broken);
+    let expanded = expand_without(&r.doc, &broken, &r.linker, keys);
+    let made = make(&expanded);
+    let silenced = Silenced {
+        broken,
+        keys,
+        expanded,
+    };
+    (made, Some(silenced))
+}
+
+/// `doc` with nothing for the references to a broken preset to play, as if it were missing.
+pub(crate) fn without<'a>(doc: &'a PatchState, broken: &Broken) -> Cow<'a, PatchState> {
+    if broken.is_empty() {
+        return Cow::Borrowed(doc);
+    }
+    let mut doc = doc.clone();
+    doc.sounds.retain(|_, s| !broken.contains_key(&s.preset));
+    Cow::Owned(doc)
+}
+
+/// The expansion of `doc` with the parts and drums on a broken preset as silent as those on a
+/// missing one, the drums of a drum kit preset included.
+pub(crate) fn expand_without(
+    doc: &PatchState,
+    broken: &Broken,
+    linker: &Linker,
+    keys: Option<ModuleId>,
+) -> PatchState {
+    let mut out = kabl_engine::sound_ref::expand_for(&without(doc, broken), linker, keys);
+    // The document's own references are gone, so these came in with a drum kit preset.
+    let drums = out.sounds.iter();
+    let drums = drums.filter(|(_, s)| broken.contains_key(&s.preset));
+    for slot in drums.map(|(&id, _)| id).collect::<Vec<_>>() {
+        drop_hit(&mut out, slot);
+    }
+    out
+}
+
+/// Takes the copy of its hit from `slot` of the expanded `p`. The pad stays, hearing nothing, for
+/// the chokes of the other drums go through it.
+fn drop_hit(p: &mut PatchState, slot: ModuleId) {
+    let copy = namespaced(slot, 0)..namespaced(slot, MAX_INNER_ID);
+    let mut ops = Vec::new();
+    for (&id, m) in p.modules.range_mut(copy) {
+        if m.kind != PAD_KIND {
+            ops.push(Op::RemoveModule { id });
+            continue;
+        }
+        m.params.insert("listen".into(), 0.0);
+        let at_pad = |port: &PortRef| {
+            port.module_id() == Some(id)
+                && !matches!(port, PortRef::Module { port, .. } if port == "mask")
+        };
+        let cables = p.cables.iter();
+        let cables = cables.filter(|(_, c)| at_pad(&c.from) || at_pad(&c.to));
+        ops.extend(cables.map(|(&id, _)| Op::Disconnect { id }));
+    }
+    p.apply(&Op::Group { ops });
+}
+
+/// The parts of `doc` on a drum kit preset, and that preset.
+pub(crate) fn kit_presets<'a>(
+    doc: &'a PatchState,
+    linker: &'a Linker,
+) -> impl Iterator<Item = (ModuleId, Arc<Linked>)> + 'a {
+    let parts = doc.sounds.iter();
+    let parts = parts.filter(|(id, _)| doc.modules.get(id).is_some_and(|m| m.kind == SOUND_KIND));
+    parts.filter_map(|(&id, s)| {
+        let preset = linker.link(&s.preset)?;
+        preset.kit.is_some().then_some((id, preset))
+    })
 }
 
 impl Delivery {
@@ -162,6 +399,7 @@ impl Delivery {
             expand_pending: playing.is_some_and(has_references),
             keys: None,
             keys_for: None,
+            broken: Arc::default(),
             held_graph: None,
             held: BTreeMap::new(),
             held_stopped: false,
@@ -182,17 +420,87 @@ impl Delivery {
         }
     }
 
-    /// What the audio side plays for `doc` before any `deliver`, for a caller that builds the
-    /// first engine itself: the expansion with the keyboard on `keys` (the part `deliver` gave
-    /// it for this `doc`, as `UiState::keys_part`) while that is still an uncabled reference,
-    /// else on the default part. The first `deliver` of an unchanged `doc` then compiles nothing.
-    pub fn adopt(&mut self, doc: &PatchState, keys: Option<ModuleId>) -> PatchState {
+    /// `make` of what the audio side plays for `doc` before any `deliver`, for a caller that
+    /// builds the first engine itself: the expansion with the keyboard on `keys` (the part
+    /// `deliver` gave it for this `doc`, as `UiState::keys_part`) while that is still an uncabled
+    /// reference, else on the default part. When `make` fails for a broken preset, it is called
+    /// again without it. The first `deliver` of an unchanged `doc` then compiles nothing.
+    pub fn adopt<T>(
+        &mut self,
+        doc: &PatchState,
+        keys: Option<ModuleId>,
+        make: impl FnMut(&PatchState) -> Result<T, String>,
+    ) -> Result<T, String> {
         // `deliver` already chose `keys` for this document, so it holds as a selection would.
-        self.keys = keys_part_with(doc, keys, None, &self.linker);
+        self.keys = keys_part_with(doc, keys, None, &self.linker, &self.broken);
         let playing = self.expanded(doc).into_owned();
-        self.sent = Some(playing.clone());
         self.expand_pending = false;
-        playing
+        let references = self.references(doc, keys);
+        let (made, silenced) = build(&playing, references.as_ref(), make);
+        self.sent = Some(playing);
+        self.silence(silenced);
+        made
+    }
+
+    /// Whether `doc` can play, its broken presets left out. Nothing that plays changes.
+    pub fn check(&self, doc: &PatchState) -> Result<(), String> {
+        let scope = self.code_scope().detached();
+        let references = self.references(doc, None);
+        let make = |p: &PatchState| {
+            compile_scoped(p, self.sample_rate, self.voice_count, &scope)
+                .map(|_| ())
+                .map_err(|e| e.to_string())
+        };
+        build(&self.expanded(doc), references.as_ref(), make).0
+    }
+
+    fn references(&self, doc: &PatchState, selected: Option<ModuleId>) -> Option<References> {
+        has_references(doc).then(|| References {
+            doc: doc.clone(),
+            broken: self.broken.clone(),
+            selected,
+            keys: self.keys,
+            linker: self.linker.clone(),
+            sample_rate: self.sample_rate,
+            voice_count: self.voice_count,
+            scope: self.code_scope(),
+        })
+    }
+
+    /// Takes over what a compile left out.
+    fn silence(&mut self, silenced: Option<Silenced>) {
+        if let Some(s) = silenced {
+            self.broken = s.broken;
+            self.sent = Some(s.expanded);
+            self.keys = s.keys;
+            // `deliver` tells the UI who has the keyboard now.
+            self.keys_for = None;
+        }
+    }
+
+    /// Lets go of the broken presets `doc` no longer uses and of those the library has read again
+    /// since, which the next compile tries again; whether there was one.
+    fn recheck_broken(&mut self, doc: &PatchState) -> bool {
+        if self.broken.is_empty() {
+            return false;
+        }
+        let on = |p: &PatchState, id: &String| p.sounds.values().any(|s| s.preset == *id);
+        let mut kept = (*self.broken).clone();
+        kept.retain(|id, b| {
+            let used =
+                on(doc, id) || kit_presets(doc, &self.linker).any(|(_, kit)| on(&kit.state, id));
+            let same = |l: Arc<Linked>| Arc::ptr_eq(&l, &b.linked);
+            used && self.linker.link(id).is_some_and(same)
+        });
+        let changed = kept.len() < self.broken.len();
+        if changed {
+            self.broken = Arc::new(kept);
+        }
+        changed
+    }
+
+    fn compiling(&self) -> bool {
+        self.compiling.is_some() || self.next_compile.is_some()
     }
 
     /// Brings the audio side to `doc`. `fresh`: a Load (compiled, no state carried);
@@ -212,13 +520,15 @@ impl Delivery {
         skip: &[RuntimeTarget],
     ) -> Outcome {
         self.expand_pending = false;
-        let expanded = self.expanded(doc);
+        let raw = doc;
+        let expanded = self.expanded(raw);
         let doc: &PatchState = &expanded;
         let changes = match &self.sent {
-            _ if self.compiling.is_some() || self.next_compile.is_some() => None,
+            _ if self.compiling() => None,
             Some(sent) if !fresh => runtime_changes(sent, doc),
             _ => None,
         };
+        self.sent = Some(doc.clone());
         let outcome = match changes {
             Some(v) if v.is_empty() => Outcome::Nothing,
             Some(v) if self.held.len() + v.len() <= MAX_HELD => {
@@ -250,10 +560,9 @@ impl Delivery {
                 if other.is_some() {
                     self.counts.fallbacks += 1;
                 }
-                self.compile(doc, fresh, stopped)
+                self.compile(doc, raw, fresh, stopped)
             }
         };
-        self.sent = Some(doc.clone());
         self.flush();
         outcome
     }
@@ -262,18 +571,20 @@ impl Delivery {
     /// else its expansion. Reads Sound files through the linker; never call it on the audio thread.
     fn expanded<'a>(&self, doc: &'a PatchState) -> Cow<'a, PatchState> {
         if has_references(doc) {
-            Cow::Owned(kabl_engine::sound_ref::expand_for(
-                doc,
-                &self.linker,
-                self.keys,
-            ))
+            Cow::Owned(expand_without(doc, &self.broken, &self.linker, self.keys))
         } else {
             Cow::Borrowed(doc)
         }
     }
 
-    /// `doc` is the expanded document.
-    fn compile(&mut self, doc: &PatchState, mut fresh: bool, mut stopped: bool) -> Outcome {
+    /// `doc` is the expanded document, `raw` the one it was expanded from.
+    fn compile(
+        &mut self,
+        doc: &PatchState,
+        raw: &PatchState,
+        mut fresh: bool,
+        mut stopped: bool,
+    ) -> Outcome {
         // A waiting Load this edit replaces keeps its meaning: no state carried across
         // documents, and its clocks stopped when it was loaded stopped (review RC-02). A new
         // Load has its own (RC-04).
@@ -283,12 +594,14 @@ impl Delivery {
         }
         self.generation += 1;
         self.rev += 1;
+        let references = self.references(raw, self.keys_for.and_then(|k| k.0));
         if self.async_compile && self.tx.is_some() {
             // Keep a failure visible until a replacement actually compiles.
             self.held_graph = None;
             self.held.clear();
             self.next_compile = Some(CompileRequest {
                 doc: doc.clone(),
+                references,
                 generation: self.generation,
                 rev: self.rev,
                 fresh,
@@ -301,11 +614,16 @@ impl Delivery {
         }
         let started = std::time::Instant::now();
         let scope = self.code_scope();
-        let mut g = match compile_scoped(doc, self.sample_rate, self.voice_count, &scope) {
+        let make = |p: &PatchState| {
+            compile_scoped(p, self.sample_rate, self.voice_count, &scope).map_err(|e| e.to_string())
+        };
+        let (made, silenced) = build(doc, references.as_ref(), make);
+        self.silence(silenced);
+        let mut g = match made {
             Ok(g) => g,
             Err(err) => {
                 log::warn!(target: "graph", "compile failed generation={} error={err}; audio keeps the previous graph", self.generation);
-                self.compile_error = Some(err.to_string());
+                self.compile_error = Some(err);
                 self.counts.failed += 1;
                 return Outcome::Failed;
             }
@@ -354,9 +672,16 @@ impl Delivery {
                         if delay != 0 {
                             std::thread::sleep(std::time::Duration::from_millis(delay));
                         }
-                        let mut graph =
-                            compile_scoped(&request.doc, sample_rate, voice_count, &scope)
-                                .map_err(|e| e.to_string())?;
+                        let make = |p: &PatchState| {
+                            compile_scoped(p, sample_rate, voice_count, &scope)
+                                .map_err(|e| e.to_string())
+                        };
+                        let (made, silenced) =
+                            build(&request.doc, request.references.as_ref(), make);
+                        let mut graph = match made {
+                            Ok(graph) => graph,
+                            Err(e) => return (Err(e), silenced),
+                        };
                         graph.generation = request.generation;
                         graph.rev = request.rev;
                         graph.fresh = request.fresh;
@@ -367,7 +692,7 @@ impl Delivery {
                                 graph.transport(id, Transport::Stop);
                             }
                         }
-                        Ok(graph)
+                        (Ok(graph), silenced)
                     })
                     .expect("spawn graph compiler"),
             );
@@ -386,6 +711,10 @@ impl Delivery {
         }
         self.compile_fresh = false;
         self.compile_stopped = false;
+        let result = result.map(|(made, silenced)| {
+            self.silence(silenced);
+            made
+        });
         match result {
             Ok(Ok(graph)) => {
                 self.compile_error = None;
@@ -408,7 +737,7 @@ impl Delivery {
     /// still wait.
     pub fn flush(&mut self) -> usize {
         self.poll_compile();
-        if self.compiling.is_some() || self.next_compile.is_some() {
+        if self.compiling() {
             return self.waiting();
         }
         let queued = self.graphs_queued();
@@ -482,7 +811,7 @@ impl Delivery {
         self.held_graph.is_some() as usize
             + self.held.len()
             + self.held_actions.len()
-            + (self.compiling.is_some() || self.next_compile.is_some()) as usize
+            + self.compiling() as usize
     }
 
     /// Messages requested and not yet taken by the audio thread: waiting here or in the
@@ -552,18 +881,40 @@ pub fn keys_part(
     selected: Option<ModuleId>,
     last: Option<ModuleId>,
 ) -> Option<ModuleId> {
-    keys_part_with(doc, selected, last, &crate::library::linker())
+    keys_part_with(
+        doc,
+        selected,
+        last,
+        &crate::library::linker(),
+        &Broken::new(),
+    )
 }
 
-/// [`keys_part`] with `linker` resolving the Sounds.
+/// [`keys_part`] with `linker` resolving the Sounds, of which the `broken` ones do not play.
 fn keys_part_with(
     doc: &PatchState,
     selected: Option<ModuleId>,
     last: Option<ModuleId>,
     linker: &Linker,
+    broken: &Broken,
 ) -> Option<ModuleId> {
+    let doc = &*without(doc, broken);
+    let mute: BTreeSet<ModuleId> = match broken.is_empty() {
+        true => BTreeSet::new(),
+        false => kit_presets(doc, linker)
+            .filter(|(_, kit)| {
+                let kit = without(&kit.state, broken);
+                !kit.modules.iter().any(|(&id, m)| {
+                    m.kind == KIT_KIND && kabl_engine::sound_ref::plays(&kit, linker, id)
+                })
+            })
+            .map(|(id, _)| id)
+            .collect(),
+    };
     // A part or kit with nothing to play stays silent; only one the user picks may hold the keys.
-    let plays = |id: ModuleId| uncabled(doc, id) && kabl_engine::sound_ref::plays(doc, linker, id);
+    let plays = |id: ModuleId| {
+        uncabled(doc, id) && !mute.contains(&id) && kabl_engine::sound_ref::plays(doc, linker, id)
+    };
     selected
         .filter(|&id| uncabled(doc, id))
         .or(last.filter(|&id| plays(id)))
@@ -608,6 +959,10 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
         .collect();
     let skip: Vec<RuntimeTarget> = morphs.iter().flat_map(|r| r.targets.clone()).collect();
     let dirty = editor.take_dirty();
+    if d.recheck_broken(editor.state()) {
+        d.expand_pending = true;
+        d.keys_for = None;
+    }
     let keys_for = Some((ui_state.selected_module, ui_state.keys_part));
     if has_references(editor.state()) && (dirty || d.keys_for != keys_for) {
         ui_state.keys_part = keys_part_with(
@@ -615,6 +970,7 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
             ui_state.selected_module,
             ui_state.keys_part,
             &d.linker,
+            &d.broken,
         );
         d.keys_for = Some((ui_state.selected_module, ui_state.keys_part));
         if ui_state.keys_part != d.keys {
@@ -630,6 +986,9 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
             }
         }
         let fresh = std::mem::take(&mut ui_state.loaded);
+        if fresh {
+            ui_state.broken_notice = BrokenNotice::Pending;
+        }
         let stopped = std::mem::take(&mut ui_state.load_stopped);
         let out = d.sync_skipping(editor.state(), fresh, stopped, &skip);
         // On the compile path the graph already plays the targets: the recalls jump.
@@ -655,6 +1014,17 @@ pub fn deliver(editor: &mut PatchEditor, ui_state: &mut UiState, d: &mut Deliver
         }
     }
     d.flush();
+    if !d.compiling() {
+        ui_state.broken = d.broken.clone();
+        if d.keys_for.is_none() && !d.broken.is_empty() {
+            ui_state.keys_part = d.keys;
+        }
+        if d.broken.is_empty() {
+            ui_state.broken_notice = BrokenNotice::Closed;
+        } else if ui_state.broken_notice == BrokenNotice::Pending {
+            ui_state.broken_notice = BrokenNotice::Open;
+        }
+    }
     // Module settings that could not be loaded or saved: said once, like a stand-in warning.
     let scope = d.code_scope();
     scope.set_audio_running(d.tx.is_some());

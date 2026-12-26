@@ -228,6 +228,9 @@ pub struct UiState {
     pub selected_module: Option<ModuleId>,
     /// The Sound reference the keyboard plays (`control::keys_part`); never saved.
     pub keys_part: Option<ModuleId>,
+    /// The open piece's presets that do not compile (`control::deliver`); never saved.
+    pub broken: std::sync::Arc<control::Broken>,
+    pub broken_notice: control::BrokenNotice,
     pub(crate) selected_composite: Option<kabl_core::CompositeId>,
     pub(crate) scope: Option<kabl_core::CompositeId>,
     pub(crate) navigation: Vec<rack_editor::ReturnView>,
@@ -598,6 +601,8 @@ impl Default for UiState {
                 .to_string(),
             selected_module: None,
             keys_part: None,
+            broken: Default::default(),
+            broken_notice: Default::default(),
             selected_composite: None,
             scope: None,
             navigation: Vec::new(),
@@ -1318,6 +1323,7 @@ pub fn show_with(
     keys::input(ui_state, ui.ctx());
     composites::panel(editor, ui_state, ui.ctx());
     about::show(ui.ctx(), ui_state);
+    part_card::broken_notice(editor.state(), ui_state, ui.ctx());
     // Every scene (Rack, Sounds, Perform) takes a dropped `.kablmod`, not just the rack's dock.
     module_install::dropped(ui_state, ui.ctx());
     panels::editor(editor, ui_state, ui.ctx());

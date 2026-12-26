@@ -7,6 +7,7 @@
 //! `Command::Inspect`, which turns the measurement on, moves it or turns it off.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, VecDeque};
+use std::sync::Arc;
 
 use egui::RichText;
 use kabl_core::sound_ref::{Linker, KIT_KIND, SLOT_KIND, SOUND_KIND};
@@ -15,6 +16,7 @@ use kabl_engine::patch_engine::Command;
 use kabl_engine::probe::{ProbeReport, ProbeStatus, ProbeTarget, GATE_THRESHOLD, PROBE_LANES};
 use kabl_modules::{registry, PortDirection, PortType};
 
+use crate::control::{self, Broken};
 use crate::{explain, PatchEditor, UiState};
 
 /// Reports older than this are stale: the audio thread stopped delivering them.
@@ -66,7 +68,7 @@ pub struct Inspect {
     pub audio: bool,
     /// `engine_output` for a topology, so the open aid compiles once per wiring change, not
     /// per frame.
-    output: Option<(Vec<u64>, EngineOutput)>,
+    output: Option<(Vec<u64>, Arc<Broken>, EngineOutput)>,
 }
 
 impl Inspect {
@@ -555,7 +557,12 @@ pub type EngineOutput = Result<Option<ModuleId>, String>;
 /// The `out` module the engine plays for `state` (the last in its schedule), or the compile
 /// error. Compiles the patch: cache it per topology (`Inspect::output`).
 pub fn engine_output(state: &PatchState) -> EngineOutput {
-    let state = kabl_engine::sound_ref::expand(state, &crate::library::linker());
+    engine_output_without(state, &Broken::new())
+}
+
+/// [`engine_output`] with the `broken` presets silent, as the engine plays them.
+fn engine_output_without(state: &PatchState, broken: &Broken) -> EngineOutput {
+    let state = control::expand_without(state, broken, &crate::library::linker(), None);
     kabl_engine::compile::compile(&state, 48000.0, 1)
         .map(|c| c.output_module())
         .map_err(|e| e.to_string())
@@ -605,11 +612,13 @@ fn keys_elsewhere(
     focus: Option<ModuleId>,
     near: &BTreeSet<ModuleId>,
     keys: ModuleId,
+    broken: &Broken,
 ) -> Option<String> {
     let kits = kabl_engine::sound_ref::members(state);
     let owns = |k: ModuleId, m: ModuleId| k == m || kits.get(&k).is_some_and(|s| s.contains(&m));
     let linker = crate::library::linker();
-    let playable = |id| crate::control::uncabled(state, id) && keys_reach(state, &linker, id);
+    let sounding = control::without(state, broken);
+    let playable = |id| control::uncabled(state, id) && keys_reach(&sounding, &linker, id);
     if !playable(keys) || focus.is_some_and(|f| owns(keys, f)) {
         return None;
     }
@@ -618,7 +627,7 @@ fn keys_elsewhere(
         .keys()
         .copied()
         .filter(|&id| id != keys && near.iter().any(|&m| owns(id, m)))
-        .filter(|&id| playable(id) && kabl_engine::sound_ref::plays(state, &linker, id))
+        .filter(|&id| playable(id) && kabl_engine::sound_ref::plays(&sounding, &linker, id))
         .map(|id| title(state, id))
         .collect();
     (!silent.is_empty()).then(|| {
@@ -669,12 +678,67 @@ pub fn diagnose_keyed(
     cx: &Context,
     keys: Option<ModuleId>,
 ) -> Diagnosis {
+    diagnose_without(state, focus, cx, keys, &Broken::new())
+}
+
+/// The lines for the parts and drums the `broken` presets silence: `focus` or a drum in it, or
+/// all of them without a focus. Whether `focus` itself is one of them.
+fn broken_lines(
+    state: &PatchState,
+    focus: Option<ModuleId>,
+    broken: &Broken,
+    d: &mut Diagnosis,
+) -> bool {
+    if broken.is_empty() {
+        return false;
+    }
+    let kits = kabl_engine::sound_ref::members(state);
+    let asked = |id: ModuleId| {
+        focus.is_none_or(|f| f == id || kits.get(&f).is_some_and(|slots| slots.contains(&id)))
+    };
+    let linker = crate::library::linker();
+    let mut line = |name: String, preset: &str| {
+        if let Some(b) = broken.get(preset) {
+            d.facts.push(format!(
+                "{name} is silent: its preset \"{}\" is broken ({}).",
+                b.name, b.error
+            ));
+        }
+    };
+    for (&id, s) in state.sounds.iter().filter(|(&id, _)| asked(id)) {
+        line(title(state, id), &s.preset);
+    }
+    for (part, kit) in control::kit_presets(state, &linker).filter(|(id, _)| asked(*id)) {
+        for (&slot, s) in &kit.state.sounds {
+            let name = format!("{} in {}", title(&kit.state, slot), title(state, part));
+            line(name, &s.preset);
+        }
+    }
+    if !d.facts.is_empty() {
+        d.possible.push(
+            "Open the broken preset and repair it, or choose another one, to hear it again.".into(),
+        );
+    }
+    focus.is_some_and(|f| {
+        let sound = state.sounds.get(&f);
+        sound.is_some_and(|s| broken.contains_key(&s.preset))
+    })
+}
+
+/// [`diagnose_keyed`] of what plays while the `broken` presets are silent.
+fn diagnose_without(
+    state: &PatchState,
+    focus: Option<ModuleId>,
+    cx: &Context,
+    keys: Option<ModuleId>,
+    broken: &Broken,
+) -> Diagnosis {
     let mut d = Diagnosis::default();
     let computed;
     let compiled = match cx.output {
         Some(o) => o,
         None => {
-            computed = engine_output(state);
+            computed = engine_output_without(state, broken);
             &computed
         }
     };
@@ -687,6 +751,10 @@ pub fn diagnose_keyed(
         }
         Ok(o) => *o,
     };
+    let focus = cx.tap.as_ref().map(|(s, _, _)| s.id).or(focus);
+    if broken_lines(state, focus, broken, &mut d) {
+        return d;
+    }
     let outs: Vec<ModuleId> = state
         .modules
         .iter()
@@ -723,7 +791,6 @@ pub fn diagnose_keyed(
         d.facts.push(format!("Nothing is plugged into {out_name}."));
     }
 
-    let focus = cx.tap.as_ref().map(|(s, _, _)| s.id).or(focus);
     let mut path_modules: Vec<ModuleId> = Vec::new();
     if let Some(f) = focus.filter(|f| state.modules.contains_key(f) && *f != out) {
         match path_between(state, f, out) {
@@ -856,7 +923,7 @@ pub fn diagnose_keyed(
         );
     }
     d.facts
-        .extend(keys.and_then(|k| keys_elsewhere(state, focus, &near, k)));
+        .extend(keys.and_then(|k| keys_elsewhere(state, focus, &near, k, broken)));
     // Clocks the transport stopped that drive something.
     for (&id, m) in &state.modules {
         if m.kind == "clock"
@@ -1317,6 +1384,9 @@ pub fn panel(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, no
             Status::NotCompiled(e) => para(ui, format!("Unavailable: the current patch did not compile ({e}). Audio still plays the last version that did.")),
             Status::Waiting => para(ui, "Waiting for the first measurement…"),
             Status::NotArriving => para(ui, "No measurement is arriving: the audio callback may have stopped (see the status bar)."),
+            Status::NotInGraph if crate::part_card::broken(state, ui_state, sel.id) => {
+                para(ui, "Silent, so there is nothing to measure: its preset is broken.")
+            }
             Status::NotInGraph => para(ui, "Not in the playing graph yet (it is being rebuilt)."),
             Status::Stale(age) => {
                 let c = ui.visuals().warn_fg_color;
@@ -1411,15 +1481,23 @@ fn why_panel(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, no
         .inspect
         .output
         .as_ref()
-        .is_none_or(|(t, _)| *t != topo)
+        .is_none_or(|(t, b, _)| *t != topo || !Arc::ptr_eq(b, &ui_state.broken))
     {
-        ui_state.inspect.output = Some((topo, engine_output(state)));
+        let broken = ui_state.broken.clone();
+        let output = engine_output_without(state, &broken);
+        ui_state.inspect.output = Some((topo, broken, output));
     }
     let cx = Context {
-        output: ui_state.inspect.output.as_ref().map(|(_, o)| o),
+        output: ui_state.inspect.output.as_ref().map(|(_, _, o)| o),
         ..cx
     };
-    let d = diagnose_keyed(state, ui_state.selected_module, &cx, ui_state.keys_part);
+    let d = diagnose_without(
+        state,
+        ui_state.selected_module,
+        &cx,
+        ui_state.keys_part,
+        &ui_state.broken,
+    );
     egui::Frame::group(ui.style()).show(ui, |ui| {
         for (head, lines) in [
             ("From the patch", &d.facts),

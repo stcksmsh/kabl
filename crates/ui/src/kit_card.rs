@@ -590,25 +590,35 @@ fn row(face: &Face, ui_state: &mut UiState, ui: &mut Ui, s: &Placed) {
         );
     }
     let name = names::hit_name(state, id);
-    let silent = silent(state, id);
+    let broken = crate::part_card::broken(state, ui_state, id);
+    let silent = silent(state, id).or(broken.then_some(crate::part_card::BROKEN));
     if let Some(why) = silent {
         ui.interact(r, Id::new(("kabl-kit-row", id)), Sense::hover())
             .on_hover_text(why);
     }
-    let ink = if name.is_none() || silent.is_some() {
+    // The mark greys a broken row, so its text starts from the full ink.
+    let ink = if name.is_none() || (silent.is_some() && !broken) {
         th.ink2
     } else {
         th.ink
     };
     let Some(label) = kit::face::face_font(&st, Role::Label, z) else {
+        if broken {
+            crate::part_card::mark_broken(painter, &st, th, z, r, r);
+        }
         return;
     };
     let values = kit::face::face_font(&st, Role::Value, z);
+    // The mark takes the place of the level, pan and tune.
+    let mut mark = Rect::NOTHING;
     for &(col, x, w) in &face.columns {
         let room = (w - 2.0 * PAD) * z;
         let at = pos2(r.left() + (x + w / 2.0) * z, r.center().y);
         match col {
             Col::Jack(..) => {}
+            Col::Level | Col::Pan | Col::Tune if broken => {
+                mark = mark.union(Rect::from_center_size(at, vec2(w * z, r.height())));
+            }
             Col::Hit => {
                 let text = name.as_deref().unwrap_or("Empty");
                 let inner = 6.0 * z;
@@ -652,6 +662,9 @@ fn row(face: &Face, ui_state: &mut UiState, ui: &mut Ui, s: &Placed) {
                 _ => {}
             },
         }
+    }
+    if broken {
+        crate::part_card::mark_broken(painter, &st, th, z, r, mark);
     }
 }
 

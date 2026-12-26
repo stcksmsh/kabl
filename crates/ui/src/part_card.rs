@@ -5,7 +5,8 @@
 //! Sound again. A "Keys" tag marks the part the keyboard plays, and a "Changed" chip a part
 //! whose Sound changed since the part was stamped; its menu re-stamps the part or makes it local.
 //! A Full / Dry toggle (5.1.1) plays the part with or without its Sound's FX section; it is
-//! greyed when the Sound has no FX section that passes the check.
+//! greyed when the Sound has no FX section that passes the check. A part whose Sound does not
+//! compile is greyed and says so ([`broken`]), and a popup names those Sounds ([`broken_notice`]).
 
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -17,8 +18,10 @@ use kabl_engine::sound_ref::has_partition;
 use kabl_modules::builtins::MACRO_INFO;
 use kabl_modules::ParamInfo;
 
+use crate::control::BrokenNotice;
 use crate::rack::{Decor, Placed};
 use crate::theme::Theme;
+use crate::wheel::OwnedScroll;
 use crate::{kit, perform, routing, style, PatchEditor, UiState, Xf};
 
 /// The most knobs a card shows; the rest are counted in a `+N` caption.
@@ -29,6 +32,8 @@ pub const PITCH: f32 = 56.0;
 /// The caption line above the knobs: the Full / Dry toggle and `+N` on the left, the Keys tag
 /// on the right.
 const TAG_H: f32 = 16.0;
+/// What the card of a broken part and the row of a broken drum read.
+pub(crate) const BROKEN: &str = "Broken preset";
 /// The Keys tag's width, and the Changed chip's, which sits left of it with a gap.
 pub(crate) const KEYS_W: f32 = 40.0;
 const CHANGED_W: f32 = 58.0;
@@ -127,6 +132,183 @@ pub fn part_menu(
         }
     }
     drew
+}
+
+/// Whether module `id` refers to a preset that does not compile.
+pub(crate) fn broken(state: &PatchState, ui_state: &UiState, id: ModuleId) -> bool {
+    let sound = state.sounds.get(&id);
+    sound.is_some_and(|s| ui_state.broken.contains_key(&s.preset))
+}
+
+/// The names of the drums of part `id`'s kit preset that a broken preset silences.
+fn broken_drums(state: &PatchState, ui_state: &UiState, id: ModuleId) -> Vec<String> {
+    if ui_state.broken.is_empty() {
+        return Vec::new();
+    }
+    let Some(kit) = linked(state, id).filter(|l| l.kit.is_some()) else {
+        return Vec::new();
+    };
+    let names = crate::names::rack_names(&kit.state);
+    let drums = kit.state.sounds.keys();
+    let drums = drums.filter(|&&slot| broken(&kit.state, ui_state, slot));
+    drums.map(|slot| names[slot].clone()).collect()
+}
+
+/// Greys what is painted in `r` and marks it: the part or drum there is silent.
+pub(crate) fn mark_broken(
+    painter: &Painter,
+    st: &style::Style,
+    th: &Theme,
+    z: f32,
+    r: Rect,
+    text: Rect,
+) {
+    let warn = kit::tone(st, kit::Tone::Warn);
+    painter.rect_filled(r, CornerRadius::ZERO, th.panel.gamma_multiply(0.5));
+    broken_outline(painter, st, z, r);
+    // Label, not Body, for the zoomed-out rack, as the Keys tag.
+    if let Some(font) = kit::face::face_font(st, style::Role::Label, z) {
+        let g = painter.layout_no_wrap(BROKEN.into(), font, warn);
+        let at = text.center() - g.size() / 2.0;
+        painter.rect(
+            Rect::from_min_size(at, g.size()).expand2(vec2(6.0, 3.0) * z),
+            CornerRadius::same((3.0 * z) as u8),
+            th.panel,
+            egui::Stroke::new(z, warn),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(at, g, warn);
+    }
+}
+
+/// The outline around what a broken preset silences.
+fn broken_outline(painter: &Painter, st: &style::Style, z: f32, r: Rect) {
+    let outline = egui::Stroke::new((2.0 * z).max(1.0), kit::tone(st, kit::Tone::Warn));
+    painter.rect_stroke(r, CornerRadius::ZERO, outline, egui::StrokeKind::Inside);
+}
+
+/// The tag of part `m` whose kit preset plays without its broken `drums`: in the free line above
+/// the card's `Decor::Part`. An outline around the card where that line cannot be read.
+fn broken_drums_tag(
+    ui_state: &mut UiState,
+    ui: &mut Ui,
+    painter: &Painter,
+    th: &Theme,
+    xf: Xf,
+    m: &Placed,
+    drums: &[String],
+) {
+    let Decor::Part(r) = m.decor else {
+        return;
+    };
+    let (st, z) = (ui_state.style.clone(), xf.zoom);
+    let Some(font) = kit::face::face_font(&st, style::Role::Label, z) else {
+        broken_outline(painter, &st, z, xf.r(m.face));
+        return;
+    };
+    let warn = kit::tone(&st, kit::Tone::Warn);
+    let text = match drums.len() {
+        1 => "Broken drum",
+        _ => "Broken drums",
+    };
+    let g = painter.layout_no_wrap(text.into(), font, warn);
+    let line = xf.p(pos2(r.left(), r.top() - 3.0 - TAG_H / 2.0));
+    let size = vec2(g.size().x + 12.0 * z, g.size().y.max(TAG_H * z));
+    let tag = Align2::LEFT_CENTER.anchor_size(line, size);
+    painter.rect(
+        tag,
+        CornerRadius::same((3.0 * z) as u8),
+        th.panel,
+        egui::Stroke::new(z, warn),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(tag.center() - g.size() / 2.0, g, warn);
+    ui.interact(tag, Id::new(("kabl-broken-drums", m.id)), Sense::hover())
+        .on_hover_text(format!(
+            "Silent, their presets are broken: {}",
+            drums.join(", ")
+        ));
+    ui_state.record(format!("part-broken-drums:{}", m.id), tag);
+}
+
+/// The popup of a piece that opened with broken presets: each once, with the parts and drums on
+/// it.
+pub(crate) fn broken_notice(state: &PatchState, ui_state: &mut UiState, ctx: &egui::Context) {
+    if ui_state.broken_notice != BrokenNotice::Open {
+        return;
+    }
+    let st = ui_state.style.clone();
+    let names = crate::names::rack_names(state);
+    let kits = kabl_engine::sound_ref::members(state);
+    let linker = crate::library::linker();
+    let user = |id: &ModuleId| {
+        let kit = kits.iter().find(|(_, slots)| slots.contains(id));
+        match kit {
+            Some((kit, _)) => format!("{} in {}", names[id], names[kit]),
+            None => names[id].clone(),
+        }
+    };
+    let mut button = None;
+    let closed = kit::g4::modal_framed(
+        ctx,
+        &st,
+        "dlg-broken-preset",
+        kit::g4::Size::M,
+        "Broken presets",
+        |ui| {
+            let mut line = |role, tone, text: String| kit::paragraph(ui, &st, role, tone, text);
+            line(
+                style::Role::Body,
+                kit::Tone::Text,
+                "These presets have an error and cannot play. The parts and drums that use them \
+                 are silent; the rest of the piece plays."
+                    .into(),
+            );
+            // The list scrolls, so the button stays on screen.
+            egui::ScrollArea::vertical()
+                .id_salt("dlg-broken-preset-list")
+                .auto_shrink([false, true])
+                .max_height(240.0)
+                .show_owned(ui, |ui| {
+                    let mut line =
+                        |role, tone, text: String| kit::paragraph(ui, &st, role, tone, text);
+                    for (preset, b) in ui_state.broken.iter() {
+                        let on = |p: &PatchState| -> Vec<ModuleId> {
+                            let on = p.sounds.iter().filter(|(_, s)| s.preset == *preset);
+                            on.map(|(&id, _)| id).collect()
+                        };
+                        let mut users: Vec<_> = on(state).iter().map(&user).collect();
+                        for (part, kit) in crate::control::kit_presets(state, &linker) {
+                            let drums = crate::names::rack_names(&kit.state);
+                            for slot in on(&kit.state) {
+                                users.push(format!("{} in {}", drums[&slot], names[&part]));
+                            }
+                        }
+                        users.sort();
+                        line(style::Role::Label, kit::Tone::Warn, b.name.clone());
+                        let used = format!("Used by {}. Error: {}.", users.join(", "), b.error);
+                        line(style::Role::Body, kit::Tone::Text2, used);
+                    }
+                });
+            let mut line = |role, tone, text: String| kit::paragraph(ui, &st, role, tone, text);
+            line(
+                style::Role::Body,
+                kit::Tone::Text,
+                "To hear them again, open the preset and repair it, or choose another one for \
+                 the part or drum."
+                    .into(),
+            );
+        },
+        |_| {},
+        |ui| button = Some(ui.add(kit::Button::new(&st, "Close").g4(32.0))),
+    );
+    let button = button.filter(|b| {
+        ui_state.record("broken-preset:close".into(), b.rect);
+        b.clicked()
+    });
+    if closed || button.is_some() {
+        ui_state.broken_notice = BrokenNotice::Closed;
+    }
 }
 
 /// Every control of the card, before the [`MAX`] cut: the valid pins in panel order, then the
@@ -279,6 +461,15 @@ pub fn draw(
             painter.text(xf.p(r.center()), Align2::CENTER_CENTER, msg, font, th.ink2);
         }
         return;
+    }
+    if broken(editor.state(), ui_state, id) {
+        mark_broken(painter, &st, th, z, xf.r(m.face), xf.r(r));
+        return;
+    }
+
+    let drums = broken_drums(editor.state(), ui_state, id);
+    if !drums.is_empty() {
+        broken_drums_tag(ui_state, ui, painter, th, xf, m, &drums);
     }
 
     fx_toggle(editor, ui_state, ui, painter, th, xf, m);
