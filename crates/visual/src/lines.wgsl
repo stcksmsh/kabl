@@ -1,5 +1,5 @@
 // Lines: every held note of a Shape as one line over the whole width, or with every key up the
-// note that began last. The trail image stands still and fades, so a line that moves leaves a
+// note let go last. The trail image stands still and fades, so a line that moves leaves a
 // faint veil where it was.
 
 const DRIFT = 0.0;
