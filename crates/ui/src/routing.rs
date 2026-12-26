@@ -705,23 +705,30 @@ pub fn short_name(kind: &str) -> &'static str {
 /// jack below, and a wider name covers it on the Filter and Logic faces.
 const BADGE_NAME_WIDTH: f32 = 40.5;
 
-/// [`short_name`] for a badge at a jack or knob, no wider than [`BADGE_NAME_WIDTH`]. A plug-in's
-/// author chooses its name, so one that does not fit is cut and ends in "..".
-pub fn badge_name(ctx: &egui::Context, kind: &str) -> Cow<'static, str> {
-    let name = match kind {
+/// What a badge calls `kind` when there is room. A plug-in may have no name: its kind id then.
+pub fn badge_full_name(kind: &str) -> Cow<'static, str> {
+    match kind {
         "seq" => "Seq",
         "arp" => "Arp",
         "drum.pad" => "Pad",
         "sound.pitch" => "Pitch",
+        _ if short_name(kind).trim().is_empty() => return kind.to_string().into(),
         _ => short_name(kind),
-    };
+    }
+    .into()
+}
+
+/// [`badge_full_name`] for a badge at a jack or knob, no wider than [`BADGE_NAME_WIDTH`]. A
+/// plug-in's author chooses its name, so one that does not fit is cut and ends in "..".
+pub fn badge_name(ctx: &egui::Context, kind: &str) -> Cow<'static, str> {
+    let name = badge_full_name(kind);
     let fits = |s: &str| {
         let font = egui::FontId::proportional(10.5);
         let galley = ctx.fonts_mut(|f| f.layout_no_wrap(s.to_string(), font, Color32::WHITE));
         galley.size().x <= BADGE_NAME_WIDTH
     };
-    if fits(name) {
-        return name.into();
+    if fits(&name) {
+        return name;
     }
     let mut cut = String::new();
     for c in name.chars() {

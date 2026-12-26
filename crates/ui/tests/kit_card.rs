@@ -1281,3 +1281,114 @@ fn a_ticked_slot_put_into_a_kit_is_no_longer_ticked() {
     t.frame();
     assert!(t.ui.composites.members.is_empty());
 }
+
+/// The kit `KIT` (slot 1) or, with `part`, a Sound part in its place, and after it in the rack one
+/// kit per further id of `others`, each with the slot `id + 10`, all into a mixer at the output.
+fn keyboard_rivals(part: bool, others: &[u64]) -> PatchState {
+    test_sounds();
+    let mut p = if part {
+        let mut p = PatchState::new();
+        add(&mut p, KIT, SOUND_KIND, RACK_X);
+        refer(&mut p, KIT, "tone", "Tone");
+        p
+    } else {
+        piece(1)
+    };
+    add(&mut p, 201, "mixer", 4000.0);
+    add(&mut p, OUT, "out", 4400.0);
+    connect(&mut p, jack(KIT, "out"), jack(201, "in1"));
+    connect(&mut p, jack(201, "out"), jack(OUT, "in"));
+    for (i, &id) in others.iter().enumerate() {
+        add(&mut p, id, KIT_KIND, 1000.0 * (i + 1) as f32);
+        add(&mut p, id + 10, SLOT_KIND, 3000.0);
+        refer(&mut p, id + 10, "kick", "Kick");
+        connect(&mut p, jack(id + 10, "out"), jack(id, "slots"));
+        let channel = format!("in{}", i + 2);
+        connect(&mut p, jack(id, "out"), jack(201, &channel));
+    }
+    p
+}
+
+/// The lines of the diagnosis about who has the keyboard, with `keys` having it.
+fn keyboard_lines(p: &PatchState, focus: Option<u64>, keys: Option<u64>) -> Vec<String> {
+    let clocks = std::collections::HashMap::new();
+    let cx = kabl_ui::inspect::Context {
+        clock_running: &clocks,
+        output_level: None,
+        tap: None,
+        midi_input: None,
+        sample_rate: 48000.0,
+        output: None,
+    };
+    let d = kabl_ui::inspect::diagnose_keyed(p, focus, &cx, keys);
+    let lines = d.facts.into_iter().chain(d.measured).chain(d.possible);
+    lines.filter(|l| l.contains("The keyboard")).collect()
+}
+
+fn title_of(p: &PatchState, id: u64) -> String {
+    names::names_of(p, p.modules.keys().copied())
+        .remove(&id)
+        .unwrap()
+}
+
+#[test]
+fn why_no_sound_names_the_part_or_kit_that_has_the_keyboard() {
+    for part in [false, true] {
+        let p = keyboard_rivals(part, &[101]);
+        let line = format!(
+            "The keyboard plays {}. Select {} to play it instead.",
+            title_of(&p, KIT),
+            title_of(&p, 101)
+        );
+        // A slot of the silent kit, and no selection.
+        for focus in [Some(111), None] {
+            assert_eq!(
+                keyboard_lines(&p, focus, Some(KIT)),
+                [line.as_str()],
+                "part: {part}, focus: {focus:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn several_silent_kits_share_one_line() {
+    let p = keyboard_rivals(false, &[101, 102]);
+    let line = format!(
+        "The keyboard plays {}. Select {} or {} to play it instead.",
+        title_of(&p, KIT),
+        title_of(&p, 101),
+        title_of(&p, 102)
+    );
+    assert_eq!(keyboard_lines(&p, None, Some(KIT)), [line]);
+}
+
+#[test]
+fn no_keyboard_line_without_a_silent_kit_to_select() {
+    let none: [String; 0] = [];
+    let mut p = keyboard_rivals(false, &[101]);
+    // The examined kit has the keys.
+    for focus in [101, 111] {
+        assert_eq!(keyboard_lines(&p, Some(focus), Some(101)), none, "{focus}");
+    }
+    // Nobody has them.
+    assert_eq!(keyboard_lines(&p, Some(111), None), none);
+    // A cable takes the examined kit off the keyboard.
+    add(&mut p, 300, "clock", 5000.0);
+    connect(&mut p, jack(300, "gate"), jack(101, "pitch"));
+    assert_eq!(keyboard_lines(&p, Some(111), Some(KIT)), none);
+}
+
+#[test]
+fn the_why_panel_reads_the_keyboard() {
+    let p = keyboard_rivals(false, &[101]);
+    let mut t = H::new(&p);
+    t.ui.drawer_open = true;
+    t.ui.inspect.open = true;
+    t.ui.inspect.why = true;
+    t.ui.selected_module = Some(111);
+    t.ui.keys_part = Some(KIT);
+    t.frame();
+    let painted: String = t.painted().into_iter().map(|t| t.0).collect();
+    assert!(painted.contains("The keyboard plays"), "{painted}");
+}

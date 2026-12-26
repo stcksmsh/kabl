@@ -1,8 +1,12 @@
 //! With the cables hidden, the badge at a jack or knob names the module at the other end.
 
+use std::time::Duration;
+
 use egui::{vec2, Pos2, RawInput, Rect};
 use kabl_core::{Op, PatchState, PortRef, Vec2};
-use kabl_modules::code::CodeScope;
+use kabl_modules::code::engine::{InstanceConfig, WasmEngine};
+use kabl_modules::code::fake::{Behavior, FakeEngine};
+use kabl_modules::code::{CodeGroup, CodeScope};
 use kabl_modules::registry;
 use kabl_modules::PortDirection;
 use kabl_standalone::code_load::stand_in_missing_in;
@@ -63,6 +67,11 @@ fn drawn(p: &PatchState) -> Vec<(String, Rect)> {
 
 /// [`drawn`], with the context that drew it: its fonts are the app's.
 fn show_hidden(p: &PatchState) -> (egui::Context, Vec<(String, Rect)>) {
+    show_hidden_at(p, None)
+}
+
+/// [`show_hidden`] with the pointer resting at `pointer`.
+fn show_hidden_at(p: &PatchState, pointer: Option<Pos2>) -> (egui::Context, Vec<(String, Rect)>) {
     let mut editor = PatchEditor::seed_from(p);
     let mut ui = UiState::default();
     ui.browser_open = false;
@@ -71,13 +80,18 @@ fn show_hidden(p: &PatchState) -> (egui::Context, Vec<(String, Rect)>) {
     let ctx = egui::Context::default();
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(2400.0, 700.0));
     let mut shapes = Vec::new();
-    for i in 0..5 {
+    // With a pointer, long enough for a tooltip to appear.
+    for i in 0..if pointer.is_some() { 90 } else { 5 } {
         // The first frame frames the whole patch.
         ui.zoom = 1.0;
         ui.pan = vec2(12.0, 12.0);
         ctx.begin_pass(RawInput {
             screen_rect: Some(screen),
             time: Some(f64::from(i) / 60.0),
+            events: match pointer {
+                Some(p) if i == 5 => vec![egui::Event::PointerMoved(p)],
+                _ => Vec::new(),
+            },
             ..Default::default()
         });
         let mut root = egui::Ui::new(
@@ -206,4 +220,51 @@ fn long_names_leave_the_next_jacks_label_clear() {
             }
         }
     }
+}
+
+/// Registers a plug-in `kind` called `name`, with one audio input and output.
+fn plugin(kind: &str, name: &str) {
+    let mut engine = FakeEngine::new(kind, vec![Behavior::Gain]);
+    engine.meta.name = name.into();
+    let compiled = engine.compile(&[0; 8]).unwrap();
+    let cfg = InstanceConfig::new(48000.0, 64);
+    let group = CodeGroup::new(compiled, cfg, 1_000_000, Duration::from_secs(1)).unwrap();
+    kabl_modules::code::register(group).unwrap();
+}
+
+#[test]
+fn a_plugin_without_a_name_goes_by_its_id() {
+    for (kind, name) in [("t.a", ""), ("t.b", "  ")] {
+        plugin(kind, name);
+        let p = rack(&[kind, "out"], &[(jack(1, "out"), jack(2, "in"))]);
+        let expected = format!("< {kind}");
+        assert!(badges(&p).contains(&expected), "{:?}", badges(&p));
+    }
+}
+
+#[test]
+fn a_kit_rows_badge_shows_a_cut_name_whole_on_hover() {
+    const NAME: &str = "Granular shimmer deluxe";
+    plugin("t.long", NAME);
+    let mut p = rack(&["kit", "t.long"], &[]);
+    p.apply(&Op::AddModule {
+        id: 3,
+        kind: "kit.slot".into(),
+        pos: Vec2 { x: 3000.0, y: 0.0 },
+    });
+    for (id, from, to) in [
+        (1, jack(3, "out"), jack(1, "slots")),
+        (2, jack(3, "out"), jack(2, "in")),
+    ] {
+        p.apply(&Op::Connect { id, from, to });
+    }
+    let (_, texts) = show_hidden(&p);
+    let badge = texts
+        .iter()
+        .find(|t| t.0.starts_with("Gr") && t.0.ends_with('\u{2026}'))
+        .unwrap_or_else(|| panic!("no cut badge: {texts:?}"));
+    // The jack is 20 points above its badge.
+    let (_, hovered) = show_hidden_at(&p, Some(badge.1.center() - vec2(0.0, 20.0)));
+    let full = format!("> {NAME}");
+    assert!(hovered.iter().any(|t| t.0 == full), "{hovered:?}");
 }

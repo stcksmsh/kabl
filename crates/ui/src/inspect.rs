@@ -586,6 +586,38 @@ fn kit_open_gates(state: &PatchState, near: &BTreeSet<ModuleId>) -> Vec<ModuleId
     open
 }
 
+/// The line for the uncabled parts and kits among `near`, or with a slot there, that would play
+/// from the keys but for `keys` having them. None when `focus` is `keys` or one of its slots.
+fn keys_elsewhere(
+    state: &PatchState,
+    focus: Option<ModuleId>,
+    near: &BTreeSet<ModuleId>,
+    keys: ModuleId,
+) -> Option<String> {
+    let kits = kabl_engine::sound_ref::members(state);
+    let owns = |k: ModuleId, m: ModuleId| k == m || kits.get(&k).is_some_and(|s| s.contains(&m));
+    if !crate::control::uncabled(state, keys) || focus.is_some_and(|f| owns(keys, f)) {
+        return None;
+    }
+    let linker = crate::library::linker();
+    let silent: Vec<String> = state
+        .modules
+        .keys()
+        .copied()
+        .filter(|&id| id != keys && near.iter().any(|&m| owns(id, m)))
+        .filter(|&id| crate::control::uncabled(state, id))
+        .filter(|&id| kabl_engine::sound_ref::plays(state, &linker, id))
+        .map(|id| title(state, id))
+        .collect();
+    (!silent.is_empty()).then(|| {
+        format!(
+            "The keyboard plays {}. Select {} to play it instead.",
+            title(state, keys),
+            silent.join(" or ")
+        )
+    })
+}
+
 /// The stored base value of `param` on module `id`, else its default.
 fn base(state: &PatchState, id: ModuleId, param: &str) -> Option<f32> {
     let p = explain::param_of(state, id, param)?;
@@ -614,6 +646,17 @@ fn routes_into(state: &PatchState, id: ModuleId, param: &str) -> usize {
 /// Why is there no sound? Facts from the graph, what was measured, and possibilities. The
 /// focus is the inspected module, else `focus`.
 pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Diagnosis {
+    diagnose_keyed(state, focus, cx, None)
+}
+
+/// [`diagnose`], also saying when the keyboard plays another part or kit (`keys`, as
+/// `UiState::keys_part`) than one on the examined path.
+pub fn diagnose_keyed(
+    state: &PatchState,
+    focus: Option<ModuleId>,
+    cx: &Context,
+    keys: Option<ModuleId>,
+) -> Diagnosis {
     let mut d = Diagnosis::default();
     let computed;
     let compiled = match cx.output {
@@ -800,6 +843,8 @@ pub fn diagnose(state: &PatchState, focus: Option<ModuleId>, cx: &Context) -> Di
                 .into(),
         );
     }
+    d.facts
+        .extend(keys.and_then(|k| keys_elsewhere(state, focus, &near, k)));
     // Clocks the transport stopped that drive something.
     for (&id, m) in &state.modules {
         if m.kind == "clock"
@@ -1362,7 +1407,7 @@ fn why_panel(editor: &PatchEditor, ui_state: &mut UiState, ui: &mut egui::Ui, no
         output: ui_state.inspect.output.as_ref().map(|(_, o)| o),
         ..cx
     };
-    let d = diagnose(state, ui_state.selected_module, &cx);
+    let d = diagnose_keyed(state, ui_state.selected_module, &cx, ui_state.keys_part);
     egui::Frame::group(ui.style()).show(ui, |ui| {
         for (head, lines) in [
             ("From the patch", &d.facts),
