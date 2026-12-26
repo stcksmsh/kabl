@@ -9,8 +9,11 @@ use egui::{vec2, Event, Modifiers, PointerButton, Pos2, RawInput, Rect};
 use kabl_core::sound_ref::{Linker, SoundRef, KIT_KIND, SLOT_KIND, SOUND_KIND};
 use kabl_core::{Op, ParamTarget, PatchState, PortRef, Vec2};
 use kabl_engine::compile::CompiledPatch;
+use kabl_engine::patch_engine::Command;
+use kabl_engine::probe::{ProbeReport, ProbeStatus};
 use kabl_engine::runtime::{Feedback, ToAudio};
 use kabl_ui::control::{self, BrokenNotice, Delivery};
+use kabl_ui::inspect::Sel;
 use kabl_ui::{show, PatchEditor, UiState};
 
 const GOOD: u64 = 1;
@@ -87,12 +90,24 @@ fn save(dir: &Path, name: &str, p: &PatchState) {
     kabl_core::format::save_kabl(&file, PatchEditor::seed_from(p).log()).unwrap();
 }
 
-/// The presets `lead` and `kick`, and `bad-lead` and `bad-snare` that do not compile.
+/// The presets `lead` and `kick`, and `bad-lead` and `bad-snare` that do not compile. The kit
+/// presets `drums`, whose snare is `bad-snare`, `drums-missing` whose snare is not there,
+/// `mute-drums` with nothing but `bad-snare`, and `bad-drums`, which has a fault of its own too.
 fn presets(dir: &Path) {
     save(dir, "lead", &tone(false));
     save(dir, "bad-lead", &tone(true));
     save(dir, "kick", &hit(false));
     save(dir, "bad-snare", &hit(true));
+    save(dir, "drums", &kit());
+    let mut p = kit();
+    refer(&mut p, SNARE, "no-such-hit");
+    save(dir, "drums-missing", &p);
+    let mut p = kit();
+    refer(&mut p, KICK, "bad-snare");
+    save(dir, "mute-drums", &p);
+    let mut p = kit();
+    add(&mut p, 99, "no.such.kind", 0.0);
+    save(dir, "bad-drums", &p);
 }
 
 /// The user library of this process, which it reads once: set before any test looks at it.
@@ -121,7 +136,8 @@ fn parts(sounds: [&str; 2]) -> PatchState {
     p
 }
 
-/// A kit with `KICK` on note 36 and `SNARE`, whose preset is broken, on note 38.
+/// A kit with `KICK` on note 36 and `SNARE`, whose preset is broken, on note 38. Each chokes the
+/// other.
 fn kit() -> PatchState {
     let mut p = PatchState::new();
     add(&mut p, KIT, KIT_KIND, 0.0);
@@ -131,13 +147,15 @@ fn kit() -> PatchState {
         add(&mut p, id, SLOT_KIND, 3000.0 + id as f32 * 200.0);
         refer(&mut p, id, sound);
         connect(&mut p, jack(id, "out"), jack(KIT, "slots"));
-        p.apply(&Op::SetParam {
-            target: ParamTarget::Module {
-                id,
-                param: "note".into(),
-            },
-            value: note,
-        });
+        for (param, value) in [("note", note), ("choke", 1.0)] {
+            p.apply(&Op::SetParam {
+                target: ParamTarget::Module {
+                    id,
+                    param: param.into(),
+                },
+                value,
+            });
+        }
     }
     p
 }
@@ -218,7 +236,8 @@ fn the_other_part_plays_as_beside_a_missing_preset() {
     let mut p = Piece::open(&parts(["lead", "bad-lead"]));
     assert_eq!(p.d.compile_error, None);
     assert_eq!(p.broken(), ["user:bad-lead"]);
-    assert!(p.d.broken["user:bad-lead"].error.contains("no.such.kind"));
+    let error = &p.d.broken["user:bad-lead"].error;
+    assert_eq!(error, "unknown module \"no.such.kind\"");
     let got = samples(&mut p.graph());
     assert!(got.iter().any(|&b| f32::from_bits(b).abs() > 0.01));
 
@@ -258,6 +277,64 @@ fn a_broken_hit_silences_only_its_drum() {
     let mut g = p.graph();
     assert_eq!(peak(&mut g, 38), 0.0);
     assert!(peak(&mut g, 36) > 0.01);
+}
+
+/// `GOOD` on the kit preset `drums`, and nothing on `BAD`.
+fn kit_part(drums: &str) -> PatchState {
+    let mut p = parts([drums, "lead"]);
+    p.apply(&Op::SetSound {
+        id: BAD,
+        value: None,
+    });
+    p
+}
+
+#[test]
+fn a_broken_hit_of_a_kit_preset_silences_only_its_drum() {
+    let mut p = Piece::open(&kit_part("drums"));
+    assert_eq!(p.d.compile_error, None);
+    assert_eq!(p.broken(), ["user:bad-snare"]);
+    assert_eq!(p.ui.keys_part, Some(GOOD));
+    let mut g = p.graph();
+    assert_eq!(peak(&mut g, 38), 0.0);
+    assert!(peak(&mut g, 36) > 0.01);
+
+    // The silent drum does not choke the kick, as a missing one would not.
+    let play = |drums: &str| {
+        let mut g = Piece::open(&kit_part(drums)).graph();
+        g.for_each_drum_pad(|d| d.note_on(0, 36, 100));
+        for _ in 0..20 {
+            g.process_block();
+        }
+        g.for_each_drum_pad(|d| d.note_on(0, 38, 100));
+        samples(&mut g)
+    };
+    let got = play("drums");
+    assert!(got.iter().any(|&b| f32::from_bits(b).abs() > 0.01));
+    assert_eq!(got, play("drums-missing"));
+
+    // The library reads the repaired hit.
+    save(p.dir.path(), "bad-snare", &hit(false));
+    p.d.linker.forget();
+    p.deliver();
+    assert!(p.broken().is_empty());
+    assert!(peak(&mut p.graph(), 38) > 0.01);
+}
+
+#[test]
+fn a_kit_preset_with_a_fault_of_its_own_is_named_beside_its_broken_hit() {
+    let mut p = Piece::open(&kit_part("bad-drums"));
+    assert_eq!(p.d.compile_error, None);
+    assert_eq!(p.broken(), ["user:bad-drums", "user:bad-snare"]);
+    assert_eq!(peak(&mut p.graph(), 36), 0.0);
+}
+
+#[test]
+fn a_kit_preset_without_a_drum_that_plays_does_not_take_the_keyboard() {
+    // `BAD` is first in the rack.
+    let p = Piece::open(&parts(["lead", "mute-drums"]));
+    assert_eq!(p.broken(), ["user:bad-snare"]);
+    assert_eq!(p.ui.keys_part, Some(GOOD));
 }
 
 #[test]
@@ -331,6 +408,7 @@ struct Window {
     ui: UiState,
     d: Delivery,
     events: Vec<Event>,
+    size: egui::Vec2,
     t: f64,
     _collector: Collector,
 }
@@ -352,6 +430,7 @@ impl Window {
             ui,
             d,
             events: Vec::new(),
+            size: SIZE,
             t: 0.0,
             _collector: collector,
         };
@@ -371,7 +450,7 @@ impl Window {
                 _ => {}
             }
         }
-        let screen = Rect::from_min_size(Pos2::ZERO, SIZE);
+        let screen = Rect::from_min_size(Pos2::ZERO, self.size);
         self.ctx.begin_pass(RawInput {
             screen_rect: Some(screen),
             events: std::mem::take(&mut self.events),
@@ -497,4 +576,142 @@ fn a_piece_without_a_broken_preset_has_no_popup() {
     assert_eq!(w.ui.broken_notice, BrokenNotice::Closed);
     assert_eq!(count(&texts, TITLE), 0);
     assert_eq!(count(&texts, MARK), 0);
+}
+
+#[test]
+fn the_popup_names_a_broken_hit_of_a_kit_preset_with_the_part_on_it() {
+    let mut w = Window::open(&kit_part("drums"));
+    let texts = w.frames();
+    assert_eq!(count(&texts, "bad-snare"), 1, "{texts:?}");
+    let used: Vec<_> = texts.iter().filter(|t| t.contains("Used by")).collect();
+    let line = "Used by bad-snare in drums. Error: unknown module \"no.such.kind\".";
+    assert_eq!(used, [line]);
+}
+
+#[test]
+fn a_popup_with_nothing_left_to_name_closes() {
+    let mut w = Window::open(&parts(["lead", "bad-lead"]));
+    assert_eq!(count(&w.frames(), TITLE), 1);
+    let mut lead = PatchState::new();
+    add(&mut lead, BAD, SOUND_KIND, 0.0);
+    refer(&mut lead, BAD, "lead");
+    w.editor.edit(vec![Op::SetSound {
+        id: BAD,
+        value: lead.sounds.remove(&BAD),
+    }]);
+    assert_eq!(count(&w.frames(), TITLE), 0);
+    assert_eq!(w.ui.broken_notice, BrokenNotice::Closed);
+}
+
+#[test]
+fn the_close_button_of_a_long_popup_stays_in_a_low_window() {
+    user_library();
+    let sounds = Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-preset-user/sounds");
+    let mut doc = PatchState::new();
+    add(&mut doc, OUT, "out", 0.0);
+    for id in 100..120 {
+        let name = format!("many-{id}");
+        save(&sounds, &name, &tone(true));
+        add(&mut doc, id, SOUND_KIND, id as f32 * 300.0);
+        refer(&mut doc, id, &name);
+    }
+    let mut w = Window::open(&doc);
+    w.size = vec2(1180.0, 680.0);
+    w.frames();
+    assert_eq!(w.ui.broken.len(), 20);
+    let close = w.ui.hits["broken-preset:close"];
+    let window = Rect::from_min_size(Pos2::ZERO, w.size);
+    assert!(window.contains_rect(close), "{close:?}");
+    w.close_popup();
+    assert_eq!(count(&w.frames(), TITLE), 0);
+}
+
+/// What the inspector says with "Why no sound?" open and `focus` selected.
+fn why(doc: &PatchState, focus: u64) -> String {
+    let mut w = Window::open(doc);
+    w.close_popup();
+    w.ui.drawer_open = true;
+    w.ui.inspect.open = true;
+    w.ui.inspect.why = true;
+    w.ui.selected_module = Some(focus);
+    w.frames().join("\n")
+}
+
+const FROZEN: &str = "audio keeps playing the last version that did";
+
+#[test]
+fn why_no_sound_blames_the_broken_preset_only_for_what_it_silences() {
+    let doc = parts(["lead", "bad-lead"]);
+    let fact = "is silent: its preset \"bad-lead\" is broken (unknown module \"no.such.kind\").";
+    let bad = why(&doc, BAD);
+    assert!(bad.contains(fact), "{bad}");
+    assert!(
+        !bad.contains(FROZEN) && !bad.contains("Signal path"),
+        "{bad}"
+    );
+    let good = why(&doc, GOOD);
+    assert!(
+        !good.contains("is broken") && !good.contains(FROZEN),
+        "{good}"
+    );
+    assert!(good.contains("Signal path from lead"), "{good}");
+
+    let snare = "bad-snare is silent: its preset \"bad-snare\" is broken";
+    for (focus, blamed) in [(SNARE, true), (KIT, true), (KICK, false)] {
+        let text = why(&kit(), focus);
+        assert_eq!(text.contains(snare), blamed, "{focus}: {text}");
+    }
+    let drums = why(&kit_part("drums"), GOOD);
+    let snare = "bad-snare in drums is silent: its preset \"bad-snare\" is broken";
+    assert!(drums.contains(snare), "{drums}");
+    assert!(drums.contains("Signal path from drums"), "{drums}");
+}
+
+#[test]
+fn why_no_sound_still_reports_an_error_of_the_piece() {
+    let mut doc = parts(["lead", "bad-lead"]);
+    add(&mut doc, 99, "not.a.module", 0.0);
+    let text = why(&doc, GOOD);
+    assert!(text.contains("The patch does not compile"), "{text}");
+    assert!(
+        text.contains("not.a.module") && text.contains(FROZEN),
+        "{text}"
+    );
+}
+
+#[test]
+fn an_inspected_output_of_a_broken_part_says_why_it_measures_nothing() {
+    let mut w = Window::open(&parts(["lead", "bad-lead"]));
+    w.close_popup();
+    w.ui.drawer_open = true;
+    let sel = |id| Sel {
+        id,
+        port: "out".into(),
+    };
+    for (id, broken) in [(BAD, true), (GOOD, false)] {
+        w.ui.inspect.select(sel(id), w.t);
+        w.ui.inspect.audio = true;
+        let Some(Command::Inspect(Some(target))) = w.ui.inspect.frame(&w.editor, true, w.t) else {
+            panic!("no tap asked for");
+        };
+        let report = ProbeReport {
+            token: target.token,
+            generation: w.d.generation,
+            seq: 0,
+            end_sample: 0,
+            status: ProbeStatus::NotInGraph,
+            fading: false,
+            samples: 0,
+            lanes: 0,
+            lanes_total: 0,
+            voiced: false,
+            lane: Default::default(),
+            view: Default::default(),
+        };
+        assert!(w.ui.inspect.accept(report, w.t, 0.0));
+        let texts = w.frame();
+        let says = |s: &str| texts.iter().any(|(t, _)| t.contains(s));
+        assert_eq!(says("its preset is broken"), broken, "{texts:?}");
+        assert_eq!(says("it is being rebuilt"), !broken, "{texts:?}");
+    }
 }

@@ -21,6 +21,7 @@ use kabl_modules::ParamInfo;
 use crate::control::BrokenNotice;
 use crate::rack::{Decor, Placed};
 use crate::theme::Theme;
+use crate::wheel::OwnedScroll;
 use crate::{kit, perform, routing, style, PatchEditor, UiState, Xf};
 
 /// The most knobs a card shows; the rest are counted in a `+N` caption.
@@ -148,10 +149,12 @@ pub(crate) fn mark_broken(
     r: Rect,
     text: Rect,
 ) {
-    painter.rect_filled(r, CornerRadius::ZERO, th.panel.gamma_multiply(0.7));
+    let warn = kit::tone(st, kit::Tone::Warn);
+    painter.rect_filled(r, CornerRadius::ZERO, th.panel.gamma_multiply(0.5));
+    let outline = egui::Stroke::new((2.0 * z).max(1.0), warn);
+    painter.rect_stroke(r, CornerRadius::ZERO, outline, egui::StrokeKind::Inside);
     // Label, not Body, for the zoomed-out rack, as the Keys tag.
     if let Some(font) = kit::face::face_font(st, style::Role::Label, z) {
-        let warn = kit::tone(st, kit::Tone::Warn);
         let g = painter.layout_no_wrap(BROKEN.into(), font, warn);
         let at = text.center() - g.size() / 2.0;
         painter.rect(
@@ -174,6 +177,7 @@ pub(crate) fn broken_notice(state: &PatchState, ui_state: &mut UiState, ctx: &eg
     let st = ui_state.style.clone();
     let names = crate::names::rack_names(state);
     let kits = kabl_engine::sound_ref::members(state);
+    let linker = crate::library::linker();
     let user = |id: &ModuleId| {
         let kit = kits.iter().find(|(_, slots)| slots.contains(id));
         match kit {
@@ -197,14 +201,33 @@ pub(crate) fn broken_notice(state: &PatchState, ui_state: &mut UiState, ctx: &eg
                  are silent; the rest of the piece plays."
                     .into(),
             );
-            for (preset, b) in ui_state.broken.iter() {
-                let on = state.sounds.iter().filter(|(_, s)| s.preset == *preset);
-                let mut on: Vec<_> = on.map(|(id, _)| user(id)).collect();
-                on.sort();
-                line(style::Role::Label, kit::Tone::Warn, b.name.clone());
-                let used = format!("Used by {}. Error: {}", on.join(", "), b.error);
-                line(style::Role::Body, kit::Tone::Text2, used);
-            }
+            // The list scrolls, so the button stays on screen.
+            egui::ScrollArea::vertical()
+                .id_salt("dlg-broken-preset-list")
+                .auto_shrink([false, true])
+                .max_height(240.0)
+                .show_owned(ui, |ui| {
+                    let mut line =
+                        |role, tone, text: String| kit::paragraph(ui, &st, role, tone, text);
+                    for (preset, b) in ui_state.broken.iter() {
+                        let on = |p: &PatchState| -> Vec<ModuleId> {
+                            let on = p.sounds.iter().filter(|(_, s)| s.preset == *preset);
+                            on.map(|(&id, _)| id).collect()
+                        };
+                        let mut users: Vec<_> = on(state).iter().map(&user).collect();
+                        for (part, kit) in crate::control::kit_presets(state, &linker) {
+                            let drums = crate::names::rack_names(&kit.state);
+                            for slot in on(&kit.state) {
+                                users.push(format!("{} in {}", drums[&slot], names[&part]));
+                            }
+                        }
+                        users.sort();
+                        line(style::Role::Label, kit::Tone::Warn, b.name.clone());
+                        let used = format!("Used by {}. Error: {}.", users.join(", "), b.error);
+                        line(style::Role::Body, kit::Tone::Text2, used);
+                    }
+                });
+            let mut line = |role, tone, text: String| kit::paragraph(ui, &st, role, tone, text);
             line(
                 style::Role::Body,
                 kit::Tone::Text,

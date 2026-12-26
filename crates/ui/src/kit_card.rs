@@ -596,7 +596,8 @@ fn row(face: &Face, ui_state: &mut UiState, ui: &mut Ui, s: &Placed) {
         ui.interact(r, Id::new(("kabl-kit-row", id)), Sense::hover())
             .on_hover_text(why);
     }
-    let ink = if name.is_none() || silent.is_some() {
+    // The mark greys a broken row, so its text starts from the full ink.
+    let ink = if name.is_none() || (silent.is_some() && !broken) {
         th.ink2
     } else {
         th.ink
