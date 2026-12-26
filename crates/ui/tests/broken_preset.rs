@@ -14,7 +14,7 @@ use kabl_engine::probe::{ProbeReport, ProbeStatus};
 use kabl_engine::runtime::{Feedback, ToAudio};
 use kabl_ui::control::{self, BrokenNotice, Delivery};
 use kabl_ui::inspect::Sel;
-use kabl_ui::{show, PatchEditor, UiState};
+use kabl_ui::{kit, library, show, PatchEditor, UiState, MIN_ZOOM};
 
 const GOOD: u64 = 1;
 const BAD: u64 = 2;
@@ -440,12 +440,20 @@ impl Window {
 
     /// One frame of the app, returning the texts it painted and where.
     fn frame(&mut self) -> Vec<(String, Rect)> {
-        fn walk(s: egui::Shape, out: &mut Vec<(String, Rect)>) {
+        self.paint().0
+    }
+
+    /// One frame of the app: the texts it painted and where, and its amber outlines.
+    fn paint(&mut self) -> (Vec<(String, Rect)>, Vec<Rect>) {
+        let amber = kit::tone(&self.ui.style, kit::Tone::Warn);
+        type Painted = (Vec<(String, Rect)>, Vec<Rect>);
+        fn walk(s: egui::Shape, amber: egui::Color32, out: &mut Painted) {
             match s {
-                egui::Shape::Vec(v) => v.into_iter().for_each(|s| walk(s, out)),
+                egui::Shape::Vec(v) => v.into_iter().for_each(|s| walk(s, amber, out)),
+                egui::Shape::Rect(r) if r.stroke.color == amber => out.1.push(r.rect),
                 egui::Shape::Text(t) => {
                     let at = t.galley.rect.translate(t.pos.to_vec2());
-                    out.push((t.galley.text().to_string(), at));
+                    out.0.push((t.galley.text().to_string(), at));
                 }
                 _ => {}
             }
@@ -466,8 +474,10 @@ impl Window {
         show(&mut self.editor, &mut self.ui, &mut root);
         let shapes = self.ctx.end_pass().shapes;
         control::deliver(&mut self.editor, &mut self.ui, &mut self.d);
-        let mut out = Vec::new();
-        shapes.into_iter().for_each(|c| walk(c.shape, &mut out));
+        let mut out = Painted::default();
+        shapes
+            .into_iter()
+            .for_each(|c| walk(c.shape, amber, &mut out));
         out
     }
 
@@ -484,6 +494,22 @@ impl Window {
         let mut texts = self.frame();
         texts.retain(|(_, t)| r.contains(t.center()));
         texts.into_iter().map(|(text, _)| text).collect()
+    }
+
+    /// Whether an amber outline goes around the whole of `key`.
+    fn outlined(&mut self, key: &str) -> bool {
+        let (_, outlines) = self.paint();
+        let r = self.ui.hits[key];
+        outlines.iter().any(|o| {
+            let d = (o.min - r.min).abs() + (o.max - r.max).abs();
+            d.max_elem() < 0.5
+        })
+    }
+
+    fn zoom(&mut self, zoom: f32) {
+        self.ui.zoom = zoom;
+        self.frames();
+        assert_eq!(self.ui.zoom, zoom);
     }
 
     fn close_popup(&mut self) {
@@ -714,4 +740,118 @@ fn an_inspected_output_of_a_broken_part_says_why_it_measures_nothing() {
         assert_eq!(says("its preset is broken"), broken, "{texts:?}");
         assert_eq!(says("it is being rebuilt"), !broken, "{texts:?}");
     }
+}
+
+#[test]
+fn a_broken_part_or_drum_is_marked_at_the_lowest_zoom() {
+    let mut w = Window::open(&kit());
+    w.close_popup();
+    for zoom in [1.0, MIN_ZOOM] {
+        w.zoom(zoom);
+        assert!(w.outlined(&format!("kit-row:{SNARE}")), "{zoom}");
+        assert!(!w.outlined(&format!("kit-row:{KICK}")), "{zoom}");
+    }
+    let mut w = Window::open(&parts(["lead", "bad-lead"]));
+    w.close_popup();
+    w.zoom(MIN_ZOOM);
+    assert!(w.outlined(&format!("module:{BAD}")));
+    assert!(!w.outlined(&format!("module:{GOOD}")));
+}
+
+/// Stores the kit preset `name` with the hits `sounds` on its two drums and pinned knobs that
+/// fill the card of a part.
+fn save_drums(name: &str, sounds: [&str; 2]) {
+    user_library();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-preset-user/sounds");
+    let mut p = kit();
+    refer(&mut p, KICK, sounds[0]);
+    refer(&mut p, SNARE, sounds[1]);
+    let mixer = 20;
+    add(&mut p, mixer, "mixer", 800.0);
+    for param in kabl_modules::registry::info_for("mixer").unwrap().params {
+        p.apply(&Op::SetParam {
+            target: ParamTarget::Module {
+                id: mixer,
+                param: format!("pin.{}", param.name),
+            },
+            value: 1.0,
+        });
+    }
+    save(&dir, name, &p);
+}
+
+#[test]
+fn the_card_of_a_part_names_the_broken_drums_of_its_kit_preset() {
+    save_drums("one-broken", ["kick", "bad-snare"]);
+    save_drums("two-broken", ["bad-snare", "bad-snare"]);
+    save_drums("none-broken", ["kick", "kick"]);
+    let card = format!("module:{GOOD}");
+    let tag = format!("part-broken-drums:{GOOD}");
+    for (drums, text, names) in [
+        ("one-broken", "Broken drum", "bad-snare"),
+        ("two-broken", "Broken drums", "bad-snare (1), bad-snare (2)"),
+    ] {
+        let mut w = Window::open(&kit_part(drums));
+        w.close_popup();
+        for zoom in [1.0, 0.56] {
+            w.zoom(zoom);
+            let texts = w.texts_in(&card);
+            assert_eq!(count(&texts, text), 1, "{zoom}: {texts:?}");
+            assert_eq!(count(&texts, MARK), 0, "{zoom}: {texts:?}");
+            assert!(!w.outlined(&card), "{zoom}");
+            let at = w.ui.hits[&tag];
+            assert!(w.ui.hits[&card].contains_rect(at), "{zoom}: {at:?}");
+            let mut on_card = vec!["part:", "part-fx:", "part-changed:"];
+            // A kit without a drum that plays does not take the keyboard.
+            if drums == "one-broken" {
+                on_card.push("part-keys:");
+            }
+            for kind in on_card {
+                let prefix = format!("{kind}{GOOD}");
+                let hits = w.ui.hits.iter().filter(|(key, _)| key.starts_with(&prefix));
+                let hits: Vec<_> = hits.collect();
+                assert!(!hits.is_empty(), "{zoom}: no {prefix}");
+                for (key, r) in hits {
+                    let over = r.intersect(at).size();
+                    assert!(over.min_elem() < 0.5, "{zoom}: {key} {r:?} under {at:?}");
+                }
+            }
+        }
+        w.zoom(1.0);
+        w.events.push(Event::PointerMoved(w.ui.hits[&tag].center()));
+        // The tip opens after half a second.
+        w.frames();
+        let texts = w.frames();
+        let tip = format!("Silent, their presets are broken: {names}");
+        assert_eq!(count(&texts, &tip), 1, "{texts:?}");
+
+        w.zoom(MIN_ZOOM);
+        assert!(w.outlined(&card));
+    }
+
+    let mut w = Window::open(&kit_part("none-broken"));
+    for zoom in [1.0, MIN_ZOOM] {
+        w.zoom(zoom);
+        assert!(!w.ui.hits.contains_key(&tag));
+        assert!(!w.outlined(&card));
+    }
+}
+
+#[test]
+fn the_tag_of_a_broken_drum_goes_with_the_repair() {
+    user_library();
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join("broken-preset-user/sounds");
+    save(&dir, "repaired-snare", &hit(true));
+    save_drums("repaired", ["kick", "repaired-snare"]);
+    let mut w = Window::open(&kit_part("repaired"));
+    w.close_popup();
+    let tag = format!("part-broken-drums:{GOOD}");
+    assert!(w.ui.hits.contains_key(&tag));
+
+    save(&dir, "repaired-snare", &hit(false));
+    library::linker().forget();
+    w.frames();
+    assert!(w.ui.broken.is_empty());
+    assert!(!w.ui.hits.contains_key(&tag));
+    assert!(!w.outlined(&format!("module:{GOOD}")));
 }

@@ -603,6 +603,9 @@ fn row(face: &Face, ui_state: &mut UiState, ui: &mut Ui, s: &Placed) {
         th.ink
     };
     let Some(label) = kit::face::face_font(&st, Role::Label, z) else {
+        if broken {
+            crate::part_card::mark_broken(painter, &st, th, z, r, r);
+        }
         return;
     };
     let values = kit::face::face_font(&st, Role::Value, z);
