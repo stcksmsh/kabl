@@ -12,8 +12,6 @@
 //!
 //! A hand can hold the line (`Module::push`): it pulls the points near it towards its height
 //! until it lets go, and the springs take the line back.
-//!
-//! Not in the catalog (`registry::KNOWN_KINDS`) yet.
 
 use std::f32::consts::TAU;
 

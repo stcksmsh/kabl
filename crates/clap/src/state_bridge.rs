@@ -22,6 +22,7 @@ use clap_sys::{
     events::*,
     ext::{
         latency::{clap_plugin_latency, CLAP_EXT_LATENCY},
+        log::{clap_host_log, CLAP_EXT_LOG, CLAP_LOG_ERROR},
         note_ports::{
             clap_note_port_info, clap_plugin_note_ports, CLAP_EXT_NOTE_PORTS,
             CLAP_NOTE_DIALECT_MIDI,
@@ -45,7 +46,8 @@ use nice_plug::wrapper::{
     setup_logger,
 };
 use std::{
-    ffi::{c_char, c_void, CStr},
+    ffi::{c_char, c_void, CStr, CString},
+    io::Write,
     ptr,
     sync::{Arc, OnceLock},
 };
@@ -725,6 +727,21 @@ fn rescan_params(plugin: *const clap_plugin, flags: u32) {
         unsafe { rescan(host, flags) };
     }
 }
+/// Tells the host why a state was refused, or stderr when the host takes no messages.
+fn report_refusal(b: &Bridge, why: &str) {
+    // The text can quote the state, and a C string ends at its first NUL.
+    let text = format!("kabl: {why}").replace('\0', " ");
+    let host = b.host as *const clap_host;
+    let ext = (unsafe { host.as_ref() })
+        .and_then(|h| h.get_extension)
+        .map(|get| unsafe { get(host, CLAP_EXT_LOG.as_ptr()) } as *const clap_host_log);
+    let log = ext.and_then(|e| unsafe { e.as_ref() }).and_then(|e| e.log);
+    match (log, CString::new(text.as_str())) {
+        (Some(log), Ok(message)) => unsafe { log(host, CLAP_LOG_ERROR, message.as_ptr()) },
+        // Not `eprintln!`: it panics when stderr cannot be written, and the caller is C.
+        _ => drop(writeln!(std::io::stderr(), "{text}")),
+    }
+}
 unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istream) -> bool {
     let Some(b) = bridge(plugin) else {
         return false;
@@ -741,10 +758,8 @@ unsafe extern "C" fn load(plugin: *const clap_plugin, stream: *const clap_istrea
     if !unsafe { read_exact(stream, &mut data) } {
         return false;
     }
-    let Ok(state) = SoundState::decode(&data) else {
-        return false;
-    };
-    if b.shared.load(state).is_err() {
+    if let Err(why) = SoundState::decode(&data).and_then(|state| b.shared.load(state)) {
+        report_refusal(b, &why);
         return false;
     }
     // The loaded lanes' names reach the host with the load, not on a later main-thread tick.
@@ -1461,6 +1476,122 @@ mod tests {
             p.destroy.unwrap()(plugin);
         }
     }
+
+    /// A host with or without `clap.log`, and what it was told through it.
+    struct LogHost {
+        ext: Option<clap_host_log>,
+        said: std::cell::RefCell<Vec<(i32, String)>>,
+    }
+    unsafe extern "C" fn log_extension(host: *const clap_host, id: *const c_char) -> *const c_void {
+        let test = unsafe { &*((*host).host_data.cast::<LogHost>()) };
+        match &test.ext {
+            Some(ext) if unsafe { CStr::from_ptr(id) } == CLAP_EXT_LOG => ptr::from_ref(ext).cast(),
+            _ => ptr::null(),
+        }
+    }
+    unsafe extern "C" fn host_log(host: *const clap_host, severity: i32, text: *const c_char) {
+        let test = unsafe { &*((*host).host_data.cast::<LogHost>()) };
+        let text = unsafe { CStr::from_ptr(text) }.to_str().unwrap();
+        test.said.borrow_mut().push((severity, text.into()));
+    }
+    unsafe extern "C" fn read_state(
+        stream: *const clap_istream,
+        to: *mut c_void,
+        size: u64,
+    ) -> i64 {
+        let rest = unsafe { &mut *(*stream).ctx.cast::<&[u8]>() };
+        let n = rest.len().min(size as usize);
+        unsafe { ptr::copy_nonoverlapping(rest.as_ptr(), to.cast(), n) };
+        *rest = &rest[n..];
+        n as i64
+    }
+    /// Loads the plugin's own state, changed by `change`, through the C `load`. Its answer, and
+    /// what the host was told.
+    fn load_changed(
+        ext: Option<clap_host_log>,
+        change: impl Fn(&mut serde_json::Value),
+    ) -> (bool, Vec<(i32, String)>) {
+        let test = LogHost {
+            ext,
+            said: Default::default(),
+        };
+        let host = clap_host {
+            clap_version: CLAP_VERSION,
+            host_data: ptr::from_ref(&test).cast_mut().cast(),
+            name: c"log host".as_ptr(),
+            vendor: c"kabl".as_ptr(),
+            url: c"".as_ptr(),
+            version: c"1".as_ptr(),
+            get_extension: Some(log_extension),
+            request_restart: Some(host_request),
+            request_process: Some(host_request),
+            request_callback: Some(host_request),
+        };
+        let loaded = unsafe {
+            let plugin = create(&FACTORY, &host, descriptor().clap_id().as_ptr());
+            let p = &*plugin;
+            assert!(p.init.unwrap()(plugin));
+            let shared = &(*plugin.cast::<Outer>()).bridge.shared;
+            let mut state = serde_json::to_value(shared.snapshot()).unwrap();
+            change(&mut state);
+            let data = serde_json::to_vec(&state).unwrap();
+            let bytes = [&(data.len() as u64).to_le_bytes()[..], &data].concat();
+            let mut rest = &bytes[..];
+            let stream = clap_istream {
+                ctx: ptr::from_mut(&mut rest).cast(),
+                read: Some(read_state),
+            };
+            let state = &*(p.get_extension.unwrap()(plugin, CLAP_EXT_STATE.as_ptr())
+                .cast::<clap_plugin_state>());
+            let loaded = state.load.unwrap()(plugin, &stream);
+            p.destroy.unwrap()(plugin);
+            loaded
+        };
+        (loaded, test.said.into_inner())
+    }
+    const LOG: Option<clap_host_log> = Some(clap_host_log {
+        log: Some(host_log),
+    });
+    /// Without code `decode` refuses it, with code the load itself does.
+    const NEWER: [fn(&mut serde_json::Value); 2] = [
+        |state| state["version"] = 101.into(),
+        |state| {
+            state["version"] = 101.into();
+            state["code"] = "".into();
+        },
+    ];
+
+    #[test]
+    fn the_host_is_told_why_a_newer_state_is_refused() {
+        for newer in NEWER {
+            let (loaded, said) = load_changed(LOG, newer);
+            assert!(!loaded);
+            assert_eq!(said.len(), 1, "{said:?}");
+            assert_eq!(said[0].0, CLAP_LOG_ERROR);
+            assert!(said[0].1.contains("made with a newer kabl"), "{said:?}");
+        }
+        assert_eq!(load_changed(LOG, |_| {}), (true, vec![]));
+    }
+
+    #[test]
+    fn a_newer_state_is_refused_without_a_host_log() {
+        for ext in [None, Some(clap_host_log { log: None })] {
+            for newer in NEWER {
+                assert_eq!(load_changed(ext, newer), (false, vec![]));
+            }
+        }
+    }
+
+    #[test]
+    fn a_nul_in_a_refused_state_does_not_cut_the_message() {
+        let named = |state: &mut serde_json::Value| state["a\0b"] = 1.into();
+        let (loaded, said) = load_changed(LOG, named);
+        assert!(!loaded);
+        assert_eq!(said.len(), 1, "{said:?}");
+        assert!(said[0].1.contains("`a b`"), "{said:?}");
+        assert_eq!(load_changed(None, named), (false, vec![]));
+    }
+
     #[test]
     fn main_track_notification_can_pause_while_audio_owns_plugin() {
         use clap_sys::ext::track_info::*;
