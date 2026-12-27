@@ -5211,6 +5211,15 @@ fn jack_badge(
     }
 }
 
+/// Whether a badge under `j` would lie on the label of a jack below it. Where jacks are close
+/// together (32 apart on Pan) that can be the label of the next column too.
+fn jack_right_below(m: &Placed, j: &rack::Jack) -> bool {
+    m.jacks.iter().any(|o| {
+        let d = o.c - j.c;
+        !o.label_right && d.x.abs() < 40.0 && d.y > 0.0 && d.y < 60.0
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_jacks(
     editor: &mut PatchEditor,
@@ -5385,11 +5394,18 @@ fn draw_jacks(
             } else {
                 (b, z)
             };
+            let dy = if row {
+                // Under a row's jack there is only the gap to the next row's.
+                20.0
+            } else if jack_right_below(m, j) {
+                0.0
+            } else {
+                23.0
+            };
             routing::defer_badge(
                 ui_state,
                 painter,
-                // Under a row's jack there is only the gap to the next row's.
-                c + vec2(0.0, if row { 20.0 } else { 23.0 } * z),
+                c + vec2(0.0, dy * z),
                 &b,
                 th.signal(port.port_type),
                 size,

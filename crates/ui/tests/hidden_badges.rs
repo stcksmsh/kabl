@@ -1,5 +1,6 @@
 //! With the cables hidden, the badge at a jack or knob names the module at the other end.
 
+use std::collections::BTreeMap;
 use std::time::Duration;
 
 use egui::{vec2, Pos2, RawInput, Rect};
@@ -11,7 +12,7 @@ use kabl_modules::registry;
 use kabl_modules::PortDirection;
 use kabl_standalone::code_load::stand_in_missing_in;
 use kabl_ui::rack::{RACK_X, UNIT};
-use kabl_ui::{routing, show, CableView, PatchEditor, UiState};
+use kabl_ui::{face_port_label, routing, show, CableView, PatchEditor, UiState};
 
 /// Kinds `registry::info_for` knows that `registry::KNOWN_KINDS` does not list.
 const EXTRA_KINDS: [&str; 9] = [
@@ -72,18 +73,29 @@ fn show_hidden(p: &PatchState) -> (egui::Context, Vec<(String, Rect)>) {
 
 /// [`show_hidden`] with the pointer resting at `pointer`.
 fn show_hidden_at(p: &PatchState, pointer: Option<Pos2>) -> (egui::Context, Vec<(String, Rect)>) {
+    let (ctx, texts, _) = show_zoomed(p, 1.0, pointer);
+    (ctx, texts)
+}
+
+/// [`show_hidden_at`] with the rack at `zoom`, and the rack's targets.
+fn show_zoomed(
+    p: &PatchState,
+    zoom: f32,
+    pointer: Option<Pos2>,
+) -> (egui::Context, Vec<(String, Rect)>, BTreeMap<String, Rect>) {
     let mut editor = PatchEditor::seed_from(p);
     let mut ui = UiState::default();
     ui.browser_open = false;
     ui.drawer_open = false;
     ui.cable_view = CableView::Hidden;
     let ctx = egui::Context::default();
-    let screen = Rect::from_min_size(Pos2::ZERO, vec2(2400.0, 700.0));
+    let width = 2400.0_f32.max(p.modules.len() as f32 * 600.0);
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(width, 700.0));
     let mut shapes = Vec::new();
     // With a pointer, long enough for a tooltip to appear.
     for i in 0..if pointer.is_some() { 90 } else { 5 } {
         // The first frame frames the whole patch.
-        ui.zoom = 1.0;
+        ui.zoom = zoom;
         ui.pan = vec2(12.0, 12.0);
         ctx.begin_pass(RawInput {
             screen_rect: Some(screen),
@@ -114,7 +126,7 @@ fn show_hidden_at(p: &PatchState, pointer: Option<Pos2>) -> (egui::Context, Vec<
     }
     let mut out = Vec::new();
     shapes.iter().for_each(|s| texts(&s.shape, &mut out));
-    (ctx, out)
+    (ctx, out, ui.hits)
 }
 
 /// Registers stand-ins for the kinds nothing provides, as opening a song does.
@@ -278,4 +290,132 @@ fn a_kit_rows_badge_shows_a_cut_name_whole_on_hover() {
     let (_, hovered) = show_hidden_at(&p, Some(badge.1.center() - vec2(0.0, 20.0)));
     let full = format!("> {NAME}");
     assert!(hovered.iter().any(|t| t.0 == full), "{hovered:?}");
+}
+
+/// A jack as drawn.
+struct DrawnJack {
+    face: &'static str,
+    port: &'static str,
+    at: Pos2,
+    label: Option<Rect>,
+    /// The outline, which is wider than the text in it.
+    badge: Option<Rect>,
+}
+
+/// The jacks of `faces`, side by side, with a `source` in each input and a cable from each
+/// output. Without a source nothing is patched.
+fn jacks(faces: &[&'static str], source: Option<&str>, zoom: f32) -> Vec<DrawnJack> {
+    let ports = || {
+        (1..).zip(faces).flat_map(|(id, &face)| {
+            let ports = registry::info_for(face).unwrap().ports;
+            ports.iter().map(move |p| (id, face, p))
+        })
+    };
+    let n = faces.len() as u64;
+    let mut kinds: Vec<&str> = faces.to_vec();
+    let mut cables = Vec::new();
+    if let Some(source) = source {
+        kinds.extend([source, "out"]);
+        cables.extend(ports().map(|(id, _, p)| match p.direction {
+            PortDirection::Input => (jack(n + 1, "out"), jack(id, p.name)),
+            PortDirection::Output => (jack(id, p.name), jack(n + 2, "in")),
+        }));
+    }
+    let (_, texts, hits) = show_zoomed(&rack(&kinds, &cables), zoom, None);
+    let drawn = ports().filter_map(|(id, face, p)| {
+        let (dir, arrow) = match p.direction {
+            PortDirection::Input => ("in", "< "),
+            PortDirection::Output => ("out", "> "),
+        };
+        // Not every port is on the face.
+        let at = hits.get(&format!("{dir}:{id}.{}", p.name))?.center();
+        let near = |is: &dyn Fn(&str) -> bool| {
+            let found = texts.iter().find(|(t, r)| {
+                let d = (r.center() - at) / zoom;
+                is(t) && d.x.abs() < 1.5 && (-28.0..25.0).contains(&d.y)
+            });
+            found.map(|t| t.1)
+        };
+        let label = face_port_label(face, p.name);
+        let pill = |r: Rect| {
+            Rect::from_center_size(r.center(), vec2(r.width() + 12.0 * zoom, 15.0 * zoom))
+        };
+        Some(DrawnJack {
+            face,
+            port: p.name,
+            at,
+            label: near(&|t| t == label),
+            badge: near(&|t| t.starts_with(arrow)).map(pill),
+        })
+    });
+    drawn.collect()
+}
+
+/// Whether another jack is right below `a`, a whole row down.
+fn is_stacked(a: &DrawnJack, all: &[DrawnJack], zoom: f32) -> bool {
+    all.iter().filter(|b| b.face == a.face).any(|b| {
+        let d = (b.at - a.at) / zoom;
+        d.x.abs() < 1.0 && (d.y - 44.0).abs() < 1.0
+    })
+}
+
+#[test]
+fn only_the_badge_of_a_stacked_jack_moves() {
+    for zoom in [0.65, 1.0, 1.5] {
+        let all = jacks(&["filter.svf", "reverb", "lfo"], Some("clock"), zoom);
+        assert!(!all.is_empty());
+        for j in &all {
+            let name = format!("{}.{} {zoom}", j.face, j.port);
+            let dy = (j.badge.expect(&name).center().y - j.at.y) / zoom;
+            let expected = if is_stacked(j, &all, zoom) { 0.0 } else { 23.0 };
+            assert!((dy - expected).abs() < 1.5, "{name}: {dy}");
+            assert!(j.label.is_some(), "{name}");
+        }
+    }
+}
+
+#[test]
+fn a_moved_badge_leaves_the_labels_below_clear() {
+    kabl_modules::code::host::register_examples().unwrap();
+    // The rows of a kit's card have their own badges.
+    let faces: Vec<_> = kinds().filter(|k| *k != "kit").collect();
+    let all = jacks(&faces, None, 1.0);
+    let two_rows = |f: &&str| {
+        let mut on_face = all.iter().filter(|j| j.face == *f);
+        on_face.any(|j| is_stacked(j, &all, 1.0))
+    };
+    let faces: Vec<_> = faces.into_iter().filter(two_rows).collect();
+    assert!(faces.contains(&"reverb") && faces.contains(&"pan"));
+
+    for zoom in [0.65, 1.0, 1.5] {
+        // Without cables every label shows; "Formant" is the widest name.
+        let labels = jacks(&faces, None, zoom);
+        let badges = jacks(&faces, Some("filter.formant"), zoom);
+        assert_eq!(badges.len(), labels.len());
+        // The faces where a badge covers the label of a jack in the row below, with the badges
+        // as drawn or all of them under their jacks.
+        let covered = |under: bool| {
+            let mut covered = Vec::new();
+            for (a, bare) in badges.iter().zip(&labels) {
+                let name = format!("{}.{}", a.face, a.port);
+                let mut badge = a.badge.expect(&name).translate(bare.at - a.at);
+                if under {
+                    badge.set_center(bare.at + vec2(0.0, 23.0 * zoom));
+                }
+                for b in labels.iter().filter(|b| b.face == a.face) {
+                    let cut = badge.intersect(b.label.expect(&name));
+                    // A letter ends a little inside its rect.
+                    if b.at.y > bare.at.y + 1.0 && cut.width() > 0.5 && cut.height() > 0.0 {
+                        covered.push((a.face, format!("{name} over {}: {cut:?}", b.port)));
+                    }
+                }
+            }
+            covered
+        };
+        assert_eq!(covered(false), [], "{zoom}");
+        let under = covered(true);
+        for face in &faces {
+            assert!(under.iter().any(|c| c.0 == *face), "{face} {zoom}");
+        }
+    }
 }
