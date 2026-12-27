@@ -2,7 +2,7 @@
 //! line under the same hand, and nothing of the rack reached through the Picture side.
 
 use egui::{pos2, vec2, Event, Key, Modifiers, PointerButton, Pos2, RawInput, Rect, Shape, Vec2};
-use kabl_core::{ModuleId, PatchState, PortRef};
+use kabl_core::{Entry, ModuleId, PatchState, PortRef};
 use kabl_engine::patch_engine::Command;
 use kabl_modules::module::Push;
 use kabl_modules::view::{ModuleView, VIEW_CYCLE};
@@ -294,6 +294,13 @@ impl H {
 
     fn log(&self) -> String {
         format!("{:?}", self.editor.log())
+    }
+
+    /// The entries as they would be if all had been written in one millisecond.
+    fn steps(&self) -> Vec<Entry> {
+        let mut steps = self.editor.log().entries().to_vec();
+        steps.iter_mut().for_each(|e| e.t_ms = 0);
+        steps
     }
 
     fn camera(&self) -> (f32, Vec2) {
@@ -697,16 +704,14 @@ fn turning_ends_what_a_hand_had_begun() {
             assert_eq!(h.log(), log, "{name}, turned back: {back}");
             assert_eq!(*h.editor.state(), state, "{name}, turned back: {back}");
         }
-        // The same without a turn does something.
+        // The same without a turn does something, whatever the clock says.
         let mut h = H::new();
         begin(&mut h);
-        let log = h.log();
-        let from = h.pointer;
-        h.move_to(from + vec2(3.0, -9.0));
-        h.move_to(from);
+        let steps = h.steps();
+        h.move_to(h.pointer + vec2(3.0, -9.0));
         h.release();
         h.rest();
-        assert_ne!(h.log(), log, "{name}");
+        assert_ne!(h.steps(), steps, "{name}");
     }
 }
 
