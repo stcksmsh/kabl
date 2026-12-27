@@ -8,7 +8,7 @@ Kosta, 12-23 evening: "Continue dev". Read this file, then `docs/STATE.md`. Role
 - #389 `claude/state-1218`: this branch, merged last.
 
 ## Remaining, in order
-1. broken-preset is merged (#481 @1bba8c7d), stacked-badge (opus) is dispatched (12-27; Kosta picks A, B or C from its sheets); then keys-candidates (briefs in `.claude/tmp/coord1221/`). Build speed: plan in `coord1221/build-speed.md`, needs his go and his OK for a scratch target dir.
+1. broken-preset is merged (#481 @1bba8c7d), stacked-badge is #483 (Kosta chose B; the builder removes the switch, then verify, delta review, CI, merge); then keys-candidates (briefs in `.claude/tmp/coord1221/`). Build speed: plan in `coord1221/build-speed.md`, needs his go and his OK for a scratch target dir.
 2. "raw-names-2" (STATE, In flight): write the brief, dispatch.
 
 Briefs are in `.claude/tmp/coord1221/` of this worktree. Every builder prompt says: no new lint suppressions without Kosta's approval.
