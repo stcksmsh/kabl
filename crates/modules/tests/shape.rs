@@ -4,6 +4,8 @@
 mod common;
 
 use kabl_modules::builtins::Shape;
+use kabl_modules::code::fake::{Behavior, FakeEngine};
+use kabl_modules::code::{CodeGroup, InstanceConfig, WasmEngine};
 use kabl_modules::module::Push;
 use kabl_modules::{registry, Module, ProcessIo, Signal};
 
@@ -243,9 +245,31 @@ fn silent_until_the_first_note_and_deaf_to_a_broken_pitch() {
 }
 
 #[test]
-fn it_can_be_built_and_is_not_in_the_catalog() {
+fn it_can_be_built_and_stands_last_in_the_catalog() {
     assert_eq!(registry::create("shape").unwrap().info().name, "Shape");
     assert!(registry::info_for("shape").is_some());
-    assert!(registry::all_infos().iter().all(|i| i.kind != "shape"));
-    assert!(!registry::KNOWN_KINDS.contains(&"shape"));
+    assert_eq!(registry::all_infos().last().unwrap().kind, "shape");
+    assert_eq!(registry::KNOWN_KINDS.last(), Some(&"shape"));
+}
+
+#[test]
+fn a_code_module_may_not_take_shape_or_a_picture_name() {
+    let register = |kind: &str| {
+        let compiled = FakeEngine::new(kind, vec![Behavior::Gain]).compile(&[0; 8]);
+        let cfg = InstanceConfig::new(SR, 64);
+        let wall = std::time::Duration::from_secs(1);
+        let group = CodeGroup::new(compiled.unwrap(), cfg, 1_000_000, wall).unwrap();
+        kabl_modules::code::register(group).map_err(|e| e.to_string())
+    };
+    let e = register("shape").unwrap_err();
+    assert!(e.contains("built-in module"), "{e}");
+    for kind in ["picture.field", "picture.", "picture.my.own"] {
+        let e = register(kind).unwrap_err();
+        assert!(e.contains("belong to kabl's picture"), "{e}");
+        assert!(registry::info_for(kind).is_none(), "{kind}");
+    }
+    for kind in ["t.shape", "pictures.mine"] {
+        register(kind).unwrap();
+        kabl_modules::code::unregister(kind);
+    }
 }

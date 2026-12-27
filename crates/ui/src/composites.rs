@@ -1,5 +1,6 @@
 //! Instance editing and immutable portable definitions, entirely on the control/UI side.
 use crate::PatchEditor;
+use kabl_core::planes::{needs_v2, V2_SCHEMA_VERSION};
 use kabl_core::{
     CableId, Composite, CompositeId, Definition, Exposure, ModuleId, Op, PatchLog, PatchState,
     PortRef, Source,
@@ -588,7 +589,9 @@ fn snapshot(p: &PatchState, root: CompositeId) -> Result<Package, String> {
     // Like the patch format, a package moves to its next schema only when it uses what an older
     // reader refuses, so that reader says "unsupported" rather than "invalid public binding".
     let uses = |f: fn(&Composite) -> bool| snapshot.composites.values().any(f);
-    let schema = if uses(kabl_core::composite::maps_controls) {
+    let schema = if needs_v2(&snapshot) {
+        V2_SCHEMA_VERSION
+    } else if uses(kabl_core::composite::maps_controls) {
         4
     } else if uses(kabl_core::composite::needs_faces) {
         3
@@ -628,8 +631,14 @@ pub fn decode(bytes: &[u8]) -> Result<Package, String> {
         schema: u32,
     }
     let head: Head = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
-    if !(1..=4).contains(&head.schema) {
-        return Err("Unsupported or incomplete composite package".into());
+    match head.schema {
+        1..=4 | V2_SCHEMA_VERSION => {}
+        0 => return Err("Unsupported or incomplete composite package".into()),
+        n => {
+            return Err(format!(
+                "Unsupported composite package: it was made with a newer kabl (format {n})"
+            ))
+        }
     }
     let pkg: Package = serde_json::from_slice(bytes).map_err(|e| e.to_string())?;
     if !pkg.patch.composites.contains_key(&pkg.root)
@@ -1149,6 +1158,10 @@ pub fn rename_definition(root: &Path, id: &str, name: &str) -> Result<(), String
     let write = staged.iter().try_for_each(|(_, path, stage)| {
         let mut pkg = crate::panels::read_package(path)?;
         pkg.patch.composites.get_mut(&pkg.root).unwrap().name = name.to_string();
+        // An earlier build saved a Shape under V1's numbers; written again, V1 must refuse it.
+        if needs_v2(&pkg.patch) {
+            pkg.schema = V2_SCHEMA_VERSION;
+        }
         let bytes = serde_json::to_vec_pretty(&pkg).map_err(|e| e.to_string())?;
         decode(&bytes)?;
         std::fs::write(stage, &bytes).map_err(|e| format!("{}: {e}", stage.display()))
@@ -1854,6 +1867,82 @@ mod tests {
             scales: vec![scale(0.0, 1.0)],
         });
         assert_eq!(exported(&mapped), 4);
+    }
+
+    /// `p` with a Shape beside its boxes.
+    fn with_shape(p: &PatchState) -> (PatchState, ModuleId) {
+        let mut p = p.clone();
+        let id = p.modules.keys().max().unwrap() + 1;
+        let shape = kabl_core::ModuleState {
+            kind: "shape".into(),
+            pos: Default::default(),
+            params: Default::default(),
+        };
+        p.modules.insert(id, shape);
+        (p, id)
+    }
+
+    /// A Shape in the box moves the package to 100; with it gone, the box is what it was.
+    #[test]
+    fn a_package_with_a_shape_is_schema_100() {
+        let (plain, _) = faceless();
+        assert_eq!(exported(&plain), 3);
+        // A Shape beside the box is not in its package.
+        let (mut beside, id) = with_shape(&plain);
+        assert_eq!(exported(&beside), 3);
+        // The whole way: into the box, out as a package, into another piece.
+        beside.composites.get_mut(&1).unwrap().members.insert(id);
+        assert_eq!(exported(&beside), 100);
+        let pkg = package(&beside, 1).unwrap();
+        let mut other = PatchEditor::seed_from(&PatchState::default());
+        insert(&mut other, &pkg).unwrap();
+        assert!(other.state().modules.values().any(|m| m.kind == "shape"));
+    }
+
+    /// An earlier build saved a box with a Shape under V1's numbers: a rename writes it as 100. A
+    /// box without one keeps the number it had, whatever it uses.
+    #[test]
+    fn a_rename_moves_only_a_package_with_a_shape_to_100() {
+        let (plain, _) = faceless();
+        let (mut shaped, id) = with_shape(&plain);
+        shaped.composites.get_mut(&1).unwrap().members.insert(id);
+        for old in 1..=4 {
+            let root = tempfile::tempdir().unwrap();
+            let dir = root.path().join("composites/box");
+            std::fs::create_dir_all(&dir).unwrap();
+            let file = |version: u32| dir.join(format!("v{version}.json"));
+            for (version, p) in [(1, &plain), (2, &shaped)] {
+                let mut pkg = package(p, 1).unwrap();
+                pkg.schema = old;
+                let c = pkg.patch.composites.get_mut(&1).unwrap();
+                c.definition = Definition {
+                    id: "box".into(),
+                    version,
+                };
+                std::fs::write(file(version), serde_json::to_vec(&pkg).unwrap()).unwrap();
+            }
+            rename_definition(root.path(), "box", "Night Box").unwrap();
+            let written = [1, 2].map(|version| {
+                let pkg = crate::panels::read_package(&file(version)).unwrap();
+                assert_eq!(pkg.patch.composites[&1].name, "Night Box");
+                pkg.schema
+            });
+            assert_eq!(written, [old, 100]);
+        }
+    }
+
+    #[test]
+    fn decode_accepts_no_package_schema_between_4_and_100() {
+        let (p, _) = faceless();
+        let mut pkg = package(&p, 1).unwrap();
+        for n in 0..=300 {
+            pkg.schema = n;
+            let back = decode(&serde_json::to_vec(&pkg).unwrap());
+            assert_eq!(back.is_ok(), (1..=4).contains(&n) || n == 100, "{n}");
+            if let Err(e) = back {
+                assert_eq!(e.contains("made with a newer kabl"), n > 4, "{n}: {e}");
+            }
+        }
     }
 
     /// The exported package keeps a snapshot clock inside the composite and drops one outside.

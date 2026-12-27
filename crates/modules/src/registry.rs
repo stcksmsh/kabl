@@ -118,6 +118,7 @@ pub const KNOWN_KINDS: &[&str] = &[
     "split",
     "join",
     "tempo",
+    "shape",
 ];
 
 /// Builds a fresh instance of `kind`: a built-in, else the latest registered code module.
@@ -189,10 +190,10 @@ pub fn create_in(scope: &crate::code::CodeScope, kind: &str) -> Option<Box<dyn M
         "midi.note" => Box::new(MidiNote::new()),
         "drum.grid" => Box::new(DrumGrid::new()),
         "tempo" => Box::new(Tempo::default()),
+        "shape" => Box::new(Shape::new()),
         // Not in the catalog yet: it has no face in the rack.
         "drum.pad" => Box::new(DrumPad::new()),
-        // Not catalog kinds: see `builtins::shape` and `builtins::sound`.
-        "shape" => Box::new(Shape::new()),
+        // Not catalog kinds: see `builtins::sound`.
         "sound" => Box::new(SoundStub),
         "sound.pitch" => Box::new(SoundPitch),
         // Not catalog kinds: see `builtins::kit`.
@@ -267,6 +268,7 @@ static ALL_INFOS: &[&ModuleInfo] = &[
     &SPLIT_INFO,
     &JOIN_INFO,
     &TEMPO_INFO,
+    &SHAPE_INFO,
 ];
 
 pub fn all_infos() -> &'static [&'static ModuleInfo] {
@@ -287,7 +289,6 @@ pub fn info_for_in(scope: &crate::code::CodeScope, kind: &str) -> Option<&'stati
         .find(|info| info.kind == kind)
         .or_else(|| {
             [
-                &SHAPE_INFO,
                 &SOUND_INFO,
                 &SOUND_PITCH_INFO,
                 &DRUM_PAD_INFO,

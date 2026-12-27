@@ -7,6 +7,7 @@ pub mod format;
 pub mod fsutil;
 mod log;
 mod op;
+pub mod planes;
 pub mod sound_ref;
 mod state;
 pub mod table;
