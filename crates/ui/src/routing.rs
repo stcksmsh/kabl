@@ -843,6 +843,29 @@ fn defer_pill(
         .push(egui::Shape::galley(at, galley, th.ink));
 }
 
+/// Where the badge of a jack goes when another jack is right below it: under the jack it covers
+/// that jack's label. Every other badge stays under its jack.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum BadgePlace {
+    #[default]
+    Under,
+    OnJack,
+    /// In place of the jack's own label, which its tooltip then gives.
+    OnLabel,
+}
+
+impl BadgePlace {
+    /// The value of the developer switch `KABL_BADGES`: `A`, `B` or `C`.
+    pub fn from_switch(v: &str) -> Option<Self> {
+        match v {
+            "A" => Some(Self::Under),
+            "B" => Some(Self::OnJack),
+            "C" => Some(Self::OnLabel),
+            _ => None,
+        }
+    }
+}
+
 /// Badge (Hidden cables): text in a rounded outline, drawn after the cables.
 pub(crate) fn defer_badge(
     ui_state: &mut UiState,

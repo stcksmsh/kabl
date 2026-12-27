@@ -85,7 +85,7 @@ use kabl_modules::info::PortDirection;
 use kabl_modules::registry;
 use kit::Tip;
 use rack::{Decor, Geo, Layout, Placed, JACK_R, PANEL_H};
-use routing::Look;
+use routing::{BadgePlace, Look};
 use style::Style;
 use theme::{theme, Theme};
 
@@ -266,6 +266,7 @@ pub struct UiState {
     /// The empty rack's Add module button asks the toolbar to open its menu.
     add_menu_req: bool,
     pub cable_view: CableView,
+    pub badge_place: BadgePlace,
     /// The knob (module, param) whose routes the drawer lists and whose ring edits
     /// `selected_route`.
     pub inspected: Option<(ModuleId, String)>,
@@ -625,6 +626,7 @@ impl Default for UiState {
             glide: None,
             add_menu_req: false,
             cable_view: CableView::All,
+            badge_place: BadgePlace::default(),
             inspected: None,
             selected_route: None,
             cable_fn: None,
@@ -1105,6 +1107,13 @@ impl UiState {
                 p.dark = mode == "dark" || (mode != "light" && p.dark);
             } else {
                 log::warn!("KABL_THEME={v}: no such theme");
+            }
+        }
+        // `KABL_BADGES=A|B|C`: the places for a stacked jack's badge, to compare them.
+        if let Ok(v) = std::env::var("KABL_BADGES") {
+            match BadgePlace::from_switch(&v) {
+                Some(place) => self.badge_place = place,
+                None => log::warn!("KABL_BADGES={v}: not A, B or C"),
             }
         }
         self.themes = std::sync::Arc::new(themes);
@@ -5211,6 +5220,15 @@ fn jack_badge(
     }
 }
 
+/// Whether a badge under `j` lies on the label of a jack below it. Where jacks are close
+/// together (32 apart on Pan) that can be the label of the next column too.
+fn jack_right_below(m: &Placed, j: &rack::Jack) -> bool {
+    m.jacks.iter().any(|o| {
+        let d = o.c - j.c;
+        !o.label_right && d.x.abs() < 40.0 && d.y > 0.0 && d.y < 60.0
+    })
+}
+
 #[allow(clippy::too_many_arguments)]
 fn draw_jacks(
     editor: &mut PatchEditor,
@@ -5284,9 +5302,24 @@ fn draw_jacks(
         let label = named
             .clone()
             .unwrap_or_else(|| face_port_label(m.info.kind, port.name));
-        if let Some(font) = kit::face::face_font(&st, style::Role::Label, z).filter(|_| !row) {
+        let badge = (ui_state.cable_view == CableView::Hidden)
+            .then(|| {
+                jack_badge(editor, m.id, port.name, port.direction, |k| {
+                    routing::badge_name(ui.ctx(), k)
+                })
+            })
+            .flatten();
+        let place = if badge.is_some() && !row && jack_right_below(m, j) {
+            ui_state.badge_place
+        } else {
+            BadgePlace::Under
+        };
+        let font = kit::face::face_font(&st, style::Role::Label, z);
+        let label_dy = rack::jack_text_dy(z, font.as_ref().map_or(0.0, |f| f.size * 1.075));
+        // A label wider than the badge over it would stick out on both sides.
+        if let Some(font) = font.filter(|_| !row && place != BadgePlace::OnLabel) {
             if let (Some(name), false) = (&named, j.label_right) {
-                let at = c - vec2(0.0, rack::jack_text_dy(z, font.size * 1.075));
+                let at = c - vec2(0.0, label_dy);
                 let g = jack_label(painter, name, font, ink, (m.jack_room(j) - 4.0) * z);
                 let r = egui::Align2::CENTER_CENTER.anchor_size(at, g.size());
                 painter.galley(r.min, g, ink);
@@ -5300,7 +5333,7 @@ fn draw_jacks(
                 );
             } else {
                 painter.text(
-                    c - vec2(0.0, rack::jack_text_dy(z, font.size * 1.075)),
+                    c - vec2(0.0, label_dy),
                     egui::Align2::CENTER_CENTER,
                     &label,
                     font,
@@ -5354,13 +5387,6 @@ fn draw_jacks(
             hot,
             port.width == 2 || port.name == "stereo",
         );
-        let badge = (ui_state.cable_view == CableView::Hidden)
-            .then(|| {
-                jack_badge(editor, m.id, port.name, port.direction, |k| {
-                    routing::badge_name(ui.ctx(), k)
-                })
-            })
-            .flatten();
         if badge.is_some() {
             painter.circle_stroke(
                 c,
@@ -5374,7 +5400,8 @@ fn draw_jacks(
                 let full = routing::badge_full_name;
                 jack_badge(editor, m.id, port.name, port.direction, full)
             })
-            .flatten();
+            .flatten()
+            .or_else(|| (place == BadgePlace::OnLabel).then_some(label));
         let resp = match hover {
             Some(h) => resp.on_hover_text(h),
             None => resp,
@@ -5385,11 +5412,17 @@ fn draw_jacks(
             } else {
                 (b, z)
             };
+            let dy = match place {
+                // Under a row's jack there is only the gap to the next row's.
+                BadgePlace::Under if row => 20.0 * z,
+                BadgePlace::Under => 23.0 * z,
+                BadgePlace::OnJack => 0.0,
+                BadgePlace::OnLabel => -label_dy,
+            };
             routing::defer_badge(
                 ui_state,
                 painter,
-                // Under a row's jack there is only the gap to the next row's.
-                c + vec2(0.0, if row { 20.0 } else { 23.0 } * z),
+                c + vec2(0.0, dy),
                 &b,
                 th.signal(port.port_type),
                 size,
